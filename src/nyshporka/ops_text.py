@@ -855,6 +855,11 @@ def _mark_in_canon(res: dict[str, Any]) -> None:
             except (TypeError, ValueError):
                 continue
             got = spots.get(spot)
+            # Цитата канону могла лягти на рядок продовження склейки.
+            for old_no in h.get("legacy_line_nos") or []:
+                if got:
+                    break
+                got = spots.get((spot[0], spot[1], int(old_no)))
             if got:
                 h["in_canon"] = [{"project": P.tag_of(pid), "name": names.get(P.tag_of(pid), pid),
                                   "card": card} for pid, card in got]

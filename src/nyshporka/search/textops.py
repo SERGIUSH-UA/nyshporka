@@ -1624,6 +1624,14 @@ def sheet(q: str, scope: str, *, thresh: int = 78, limit: int = 60, crops: int =
         run, page, no = str(h["name"]), str(h["page"]), int(h["line_no"])
         ck = f"{run}|{page}|{no}"
         prev = known.get(ck) or known_stem.get(_verdict_stem_key(ck)) or {}
+        # 🔴 Хіт-склейка раніше стояв на рядку продовження, і вердикт ліг під його
+        # номером. Тепер хіт — на рядку початку слова; старі вердикти читаються
+        # за колишніми номерами (`legacy_line_nos`) як за запасним ключем.
+        for old_no in h.get("legacy_line_nos") or []:
+            if prev:
+                break
+            ok = f"{run}|{page}|{old_no}"
+            prev = known.get(ok) or known_stem.get(_verdict_stem_key(ok)) or {}
         cards.append({"key": ck, "run": run, "page": page, "line": no,
                       "score": h.get("score"), "matched": h.get("matched"),
                       "text": h.get("line"), "stem": h.get("stem"),
@@ -1631,6 +1639,7 @@ def sheet(q: str, scope: str, *, thresh: int = 78, limit: int = 60, crops: int =
                       "after": (h.get("context") or {}).get("after") or [],
                       "alt": (h.get("alt") or {}).get("line") or "",
                       "rank_why": h.get("rank_why") or "", "img": "",
+                      "glue": h.get("glue"), "legacy_line_nos": h.get("legacy_line_nos") or [],
                       "scan_link": _scan_link(run, page), "triage": None,
                       "verdict": prev.get("verdict") or "", "note": prev.get("note") or ""})
     counts: dict[str, int] = {}

@@ -2120,7 +2120,18 @@ FAR_KINDS = ("glue2", "glue3")
 
 def page_candidates_full(lines: list[str]
                          ) -> Iterator[tuple[int, str, list[tuple[str, str, str]]]]:
-    """Рядки сторінки → кандидати на збіг із ВИДОМ. Один дім на весь застосунок.
+    """Рядки сторінки → кандидати на збіг із ВИДОМ (форма без номера початку)."""
+    for no, raw, cands in page_candidates_src(lines):
+        yield no, raw, [(w, n, kind) for w, n, kind, _src in cands]
+
+
+def page_candidates_src(lines: list[str]
+                        ) -> Iterator[tuple[int, str, list[tuple[str, str, str, int]]]]:
+    """Рядки сторінки → кандидати з видом І номером рядка, де слово ПОЧИНАЄТЬСЯ.
+
+    Для токена, пари й трійки початок — сам рядок; для склейки переносу — рядок
+    першої половини (`glue1` — сусідній, `glue2`/`glue3` — той, що за 2-3
+    рядки з токенами вище). Один дім на весь застосунок.
 
     🔴 Виділено з побудови індексу, бо цих правил склейки потребують два
     читачі: індекс пошуку (гуртом) і розбір знайденого хіта (одна сторінка,
@@ -2131,7 +2142,7 @@ def page_candidates_full(lines: list[str]
     останній рядок аркуша на перший рядок наступного не буває, а якби ми його
     допустили, склейка йшла б через розворот.
     """
-    prev_toks: list[str] = []   # хвости попередніх рядків — для переносів
+    prev_toks: list[tuple[str, int]] = []   # (хвіст, номер рядка) — для переносів
     for ln_no, raw in enumerate(lines, 1):
         toks = _TOKEN_RE.findall(raw)
         # ⚠ окремий фільтр «рядків-огризків» тут не потрібен — перевірено
@@ -2148,7 +2159,7 @@ def page_candidates_full(lines: list[str]
         # прямо шкідливо: у вузькій колонці перша половина прізвища буває
         # сама в огризку («doi» / «szczynskiego»), і на ф.792-1-16 такий
         # варіант з'їв три склейки роду.
-        cands: list[tuple[str, str, str]] = []
+        cands: list[tuple[str, str, str, int]] = []
         # 🔴 Прізвище, розірване переносом через рядок. У вузьких колонках
         # метрик це норма: «…Teodor Sikor» / «ski z odnodworką»
         # (костел ф.685, 1847, єдиний підтверджений латинський хіт роду).
@@ -2165,7 +2176,7 @@ def page_candidates_full(lines: list[str]
         # одну-дві літери («d» + «Jaroszynkim») дає хибний бал на самому лише
         # сусідньому слові. Для back≥2 вимагаємо, щоб обидві частини були
         # осмислені; сусідній рядок лишається як був — там 39% знахідок.
-        for back, pt in enumerate(reversed(prev_toks), 1):
+        for back, (pt, pt_ln) in enumerate(reversed(prev_toks), 1):
             if not toks or len(pt) + len(toks[0]) < 7:
                 continue
             if back >= 2 and (len(pt) < 3 or len(toks[0]) < 3):
@@ -2179,14 +2190,14 @@ def page_candidates_full(lines: list[str]
                 continue
             sep = "-" if back == 1 else f"-{back}⏎"
             cands.append((f"{pt}{sep}{toks[0]}", _norm(pt + toks[0]),
-                          f"{KIND_GLUE}{back}"))
+                          f"{KIND_GLUE}{back}", pt_ln))
         for i, t in enumerate(toks):
             if len(t) >= 4:
-                cands.append((t, _norm(t), KIND_TOKEN))
+                cands.append((t, _norm(t), KIND_TOKEN, ln_no))
             # прізвище часто розірване пробілом («Lubkow skiego») — клеїмо пару
             if i + 1 < len(toks) and len(t) + len(toks[i + 1]) >= 6:
                 pair = t + toks[i + 1]
-                cands.append((f"{t} {toks[i + 1]}", _norm(pair), KIND_PAIR))
+                cands.append((f"{t} {toks[i + 1]}", _norm(pair), KIND_PAIR, ln_no))
             # Kraken на невідомих довгих словах іноді рве їх на 3 фрагменти
             # («Siko rski» замість «Sikorski») — пара тоді все ще
             # шум (найкращий склеєний уламок ~65-70), лише трійка виявляє
@@ -2199,9 +2210,9 @@ def page_candidates_full(lines: list[str]
             ):
                 triple = t + toks[i + 1] + toks[i + 2]
                 cands.append((f"{t} {toks[i + 1]} {toks[i + 2]}", _norm(triple),
-                              KIND_TRIPLE))
+                              KIND_TRIPLE, ln_no))
         if toks:
-            prev_toks.append(toks[-1])
+            prev_toks.append((toks[-1], ln_no))
             del prev_toks[:-LINE_BREAK_WINDOW]
         if cands:
             yield ln_no, raw, cands
@@ -2350,6 +2361,8 @@ def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
         got = D.sweep(stems, names, thresh=thresh, build_budget=budget,
                       cancel=P.stopped)
     raw_hits = got["hits"]
+    # 🔴 Склейка переносу й прямий збіг на тому самому рядку — один запис.
+    glue_fold = fold_glue_hits(raw_hits)
     # 🔴 Ранг ставиться ДО зрізу за `limit`. Інакше службовий формуляр і сусідній
     # рід лишались би на верхівці, а знахідка — за межею показаного: замір
     # приватного конвеєра дає 60 сильних кандидатів, у яких три верхні місця за
@@ -2406,7 +2419,7 @@ def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
         # ще треба звірити з тим, що людина шукала саме цю особу.
         h["stem_origin"] = origin.get(str(h.get("stem") or ""),
                                       NAMES.ORIGIN_QUERY)
-    _resolve(shown)
+    _resolve(shown, anchor=True)
     if context:
         _add_context(shown, side=context)
     phantom_n, blind = mark_phantoms(shown)
@@ -2512,10 +2525,111 @@ def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
             # й журналу потрібен саме цей знаменник, і без нього `find` робив
             # другий повний пошук лише заради нього.
             "hit_pages": sorted({(h["name"], h["page"]) for h in raw_hits}),
-            "phantom": phantom_n, "phantom_blind": blind}
+            "phantom": phantom_n, "phantom_blind": blind,
+            # Скільки хітів-склейок злито з рядком початку слова (див. `fold_glue_hits`).
+            "glue_fold": glue_fold}
 
 
-def _resolve(hits: list[dict[str, Any]]) -> None:
+#: Вікно (у рядках), у якому два хіти однієї сторінки можуть мати спільний
+#: початок слова: склейка сягає на `LINE_BREAK_WINDOW` рядків із токенами вгору,
+#: а порожні рядки між ними вікно подовжують — звідси запас.
+FOLD_NEAR = LINE_BREAK_WINDOW + 5
+#: Стеля сторінок, які зведення читає наперед. Понад неї воно не робиться, і
+#: `glue_fold.skipped` каже про це вголос: мовчазне недозведення — це тихо
+#: завищені лічильники.
+FOLD_MAX_PAGES = 30_000
+
+
+def _hit_cands(lines: list[str], want_lines: set[int]
+               ) -> dict[int, list[tuple[str, str, str, int]]]:
+    """Кандидати лише потрібних рядків сторінки (з видом і рядком початку)."""
+    out: dict[int, list[tuple[str, str, str, int]]] = {}
+    last = max(want_lines, default=0)
+    for ln, _raw, cands in page_candidates_src(lines):
+        if ln in want_lines:
+            out[ln] = cands
+        if ln >= last:
+            break
+    return out
+
+
+def _cand_of(cands: list[tuple[str, str, str, int]], want: str
+             ) -> tuple[str, str, str, int] | None:
+    return next((c for c in cands if c[1] == want), None)
+
+
+def fold_glue_hits(hits: list[dict[str, Any]]) -> dict[str, Any]:
+    """Злити хіти-склейки з рядком, де слово ПОЧИНАЄТЬСЯ. Змінює `hits` на місці.
+
+    🔴 Склейка «кінець рядка + початок наступного» знаходиться на наступному
+    рядку, а слово стоїть на попередньому — і той самий попередній рядок зазвичай
+    є у видачі ще й прямим хітом. Без зведення один запис рахувався двічі
+    (замір на Коваленку: 3540 «рядків» → 2200 після зведення; на Соколовському
+    8143 → 4542). Тут для кожного хіта-склейки визначається рядок початку, і
+    склейка, що збіглась з іншим хітом того ж рядка, зникає з видачі, а в
+    пережилого лишається слід у `folded` (рядок продовження, слово, вид, бал) і
+    старі номери в `legacy_line_nos` — за ними вердикти, поставлені «на
+    наступному рядку», знаходять свій рядок (див. `textops.sheet`).
+
+    Правила: якщо на рядку початку є прямий хіт (токен, пара, трійка) —
+    лишаються ВСІ прямі, склейки йдуть у `folded`; якщо прямих немає, лишається
+    найсильніша зі склейок. Прямі між собою не зводяться: це інший облік, його
+    не чіпаємо.
+
+    ⚠ Читає лише сторінки, на яких є два хіти ближче за `FOLD_NEAR` рядків:
+    склейка без сусідки колізії не дає, її рядок початку виставить `_resolve`
+    при показі. Тому лічильник звичайно точний, а не лише показаного.
+    """
+    by_page: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for h in hits:
+        by_page.setdefault((h["name"], h["page"]), []).append(h)
+    todo: list[tuple[str, str]] = []
+    for key, hs in by_page.items():
+        nos = sorted(int(h["line_no"]) for h in hs)
+        if any(b - a <= FOLD_NEAR for a, b in zip(nos, nos[1:], strict=False)):
+            todo.append(key)
+    rep: dict[str, Any] = {"pages": len(todo), "folded": 0, "skipped": False}
+    if len(todo) > FOLD_MAX_PAGES:
+        rep["skipped"] = True
+        return rep
+    drop: set[int] = set()
+    for key in todo:
+        hs = by_page[key]
+        lines = list((read_page_text(key[0], key[1]) or {}).get("lines") or [])
+        if not lines:
+            continue
+        cands = _hit_cands(lines, {int(h["line_no"]) for h in hs})
+        groups: dict[int, list[tuple[dict[str, Any], tuple[str, str, str, int]]]] = {}
+        for h in hs:
+            c = _cand_of(cands.get(int(h["line_no"])) or [], str(h.get("norm") or ""))
+            if c is not None:
+                groups.setdefault(c[3], []).append((h, c))
+        for src, members in groups.items():
+            glue = [(h, c) for h, c in members if c[2].startswith(KIND_GLUE)]
+            if not glue:
+                continue
+            direct = [h for h, c in members if not c[2].startswith(KIND_GLUE)]
+            if direct:
+                keep, gone = direct, glue
+            elif len(glue) > 1:
+                best = max(glue, key=lambda m: float(m[0].get("score") or 0))
+                keep, gone = [best[0]], [m for m in glue if m[0] is not best[0]]
+            else:
+                continue
+            for g, c in gone:
+                drop.add(id(g))
+                rec = {"line_no": int(g["line_no"]), "matched": c[0], "kind": c[2],
+                       "score": g.get("score"), "stem": g.get("stem")}
+                for k in keep:
+                    k.setdefault("folded", []).append(rec)
+                    k.setdefault("legacy_line_nos", []).append(int(g["line_no"]))
+    if drop:
+        hits[:] = [h for h in hits if id(h) not in drop]
+    rep["folded"] = len(drop)
+    return rep
+
+
+def _resolve(hits: list[dict[str, Any]], *, anchor: bool = False) -> None:
     """Дописати хітам сам рядок і слово, яке збіглося.
 
     🔴 Індекс тримає лише нормалізовані форми — саме тому він у двадцять разів
@@ -2528,7 +2642,7 @@ def _resolve(hits: list[dict[str, Any]]) -> None:
     Друга копія правил склейки розійшлася б із першою тихо, і пошук почав би
     показувати не те слово, яким знайшов.
     """
-    cands_of: dict[tuple[str, str], dict[int, list[tuple[str, str]]]] = {}
+    cands_of: dict[tuple[str, str], dict[int, list[tuple[str, str, str, int]]]] = {}
     text_of: dict[tuple[str, str], list[str]] = {}
     # Склейка рядка залежить лише від попередніх рядків, тож кандидатів сторінки
     # досить рахувати до останнього рядка з хітом: решта сторінки — даремна
@@ -2542,18 +2656,33 @@ def _resolve(hits: list[dict[str, Any]]) -> None:
         if key not in cands_of:
             got = read_page_text(h["name"], h["page"]) or {}
             text_of[key] = list(got.get("lines") or [])
-            page: dict[int, list[tuple[str, str]]] = {}
-            for ln, _raw, cands in page_candidates(text_of[key]):
+            page: dict[int, list[tuple[str, str, str, int]]] = {}
+            for ln, _raw, cands in page_candidates_src(text_of[key]):
                 page[ln] = cands
                 if ln >= last[key]:
                     break
             cands_of[key] = page
         want = h.pop("norm", "")
         cands = cands_of[key].get(h["line_no"]) or []
-        h["matched"] = next((w for w, n in cands if n == want), want)
+        c = _cand_of(cands, want)
+        h["matched"] = c[0] if c else want
         lines = text_of[key]
         idx = h["line_no"] - 1
         h["line"] = lines[idx] if 0 <= idx < len(lines) else ""
+        # 🔴 Хіт-склейка стоїть на рядку ПРОДОВЖЕННЯ («…-Селенія»), а слово
+        # починається вище («Коваленко» наприкінці попереднього рядка). Людині,
+        # кропу й контексту потрібен рядок початку; рядок продовження — окремим
+        # полем `glue`. Старий номер лишається в `legacy_line_nos`: вердикти
+        # гортача ключені «прогін|сторінка|рядок», і поставлені на рядку
+        # продовження читаються за ним як за запасним ключем.
+        # ⚠ Лише для `search`: `near`/`follow` ідуть тим самим `_resolve`, але
+        # їхній обрахунок прив'язаний до номера рядка збігу.
+        if anchor and c and c[2].startswith(KIND_GLUE) and 1 <= c[3] < h["line_no"]:
+            h["glue"] = {"kind": c[2], "line_no": h["line_no"], "line": h["line"]}
+            h.setdefault("legacy_line_nos", []).append(h["line_no"])
+            h["line_no"] = c[3]
+            h["line_index"] = c[3] - 1
+            h["line"] = lines[c[3] - 1] if c[3] - 1 < len(lines) else ""
 
 
 def case_years(key: str) -> tuple[int | None, int | None]:
