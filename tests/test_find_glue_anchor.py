@@ -134,3 +134,59 @@ def test_old_verdict_on_the_continuation_line_is_still_found(space, monkeypatch)
     T.sheet("Соколовскій", "проба", out=out, crops=0, triage=False)
     html = out.read_text(encoding="utf-8")
     assert 'value="unreadable" selected' in html and 'value="noise" selected' not in html
+
+
+def test_a_hit_with_a_norm_the_text_rules_cannot_make_counts_as_direct(space, monkeypatch) -> None:
+    """Геосклейка стору дає норму, якої текст не відтворює: вона стоїть на своєму
+    рядку, і текстова склейка того самого слова зливається з нею."""
+    from nyshporka import htr_store as S
+
+    lines = ["крестьянинъ Ков", "аленко сынъ Петръ", "вънъ"]
+    monkeypatch.setattr(S, "read_page_text", lambda n, p: {"lines": lines})
+    geo = {"name": "r", "page": "1.jpg", "line_no": 1, "line_index": 0,
+           "norm": "kovalenkom", "stem": "kovalenko", "score": 95}
+    glue = {"name": "r", "page": "1.jpg", "line_no": 2, "line_index": 1,
+            "norm": S._norm("Коваленко"), "stem": "kovalenko", "score": 100}
+    hits = [geo, glue]
+    rep = S.fold_glue_hits(hits)
+    assert hits == [geo] and rep["folded"] == 1
+    assert geo["folded"][0]["line_no"] == 2 and geo["legacy_line_nos"] == [2]
+
+
+def test_shown_collisions_are_folded_after_anchoring() -> None:
+    from nyshporka import htr_store as S
+
+    direct = {"name": "r", "page": "1.jpg", "line_no": 5, "score": 90}
+    glue = {"name": "r", "page": "1.jpg", "line_no": 5, "score": 100, "matched": "a-b",
+            "glue": {"kind": "glue1", "line_no": 6, "line": "x"}, "legacy_line_nos": [6]}
+    other = {"name": "r", "page": "1.jpg", "line_no": 9, "score": 80}
+    shown = [glue, direct, other]
+    rep: dict = {}
+    assert S.fold_shown_collisions(shown, rep) == 1 and rep["late"] == 1
+    assert shown == [direct, other]
+    assert direct["legacy_line_nos"] == [6] and direct["folded"][0]["line_no"] == 6
+    keys = [(h["name"], h["page"], h["line_no"]) for h in shown]
+    assert len(keys) == len(set(keys))
+
+
+def test_glue_fold_reaches_the_find_operation_answer(space) -> None:
+    from nyshporka import ops as O
+
+    env = O.call("text.find", {"q": "Коваленко", "case": "проба"})
+    assert env.ok
+    gf = env.data.get("glue_fold")
+    assert gf and gf["folded"] == 1 and gf["skipped"] is False
+    surname = next(c for c in env.data["ledger"]["channels"] if c["id"] == "surname")
+    assert surname["glue_fold"]["folded"] == 1
+
+
+def test_wide_result_skips_the_fold_and_says_total_is_an_upper_bound(space, monkeypatch) -> None:
+    from nyshporka import htr_store as S
+
+    monkeypatch.setattr(S, "FOLD_MAX_PAGES", 0)
+    res = _search("Коваленко")
+    assert res["glue_fold"]["skipped"] is True and res["glue_fold"]["total_exact"] is False
+    assert res["total"] == 3  # 2 на сторінці 0001 і 1 на 0002 — не зведено
+    # видача все одно без колізій
+    keys = [(h["name"], h["page"], h["line_no"]) for h in res["hits"]]
+    assert len(keys) == len(set(keys))

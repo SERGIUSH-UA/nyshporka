@@ -2420,6 +2420,7 @@ def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
         h["stem_origin"] = origin.get(str(h.get("stem") or ""),
                                       NAMES.ORIGIN_QUERY)
     _resolve(shown, anchor=True)
+    fold_shown_collisions(shown, glue_fold)
     if context:
         _add_context(shown, side=context)
     phantom_n, blind = mark_phantoms(shown)
@@ -2588,9 +2589,14 @@ def fold_glue_hits(hits: list[dict[str, Any]]) -> dict[str, Any]:
         nos = sorted(int(h["line_no"]) for h in hs)
         if any(b - a <= FOLD_NEAR for a, b in zip(nos, nos[1:], strict=False)):
             todo.append(key)
-    rep: dict[str, Any] = {"pages": len(todo), "folded": 0, "skipped": False}
+    rep: dict[str, Any] = {"pages": len(todo), "folded": 0, "skipped": False, "late": 0,
+                           "total_exact": True}
     if len(todo) > FOLD_MAX_PAGES:
+        # Дешевий шлях для широкої видачі (корпус: ~155 тис. сторінок з сусідніми
+        # хітами): зведення не робиться, `total` — ВЕРХНЯ межа (склейки й прямі
+        # хіти одного слова ще не злиті), а видачу чистить `fold_shown_collisions`.
         rep["skipped"] = True
+        rep["total_exact"] = False
         return rep
     drop: set[int] = set()
     for key in todo:
@@ -2602,13 +2608,18 @@ def fold_glue_hits(hits: list[dict[str, Any]]) -> dict[str, Any]:
         groups: dict[int, list[tuple[dict[str, Any], tuple[str, str, str, int]]]] = {}
         for h in hs:
             c = _cand_of(cands.get(int(h["line_no"])) or [], str(h.get("norm") or ""))
-            if c is not None:
-                groups.setdefault(c[3], []).append((h, c))
+            # 🔴 Норми, яких текстові правила не відтворюють (геометрична склейка
+            # стору, `_geo_cands`: хвіст рядка + голова того, що під ним на
+            # аркуші), — це слово, що стоїть на ЦЬОМУ рядку: рахуються прямими.
+            # Без цього геосклейка й текстова склейка того самого слова лишались
+            # двома записами (Коваленко 127-1012-2414: «Матѳемъ Кова-» двічі).
+            src = c[3] if c is not None else int(h["line_no"])
+            groups.setdefault(src, []).append((h, c))
         for src, members in groups.items():
-            glue = [(h, c) for h, c in members if c[2].startswith(KIND_GLUE)]
+            glue = [(h, c) for h, c in members if c is not None and c[2].startswith(KIND_GLUE)]
             if not glue:
                 continue
-            direct = [h for h, c in members if not c[2].startswith(KIND_GLUE)]
+            direct = [h for h, c in members if c is None or not c[2].startswith(KIND_GLUE)]
             if direct:
                 keep, gone = direct, glue
             elif len(glue) > 1:
@@ -2627,6 +2638,40 @@ def fold_glue_hits(hits: list[dict[str, Any]]) -> dict[str, Any]:
         hits[:] = [h for h in hits if id(h) not in drop]
     rep["folded"] = len(drop)
     return rep
+
+
+def fold_shown_collisions(shown: list[dict[str, Any]], rep: dict[str, Any] | None = None
+                          ) -> int:
+    """Страховка після `_resolve(anchor=True)`: склейка, що стала на рядок, де вже
+    є інший показаний хіт, зливається з ним. Змінює `shown` на місці.
+
+    Зведення до рангу не бачить пар, далших за `FOLD_NEAR`, чи сторінок понад
+    `FOLD_MAX_PAGES`; тут довіряємо вже відомому рядку початку. Лічильник
+    `total` це не виправляє (хіти поза показом не читались) — лише видачу.
+    """
+    at: dict[tuple[str, str, int], dict[str, Any]] = {}
+    for h in shown:
+        if "glue" not in h:
+            at.setdefault((h["name"], h["page"], int(h["line_no"])), h)
+    drop: set[int] = set()
+    for h in shown:
+        if "glue" not in h:
+            continue
+        k = (h["name"], h["page"], int(h["line_no"]))
+        tgt = at.get(k)
+        if tgt is None:
+            at[k] = h
+            continue
+        drop.add(id(h))
+        tgt.setdefault("folded", []).append({
+            "line_no": h["glue"]["line_no"], "matched": h.get("matched"),
+            "kind": h["glue"]["kind"], "score": h.get("score"), "stem": h.get("stem")})
+        tgt.setdefault("legacy_line_nos", []).extend(h.get("legacy_line_nos") or [])
+    if drop:
+        shown[:] = [h for h in shown if id(h) not in drop]
+    if rep is not None:
+        rep["late"] = len(drop)
+    return len(drop)
 
 
 def _resolve(hits: list[dict[str, Any]], *, anchor: bool = False) -> None:

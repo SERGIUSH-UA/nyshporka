@@ -956,6 +956,16 @@ def _find_many(q: str, sc: dict[str, Any], *, thresh: int, limit: int,
     return merged
 
 
+def _sum_fold(parts: list[Any]) -> dict[str, Any]:
+    """Звести `glue_fold` справ серії: числа додаються, `skipped` — якщо будь-де."""
+    got = [p for p in parts if isinstance(p, dict)]
+    return {"pages": sum(int(p.get("pages") or 0) for p in got),
+            "folded": sum(int(p.get("folded") or 0) for p in got),
+            "late": sum(int(p.get("late") or 0) for p in got),
+            "skipped": any(p.get("skipped") for p in got),
+            "total_exact": all(p.get("total_exact", True) for p in got)}
+
+
 def _merge_finds(q: str, sc: dict[str, Any], one: list[tuple[str, dict[str, Any]]],
                  *, limit: int) -> dict[str, Any]:
     """Звести відповіді по справах в одну — з переліком справ у журналі."""
@@ -1062,6 +1072,7 @@ def _merge_finds(q: str, sc: dict[str, Any], one: list[tuple[str, dict[str, Any]
             "hits": top(hits), "total": sum(c["total"] for c in cases),
             "matches": {kind: sum(int((r.get("matches") or {}).get(kind) or 0) for _, r in one)
                         for kind in RANK.MATCH_KINDS},
+            "glue_fold": _sum_fold([r.get("glue_fold") for _, r in one]),
             "stems": one[0][1].get("stems") if one else [],
             "stems_dropped": sorted({s for _, r in one for s in r.get("stems_dropped") or []}),
             "anchor": {"on": any(c["anchor"] for c in cases), "hits": top(anchors),
@@ -1184,7 +1195,8 @@ def _find_one(q: str, scope: str = "", *, thresh: int = 78, limit: int = 40,
     channels: list[dict[str, Any]] = [
         {"id": "surname", "label": "прізвище (ціле слово + корінь, склейки в кандидатах)",
          "ran": True, "hits": total, "pages": pages_hit,
-         "stems": len(res.get("stems") or []), "dropped": res.get("stems_dropped") or []},
+         "stems": len(res.get("stems") or []), "dropped": res.get("stems_dropped") or [],
+         "glue_fold": res.get("glue_fold")},
         {"id": "anchor", "label": "якорі: ім'я + по батькові роду у вікні років",
          "ran": bool(anchor.get("on")) and bool(anchor.get("given")) and bool(anchor.get("patronymic")),
          "hits": int(anchor.get("total") or 0),
@@ -1279,6 +1291,8 @@ def _find_one(q: str, scope: str = "", *, thresh: int = 78, limit: int = 40,
             "stopped": bool(res.get("stopped")),
             # Розклад «знайдено» за видом збігу (`rank.MATCH_KINDS`).
             "matches": res.get("matches") or {},
+            # Скільки склейок злито з рядком початку слова (див. `fold_glue_hits`).
+            "glue_fold": res.get("glue_fold"),
             "stems": res.get("stems"), "stems_dropped": res.get("stems_dropped") or [],
             "anchor": anchor, "record": record, "family": res.get("family"),
             "notebook": notebook, "selfcheck": selfcheck, "ledger": ledger}
