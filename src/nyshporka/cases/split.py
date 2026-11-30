@@ -839,8 +839,13 @@ def undo_plan(case_dir: str | Path) -> dict[str, Any]:
             "runs_restored": [str(r) for r in journal.get("runs") or []], "kept": kept}
 
 
-def undo(case_dir: str | Path) -> dict[str, Any]:
-    """Зняти розбивку: прибрати лише те, що вона створила, і повернути позначки."""
+def undo(case_dir: str | Path, *, rebuild: bool = True) -> dict[str, Any]:
+    """Зняти розбивку: прибрати лише те, що вона створила, і повернути позначки.
+
+    `rebuild=False` — каталог справ не перебудовувати (пачка знять: один
+    `nysh cases build` у кінці). Доти зняття перебудовувало каталог завжди, хоч
+    `--no-rebuild` передано: 15–25 хв на кожну плівку (30.11.2026). Стор
+    оновлюється в обох випадках."""
     from nyshporka import htr_store as S
     from nyshporka.cases.register import case_path
     from nyshporka.cloud.verify import META_NAME
@@ -911,7 +916,11 @@ def undo(case_dir: str | Path) -> dict[str, Any]:
     try:
         from nyshporka.cases import db
 
-        db.rebuild(rescan=True)
+        if rebuild:
+            db.rebuild(rescan=True)
+        else:
+            notes.append("каталог справ не перебудовано (відкладено) — "
+                         "після останньої теки пачки: nysh cases build")
         if ST.exists():
             _drop_from_store(gone_runs)
             list(ST.ensure_all([str(r) for r in journal.get("runs") or []], force=True,
