@@ -95,7 +95,8 @@ def test_text_from_disk_only_from_workspace_or_state(tmp_path: Path,
     for bad in (chuzhe / "credentials.json", chuzhe / "notes.txt",
                 ws / "data" / "pages" / "client.json", ws / "data" / "client.txt",
                 ws / "reports" / "list.json"):
-        with pytest.raises(F.FeedbackError, match="лише з простору"):
+        with pytest.raises(F.FeedbackError,
+                           match="лише з теки стану" if bad.suffix == ".json" else "лише з простору"):
             F.from_path(str(bad))
     (ws / "reports" / "run.log").write_text("ок\n", encoding="utf-8")
     (stan / "update.log").write_text("ок\n", encoding="utf-8")

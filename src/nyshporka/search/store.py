@@ -680,6 +680,34 @@ def _delete_run(conn: sqlite3.Connection, run_id: int) -> None:
     conn.execute("delete from runs where id=?", (run_id,))
 
 
+def rename_runs(pairs: list[tuple[str, str]]) -> int:
+    """Перейменувати прогони в сторі на місці (теку перейменовано). → скільки.
+
+    Рядок `runs` лишається тим самим (`id`), тож сторінки, FTS, швидкий індекс і
+    слід пошуку (`sweeps`) — разом із ним: «чи шукали» після перейменування не
+    обнуляється. Штамп — мета й сама тека, перейменування його не міняє.
+    """
+    if not pairs or not exists():
+        return 0
+    conn = connect(migrate=True)
+    try:
+        _begin_write(conn, wait=INDEX_WAIT_SEC)
+        n = 0
+        for old, new in pairs:
+            row = conn.execute("select id from runs where run=?", (old,)).fetchone()
+            if not row:
+                continue
+            stale = conn.execute("select id from runs where run=?", (new,)).fetchone()
+            if stale:
+                _delete_run(conn, int(stale[0]))
+            conn.execute("update runs set run=? where id=?", (new, int(row[0])))
+            n += 1
+        conn.commit()
+    finally:
+        conn.close()
+    return n
+
+
 def _locked_error(exc: sqlite3.OperationalError) -> bool:
     msg = str(exc).lower()
     return "locked" in msg or "busy" in msg

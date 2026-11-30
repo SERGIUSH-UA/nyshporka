@@ -506,6 +506,83 @@ def _clashes(htr_root: Path, incoming: list[str]) -> tuple[list[str], list[str]]
     return sorted(own), sorted(theirs)
 
 
+def _occupant(htr_root: Path, name: str, key: str) -> str:
+    """Ключ ІНШОЇ справи, що займає теку `name`; не доведено — порожньо.
+
+    Доказ — лише ключ у меті наявного прогону, несумісний із ключем пакета
+    (`casekey.compatible`). Без ключа з будь-якого боку справу не розрізнити, і
+    тоді діє звичайна перевірка зіткнень («ВАШІ» / `--force`).
+    """
+    from nyshporka.cloud.verify import read_meta
+    from nyshporka.core.casekey import compatible
+    from nyshporka.htr.runname import _canon
+
+    d = htr_root / name
+    if not key or not d.is_dir():
+        return ""
+    have = str(read_meta(d).get("case_key") or "")
+    a, b = _canon(have), _canon(key)
+    if not a or not b or compatible(a, b):
+        return ""
+    return have
+
+
+def _rehome(htr_root: Path, runs: list[str], key: str) -> tuple[dict[str, str], dict[str, str]]:
+    """Нові імена прогонів пакета, коли їхні імена зайняті ІНШОЮ справою.
+
+    → (старе → нове, старе → ключ справи, що займає). Порожньо — імена вільні
+    або зайняті тією самою справою.
+
+    🔴 Пакети з пулу мають голі імена теки донора (`op1-spr-5`), а прогони
+    розрізняються лише теками. Доти прогін `op1-spr-5` справи ДАТО 318-1-5
+    блокував прийом ДАЗпО 246-1-5: «вони ВАШІ», а `--force` замінив би
+    прочитання зовсім іншої справи (відгук №26, 24.11.2026). Тепер пакет лягає
+    поруч під іменем з архівом — як `run_name` для власних прогонів.
+
+    Перейменовуються ВСІ прогони пакета одним префіксом, а не лише зайняті:
+    голоси `<прогін>-<мітка>` інакше розійшлися б по різних іменах.
+    """
+    from nyshporka.core.casekey import parse
+
+    busy = {r: o for r in runs if (o := _occupant(htr_root, r, key))}
+    if not busy:
+        return {}, {}
+    ck = parse(_canon_key(key))
+    repo = (ck.repo if ck else key.split("/", 1)[0]).lower()
+    fond = (ck.fond if ck else "").lower()
+    prefixes = [p for p in (repo, f"{repo}-{fond}" if fond else "") if p]
+    prefixes += [f"{prefixes[-1]}-{n}" for n in range(2, 100)]
+    for p in prefixes:
+        new = {r: bundle.safe_name(f"{p}-{r}", default=r) for r in runs}
+        # Ім'я годиться, коли воно вільне або вже тримає ЦЮ САМУ справу: повторний
+        # прийом того самого пакета мусить знайти свою теку, а не заводити третю.
+        if all(_fits(htr_root, n, key) for n in new.values()):
+            return new, busy
+    raise AcceptError(f"не знайшлось вільного імені для прогонів {', '.join(runs)}")
+
+
+def _canon_key(key: str) -> str:
+    from nyshporka.htr_store import _canon_case_key
+
+    return str(_canon_case_key(key)).strip()
+
+
+def _fits(htr_root: Path, name: str, key: str) -> bool:
+    """Ім'я вільне або зайняте прогоном тієї самої справи (ключ у меті)."""
+    from nyshporka.cloud.verify import read_meta
+    from nyshporka.core.casekey import compatible
+    from nyshporka.htr.runname import _canon
+
+    d = htr_root / name
+    try:
+        if not d.exists():
+            return True
+    except OSError:
+        return False
+    have = _canon(str(read_meta(d).get("case_key") or "")) if d.is_dir() else ""
+    return bool(have) and compatible(have, _canon(key))
+
+
 def _opened_as(path: Path, dirs: list[Path]) -> Path | None:
     """Що файлова система відкриває під цим іменем, хоч рядком воно інше.
 
@@ -655,7 +732,9 @@ def _accept_seen(seen: Look, src: str, *, force: bool, replace: bool,
     runs = [r for r in _voice_runs(seen.manifest) if r in inv.runs]
     if not runs:
         raise AcceptError("у пакеті не виявилось жодного прогону, названого в маніфесті")
-    own, theirs = _clashes(htr_root, runs)
+    key = _local_key(seen.manifest)
+    renamed, busy = _rehome(htr_root, runs, key)
+    own, theirs = _clashes(htr_root, [renamed.get(r, r) for r in runs])
     if own:
         # 🔴 Власний прогін не перезаписується НІКОЛИ, навіть із `--force`:
         # це робота людини, а приймання чужого пакета — не спосіб її стерти.
@@ -675,7 +754,6 @@ def _accept_seen(seen: Look, src: str, *, force: bool, replace: bool,
     # Пакет схеми 1 ніс геометрію всередині, і для нього вона лишається.
     allowed = {bundle.META_NAME}
     old_schema = seen.manifest.schema < bundle.SCHEMA_PLAIN and seen.alignment.can_crop
-    key = _local_key(seen.manifest)
     case_dir = align.case_dir_for(key) if key else None
     content = str(seen.manifest.decode.get("content_sha256") or "")
     voices = {str(v.get("run")): v for v in seen.manifest.voices}
@@ -708,6 +786,7 @@ def _accept_seen(seen: Look, src: str, *, force: bool, replace: bool,
                             or (old_schema and n.endswith(".lines.json"))))
         if not staged:
             raise AcceptError("у пакеті не виявилось жодного прогону")
+        moved: list[Path] = []
         for d in staged:
             # 🔴 Позначки — ЛИШЕ на теки, які щойно лягли з пакета. Доти штампи
             # обходили ще й «голоси» `<прогін>-*`, тобто сусідні ВЛАСНІ прогони
@@ -715,8 +794,13 @@ def _accept_seen(seen: Look, src: str, *, force: bool, replace: bool,
             _stamp_run(d, seen.manifest, seen.path, voice=voices.get(d.name) or {},
                        key=key, case_dir=case_dir, content=content,
                        alignment=seen.alignment.label, names=names,
-                       frames=seen.frames)
-        dirs, clean = _swap_in(stage, staged, htr_root, previous)
+                       frames=seen.frames, pool_run=d.name if d.name in renamed else "")
+            if d.name in renamed:
+                target = d.with_name(renamed[d.name])
+                _rename_dir(d, target)
+                d = target
+            moved.append(d)
+        dirs, clean = _swap_in(stage, moved, htr_root, previous)
     finally:
         # Не вдалось перенести з відсунутої теки щось, що не з пакета, — тоді
         # вона лишається в `stage`: це чиясь робота, і стирати її не нам.
@@ -754,6 +838,10 @@ def _accept_seen(seen: Look, src: str, *, force: bool, replace: bool,
         "alignment": seen.alignment.as_json(),
         # Скільки сторінок перейшло на імена місцевих кадрів (за id джерела).
         "renamed": len(names),
+        # Прогони, що лягли під іншим іменем, бо їхнє ім'я тримає ІНША справа:
+        # {ім'я в пакеті: ім'я тут}, і чий ключ те ім'я тримає.
+        "runs_renamed": renamed,
+        "runs_busy": busy,
         "stamped_key": stamped_key,
         "stamped_case_dir": stamped_dir,
         "proof": proof,
@@ -815,7 +903,12 @@ def _accept_geometry_at(path: Path, src: str, *, force: bool, reindex: bool,
             f"nysh share import {path.name}")
 
     htr_root = workspace().htr_reports
-    runs = sorted({run for run, _ in lezhyt})
+    pool_runs = sorted({run for run, _ in lezhyt})
+    # Текст міг лягти під іншим іменем, бо ім'я з пакета тримала ІНША справа
+    # (`_rehome`) — тоді й рамки йдуть туди ж. Правило те саме, тож після
+    # прийому тексту воно вказує саме на його теку.
+    local, _ = _rehome(htr_root, pool_runs, _local_key(manifest))
+    runs = [local.get(r, r) for r in pool_runs]
     nemaie = [r for r in runs if not (htr_root / r).is_dir()]
     if nemaie:
         raise AcceptError(
@@ -860,6 +953,7 @@ def _accept_geometry_at(path: Path, src: str, *, force: bool, reindex: bool,
         stem = name[: -len(".lines.json")]
         return stems[run].get(stem, stem)
 
+    lezhyt = [(local.get(run, run), name) for run, name in lezhyt]
     poverkh = sorted(f"{run}/{HL.geometry_name(_misceve(run, name))}" for run, name in lezhyt
                      if HL.has_geometry(htr_root / run, _misceve(run, name)))
     if poverkh and not force:
@@ -872,18 +966,19 @@ def _accept_geometry_at(path: Path, src: str, *, force: bool, reindex: bool,
     # підкинутий `_htr_meta.json` перетер би позначку походження тексту.
     stage = htr_root / f"{_STAGE_PREFIX}{os.getpid()}-{time.time_ns()}"
     try:
-        staged = bundle.extract(path, stage, runs=set(runs),
+        staged = bundle.extract(path, stage, runs=set(pool_runs),
                                 keep=lambda n: n.endswith(".lines.json"))
         if not staged:
             raise AcceptError("геометрія не лягла: у пакеті не виявилось прогонів")
         dirs = []
         for d in staged:
+            run = local.get(d.name, d.name)
             for f in sorted(d.iterdir()):
                 # 🗜 У пакеті геометрія проста, на диск лягає стиснутою.
-                HL.write_geometry_bytes(htr_root / d.name, _misceve(d.name, f.name),
+                HL.write_geometry_bytes(htr_root / run, _misceve(run, f.name),
                                         f.read_bytes())
                 f.unlink()
-            dirs.append(htr_root / d.name)
+            dirs.append(htr_root / run)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
 
@@ -995,7 +1090,7 @@ _PAGE_SUFFIXES = (".txt", *HL.GEOMETRY_SUFFIXES)
 def _stamp_run(run_dir: Path, m: Manifest, src: Path, *, voice: dict[str, Any],
                key: str, case_dir: Path | None, content: str,
                alignment: str, names: dict[str, str] | None = None,
-               frames: list[dict[str, Any]] | None = None) -> None:
+               frames: list[dict[str, Any]] | None = None, pool_run: str = "") -> None:
     """Підготувати мету прийнятого прогону: чистка, шифра, тека кадрів, позначка.
 
     Один прохід на теку, а не три штампи поспіль: кожен із них окремо
@@ -1068,6 +1163,9 @@ def _stamp_run(run_dir: Path, m: Manifest, src: Path, *, voice: dict[str, Any],
         # тут прив'язано лише за позицією.
         "extract": _extract_mark(m),
         "page_film": _page_film(frames or [], names or {}),
+        # Ім'я прогону в пакеті, коли тут він ліг під іншим (ім'я тримала
+        # ІНША справа, `_rehome`).
+        "pool_run": pool_run,
     }
     meta["shared"] = {k: v for k, v in mark.items() if v}
     write_json(path, meta)

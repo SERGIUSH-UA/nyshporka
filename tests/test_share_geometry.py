@@ -251,3 +251,18 @@ def test_zhurnal_ne_rakhuie_heometriiu_druhym_pryiomom(
 
     assert len(journal.read(journal.GEOMETRY)) == 1
     assert journal.stats()["imported"]["cases"] == 1
+
+
+def test_heometriia_ide_za_perejmenovanym_tekstom(space: Path, tmp_path: Path) -> None:
+    """Відгук №26: текст ліг як `dahmo-spr-8433`, бо `spr-8433` тримає ІНША
+    справа — рамки йдуть туди ж, а не до чужого прогону."""
+    text, geom = _pakety(space, tmp_path)
+    root = space / "reports" / "htr"
+    other = make_run(root, "spr-8433", case_key="DATO/318/1/8433")
+
+    assert accept.accept(str(text))["runs"] == ["dahmo-spr-8433"]
+    got = accept.accept_geometry(str(geom), reindex=False)
+
+    assert got["runs"] == ["dahmo-spr-8433"]
+    assert HL.has_geometry(root / "dahmo-spr-8433", "0001")
+    assert not HL.has_geometry(other, "0001")
