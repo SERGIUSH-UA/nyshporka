@@ -237,6 +237,152 @@ def test_druha_rozbyvka_vidmovliaie(space: Path, zbirka: Path) -> None:
         SPL.split(zbirka, MAP)
 
 
+# ── пачка ────────────────────────────────────────────────────────────────────
+
+def _store_names() -> set[str]:
+    from nyshporka.search import store as ST
+
+    conn = ST.connect(readonly=True)
+    try:
+        return set(ST.runs_named(conn))
+    finally:
+        conn.close()
+
+
+def _count_index_passes(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
+    from nyshporka.cases import db
+    from nyshporka.search import store as ST
+
+    calls = {"rebuild": 0, "ensure_all": 0, "drop": 0}
+    real_rebuild, real_ensure, real_drop = db.rebuild, ST.ensure_all, SPL._drop_from_store
+
+    def rebuild(*a: Any, **k: Any) -> Any:
+        calls["rebuild"] += 1
+        return real_rebuild(*a, **k)
+
+    def ensure_all(*a: Any, **k: Any) -> Any:
+        calls["ensure_all"] += 1
+        return real_ensure(*a, **k)
+
+    def drop(*a: Any, **k: Any) -> Any:
+        calls["drop"] += 1
+        return real_drop(*a, **k)
+
+    monkeypatch.setattr(db, "rebuild", rebuild)
+    monkeypatch.setattr(ST, "ensure_all", ensure_all)
+    monkeypatch.setattr(SPL, "_drop_from_store", drop)
+    return calls
+
+
+def _druha_plivka(space: Path) -> tuple[Path, list[tuple[str, str, str]]]:
+    rel = "rgia_592/RGIA_592_25_930_931"
+    d = frames(space, rel, 4)
+    REG.describe(d, shifra="RGIA 592-25-930-931")
+    run = space / "reports" / "htr" / "RGIA_592_25_930_931"
+    run.mkdir(parents=True)
+    for n in sorted(p.name for p in d.glob("*.jpg")):
+        (run / f"{Path(n).stem}.txt").write_text(f"друга плівка {n}\n", encoding="utf-8")
+    (run / "_htr_meta.json").write_text(json.dumps({
+        "case_dir": f"data/raw/{rel}", "case_key": "RGIA/592/25/930", "frames_total": 4,
+        "model": "pysar_cyr_v17.pt", "script": "cyrillic", "done": True,
+        "pages": {f"{i:04d}.jpg": {"lines": 1} for i in range(1, 5)}}), encoding="utf-8")
+    S._RUNS_CACHE = None
+    return d, [("930", "0001.jpg", "0002.jpg"), ("931", "0003.jpg", "0004.jpg")]
+
+
+def test_pachka_kataloh_i_stor_odyn_raz_na_pachku(
+        space: Path, zbirka: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """⏱ 30.11.2026: кожна плівка платила свою перебудову каталогу й свій прохід
+    стору — ~3 хв на плівку. Пачка: два розклади — одна перебудова, одне
+    прибирання, один `ensure_all`; результат той самий, що й по теці."""
+    from nyshporka.search import store as ST
+
+    druha, karta2 = _druha_plivka(space)
+    list(ST.ensure_all([RUN, VOICE, "RGIA_592_25_930_931"], force=True))
+    calls = _count_index_passes(monkeypatch)
+    with SPL.batch() as kinets:
+        one = SPL.split(zbirka, MAP)
+        two = SPL.split(druha, karta2)
+        assert calls == {"rebuild": 0, "ensure_all": 0, "drop": 0}
+        assert SPL.BATCH_NOTE in one["index"]["notes"]
+
+    assert calls == {"rebuild": 1, "ensure_all": 1, "drop": 1}
+    assert kinets["catalog"] is True and kinets["dropped"] == 3
+    names = _store_names()
+    assert not {RUN, VOICE, "RGIA_592_25_930_931"} & names
+    assert {"op25-spr-926", "op25-spr-927-diak_v4", "op25-spr-930", "op25-spr-931"} <= names
+    assert two["index"]["store"] == 0
+    keys = _keys()
+    assert "RGIA/592/25/931" in keys and "RGIA/592/25/927" in keys
+
+
+def test_pachka_rozklad_i_zniattia_ostannia_dia_peremahaie(
+        space: Path, zbirka: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Розклали й зняли в одній пачці — стор як до пачки: старі прогони є, нових нема."""
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all([RUN, VOICE], force=True))
+    calls = _count_index_passes(monkeypatch)
+    with SPL.batch():
+        SPL.split(zbirka, MAP)
+        SPL.undo(zbirka)
+
+    assert calls["rebuild"] == 1 and calls["ensure_all"] == 1
+    names = _store_names()
+    assert {RUN, VOICE} <= names
+    assert not any(n.startswith("op25-spr-") for n in names)
+
+
+def test_pachka_pislia_vyniatku_vse_odno_onovliuie_oblik(
+        space: Path, zbirka: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Зроблене до збою мусить потрапити в пошук: кінець пачки йде й після винятку."""
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all([RUN, VOICE], force=True))
+    calls = _count_index_passes(monkeypatch)
+    with pytest.raises(RuntimeError), SPL.batch():
+        SPL.split(zbirka, MAP)
+        raise RuntimeError("збій посеред пачки")
+
+    assert calls["rebuild"] == 1 and calls["ensure_all"] == 1
+    assert "op25-spr-926" in _store_names()
+
+
+def test_operatsiia_pachky_z_faila(space: Path, zbirka: Path, tmp_path: Path,
+                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    """`nysh cases batch`: кроки по черзі, хибний крок решти не зупиняє, облік — раз."""
+    from nyshporka import ops as O
+    from nyshporka.search import store as ST
+
+    druha, _karta2 = _druha_plivka(space)
+    list(ST.ensure_all([RUN, VOICE, "RGIA_592_25_930_931"], force=True))
+    steps = tmp_path / "kroky.json"
+    steps.write_text(json.dumps([
+        {"op": "split", "case_dir": str(zbirka),
+         "parts": [f"{w}={a}..{b}" for w, a, b in MAP]},
+        {"op": "split", "case_dir": str(druha), "parts": ["930=0001.jpg..0009.jpg"]},
+        {"op": "split", "case_dir": str(druha),
+         "parts": ["930=0001.jpg..0002.jpg", "931=0003.jpg..0004.jpg"]},
+    ]), encoding="utf-8")
+    calls = _count_index_passes(monkeypatch)
+    env = O.call("cases.batch", {"steps_file": str(steps)})
+
+    assert not env.ok and env.data["done"] == 2 and env.data["failed"] == 1
+    assert [s["ok"] for s in env.data["steps"]] == [True, False, True]
+    assert any(w.code == "step" and "крок 2" in w.text for w in env.warnings)
+    assert calls == {"rebuild": 1, "ensure_all": 1, "drop": 1}
+    assert {"op25-spr-927", "op25-spr-931"} <= _store_names()
+
+
+def test_operatsiia_pachky_vidmovliaie_na_nevidomyi_krok(space: Path, tmp_path: Path) -> None:
+    from nyshporka import ops as O
+
+    steps = tmp_path / "kroky.json"
+    steps.write_text(json.dumps([{"op": "rm", "case_dir": "x"}]), encoding="utf-8")
+    env = O.call("cases.batch", {"steps_file": str(steps)})
+    assert not env.ok and "op" in (env.error or "")
+
+
 # ── обрив ────────────────────────────────────────────────────────────────────
 
 def test_obirvana_rozbyvka_dorobliaietsia_tiieiu_samoiu_kartoiu(

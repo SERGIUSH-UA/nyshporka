@@ -3805,6 +3805,75 @@ def cases_join(a: CasesJoinArgs) -> Envelope:
     return env
 
 
+class CasesBatchArgs(BaseModel):
+    steps_file: str = Field(
+        description="файл JSON: перелік кроків, кожен — об'єкт з «op» (split | join | rozklasty) "
+                    "і аргументами тієї операції: split — case_dir, map_file або parts, undo; "
+                    "join — dest, parts, shifra, title, years, undo; rozklasty — teka, arkhiv")
+    rebuild: bool = Field(default=True,
+                          description="перебудувати каталог справ один раз у кінці пачки")
+
+
+#: Крок пачки → операція й модель її аргументів.
+_BATCH_OPS = {"split": "cases.split", "join": "cases.join", "rozklasty": "share.rozklasty"}
+
+
+@op("cases.batch", summary="Пачка розкладок і склейок: каталог і стор — один раз на пачку",
+    args=CasesBatchArgs, mutates=True,
+    skill="take-delivery",
+    when="розкласти чи склеїти багато тек підряд — каталог і стор раз на пачку")
+def cases_batch(a: CasesBatchArgs) -> Envelope:
+    """Кроки `cases.split`, `cases.join` і `share.rozklasty` по черзі, а каталог справ і
+    текстовий стор — ОДИН раз у кінці (`cases.split.batch`).
+
+    ⏱ Мірило дослідника (30.11.2026): віддача обходу (~100 плівок, ~90 справ) —
+    ~30 хв. По теці кожна розкладка платила свою перебудову каталогу й свій прохід
+    стору (з'єднання, перелік прогонів, робітники розбору) — ~3 хв на плівку.
+
+    Крок, що відмовив, не зупиняє решти: його причина — у звіті, а зроблене до
+    нього й після потрапляє в каталог і пошук звичайним кінцем пачки.
+    """
+    import json
+
+    from nyshporka import ops as O
+    from nyshporka.cases import split as SPL
+
+    try:
+        raw = json.loads(Path(a.steps_file).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return fail(f"файл кроків не читається: {exc}")
+    steps = raw.get("steps") if isinstance(raw, dict) else raw
+    if not isinstance(steps, list) or not steps:
+        return fail("у файлі кроків немає переліку кроків (JSON-масив або {\"steps\": [...]})")
+    bad = [i for i, s in enumerate(steps, 1)
+           if not isinstance(s, dict) or s.get("op") not in _BATCH_OPS]
+    if bad:
+        return fail(f"крок(и) {bad}: «op» мусить бути одним із {sorted(_BATCH_OPS)}")
+    done: list[dict[str, Any]] = []
+    with SPL.batch(rebuild=a.rebuild) as kinets:
+        for i, step in enumerate(steps, 1):
+            name = _BATCH_OPS[str(step["op"])]
+            args = {k: v for k, v in step.items() if k != "op"}
+            args.pop("rebuild", None)
+            if args.get("dry_run"):
+                done.append({"step": i, "op": name, "ok": False,
+                             "error": "проба (dry_run) у пачці не робиться — кличте операцію окремо"})
+                continue
+            env = O.call(name, args)
+            done.append({"step": i, "op": name, "ok": env.ok, "error": env.error or "",
+                         "warnings": [w.code for w in env.warnings], "data": env.data})
+    failed = [d for d in done if not d["ok"]]
+    out = {"steps": done, "done": len(done) - len(failed), "failed": len(failed),
+           "index": kinets}
+    env = ok(out) if not failed else Envelope(
+        ok=False, data=out, error=f"кроків не вдалось: {len(failed)} з {len(done)}")
+    for d in failed:
+        env.warn("step", f"крок {d['step']} ({d['op']}): {d['error']}")
+    for note in kinets.get("notes") or []:
+        env.warn("index", note)
+    return env
+
+
 class CasesChainArgs(BaseModel):
     all: bool = Field(default=False,
                       description="показати й теки без обриву: не читані, "

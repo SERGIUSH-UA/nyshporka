@@ -23,6 +23,8 @@ import json
 import os
 import shutil
 import time
+from collections.abc import Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -753,6 +755,114 @@ def _forget_caches() -> None:
     S._META_MEMO.clear()
 
 
+# ── пачка ────────────────────────────────────────────────────────────────────
+@dataclass
+class _Batch:
+    """Що пачка відклала: перебудову каталогу й зміни стору — на один прохід у кінці."""
+
+    rebuild: bool
+    #: прогін → `True` (зібрати в стор) / `False` (прибрати); остання дія перемагає
+    store: dict[str, bool] = field(default_factory=dict)
+    steps: int = 0
+
+
+_BATCH: ContextVar[_Batch | None] = ContextVar("cases_batch", default=None)
+BATCH_NOTE = "каталог справ і стор — одним проходом у кінці пачки"
+
+
+@contextlib.contextmanager
+def batch(*, rebuild: bool = True) -> Iterator[dict[str, Any]]:
+    """Пачка розкладок, склейок і знять: каталог справ і стор — ОДИН раз у кінці.
+
+    ⏱ Доти кожна тека платила свій прохід: перебудову каталогу (обхід усіх
+    прогонів, хвилини на корпусі), з'єднання зі стором, перелік прогонів і
+    робітників розбору в `ensure_all` — 30.11.2026 ~3 хв на плівку при мірилі
+    «вся віддача обходу — 30 хв». Тут `split`, `undo`, `join` і зняття склейки
+    лише записують, які прогони прибрати і які зібрати; у кінці — одна
+    перебудова (`rebuild`), одне прибирання й один `ensure_all` на всю пачку.
+
+    Прохід у кінці йде й після винятку: зроблені теки мусять потрапити в пошук.
+    Вкладена пачка зливається із зовнішньою. Звіт кінця — у словнику, який
+    повертає `with` (заповнюється на виході).
+    """
+    if _BATCH.get() is not None:
+        yield {"catalog": False, "store": 0, "dropped": 0, "notes": [BATCH_NOTE]}
+        return
+    b = _Batch(rebuild=rebuild)
+    token = _BATCH.set(b)
+    out: dict[str, Any] = {"catalog": False, "store": 0, "dropped": 0, "notes": []}
+    try:
+        yield out
+    finally:
+        _BATCH.reset(token)
+        if b.steps:
+            out.update(_flush(b))
+
+
+def _flush(b: _Batch) -> dict[str, Any]:
+    from nyshporka.search import store as ST
+
+    _forget_caches()
+    out: dict[str, Any] = {"catalog": False, "store": 0, "dropped": 0, "notes": []}
+    _catalog(b.rebuild, out)
+    drop = [r for r, keep in b.store.items() if not keep]
+    fresh = [r for r, keep in b.store.items() if keep]
+    if ST.exists():
+        try:
+            out["dropped"] = _drop_from_store(drop)
+            out["store"] = (sum(1 for _ in ST.ensure_all(fresh, force=True, optimize=False))
+                            if fresh else 0)
+        except Exception as exc:
+            out["notes"].append(f"текстовий стор не оновився ({exc}) — "
+                                f"nysh text index --case <справа>")
+    return out
+
+
+def _catalog(rebuild: bool, out: dict[str, Any]) -> None:
+    """Перебудувати каталог справ — або відкласти (пачка, `rebuild=False`)."""
+    from nyshporka.cases import db
+
+    b = _BATCH.get()
+    if b is not None:
+        b.steps += 1
+        out["notes"].append(BATCH_NOTE)
+        return
+    if not rebuild:
+        out["notes"].append("каталог справ не перебудовано (відкладено) — "
+                            "після останньої теки пачки: nysh cases build")
+        return
+    try:
+        db.rebuild(rescan=True)
+        out["catalog"] = True
+    except Exception as exc:
+        out["notes"].append(f"каталог справ не перезібрався ({exc}) — nysh cases build")
+
+
+def sync_store(drop: list[str], fresh: list[str], out: dict[str, Any]) -> None:
+    """Прибрати `drop` зі стору й зібрати `fresh` — зараз або в кінці пачки."""
+    from nyshporka.search import store as ST
+
+    b = _BATCH.get()
+    if b is not None:
+        for run in drop:
+            b.store.pop(run, None)
+            b.store[run] = False
+        for run in fresh:
+            b.store.pop(run, None)
+            b.store[run] = True
+        b.steps += 1
+        return
+    if not ST.exists():
+        return
+    try:
+        _drop_from_store(drop)
+        if fresh:
+            out["store"] = sum(1 for _ in ST.ensure_all(fresh, force=True, optimize=False))
+    except Exception as exc:
+        out["notes"].append(f"текстовий стор не оновився ({exc}) — "
+                            f"nysh text index --case <справа>")
+
+
 def _reindex(pl: Plan, *, rebuild: bool = True) -> dict[str, Any]:
     """Каталог справ і текстовий стор: старе прибрати, нове показати пошуку.
 
@@ -761,43 +871,31 @@ def _reindex(pl: Plan, *, rebuild: bool = True) -> dict[str, Any]:
     (`rebuild=False`) і перебудовує його один раз у кінці: інакше десять тек
     платили десять повних обходів (14.10.2026: ~3 хв на теку).
     """
-    from nyshporka.cases import db
-    from nyshporka.search import store as ST
-
     _forget_caches()
     out: dict[str, Any] = {"catalog": False, "store": 0, "notes": []}
-    if not rebuild:
-        out["notes"].append("каталог справ не перебудовано (відкладено) — "
-                            "після останньої теки пачки: nysh cases build")
-    else:
-        try:
-            db.rebuild(rescan=True)
-            out["catalog"] = True
-        except Exception as exc:
-            out["notes"].append(f"каталог справ не перезібрався ({exc}) — nysh cases build")
+    _catalog(rebuild, out)
     fresh = sorted({n for p in pl.parts if not p.leftover for n in p.runs.values()})
-    if not ST.exists():
-        return out
-    try:
-        _drop_from_store(pl.runs)
-        out["store"] = sum(1 for _ in ST.ensure_all(fresh, force=True, optimize=False))
-    except Exception as exc:
-        out["notes"].append(f"текстовий стор не оновився ({exc}) — "
-                            f"nysh text index --case <справа>")
+    sync_store(list(pl.runs), fresh, out)
     return out
 
 
-def _drop_from_store(runs: list[str]) -> None:
+def _drop_from_store(runs: list[str]) -> int:
+    """Прибрати прогони зі стору: одне з'єднання, одна транзакція. Скільки прибрано."""
     from nyshporka.search import store as ST
 
+    if not runs:
+        return 0
+    n = 0
     conn = ST.connect(migrate=True)
     try:
         for run in runs:
             for (run_id,) in conn.execute("select id from runs where run=?", (run,)).fetchall():
                 ST._delete_run(conn, int(run_id))
+                n += 1
         conn.commit()
     finally:
         conn.close()
+    return n
 
 
 # ── зняти ────────────────────────────────────────────────────────────────────
@@ -851,7 +949,6 @@ def undo(case_dir: str | Path, *, rebuild: bool = True) -> dict[str, Any]:
     from nyshporka.cloud.verify import META_NAME
     from nyshporka.core.workspace import workspace
     from nyshporka.pagestore import store as PS
-    from nyshporka.search import store as ST
     from nyshporka.share import align
 
     d = case_path(case_dir)
@@ -912,23 +1009,11 @@ def undo(case_dir: str | Path, *, rebuild: bool = True) -> dict[str, Any]:
             _write_json(f, m)
     (d / JOURNAL).unlink(missing_ok=True)
     _forget_caches()
-    notes: list[str] = []
-    try:
-        from nyshporka.cases import db
-
-        if rebuild:
-            db.rebuild(rescan=True)
-        else:
-            notes.append("каталог справ не перебудовано (відкладено) — "
-                         "після останньої теки пачки: nysh cases build")
-        if ST.exists():
-            _drop_from_store(gone_runs)
-            list(ST.ensure_all([str(r) for r in journal.get("runs") or []], force=True,
-                                optimize=False))
-    except Exception as exc:
-        notes.append(f"облік не оновився ({exc}) — nysh cases build")
+    index: dict[str, Any] = {"catalog": False, "store": 0, "notes": []}
+    _catalog(rebuild, index)
+    sync_store(gone_runs, [str(r) for r in journal.get("runs") or []], index)
     return {"case_dir": _rel(d, root), "runs_removed": gone_runs, "kept": kept,
-            "notes": notes}
+            "notes": index["notes"]}
 
 
 def _run_is_copy(new: Path, old: Path) -> bool:
