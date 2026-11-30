@@ -2432,6 +2432,10 @@ def _series_rows(code: str, fond: str, opys: str, base: str) -> list[Any]:
 
     Пошук сервера — підрядок, і «592» зачепив би будь-яку справу з такими
     цифрами, тож відбір іде за ключем четвірки, а не за збігом тексту.
+    🔴 Сервер питається фондом у формі ключа (`R-6508`), а не як набрала людина:
+    код архіву тут уже латинський (`DADNO`), і пара «DADNO Р-6508» з кириличною
+    «Р» не збігалась ні з чим — серії радянських фондів (ДАДнО Р-6508, ДАЧкО
+    Р-5899) казали «у пулі немає», маючи сотні справ (30.11.2026).
     Кидає `RuntimeError`, якщо каталог не відповів.
     """
     from nyshporka.archives import active
@@ -2449,7 +2453,8 @@ def _series_rows(code: str, fond: str, opys: str, base: str) -> list[Any]:
         return (len(got) == 4 and got[1] == want[1]
                 and (not opys.strip() or got[2] == want[2]))
 
-    return [r for r in _all_rows(f"{code} {fond}".strip(), base) if ours(r)]
+    query = f"{code} {want[1] if want else ''}".strip()
+    return [r for r in _all_rows(query, base) if ours(r)]
 
 
 #: Рядок списку, що називає серію, а не справу: «ЦДІАК 57» або «ЦДІАК 57-2».

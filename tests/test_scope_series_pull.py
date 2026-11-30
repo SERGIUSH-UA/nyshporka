@@ -211,6 +211,36 @@ def test_pull_serii_bere_kozhnu_spravu_raz(space: Any, monkeypatch: pytest.Monke
     assert indexed == [["run_u1new"]]
 
 
+def test_pull_serii_radianskyi_fond_kyrylytseiu(space: Any,
+                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 Фонд «Р-6508» набрано кирилицею, а код архіву вже латинський: сервер
+    шукає підрядком, і «DADNO Р-6508» не збігається ні з чим, хоча серія в пулі
+    є (30.11.2026: ДАДнО Р-6508 — 297 справ, команда казала «немає»)."""
+    from nyshporka import ops_share
+    from nyshporka.share import catalog as C
+
+    rows = [C.Row(shifra="ДАДнО Р-6508-15-43", repo="DADNO", fond="R-6508", opys="15",
+                  spr="43"),
+            C.Row(shifra="ДАДнО Р-6508-20-171", repo="DADNO", fond="R-6508", opys="20",
+                  spr="171")]
+    asked: list[str] = []
+
+    def search(q: str, base: str = "", *, limit: int = 50,
+               offset: int = 0) -> tuple[list[C.Row], int, int]:
+        asked.append(q)
+        # як сервер: увесь запит — підрядок одного поля («DADNO R-6508» або шифри)
+        hit = [r for r in rows if q in f"{r.repo} {r.fond}" or q in r.shifra]
+        return hit[offset:offset + limit], len(hit), 45792
+
+    monkeypatch.setattr(C, "search", search)
+    env = ops_share.share_pull(ops_share.SharePullArgs(repo="ДАДнО", fond="Р-6508"))
+    assert env.ok, env
+    assert env.data["count"] == 2, asked
+    env = ops_share.share_pull(ops_share.SharePullArgs(repo="ДАДнО", fond="Р-6508",
+                                                       opys="20"))
+    assert [(g["opys"], g["cases"]) for g in env.data["series"]] == [("20", 1)]
+
+
 def test_pull_bez_zapytu_ohliad_a_ne_pomylka(space: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     from nyshporka import ops_share
     from nyshporka.share import catalog as C
