@@ -181,6 +181,12 @@ def zabraty(vid: int, teka: Path, *, base: str = "", stezhyty: bool = False,
         zboiv = 0
         rez = r.get("rezultat") or {}
         zvit["pasport"] = rez.get("pasport") or zvit["pasport"]
+        # Свіжий стан сервісу (для FS — `state`/`ended`/`collected`) і скільки
+        # пакетів сервер віддав: «готово» з нулем пакетів — це або стерті кадри,
+        # або збій пакування, і людина має це почути, а не «забрано 0» (відгук №29).
+        zvit["stan_rezultatu"] = rez.get("stan") if isinstance(rez.get("stan"), dict) else None
+        zvit["pakiv"] = len(rez.get("paky") or [])
+        zvit["chekaie_paky"] = int(rez.get("chekaie_paky") or 0)
         ne_zbihlos: list[str] = []
         for n, paka in enumerate(rez.get("paky") or []):
             imia = str(paka.get("imia") or "")

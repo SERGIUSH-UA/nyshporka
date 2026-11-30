@@ -57,6 +57,8 @@ class Pul:
         self.ne_vpiznaie: set[str] = set()
         self.rezultativ = 0
         self.bez_rezultatu = False
+        #: свіжий стан сервісу в `rezultat.stan` (для FS); `None` — поля немає
+        self.stan_rez: dict[str, Any] | None = None
         monkeypatch.setattr(catalog, "_get", self._get)
         monkeypatch.setattr(zabir, "pidtverdyty", self._pidtverdyty)
         monkeypatch.setattr(Fetcher, "download", self._download)
@@ -82,7 +84,8 @@ class Pul:
             self.krok += 1
             return {"vyklyk": {"id": 7, "stan": stan},
                     "rezultat": {"paky": paky, "chekaie_paky": chekaie,
-                                 "pasport": PASPORT}}
+                                 "pasport": PASPORT,
+                                 **({"stan": self.stan_rez} if self.stan_rez else {})}}
         if self.zboiv:
             self.zboiv -= 1
             raise catalog.PoolError("HTTP 503", status=503)
@@ -284,3 +287,46 @@ def test_pasport_pyshetsia_tsilkom_a_liudyni_lyshe_pidkazka(
     assert "inshe" not in vyvid.output and "паспорт справи" not in vyvid.output
     zapys = json.loads((teka / zabir.PROVENANS).read_text(encoding="utf-8"))
     assert zapys["pasport"] == PASPORT
+
+
+# ── відгук №29 (27.11.2026): «готово», а кадри стерто ───────────────────────
+
+def test_sterti_kadry_ne_uspikh_i_vyklyk_ne_zabuvaietsia(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from nyshporka.share import vyklyky as V
+
+    pul = Pul(monkeypatch, tmp_path, [("hotovo", [], 0)])
+    pul.stan_rez = {"state": "expired", "ended": "evicted", "fetched": 0, "collected": False,
+                    "ready_frames": 0}
+    zabuto: list[int] = []
+    monkeypatch.setattr(V, "zabuty", lambda vid: zabuto.append(vid))
+
+    env = O.call("share.zabraty", {"vyklyk": 7, "do": str(tmp_path / "s")})
+
+    assert not env.ok
+    assert "стерто сервером" in (env.error or "")
+    assert zabuto == [], "виклик, з якого нічого не забрано, лишається в нагадуваннях"
+
+
+def test_hotovo_bez_pakiv_i_bez_zaboru_ne_uspikh(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    pul = Pul(monkeypatch, tmp_path, [("hotovo", [], 0)])
+    pul.stan_rez = {"state": "done", "ended": None, "fetched": 6, "collected": False,
+                    "ready_frames": 0}
+    env = O.call("share.zabraty", {"vyklyk": 7, "do": str(tmp_path / "s")})
+    assert not env.ok and "пакетів немає" in (env.error or "")
+
+
+def test_inshyi_servis_bez_pakiv_ne_pomylka(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Обхід, пошук, Дзеркало: їхній `stan` — не стан кадрів, порожні `paky` нічого не кажуть."""
+    pul = Pul(monkeypatch, tmp_path, [("hotovo", [], 0)])
+    pul.stan_rez = {"stan": "ok", "kandydaty": []}
+    assert O.call("share.zabraty", {"vyklyk": 7, "do": str(tmp_path / "s")}).ok
+
+
+def test_ranishe_zabrane_povtorno_ne_pomylka(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    pul = Pul(monkeypatch, tmp_path, [("hotovo", [], 0)])
+    pul.stan_rez = {"state": "done", "ended": "collected", "fetched": 6, "collected": True}
+    assert O.call("share.zabraty", {"vyklyk": 7, "do": str(tmp_path / "s")}).ok

@@ -273,6 +273,13 @@ def from_path(path: str) -> Attachment:
         raise FeedbackError(f"{p.name}: файла немає")
     real = p.resolve()
     if ext in TEXT_EXT and not _text_allowed(real, ext):
+        if ext == ".json":
+            # Відгук №29 (27.11.2026): «лише з простору» для .json з теки
+            # простору звучало як вада. .json — це й конфіги з ключами, тому
+            # він іде лише з теки стану; так і кажемо, з виходом.
+            raise FeedbackError(f"{p.name}: .json прикладається лише з теки стану Нишпорки "
+                                f"({_state_dir()}), бо так виглядають і конфіги з ключами. "
+                                "Збережіть журнал як .txt у просторі або вставте його у відгук")
         raise FeedbackError(f"{p.name}: журнал прикладається лише з простору (крім data/) "
                             "чи з теки стану Нишпорки; інший текст скопіюйте у відгук сам")
     if ext in IMAGE_EXT:

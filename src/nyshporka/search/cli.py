@@ -486,6 +486,30 @@ def coverage_cmd(
     _notes(env)
 
 
+@app.command("rename-run")
+def rename_run_cmd(
+    old: str = typer.Argument(..., help="нинішнє ім'я прогону (тека в reports/htr)"),
+    new: str = typer.Argument(..., help="нове ім'я прогону"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="лише показати, що буде перейменовано"),
+    as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
+) -> None:
+    """Перейменувати прогін разом із голосами, ручною прив'язкою і стором пошуку."""
+    from nyshporka import ops as O
+
+    env = O.call("text.rename_run", {"old": old, "new": new, "dry_run": dry_run})
+    if _answer(env, as_json):
+        return
+    d = env.data
+    for p in d.get("pairs") or []:
+        console.print(f"  {p['from']} → {p['to']}")
+    if d.get("dry_run"):
+        console.print("[muted]нічого не змінено (--dry-run)[/muted]")
+    else:
+        console.print(f"[muted]прив'язок перенесено {len(d.get('binds') or [])} · "
+                      f"у сторі перейменовано {d.get('in_store', 0)}[/muted]")
+    _notes(env)
+
+
 @app.command("whatis")
 def whatis_cmd(
     case: str = typer.Argument(..., help="справа, шифра або назва прогону"),

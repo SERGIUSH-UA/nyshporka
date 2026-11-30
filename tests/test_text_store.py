@@ -901,3 +901,27 @@ def test_cli_grep_fold_flag(space: Path) -> None:
     got = json.loads(res.output)
     assert got["data"]["total"] == 1 and got["data"]["coverage"]["fold"] is True
     assert any(w["code"] == "folded" for w in got["warnings"])
+
+
+def test_rename_run_perenosyt_proghin_u_stori(space: Path) -> None:
+    """Відгук №26: після `text rename-run` стор знає нове ім'я, а старого — ні."""
+    from nyshporka import htr_store as S
+    from nyshporka.htr import rename as RN
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all(["проба"]))
+    conn = ST.connect(readonly=True)
+    try:
+        rid = conn.execute("select id from runs where run='проба'").fetchone()[0]
+    finally:
+        conn.close()
+    S._RUNS_CACHE = None
+    got = RN.rename("проба", "dazpo-проба")
+    assert got["in_store"] == 1 and got["indexed"] == ["dazpo-проба"]
+    conn = ST.connect(readonly=True)
+    try:
+        runs = {r[0]: r[1] for r in conn.execute("select run, id from runs")}
+    finally:
+        conn.close()
+    assert runs == {"dazpo-проба": rid}, "той самий рядок: сторінки й слід пошуку лишаються"
+    assert ST.is_fresh("dazpo-проба")
