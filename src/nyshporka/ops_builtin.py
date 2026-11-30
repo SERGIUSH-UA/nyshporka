@@ -3821,8 +3821,7 @@ _BATCH_OPS = {"split": "cases.split", "join": "cases.join", "rozklasty": "share.
 @op("cases.batch", summary="Пачка розкладок і склейок: каталог і стор — один раз на пачку",
     args=CasesBatchArgs, mutates=True,
     skill="take-delivery",
-    when="розкласти чи склеїти багато тек підряд (віддача обходу плівок) — без перебудови "
-         "каталогу й стору на кожну теку")
+    when="розкласти чи склеїти багато тек підряд — каталог і стор раз на пачку")
 def cases_batch(a: CasesBatchArgs) -> Envelope:
     """Кроки `cases.split`, `cases.join` і `share.rozklasty` по черзі, а каталог справ і
     текстовий стор — ОДИН раз у кінці (`cases.split.batch`).
