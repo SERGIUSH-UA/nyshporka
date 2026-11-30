@@ -334,7 +334,7 @@ def _ref_z_adresy(url: str) -> dict[str, str] | None:
     `source_url` паспорта їхав як `url`, якого пул не приймає, і скани
     губились дорогою.
     """
-    from urllib.parse import unquote, urlparse
+    from urllib.parse import unquote
 
     url = str(url or "").strip()
     if not url:
@@ -343,11 +343,12 @@ def _ref_z_adresy(url: str) -> dict[str, str] | None:
                         unquote(url), re.IGNORECASE)
     if commons:
         return {"source": "commons", "ref": f"file:{commons.group(1)}", "url": url}
-    if urlparse(url).netloc.lower() == "upload.wikimedia.org":
-        # Пряма адреса файлу: останній сегмент шляху і є назвою в Commons.
-        imia = unquote(urlparse(url).path.rsplit("/", 1)[-1])
-        if imia:
-            return {"source": "commons", "ref": f"file:{imia}", "url": url}
+    from nyshporka.core import scan_hosts
+
+    # Пряма адреса файлу (і мініатюра): назва в Commons — сегмент після тек хеша.
+    imia = scan_hosts.commons_name(url)
+    if imia:
+        return {"source": "commons", "ref": f"file:{imia}", "url": url}
     dgs = re.search(r"familysearch\.org/.*?(?:imageGroupNumbers=|/film/|dgs[:=])"
                     r"(\d{6,9})", url, re.IGNORECASE)
     if dgs:
@@ -392,6 +393,11 @@ def _ref_z_adresy(url: str) -> dict[str, str] | None:
     item = polona.resolve(url)
     if item is not None:
         return {"source": polona.SOURCE, "ref": item.ref, "url": item.url}
+    # OpenHeritage, Google Drive, Flickr, Internet Archive, Matricula, epaveldas,
+    # Raduraksti — лише розбір адреси, той самий модуль кличе й сервер.
+    z = scan_hosts.from_url(url)
+    if z is not None:
+        return {"source": z.source, "ref": z.ref, "url": z.url}
     return _govua(url)
 
 

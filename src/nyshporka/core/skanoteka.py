@@ -5,7 +5,9 @@
 гродські книги), `notariaty`, `meldunkowe`. Одиниця фонду має сталу адресу
 `https://<база>.genealodzy.pl/id<фонд>-sy<одиниця>-se`, скан —
 `index.php?op=pg&id=<фонд>&se=&sy=<одиниця>&kt=&plik=<NNN>.jpg`.
-`metryki.genealodzy.pl` — інший сервіс з іншою адресацією, сюди не входить.
+`metryki` (метричні книги) — той самий рушій і ті самі номери одиниць (звірено
+30.11.2026: `metryki/id2174-sy1871-se` = UMZ-1871-1878). Стара адреса
+`metryki.php?op=kt&ar=…&zs=…` одиниці не називає, без запиту сайту не розбирається.
 
 🔴 Кадр Сканотеки часто — РОЗВОРОТ книги. Завантажувач ріже його по згину на
 дві сторінки (`185_L.jpg`, `185_R.jpg`) і пише карту «сторінка → скан, бік»
@@ -28,7 +30,7 @@ from urllib.parse import parse_qs, urlparse
 
 NAME = "Skanoteka ПТГ"
 SOURCE = "skanoteka"
-HOSTS = ("skanoteka", "sadowe", "notariaty", "meldunkowe")
+HOSTS = ("skanoteka", "sadowe", "notariaty", "meldunkowe", "metryki")
 #: Карта сканів, яку пише джерело пакета (`sources.skanoteka`).
 MAP_NAME = "_skanoteka.json"
 #: Те саме ім'я, що й у журналу `nysh cases split`, — так карту писав перший
