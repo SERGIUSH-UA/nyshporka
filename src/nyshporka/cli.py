@@ -2760,6 +2760,43 @@ def cases_join_cmd(
     notes(env)
 
 
+@cases_app.command("batch")
+def cases_batch_cmd(
+    steps_file: str = typer.Argument(..., help="файл JSON із кроками: [{\"op\": \"split\", "
+                                               "\"case_dir\": …, \"map_file\": …}, "
+                                               "{\"op\": \"join\", \"dest\": …, \"parts\": [...], "
+                                               "\"shifra\": …}, {\"op\": \"rozklasty\", \"teka\": …}]"),
+    no_rebuild: bool = typer.Option(False, "--no-rebuild",
+                                    help="не перебудовувати каталог справ і в кінці пачки"),
+    as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
+) -> None:
+    """Пачка розкладок і склейок: каталог справ і стор — один раз на всю пачку.
+
+    Кроки йдуть по черзі тими самими операціями, що `cases split`, `cases join` і
+    `share rozklasty` (зняття — `"undo": true`); крок, що відмовив, решти не
+    зупиняє. Каталог і текстовий стор оновлюються один раз у кінці, а не на
+    кожну теку.
+    """
+    from rich.markup import escape as _e
+
+    from nyshporka import ops as O
+    from nyshporka.cli_emit import answer, notes
+
+    env = O.call("cases.batch", {"steps_file": steps_file, "rebuild": not no_rebuild})
+    if answer(env, as_json):
+        return
+    d = env.data or {}
+    idx = d.get("index") or {}
+    console.print(f"кроків зроблено [bold]{d.get('done', 0)}[/bold], не вдалось "
+                  f"{d.get('failed', 0)} · каталог: {'перебудовано' if idx.get('catalog') else 'ні'}"
+                  f" · стор: прибрано {idx.get('dropped', 0)}, зібрано {idx.get('store', 0)}")
+    for s in d.get("steps") or []:
+        if not s.get("ok"):
+            console.print(f"  [muted]крок {s.get('step')} ({_e(str(s.get('op')))}): "
+                          f"{_e(str(s.get('error')))}[/muted]")
+    notes(env)
+
+
 @cases_app.command("chain")
 def cases_chain_cmd(
     show_all: bool = typer.Option(False, "--all",

@@ -133,10 +133,15 @@ def _vidmova(stan: str, prychyna: str, **rest: Any) -> dict[str, Any]:
     return {"stan": stan, "prychyna": prychyna, "spravy": [], **rest}
 
 
-def rozklasty(teka: str | Path, arkhiv: str = "", *, dry_run: bool = False) -> dict[str, Any]:
+def rozklasty(teka: str | Path, arkhiv: str = "", *, dry_run: bool = False,
+              rebuild: bool = True) -> dict[str, Any]:
     """Розкласти теку забраного виклику. Стани: `nemaie` (карти немає, нічого робити),
     `rozkladeno`, `odna` (одна справа, тека лишилась), `vzhe`, `potriben_arkhiv`, `ne_mozhna`,
-    `plan` (`dry_run`)."""
+    `plan` (`dry_run`).
+
+    `rebuild=False` — каталог справ не перебудовувати. Пачка плівок іде під
+    `cases.split.batch`: каталог і стор — один раз на всю пачку (`share.zabraty_usi`,
+    `cases.batch`)."""
     from nyshporka.cases import register as REG
     from nyshporka.cases import split as SPL
 
@@ -189,7 +194,7 @@ def rozklasty(teka: str | Path, arkhiv: str = "", *, dry_run: bool = False) -> d
                     "spravy": [p.shifra for p in pl.parts if p.shifra]}
         REG.describe(d, film=f"група {dgs}", dgs=dgs)
         _dzherelo(d, pasport)  # `cases.split` перенесе це в паспорт кожної справи
-        zroblene = SPL.split(d, specs, copy=_kopiiuvaty(d))
+        zroblene = SPL.split(d, specs, copy=_kopiiuvaty(d), rebuild=rebuild)
         chastyny = [p for p in zroblene["parts"] if p.get("shifra")]
         vykhid = []
         for s, p in zip(sorted(spravy, key=lambda x: int(x["vid"])), chastyny, strict=True):

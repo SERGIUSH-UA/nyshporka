@@ -192,3 +192,34 @@ def test_dry_run_changes_nothing(space: Path) -> None:
     z = _rozklasty(d, dry_run=True)
     assert z["stan"] == "plan" and z["spravy"] == ["ЦДІАК 224-1-61", "ЦДІАК 224-1-62"]
     assert not (d / "_source.json").exists()
+
+
+def test_batch_of_films_rebuilds_the_catalog_once(space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Пачка плівок (`cases batch`, `share zabraty_usi`): каталог справ — раз на пачку,
+    а не на кожну плівку (30.11.2026: ~3 хв на плівку)."""
+    from nyshporka import ops as O
+    from nyshporka.cases import db
+
+    calls: list[Any] = []
+    real = db.rebuild
+    monkeypatch.setattr(db, "rebuild", lambda *a, **k: (calls.append(k), real(*a, **k))[1])
+    persha = _teka(space, [_sprava("224-1-61", 1, 5), _sprava("224-1-62", 6, 10)])
+    druha = space / "zabir" / "v2"
+    persha.rename(druha)
+    persha = _teka(space, [_sprava("224-1-63", 1, 5), _sprava("224-1-64", 6, 10)])
+    kroky = space / "kroky.json"
+    kroky.write_text(json.dumps([{"op": "rozklasty", "teka": str(t), "arkhiv": "ЦДІАК"}
+                                 for t in (persha, druha)]), encoding="utf-8")
+    env = O.call("cases.batch", {"steps_file": str(kroky)})
+    assert env.ok, env
+    assert [s["data"]["stan"] for s in env.data["steps"]] == ["rozkladeno", "rozkladeno"]
+    assert len(calls) == 1 and env.data["index"]["catalog"] is True
+
+
+def test_rozklad_without_rebuild_leaves_the_catalog(space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from nyshporka.cases import db
+
+    calls: list[Any] = []
+    monkeypatch.setattr(db, "rebuild", lambda *a, **k: calls.append(k))
+    z = _rozklasty(_teka(space, [_sprava("224-1-61", 1, 5), _sprava("224-1-62", 6, 10)]), rebuild=False)
+    assert z["stan"] == "rozkladeno" and calls == []

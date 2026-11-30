@@ -1983,6 +1983,7 @@ def share_zabraty_usi(a: ShareZabratyUsiArgs) -> Envelope:
     забрати, у цьому запуску не повторюється: наступний запуск спробує знову."""
     import time
 
+    from nyshporka.cases import split as SPL
     from nyshporka.share import vyklyky as V
     from nyshporka.share import zabir
 
@@ -2000,21 +2001,28 @@ def share_zabraty_usi(a: ShareZabratyUsiArgs) -> Envelope:
                 return _vidmova_pulu(exc)
             time.sleep(zabir.PAUZA_S)
             continue
-        for r in d.get("hotovo", []):
-            vid = int(r["id"])
-            if vid in bachyv:
-                continue
-            bachyv.add(vid)
-            env = share_zabraty(ShareZabratyArgs(vyklyk=vid, do=str(baza / _pidteka(r)), base=a.base,
-                                                 arkhiv=a.arkhiv, bez_rozkladky=a.bez_rozkladky))
-            if env.ok:
-                zvit["zabrano"].append({"id": vid, "plivka": r.get("plivka"),
-                                        "teka": (env.data or {}).get("teka"),
-                                        "fayliv": (env.data or {}).get("fayliv", 0),
-                                        "pasport": (env.data or {}).get("pasport"),
-                                        "rozkladka": (env.data or {}).get("rozkladka")})
-            else:
-                zvit["nevdachi"].append({"id": vid, "plivka": r.get("plivka"), "chomu": env.error})
+        # ⏱ Розкладка всієї партії — пачкою: каталог справ і стор один раз на партію, а не
+        # на кожну плівку (30.11.2026: ~3 хв на плівку при мірилі «вся віддача — 30 хв»).
+        with SPL.batch() as kinets:
+            for r in d.get("hotovo", []):
+                vid = int(r["id"])
+                if vid in bachyv:
+                    continue
+                bachyv.add(vid)
+                env = share_zabraty(ShareZabratyArgs(vyklyk=vid, do=str(baza / _pidteka(r)),
+                                                     base=a.base, arkhiv=a.arkhiv,
+                                                     bez_rozkladky=a.bez_rozkladky))
+                if env.ok:
+                    zvit["zabrano"].append({"id": vid, "plivka": r.get("plivka"),
+                                            "teka": (env.data or {}).get("teka"),
+                                            "fayliv": (env.data or {}).get("fayliv", 0),
+                                            "pasport": (env.data or {}).get("pasport"),
+                                            "rozkladka": (env.data or {}).get("rozkladka")})
+                else:
+                    zvit["nevdachi"].append({"id": vid, "plivka": r.get("plivka"),
+                                             "chomu": env.error})
+        if kinets.get("notes"):
+            zvit.setdefault("oblik", []).extend(kinets["notes"])
         zvit["zhyvi"] = d.get("zhyvi", [])
         if not a.stezhyty or not zvit["zhyvi"]:
             break

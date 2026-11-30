@@ -614,27 +614,13 @@ def _move_notes(spans: list[_Span], rows: list[dict[str, Any]], shifra: str) -> 
 
 def _reindex(runs: list[str], *, rebuild: bool) -> dict[str, Any]:
     """Каталог справ і стор тексту: нова справа — пошуку, як після розбивки."""
-    from nyshporka.cases import db
-    from nyshporka.cases.split import _forget_caches
-    from nyshporka.search import store as ST
+    from nyshporka.cases import split as SPL
 
-    _forget_caches()
+    SPL._forget_caches()
     out: dict[str, Any] = {"catalog": False, "store": 0, "notes": []}
-    if not rebuild:
-        out["notes"].append("каталог справ не перебудовано (відкладено) — "
-                            "після останньої справи: nysh cases build")
-    else:
-        try:
-            db.rebuild(rescan=True)
-            out["catalog"] = True
-        except Exception as exc:
-            out["notes"].append(f"каталог справ не перезібрався ({exc}) — nysh cases build")
-    if runs and ST.exists():
-        try:
-            out["store"] = sum(1 for _ in ST.ensure_all(runs, force=True, optimize=False))
-        except Exception as exc:
-            out["notes"].append(f"текстовий стор не оновився ({exc}) — "
-                                f"nysh text index --case <справа>")
+    SPL._catalog(rebuild, out)
+    if runs:
+        SPL.sync_store([], runs, out)
     return out
 
 
@@ -842,24 +828,11 @@ def _undo(dest: str | Path, *, write: bool, rebuild: bool = True) -> dict[str, A
                            "pieces": pieces_out, "files_removed": len(removed),
                            "notes_moved": moved, "kept": kept}
     if write:
-        notes: list[str] = []
         SPL._forget_caches()
-        try:
-            from nyshporka.cases import db
-            from nyshporka.search import store as ST
-
-            if rebuild:
-                db.rebuild(rescan=True)
-            else:
-                notes.append("каталог справ не перебудовано (відкладено) — nysh cases build")
-            if ST.exists():
-                if gone:
-                    SPL._drop_from_store(gone)
-                if restored:
-                    list(ST.ensure_all(sorted(set(restored)), force=True, optimize=False))
-        except Exception as exc:
-            notes.append(f"облік не оновився ({exc}) — nysh cases build")
-        out["notes"] = notes
+        index: dict[str, Any] = {"catalog": False, "store": 0, "notes": []}
+        SPL._catalog(rebuild, index)
+        SPL.sync_store(list(gone), sorted(set(restored)), index)
+        out["notes"] = index["notes"]
     return out
 
 
