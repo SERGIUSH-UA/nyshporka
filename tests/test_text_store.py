@@ -901,3 +901,69 @@ def test_cli_grep_fold_flag(space: Path) -> None:
     got = json.loads(res.output)
     assert got["data"]["total"] == 1 and got["data"]["coverage"]["fold"] is True
     assert any(w["code"] == "folded" for w in got["warnings"])
+
+
+def _automerge(conn) -> int:
+    from nyshporka.search import store as ST
+
+    return ST._fts_automerge(conn)
+
+
+def test_dropping_a_run_hides_its_text_and_keeps_automerge(space: Path) -> None:
+    """🔴 Прибирання прогону вимикає злиття сегментів FTS лише на час видалення
+    (30.11.2026: ~10 с на сторінку на сторі 74 ГБ). Текст зниклого прогону не
+    знаходиться, сусідній — знаходиться, налаштування FTS лишається як було."""
+    import shutil
+
+    from nyshporka import htr_store as S
+    from nyshporka.search import store as ST
+
+    src = space / "reports" / "htr" / "проба"
+    shutil.copytree(src, src.parent / "проба2")
+    S._RUNS_CACHE = None
+    list(ST.ensure_all(["проба", "проба2"]))
+    conn = ST.connect()
+    try:
+        conn.execute("insert into fts(fts, rank) values('automerge', 7)")
+        conn.commit()
+        rid = conn.execute("select id from runs where run='проба'").fetchone()[0]
+        pids = [p for (p,) in conn.execute("select id from pages where run_id=?", (rid,))]
+        ST._begin_write(conn, wait=0)
+        ST._delete_run(conn, int(rid))
+        assert _automerge(conn) == 7
+        conn.commit()
+        for pid in pids:
+            lo, hi = pid << ST.LINE_BITS, ((pid + 1) << ST.LINE_BITS) - 1
+            left = conn.execute("select count(*) from fts where rowid between ? and ?",
+                                (lo, hi)).fetchone()[0]
+            assert left == 0, "рядки FTS знятого прогону лишились"
+        # відкат прибирання повертає і рядки, і налаштування
+        rid2 = conn.execute("select id from runs where run='проба2'").fetchone()[0]
+        ST._begin_write(conn, wait=0)
+        ST._delete_run(conn, int(rid2))
+        conn.rollback()
+        assert _automerge(conn) == 7
+        assert conn.execute("select count(*) from pages where run_id=?",
+                            (rid2,)).fetchone()[0] == 2
+    finally:
+        conn.close()
+    got = ST.grep("Липовень", ["проба", "проба2"])
+    assert {h["name"] for h in got["hits"]} == {"проба2"}
+
+
+def test_reindex_under_the_same_name_shows_only_the_new_text(space: Path) -> None:
+    """Перечитаний прогін з тим самим іменем: старий текст зникає з пошуку."""
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all(["проба"]))
+    run = space / "reports" / "htr" / "проба"
+    (run / "0001.txt").write_text("въ селѣ Тимофеевкѣ\nродился Петръ\n", encoding="utf-8")
+    (run / "0002.txt").write_text("Тимофеев\nкѣ приходѣ\n", encoding="utf-8")
+    list(ST.ensure_all(["проба"], force=True))
+    assert ST.grep("Липовень", ["проба"])["total"] == 0
+    assert ST.grep("Тимофеев", ["проба"])["total"] >= 1
+    conn = ST.connect(readonly=True)
+    try:
+        assert _automerge(conn) == ST.FTS_AUTOMERGE_DEFAULT
+    finally:
+        conn.close()
