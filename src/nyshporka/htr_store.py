@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import itertools
 import json
 import math
 import os
@@ -2587,7 +2588,7 @@ def fold_glue_hits(hits: list[dict[str, Any]]) -> dict[str, Any]:
     todo: list[tuple[str, str]] = []
     for key, hs in by_page.items():
         nos = sorted(int(h["line_no"]) for h in hs)
-        if any(b - a <= FOLD_NEAR for a, b in zip(nos, nos[1:], strict=False)):
+        if any(b - a <= FOLD_NEAR for a, b in itertools.pairwise(nos)):
             todo.append(key)
     rep: dict[str, Any] = {"pages": len(todo), "folded": 0, "skipped": False, "late": 0,
                            "total_exact": True}
@@ -2605,7 +2606,7 @@ def fold_glue_hits(hits: list[dict[str, Any]]) -> dict[str, Any]:
         if not lines:
             continue
         cands = _hit_cands(lines, {int(h["line_no"]) for h in hs})
-        groups: dict[int, list[tuple[dict[str, Any], tuple[str, str, str, int]]]] = {}
+        groups: dict[int, list[tuple[dict[str, Any], tuple[str, str, str, int] | None]]] = {}
         for h in hs:
             c = _cand_of(cands.get(int(h["line_no"])) or [], str(h.get("norm") or ""))
             # 🔴 Норми, яких текстові правила не відтворюють (геометрична склейка
@@ -2615,7 +2616,7 @@ def fold_glue_hits(hits: list[dict[str, Any]]) -> dict[str, Any]:
             # двома записами (Коваленко 127-1012-2414: «Матѳемъ Кова-» двічі).
             src = c[3] if c is not None else int(h["line_no"])
             groups.setdefault(src, []).append((h, c))
-        for src, members in groups.items():
+        for members in groups.values():
             glue = [(h, c) for h, c in members if c is not None and c[2].startswith(KIND_GLUE)]
             if not glue:
                 continue
