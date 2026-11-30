@@ -3577,8 +3577,9 @@ class CasesSplitArgs(BaseModel):
     undo: bool = Field(default=False, description="зняти розбивку цієї теки")
     rebuild: bool = Field(
         default=True,
-        description="перебудувати каталог справ після розбивки; false — для пачки "
-                    "тек: каталог перебудовується один раз у кінці (nysh cases build)")
+        description="перебудувати каталог справ після розбивки чи її зняття; false — "
+                    "для пачки тек: каталог перебудовується один раз у кінці "
+                    "(nysh cases build)")
 
 
 @op("cases.split", summary="Розкласти збірну теку на справи",
@@ -3601,7 +3602,8 @@ def cases_split(a: CasesSplitArgs) -> Envelope:
     try:
         if a.undo:
             # `--dry-run` важить і тут: проба зняття не знімає (04.11.2026 знімала)
-            return ok(SPL.undo_plan(a.case_dir) if a.dry_run else SPL.undo(a.case_dir))
+            return ok(SPL.undo_plan(a.case_dir) if a.dry_run
+                      else SPL.undo(a.case_dir, rebuild=a.rebuild))
         specs = ([SPL.parse_part(p) for p in a.parts] if a.parts
                  else SPL.load_map(a.map_file) if a.map_file else [])
         rest = SPL.rest_only(a.case_dir, specs, dry_run=a.dry_run)

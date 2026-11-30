@@ -618,11 +618,63 @@ def _same_case(meta: dict[str, Any] | None, base: Path) -> bool:
     return bool((key and key == okey) or (cd and cd == ocd))
 
 
+#: Типове `automerge` FTS5, коли в `fts_config` його не записано.
+FTS_AUTOMERGE_DEFAULT = 4
+
+
+def _fts_automerge(conn: sqlite3.Connection) -> int:
+    """Поточне `automerge` таблиці `fts` (запис у `fts_config` або типове)."""
+    row = None
+    with contextlib.suppress(sqlite3.Error):
+        row = conn.execute("select v from fts_config where k='automerge'").fetchone()
+    try:
+        return int(row[0]) if row is not None else FTS_AUTOMERGE_DEFAULT
+    except (TypeError, ValueError):
+        return FTS_AUTOMERGE_DEFAULT
+
+
+@contextlib.contextmanager
+def _no_automerge(conn: sqlite3.Connection) -> Iterator[None]:
+    """Видалення з FTS без поступового злиття сегментів.
+
+    🔴 Кожне видалення з FTS5 (`contentless_delete`) під типовим `automerge`
+    платить частину «боргу злиття» — переписує великі сегменти, які лишила
+    збірка без `optimize`. На сторі 74 ГБ це ~10 с на сторінку й WAL 2,3 ГБ в
+    одній транзакції (розкладка плівки, 30.11.2026). Замір на синтетичному
+    сторі (3,6 млн рядків, 408 МБ, SQLite 3.49): прогін 1000 стор. — 10,8 с і
+    WAL 291 МБ під злиттям проти 0,2 с і 1 МБ без нього; ціна росла з числом
+    видалених сторінок, доки борг не скінчився.
+
+    Налаштування живе в `fts_config` (постійне), тож воно вимикається й
+    повертається В ТІЙ САМІЙ транзакції: відкат повертає й його. Повертається
+    до вставок, тож вставки зливають як завжди. Борг злиття платить `optimize`
+    великої збірки, а не прибирання прогону.
+    """
+    prev = _fts_automerge(conn)
+    if prev == 0:
+        yield
+        return
+    conn.execute("insert into fts(fts, rank) values('automerge', 0)")
+    try:
+        yield
+    finally:
+        conn.execute("insert into fts(fts, rank) values('automerge', ?)", (prev,))
+
+
 def _delete_run(conn: sqlite3.Connection, run_id: int) -> None:
+    """Прибрати прогін зі стору (у транзакції викликача).
+
+    Рядки FTS — по сторінці (`rowid` між межами сторінки): один спільний
+    відрізок min..max зачепив би чужі сторінки, якщо id прогону не суміжні.
+    Відкладене прибирання FTS (лише `pages`) не годиться: `pages.id` без
+    AUTOINCREMENT, і сирітські рядки FTS лягли б на нову сторінку з тим самим id.
+    """
     pids = [r[0] for r in conn.execute("select id from pages where run_id=?", (run_id,))]
-    for pid in pids:
-        lo, hi = pid << LINE_BITS, ((pid + 1) << LINE_BITS) - 1
-        conn.execute("delete from fts where rowid between ? and ?", (lo, hi))
+    if pids:
+        with _no_automerge(conn):
+            for pid in pids:
+                lo, hi = pid << LINE_BITS, ((pid + 1) << LINE_BITS) - 1
+                conn.execute("delete from fts where rowid between ? and ?", (lo, hi))
     conn.execute("delete from pages where run_id=?", (run_id,))
     conn.execute("delete from sweeps where run_id=?", (run_id,))
     conn.execute("delete from runs where id=?", (run_id,))

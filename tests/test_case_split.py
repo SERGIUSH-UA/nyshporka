@@ -291,6 +291,32 @@ def test_obryv_pislia_poznachky_ne_hubyt_prohoniv(
 
 # ── зняти ────────────────────────────────────────────────────────────────────
 
+def test_undo_bez_perebudovy_kataloh_ne_chipaie_a_stor_onovliuie(
+        space: Path, zbirka: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 30.11.2026 `--undo --no-rebuild` усе одно перебудовував каталог
+    (15–25 хв на плівку). Пачка знять — один `cases build` у кінці; стор
+    оновлюється однаково."""
+    from nyshporka import ops as O
+    from nyshporka.cases import db
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all([RUN, VOICE], force=True))
+    SPL.split(zbirka, MAP)
+    calls: list[Any] = []
+    monkeypatch.setattr(db, "rebuild", lambda *a, **k: calls.append(k))
+    env = O.call("cases.split", {"case_dir": str(zbirka), "undo": True, "rebuild": False})
+
+    assert env.ok, env
+    assert calls == []
+    assert any("nysh cases build" in n for n in env.data["notes"])
+    conn = ST.connect(readonly=True)
+    try:
+        names = set(ST.runs_named(conn))
+    finally:
+        conn.close()
+    assert {RUN, VOICE} <= names and "op25-spr-926" not in names
+
+
 def test_undo_povertaie_yak_bulo(space: Path, zbirka: Path) -> None:
     from nyshporka.cases import chain as C
     from nyshporka.pagestore import store as PS
