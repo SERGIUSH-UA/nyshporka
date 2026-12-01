@@ -783,7 +783,7 @@ _CODE_FORM = re.compile(rf"\d+-\d+-(\d+)[{_IDX}]?")
 def _wellformed(ocr: str) -> bool:
     """OCR має форму ф-о-с, а номер справи — не рік (рік замість номера: 211-1-1843)."""
     m = _CODE_FORM.fullmatch(ocr or "")
-    return bool(m) and not _is_year(m.group(1))
+    return m is not None and not _is_year(m.group(1))
 
 
 def _contradicts(ocr: str, codes: set[str]) -> bool:
