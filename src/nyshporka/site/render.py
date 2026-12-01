@@ -279,12 +279,14 @@ def _build(
     else:
         citation_docs = _load_citation_docs(project_root, docs_dir)
 
-    # 🔴 `note` факту родини, де є живий (private) чи прихований, не друкується
-    # в жодній збірці: «вінчались на вулиці Ринок, 5» — адреса живої людини, як
-    # і `note` її власних фактів (`privacy.redact_person`). Тут, а не в шаблоні,
-    # бо ті самі факти йдуть і в «Життя» кожного з подружжя.
+    # 🔴 Нотатки родини, де є живий (private) чи прихований, — і картки, і
+    # `note` фактів — не друкуються в жодній збірці: «вінчались на вулиці Ринок,
+    # 5» — адреса живої людини, як і нотатки її власної картки
+    # (`privacy.redact_person`). Тут, а не в шаблоні, бо ті самі факти йдуть і в
+    # «Життя» кожного з подружжя.
     closed = {p.id for p in persons_raw if p.private} | set(hidden)
-    families = [f.model_copy(update={"facts": _no_notes(f.facts)})
+    families = [f.model_copy(update={"facts": _no_notes(f.facts),
+                                     "notes": _notes_withheld() if f.notes else ""})
                 if _family_members(f) & closed else f for f in families]
 
     # Persons.

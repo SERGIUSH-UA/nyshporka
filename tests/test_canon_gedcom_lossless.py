@@ -321,10 +321,10 @@ def test_tags_map_to_their_types(space: Path, ged: Path) -> None:
 
 
 def test_unknown_tag_becomes_other_and_is_reported(space: Path, ged: Path) -> None:
-    """Критерій 6."""
+    """Критерій 6: мітка — сам тег, `TYPE` її уточнює, а не заміняє."""
     rep = G.import_file(space, ged)
     xyz = _one(_canon(space)[0][person_id(1)], "other", "Дивне")
-    assert xyz.value == "Дивне: щось" and xyz.date is not None
+    assert xyz.value == "_XYZ (Дивне): щось" and xyz.date is not None
     assert rep.tags["_XYZ"].other == 1 and rep.tags["_XYZ"].unknown
 
 
@@ -630,3 +630,197 @@ def test_html_from_a_foreign_tree_becomes_plain_text(space: Path) -> None:
     assert "Перший абзац\n" in ivan.notes and "Другий & останній" in ivan.notes
     assert "<" not in ivan.notes
     assert _one(ivan, "residence").note == "Адреса з перепису\nкв. 4"
+
+
+# ── друга рецензія PR #48 ────────────────────────────────────────────────────
+def _md(text: str) -> str:
+    """Як сайт роду побачить Markdown картки (без mkdocs, тим самим розбирачем)."""
+    markdown = pytest.importorskip("markdown")
+    return str(markdown.markdown(text, extensions=["md_in_html"]))
+
+
+def test_encoded_markup_does_not_come_back_as_live_html(space: Path) -> None:
+    """🔴 `&lt;script&gt;` у нотатці чужого дерева: розкодування ПІСЛЯ вирізання
+    тегів повертало живий `<script>` у тіло картки, а шаблон друкує його як є."""
+    _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Іван /Тестовий/
+1 DEAT Y
+1 NOTE &lt;script&gt;x()&lt;/script&gt;до &lt;svg onload=x()&gt; після
+1 NOTE [джерело](javascript:alert(1))
+1 RESI
+2 NOTE &lt;img src=y onerror=x()&gt;кв. 4
+0 TRLR
+""")
+    ivan = _read(space, 1)
+    page = _md(ivan.notes)
+    assert "<script" not in page and "<svg" not in page, page
+    assert 'href="javascript' not in page, page
+    assert "<img" not in _one(ivan, "residence").note
+
+
+def test_angle_brackets_that_are_not_html_are_kept(space: Path) -> None:
+    """Імпорт без втрат: «<son>» чи «x < y > z» у нотатці — текст, а не тег."""
+    _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Іван /Тестовий/
+1 DEAT Y
+1 RESI
+2 NOTE John <son> b. 1850
+1 EVEN
+2 TYPE Прибуття
+2 NOTE x < y and z > w
+0 TRLR
+""")
+    ivan = _read(space, 1)
+    assert _one(ivan, "residence").note == "John <son> b. 1850"
+    assert _one(ivan, "other", "Прибуття").note == "x < y and z > w"
+
+
+def test_a_record_without_xref_is_imported(space: Path) -> None:
+    """GEDCOM 7 дозволяє запис без `@xref@`, коли на нього ніхто не посилається.
+    Таблиці будувались за `str(xref)`, а шукались за сирим `None` — KeyError."""
+    rep = _seed(space, """0 HEAD
+1 GEDC
+2 VERS 7.0
+0 INDI
+1 NAME Без /Посилання/
+1 DEAT Y
+0 FAM
+1 MARR
+2 DATE 1900
+0 TRLR
+""")
+    assert (rep.persons, rep.families) == (1, 1)
+    assert _read(space, 1).names
+
+
+def test_tax_lists_and_directories_are_events_not_identifiers(space: Path) -> None:
+    """Податковий список і телефонна книга — свідчення проживання, не номер
+    документа: «tax»/«phone» самі по собі ще не ідентифікатор."""
+    rep = _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Іван /Тестовий/
+1 DEAT Y
+1 EVEN
+2 TYPE Tax List
+2 DATE 1820
+2 PLAC Село
+1 FACT
+2 TYPE Phone Directory
+2 DATE 1950
+1 FACT 12-345
+2 TYPE Tax ID
+0 TRLR
+""")
+    ivan = _read(space, 1)
+    assert _one(ivan, "other", "Tax List").date is not None
+    _one(ivan, "other", "Phone Directory")
+    assert rep.sensitive_skipped == 1, "номер платника податків лишається чутливим"
+
+
+def test_a_bare_line_break_in_an_event_note_does_not_abort_the_import(space: Path) -> None:
+    """🔴 MyHeritage: голий перенос у `2 NOTE`. Латка ставила `2 CONC`, а під
+    нотаткою другого рівня продовження — третього: ged4py падав на всьому файлі."""
+    rep = _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Іван /Тестовий/
+1 DEAT Y
+1 RESI
+2 NOTE <div>рядок один
+<b>рядок два</b></div>
+2 DATE 1900
+0 TRLR
+""")
+    resi = _one(_read(space, 1), "residence")
+    assert "рядок один" in resi.note and "рядок два" in resi.note
+    assert resi.date is not None and rep.preprocess_fixes == 1
+
+
+def test_a_residence_payload_is_an_address_in_the_note(space: Path) -> None:
+    """🔴 `1 RESI вулиця Ринок, 5` — адреса. У `value` вона друкувалась би й у
+    живого, бо сайт ховає лише `note`; тепер вона там, де й `ADDR` події."""
+    _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Жива /Тестова/
+1 BIRT
+2 DATE 1985
+1 RESI вулиця Ринок, 5
+2 DATE 2010
+0 TRLR
+""")
+    resi = _one(_read(space, 1), "residence")
+    assert resi.value is None and resi.note == "Адреса: вулиця Ринок, 5"
+
+
+def test_a_tag_with_a_type_keeps_its_own_label(space: Path) -> None:
+    """`ADOP` + `TYPE Legal` давало просто «Legal» — і в каноні не лишалось,
+    що це було всиновлення, бо всі такі факти мають тип `other`."""
+    _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Іван /Тестовий/
+1 DEAT Y
+1 ADOP
+2 TYPE Legal
+2 DATE 1890
+1 _ABC щось
+2 TYPE Дивне
+0 TRLR
+""")
+    ivan = _read(space, 1)
+    assert _one(ivan, "other", "Adoption").value == "Adoption (Legal)"
+    assert _one(ivan, "other", "_ABC").value == "_ABC (Дивне): щось"
+
+
+def test_death_cause_record_lends_its_date_and_place_to_the_death(space: Path) -> None:
+    rep = _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Іван /Тестовий/
+1 DEAT Y
+1 _DCAUSE тиф
+2 DATE 1900
+2 PLAC Київ
+0 TRLR
+""")
+    death = _one(_read(space, 1), "death")
+    assert death.value == "тиф" and death.date is not None and death.place_id is not None
+    assert rep.subtags_skipped == {}
+
+
+def test_a_void_first_famc_does_not_hide_the_real_parents(space: Path) -> None:
+    """`FAMC @VOID@` першим: батьківською родиною ставало «нічого», а справжня
+    друга FAMC ішла у звіт як «друга батьківська родина»."""
+    rep = _seed(space, """0 HEAD
+1 GEDC
+2 VERS 7.0
+0 @I1@ INDI
+1 NAME Син /Тестовий/
+1 DEAT Y
+1 FAMC @VOID@
+1 FAMC @F1@
+0 @F1@ FAM
+1 CHIL @I1@
+1 NAME Не поле родини
+0 TRLR
+""")
+    assert _read(space, 1).parent_family == family_id(1)
+    assert rep.tags["FAMC"].card == 1
+    assert rep.tags["NAME"].card == 1 and sum(rep.tags["NAME"].skipped.values()) == 1
+
+
+def test_gedcom7_is_recognised_by_gedc_not_by_the_program_version() -> None:
+    """`HEAD.SOUR.VERS 7.x` — версія програми (Legacy 7, RootsMagic 7), а не
+    GEDCOM 7: такий 5.5.1 без CHAR не можна читати як UTF-8."""
+    legacy = b"0 HEAD\n1 SOUR Legacy\n2 VERS 7.5\n1 GEDC\n2 VERS 5.5.1\n0 TRLR\n"
+    seven = b"0 HEAD\n1 SOUR X\n2 VERS 1.0\n1 GEDC\n2 VERS 7.0\n0 TRLR\n"
+    assert G._gedcom7_encoding(legacy) is None
+    assert G._gedcom7_encoding(seven) == "utf-8"
+    assert G._gedcom7_encoding(seven.replace(b"\n", b"\r\n")) == "utf-8"
+
+
+def test_trust_tree_confirms_events_only_with_a_date_or_a_place(space: Path) -> None:
+    """Довідка `--trust-tree`: «факти з датою чи місцем — confirmed». Смерть
+    лише з причиною — не дата й не місце; заняття — атрибут, як і було."""
+    _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Іван /Тестовий/
+1 DEAT
+2 CAUS тиф
+1 OCCU коваль
+0 TRLR
+""", trust_tree=True)
+    ivan = _read(space, 1)
+    assert _one(ivan, "death").status == "hypothesis"
+    assert _one(ivan, "occupation").status == "confirmed"

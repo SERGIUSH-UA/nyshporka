@@ -134,7 +134,7 @@ def fact_summary(fact: Fact, place_lookup: dict[str, str], *, decade_only: bool 
         place_name = place_lookup.get(fact.place_id, fact.place_id)
         bits.append(f"[{place_name}](../places/{fact.place_id}.md)")
     if fact.value:
-        bits.append(fact.value)
+        bits.append(md_text(fact.value))
     body = ", ".join(bits) if bits else "—"
     cite = cite_marks(fact)
     return f"**{head}:** {body}{cite}"
@@ -164,6 +164,25 @@ def plain(text: str | None) -> str:
     return out.replace("[", "(").replace("]", ")")
 
 
+#: Одинарні дужки — посилання й зображення Markdown; подвійні `[[…]]` —
+#: посилання на картку (roamlinks), їх не чіпаємо.
+_MD_BRACKET = re.compile(r"(?<!\[)\[(?!\[)|(?<!\])\](?!\])")
+
+
+def md_text(text: str | None) -> str:
+    """Простий текст → Markdown, що показується саме цим текстом.
+
+    🔴 Значення й нотатки фактів, а з імпорту GEDCOM — і тіло картки, несуть
+    текст чужого дерева, а сайт друкує їх як Markdown. Без екранування `<img
+    onerror=…>` ставав HTML, `[x](javascript:…)` — посиланням, а `{: onclick=…}`
+    наприкінці рядка — атрибутом (`attr_list`). `&` не чіпаємо: сутність
+    показується текстом, а не розміткою.
+    """
+    out = (text or "").replace("\\", "\\\\").replace("<", "&lt;").replace(">", "&gt;")
+    out = out.replace("{", "\\{").replace("}", "\\}")
+    return _MD_BRACKET.sub(lambda m: "\\" + m.group(0), out)
+
+
 #: Стани гіпотези в порядку показу: від того, що чекає рішення людини.
 HYPOTHESIS_ORDER = ("awaiting", "open", "closed")
 
@@ -188,6 +207,7 @@ def register(env: Any, lang: str = "uk") -> None:
     env.filters["format_date"] = _date
     env.filters["fact_label"] = lambda ft: fact_label(ft, lang)
     env.filters["plain"] = plain
+    env.filters["md_text"] = md_text
     # Рядок у лапках без екранування кирилиці: `tojson` пише \uXXXX, і
     # заголовок врізки Markdown показав би саме його.
     env.filters["q"] = lambda v: json.dumps(str(v), ensure_ascii=False)

@@ -110,11 +110,11 @@ private: {{ "true" if person.private else "false" }}
 <span class="nysh-life__what" markdown="span">**{{ f.type | fact_label }}**{% if f.place_id and f.place_id in place_names %} · [{{ place_names[f.place_id] }}](../places/{{ f.place_id }}.md){% endif %}{{ cite_marks(f) }}{% if f.hypothesis and f.hypothesis in hyp_ids %} · [{{ t("hyp.word") }} {{ f.hypothesis }}](../hypotheses/{{ f.hypothesis }}.md){% elif f.status == "hypothesis" %} · <span class="nysh-life__flag is-hyp">{{ t("hyp.word") }}</span>{% endif %}{% if f.status == "disputed" %} · <span class="nysh-life__flag is-disputed">{{ t("disputed.word") }}</span>{% endif %}</span>
 {% if f.value %}
 
-{{ f.value }}
+{{ f.value | md_text }}
 {% endif %}
 {% if f.note %}
 
-{{ f.note | e | replace("\n", "  \n") }}
+{{ f.note | md_text | replace("\n", "  \n") }}
 {% endif %}
 {{ fact_crops(life_crops[loop.index0]) }}
 </li>

@@ -554,3 +554,39 @@ def test_a_fact_note_is_text_not_markup(space: Path) -> None:
     page = (B.build(space, public=False, html=False).out / "docs" / "persons"
             / "I9001.md").read_text(encoding="utf-8")
     assert '<div class="x">' not in page and "&lt;b&gt;двір&lt;/b&gt;" in page
+
+
+def test_a_fact_value_and_note_are_text_not_markup_or_links(space: Path) -> None:
+    """🔴 `value` факту тепер несе вміст `FACT`, `DSCR`, `_XYZ` із чужого дерева,
+    а `| e` у `note` не рятує від Markdown: `[x](javascript:…)` ставав посиланням.
+    Посилання дослідника на картку (`[[I…]]`) лишається посиланням."""
+    markdown = pytest.importorskip("markdown")
+    _w(space, "persons", _p("I9001", "Іван", "Тестовий", "M", born="1850", died="1910",
+                            spouse_families=["F9001"]).model_copy(update={"facts": [
+        Fact(type="other", value="_XYZ: <img src=x onerror=alert(1)>", status="confirmed",
+             citations=_cite()),
+        Fact(type="other", value="[клік](javascript:alert(1))", status="confirmed",
+             citations=_cite()),
+        Fact(type="residence", value="біля [[I9003]]", note="[джерело](javascript:alert(2))",
+             status="confirmed", citations=_cite())]}))
+    page = (B.build(space, public=False, html=False).out / "docs" / "persons"
+            / "I9001.md").read_text(encoding="utf-8")
+    html = markdown.markdown(page, extensions=["md_in_html", "attr_list"])
+    assert "<img src=x" not in html
+    assert 'href="javascript' not in html
+    assert "[[I9003]]" in page, "посилання на картку не екрануються"
+
+
+def test_family_notes_with_a_living_member_stay_off_even_the_private_site(
+        space: Path) -> None:
+    """Нотатки картки родини (тепер і `NOTE` родини з GEDCOM) — той самий наратив,
+    що й `note` її фактів: з живим у родині не друкуються в жодній збірці, як і
+    нотатки картки самої живої особи (`privacy.redact_person`)."""
+    _w(space, "persons", _p("I9006", "Тарас", "Тестовий", "M", born="1880", died="1950",
+                            spouse_families=["F9003"]))
+    _w(space, "persons", _p("I9005", "Олена", "Тестова", "F", born="1985",
+                            private=True, spouse_families=["F9003"]))
+    _w(space, "families", Family(id="F9003", husband="I9006", wife="I9005",
+                                 notes="вінчались на вулиці Ринок, 5"))
+    docs = B.build(space, public=False, html=False).out / "docs"
+    assert "вулиці Ринок" not in _text(docs)
