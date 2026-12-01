@@ -24,3 +24,348 @@ def test_new_fact_types_and_the_note_are_an_extension_of_the_model() -> None:
     # R8: картка, засіяна старою версією, — без поля `note` — читається як і була.
     old = Fact.model_validate({"type": "birth", "status": "hypothesis"})
     assert old.note == ""
+
+
+# ── імпорт ───────────────────────────────────────────────────────────────────
+from pathlib import Path  # noqa: E402
+
+import pytest  # noqa: E402
+
+from nyshporka.canon import check as C  # noqa: E402
+from nyshporka.canon import gedcom as G  # noqa: E402
+from nyshporka.core import workspace as W  # noqa: E402
+from nyshporka.ids import family_id, person_id  # noqa: E402
+from nyshporka.models import Family, Person  # noqa: E402
+from nyshporka.storage.files import read_family, read_person  # noqa: E402
+
+pytest.importorskip("ged4py")
+
+# Усі теги з п. 1А issue #45: GEDCOM 5.5.1/7 і розширення Ancestry, плюс
+# невідомий `_XYZ`, чутливе, службове й посилання на нотатку, якої немає.
+# Ivan (I1) помер — не private; Maria (I2) — `DEAT Y`, теж не private; Онука
+# (I3) — жива; I4 — без смерті, але `RESN confidential`.
+ALL_TAGS = """0 HEAD
+1 CHAR UTF-8
+1 GEDC
+2 VERS 5.5.1
+0 @I1@ INDI
+1 NAME Іван /Коваль/
+1 SEX M
+1 BIRT
+2 DATE 1850
+2 PLAC Село, Повіт, Губернія
+1 CHRA
+2 DATE 1870
+1 DEAT
+2 DATE 1910
+2 CAUS тиф
+2 AGE 60
+1 BURI
+2 DATE 1910
+1 CREM
+2 DATE 1910
+1 IMMI
+2 DATE 1880
+2 PLAC New York, USA
+2 NOTE Судно Kaiser, порт Гамбург
+1 NATU
+2 DATE 1890
+1 EMIG
+2 DATE 1879
+1 CENS
+2 DATE 1900
+2 ADDR 12 Main st
+3 CITY Chicago
+1 CONF
+1 FCOM
+1 BARM
+1 BASM
+1 BLES
+1 ADOP
+1 ORDN
+1 GRAD
+2 DATE 1872
+1 RETI
+2 DATE 1905
+1 PROB
+2 DATE 1911
+1 WILL
+2 DATE 1909
+1 DSCR високий
+1 TITL пан
+1 PROP хата
+1 CAST міщанин
+1 NCHI 3
+1 NMR 1
+1 OCCU коваль
+2 CONC  і слюсар
+2 PLAC Чикаго
+1 EVEN
+2 TYPE Прибуття
+2 DATE 1880
+2 PLAC New York, USA
+2 NOTE @N1@
+1 FACT блакитні
+2 TYPE Колір очей
+1 _MILT
+2 DATE 1898
+2 NOTE рядовий
+2 SOUR @S1@
+1 _MDCL астма
+1 _FUN
+2 DATE 1910
+1 _DCAUSE тиф
+1 _DEG бакалавр
+1 _ELEC староста
+1 _EMPLOY фабрика
+1 _EXCM
+1 _XYZ щось
+2 TYPE Дивне
+2 DATE 1890
+1 IDNO 12345
+1 SSN 123-45-6789
+1 _MILTID 777
+1 EMAIL скринька-коваля
+1 PHON 555
+1 ADDR вулиця Ринок, 1
+1 _UID ABC
+1 CHAN
+2 DATE 1 JAN 2020
+1 SOUR @S1@
+1 RIN 101
+1 FAMS @F1@
+1 NOTE Нотатка особи
+1 NOTE @N2@
+1 NOTE @N9@
+0 @I2@ INDI
+1 NAME Марія /Коваль/
+1 SEX F
+1 BIRT
+2 DATE 1855
+1 DEAT Y
+1 RESI
+2 DATE весна 1897
+1 FAMS @F1@
+1 SSN 999
+0 @I3@ INDI
+1 NAME Онука /Коваль/
+1 SEX F
+1 BIRT
+2 DATE 1990
+1 SSN 111
+0 @I4@ INDI
+1 NAME Прихований /Коваль/
+1 BIRT
+2 DATE 1800
+1 RESN confidential
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 ENGA
+2 DATE 1874
+1 MARB
+2 DATE 1875
+1 MARR
+2 DATE 1875
+2 HUSB
+3 AGE 25
+2 WIFE
+3 AGE 20
+1 MARC
+1 MARL
+1 MARS
+1 ANUL
+1 DIVF
+1 DIV
+1 _SEPR
+1 CENS
+2 DATE 1900
+1 RESI вулиця Ринок
+1 EVEN
+2 TYPE Переїзд
+1 FACT
+2 TYPE Віно
+1 NCHI 3
+1 NOTE Нотатка родини
+1 _UID FAMUID
+0 @N1@ NOTE Пасажирський список
+1 CONT рядок 2
+0 @N2@ NOTE Спільна нотатка
+0 @S1@ SOUR
+1 TITL Перепис
+0 TRLR
+"""
+
+
+@pytest.fixture
+def space(tmp_path: Path) -> Path:
+    (tmp_path / W.MARKER).write_text('[workspace]\nschema = 1\nname = "t"\n', encoding="utf-8")
+    W.use(W.Workspace(root=tmp_path, name="t", origin="test"))
+    return tmp_path
+
+
+@pytest.fixture
+def ged(tmp_path: Path) -> Path:
+    p = tmp_path / "incoming" / "all.ged"
+    p.parent.mkdir()
+    p.write_text(ALL_TAGS, encoding="utf-8")
+    return p
+
+
+def _level1_tags(text: str) -> dict[str, int]:
+    """Скільки разів кожен тег першого рівня трапляється в записах INDI і FAM."""
+    out: dict[str, int] = {}
+    inside = False
+    for line in text.splitlines():
+        parts = line.split(" ")
+        if parts[0] == "0":
+            inside = len(parts) > 2 and parts[2] in ("INDI", "FAM")
+        elif parts[0] == "1" and inside:
+            out[parts[1]] = out.get(parts[1], 0) + 1
+    return out
+
+
+def _canon(space: Path) -> tuple[dict[str, Person], Family]:
+    canonical = space / "data" / "canonical"
+    persons = {pid: read_person(canonical / "persons" / f"{pid}.md")
+               for pid in (person_id(i) for i in range(1, 5))}
+    return persons, read_family(canonical / "families" / f"{family_id(1)}.md")
+
+
+def _one(p: Person | Family, kind: str, value_has: str = "") -> Fact:
+    hits = [f for f in p.facts if f.type == kind and value_has in (f.value or "")]
+    assert len(hits) == 1, (kind, value_has, [f.model_dump() for f in p.facts])
+    return hits[0]
+
+
+def test_no_first_level_tag_is_dropped_silently(space: Path, ged: Path) -> None:
+    """Критерій 1: на кожне входження тегу — рядок звіту: факт, картка чи пропуск
+    з причиною. Сума звіту дорівнює лічбі по файлу — тег за тегом."""
+    rep = G.import_file(space, ged)
+    expected = _level1_tags(ALL_TAGS)
+    got = {tag: c.total for tag, c in rep.tags.items()}
+    assert got == expected
+    for tag, c in rep.tags.items():
+        assert all(reason for reason in c.skipped), f"{tag}: пропуск без причини"
+
+
+def test_even_and_occu_with_plac_get_a_place(space: Path, ged: Path) -> None:
+    """Критерій 2: `_attr` не читав PLAC — заняття й події з TYPE були без місця."""
+    G.import_file(space, ged)
+    ivan = _canon(space)[0][person_id(1)]
+    occu = _one(ivan, "occupation", "коваль")
+    assert occu.place_id is not None
+    assert occu.value == "коваль і слюсар", "CONC склеюється, а не обрізається"
+    even = _one(ivan, "other", "Прибуття")
+    assert even.place_id is not None and even.date is not None
+
+
+def test_notes_go_to_the_fact_and_to_the_card_body(space: Path, ged: Path) -> None:
+    """Критерій 3: NOTE під подією → `note` факту, NOTE запису → тіло картки,
+    зокрема за посиланням `@N…@`; посилання в нікуди — у звіті, а не мовчки."""
+    rep = G.import_file(space, ged)
+    persons, fam = _canon(space)
+    ivan = persons[person_id(1)]
+    assert "Судно Kaiser" in _one(ivan, "immigration").note
+    assert _one(ivan, "other", "Прибуття").note == "Пасажирський список\nрядок 2"
+    assert _one(ivan, "military").note == "рядовий"
+    assert "GEDCOM" in ivan.notes
+    assert "Нотатка особи" in ivan.notes and "Спільна нотатка" in ivan.notes
+    assert "Нотатка родини" in fam.notes
+    assert "@N9@" in rep.broken_refs
+
+
+def test_age_addr_and_unparsed_date_are_kept_in_the_note(space: Path, ged: Path) -> None:
+    G.import_file(space, ged)
+    persons, fam = _canon(space)
+    ivan, maria = persons[person_id(1)], persons[person_id(2)]
+    assert "60" in _one(ivan, "death").note
+    census = _one(ivan, "census").note
+    assert "12 Main st" in census and "Chicago" in census
+    marriage = _one(fam, "marriage").note
+    assert "25" in marriage and "20" in marriage
+    # Дату, яку ged4py не розібрав, не викидаємо: її текст — у нотатці факту.
+    resi = _one(maria, "residence")
+    assert resi.date is None and "весна 1897" in resi.note
+
+
+def test_cause_of_death_is_the_value_of_the_death(space: Path, ged: Path) -> None:
+    """Критерій 4; `DEAT Y` — прапорець «подія була», а не значення."""
+    G.import_file(space, ged)
+    persons, _ = _canon(space)
+    assert _one(persons[person_id(1)], "death").value == "тиф"
+    assert _one(persons[person_id(2)], "death").value is None
+
+
+def test_tags_map_to_their_types(space: Path, ged: Path) -> None:
+    """Критерій 5 і решта таблиці R3."""
+    rep = G.import_file(space, ged)
+    persons, fam = _canon(space)
+    ivan = persons[person_id(1)]
+    for kind in ("military", "naturalization", "immigration", "census", "cremation",
+                 "probate", "will", "graduation", "retirement", "confirmation",
+                 "emigration", "burial"):
+        _one(ivan, kind)
+    assert _one(ivan, "description").value == "високий"
+    assert _one(ivan, "title").value == "пан"
+    assert len([f for f in ivan.facts if f.type == "baptism"]) == 1, "CHRA → хрещення"
+    assert _one(ivan, "other", "Колір очей").value == "Колір очей: блакитні"
+    assert _one(ivan, "other", "Medical").value == "Medical: астма"
+    assert _one(ivan, "other", "Funeral").date is not None, "_FUN — не поховання"
+    _one(fam, "engagement")
+    _one(fam, "marriage")
+    _one(fam, "divorce")
+    assert _one(fam, "other", "Marriage banns").date is not None, "оголошення — не шлюб"
+    _one(fam, "other", "Переїзд")
+    assert (rep.tags["_MILT"].typed, rep.tags["FACT"].other) == (1, 2)
+
+
+def test_unknown_tag_becomes_other_and_is_reported(space: Path, ged: Path) -> None:
+    """Критерій 6."""
+    rep = G.import_file(space, ged)
+    xyz = _one(_canon(space)[0][person_id(1)], "other", "Дивне")
+    assert xyz.value == "Дивне: щось" and xyz.date is not None
+    assert rep.tags["_XYZ"].other == 1 and rep.tags["_XYZ"].unknown
+
+
+def test_identifiers_are_not_imported_without_the_flag(space: Path, ged: Path) -> None:
+    """Критерій 7: SSN, IDNO, контакти — лише з прапорцем і лише не-private."""
+    rep = G.import_file(space, ged)
+    for p in _canon(space)[0].values():
+        text = " ".join(f"{f.value} {f.note}" for f in p.facts)
+        for secret in ("123-45-6789", "999", "111", "12345", "777", "скринька-коваля", "555"):
+            assert secret not in text, (p.id, secret)
+    assert sum(rep.tags["SSN"].skipped.values()) == 3
+    assert rep.sensitive_skipped == 8
+
+
+def test_identifiers_with_the_flag_only_for_the_not_private(space: Path, ged: Path) -> None:
+    rep = G.import_file(space, ged, G.Options(include_identifiers=True))
+    persons, _ = _canon(space)
+    assert _one(persons[person_id(2)], "other", "SSN").value == "SSN: 999"
+    assert not [f for f in persons[person_id(3)].facts if "111" in (f.value or "")]
+    assert rep.tags["SSN"].other == 2 and sum(rep.tags["SSN"].skipped.values()) == 1
+
+
+def test_resn_confidential_makes_the_person_private(space: Path, ged: Path) -> None:
+    G.import_file(space, ged)
+    persons, _ = _canon(space)
+    assert persons[person_id(4)].private
+    assert not persons[person_id(1)].private and not persons[person_id(2)].private
+
+
+def test_dry_run_reports_the_same_as_the_real_run(space: Path, ged: Path) -> None:
+    dry = G.import_file(space, ged, dry_run=True).as_dict()
+    real = G.import_file(space, ged).as_dict()
+    for k in ("written",):
+        dry.pop(k), real.pop(k)
+    assert dry == real
+    assert real["records_skipped"] == {"SOUR": 1}
+    assert real["subtags_skipped"]["SOUR"] == 1
+
+
+def test_canon_from_every_tag_passes_the_check(space: Path, ged: Path) -> None:
+    """Критерій 8 з іншого боку: що б не принесло дерево, канон читається."""
+    G.import_file(space, ged)
+    report = C.check(space)
+    assert report.ok, [i for i in report.issues if i.severity == "ERROR"]
