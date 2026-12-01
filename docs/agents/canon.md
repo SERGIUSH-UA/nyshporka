@@ -123,38 +123,26 @@ aliases: []
   `baptism`, `confirmation`, `burial`, `cremation`, `residence`, `census`,
   `occupation`, `education`, `graduation`, `retirement`, `military`,
   `emigration`, `immigration`, `naturalization`, `religion`, `nationality`,
-  `will`, `probate`, `description`, `title`, `other`; `value` — значення
-  («коваль», причина смерті, для `other` — «<мітка>: <значення>»); `note` —
-  супровід без окремого поля (вік, адреса, зміст запису). `note` живого сайт не
+  `will`, `probate`, `description`, `title`, `other`. `value` — зміст
+  («коваль», причина смерті; в `other` — «<мітка>: <значення>»), `note` —
+  супровід без свого поля (вік, адреса, текст запису). `note` живого сайт не
   друкує.
 
-## Засів із GEDCOM: що куди йде
+## Засів із GEDCOM
 
-`nysh canon import` — лише в порожній канон. 🔴 **Нуль мовчки пропущених
-тегів**: кожен тег першого рівня `INDI`/`FAM` у звіті — фактом, `other`, у
-картку або пропущено з причиною. Звіт друкується і з `--dry-run`; читай його
-ДО того, як сказати людині «дерево перенесено».
+✅ Приймач `nysh canon import` (і з `--dry-run`) — звіт по тегах: кожен тег
+першого рівня `INDI`/`FAM` став фактом, `other`, частиною картки або пропуском
+**з причиною**. Перш ніж сказати людині «дерево перенесено», назви пропущене:
+рядки «пропущено», невідомі теги, `subtags_skipped`, `broken_refs`.
 
-| що в GEDCOM | що в каноні |
-|---|---|
-| `BIRT` `DEAT` `BAPM`/`CHR`/`CHRA` `BURI` `CREM` `EMIG` `IMMI` `NATU` `CENS` `RESI` `CONF` `PROB` `WILL` `GRAD` `RETI` `OCCU`/`_EMPLOY` `EDUC`/`_DEG` `RELI` `NATI` `DSCR` `TITL` `_MILT`; родина: `MARR` `DIV` `ENGA` | факт свого типу |
-| `EVEN` `FACT` `FCOM` `BARM` `BASM` `BLES` `ADOP` `ORDN` `PROP` `CAST` `NCHI` `NMR` `_MDCL` `_FUN` `_ELEC` `_EXCM` `NO`, обряди LDS; родина: `MARB` `MARC` `MARL` `MARS` `ANUL` `DIVF` `_SEPR` | `other`, `value` = «<`TYPE` або назва тегу>: <значення>» |
-| невідомий тег (`_XYZ`) | `other` із самим тегом за мітку + рядок «невідомий» у звіті |
-| `NAME` `SEX` `FAMC` `FAMS` `HUSB` `WIFE` `CHIL` `OBJE` `RIN` `NOTE`/`SNOTE` `RESN` | частина картки; `NOTE` запису — у тіло під «З GEDCOM»; `RESN confidential` особи → `private: true`, родини — `private: true` подружжю; `OBJE` родини — пропуск (медіа в картці родини немає) |
-| `SSN` `IDNO` `_MILTID` `EMAIL` `PHON` `FAX` `WWW` `ADDR` першого рівня, схожі (`_SSN`, `EMAI`, `_PHONE`, `_URL`…), `FACT`/`EVEN` з `TYPE` на кшталт «SSN», «Passport», «ID» | 🔴 пропуск; `--include-identifiers` — `other`, лише для не-`private` (контакти родини — коли ніхто з її людей не `private`) |
-| подія з `RESN confidential` | пропуск із причиною |
-| `SOUR` `CHAN` `_UID`/`UID`/`REFN`/`AFN`/`RFN` `SUBM` `ASSO` `ALIA` | пропуск із причиною |
-
-Під подією: `DATE`, `PLAC` (і для атрибутів), `TYPE`, значення тегу; `CAUS`
-смерті й `_DCAUSE` — `value` факту смерті (без `DEAT` смерть не створюється —
-`other`, щоб не зняти `private`); `NOTE` (і `@N…@`), `AGE`, `ADDR`, вік
-подружжя, нерозібрана дата — `note`. HTML із нотаток (MyHeritage) стає
-текстом. `SOUR` під подією не переноситься:
-цитатою всіх фактів лишається сам файл. Що не перенеслось — `subtags_skipped`
-і `records_skipped` у звіті; посилання в нікуди — `broken_refs`.
-
-🛑 `--include-identifiers` ставиться лише з прямої згоди людини: це номери
-документів і контакти, і з канону вони йдуть далі — на сайт і в Супрягу.
+* `NOTE`, `AGE`, `ADDR` під подією й нерозібрана дата → `note` факту; `NOTE`
+  запису → тіло картки під «З GEDCOM». HTML стає текстом.
+* `RESN confidential` → `private: true` (у родини — подружжю); подія з ним
+  не переноситься.
+* 🛑 Ідентифікатори й контакти (`SSN`, `IDNO`, `EMAIL`, `PHON`, `ADDR` першого
+  рівня, `FACT` з `TYPE SSN`…) пропускаються. `--include-identifiers` переносить
+  їх лише для не-`private` і лише з прямої згоди людини: з канону вони йдуть на
+  сайт.
 
 ---
 
