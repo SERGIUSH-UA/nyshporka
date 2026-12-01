@@ -942,3 +942,103 @@ def peredachi_commons(
         console.print(f"[warn]![/warn] {_e(exc)}")
         raise typer.Exit(code=1) from None
     console.print(f"✅ {_e(got.get('text'))}")
+
+
+@peredachi_app.command("zalyty")
+@route("opys peredachi zalyty", skill="read-opys", mutates=True, tier="rare",
+       when="власник: залити передані скани описів на Commons і записати адреси одним кроком")
+def peredachi_zalyty(
+    peredacha: int = typer.Option(0, "--peredacha", help="лише ця передача (номер зі `spysok`)"),
+    nazva: str = typer.Option("", "--nazva", help="з --peredacha: своя назва файла на Commons"),
+    roky: str = typer.Option("", "--roky", help="з --peredacha: роки опису «1795» чи «1795-1830»"),
+    zalyty: bool = typer.Option(False, "--zalyty",
+                                help="справді заливати; без прапорця — лише назви й сторінки опису"),
+) -> None:
+    """Готові скани описів зі сховища → Wikimedia Commons (обліковий запис `nysh commons login`) →
+    адреса в джерела описів. Скан зі сховища прибирає сервер, лише коли SHA-1 на Commons збігся.
+
+    Без `--zalyty` нічого не шле: друкує назву файла й сторінку опису кожного скану."""
+    import re
+    import tempfile
+    from pathlib import Path
+
+    from nyshporka.commons_zalyv import oblik
+    from nyshporka.commons_zalyv import tekst as T
+    from nyshporka.commons_zalyv.api import Commons, ZalyvError, sha1_faila
+    from nyshporka.opysy import remote as R
+    from nyshporka.share.upload import UploadError
+
+    if (nazva or roky) and not peredacha:
+        console.print("[warn]![/warn] --nazva і --roky — лише з --peredacha")
+        raise typer.Exit(code=1)
+    roky_ = [int(x) for x in re.findall(r"\d{4}", roky)]
+    try:
+        rows = R.peredachi(vyd="skan").get("rows") or []
+    except UploadError as exc:
+        console.print(f"[warn]![/warn] {_e(exc)}")
+        raise typer.Exit(code=1) from None
+    if peredacha:
+        rows = [r for r in rows if int(r.get("peredacha") or 0) == peredacha]
+    if not rows:
+        console.print("готових сканів немає" + (f" (#{peredacha})" if peredacha else ""))
+        return
+    ob = None
+    if zalyty:
+        try:
+            ob = oblik.vziaty()
+        except oblik.OblikError as exc:
+            console.print(f"[warn]![/warn] {_e(exc)}")
+            raise typer.Exit(code=1) from None
+    zbii = 0
+    c = Commons() if ob is not None else None
+    try:
+        if c is not None and ob is not None:
+            try:
+                c.uviity(ob.user, ob.password)
+                c.perevirka_prav()
+            except ZalyvError as exc:
+                console.print(f"[warn]![/warn] {_e(exc)}")
+                raise typer.Exit(code=1) from None
+        for r in rows:
+            pid, m = int(r["peredacha"]), r.get("meta") or {}
+            try:
+                a = T.arkhiv(str(m.get("repo") or ""))
+                imia = (nazva if nazva.startswith("File:") else f"File:{nazva}") if nazva \
+                    else T.nazva_opysu(a, str(m.get("fond") or ""), str(m.get("opys") or ""))
+                if not imia.lower().endswith((".pdf", ".djvu")):
+                    imia += Path(str(r.get("imia") or ".pdf")).suffix.lower() or ".pdf"
+                opys_tekst = f"{a.skor} фонд {m.get('fond')} опис {m.get('opys')}"
+                storinka = T.storinka(a, opys_tekst=opys_tekst, fond=str(m.get("fond") or ""),
+                                      opys=str(m.get("opys") or ""),
+                                      rik_vid=min(roky_) if roky_ else None,
+                                      rik_do=max(roky_) if roky_ else None)
+                console.print(f"#{pid} → [bold]{_e(imia)}[/bold] · "
+                              f"{round((r.get('bytes') or 0) / 1048576, 1)} МБ")
+                if c is None:
+                    console.print(_e(storinka), markup=False, highlight=False)
+                    continue
+                with tempfile.TemporaryDirectory(prefix="nysh-commons-") as tmp:
+                    fail = Path(tmp) / f"{pid}{Path(imia).suffix}"
+                    R.peredachu_zavantazhyty(str(r.get("url") or ""), fail, str(r.get("sha256") or ""))
+                    sha1 = sha1_faila(fail)
+                    if r.get("sha1") and sha1 != r["sha1"]:
+                        raise ZalyvError("SHA-1 завантаженого не збігся з прийнятим сервером")
+                    vzhe = c.za_sha1(sha1)
+                    zapys = c.fail(vzhe[0]) if vzhe else c.zalyty(
+                        fail, imia, storinka, "Nyshporka: скан опису фонду, переданий автором "
+                        "внеску в Засіки", sha1=sha1)
+                    if zapys is None:
+                        raise ZalyvError(f"Commons назвав {vzhe[0]}, але файла не видно")
+                got = R.skan_na_commons(pid, zapys.url)
+                console.print(f"  ✅ {'залито' if zapys.nove else 'вже був'}: {_e(zapys.url)} · "
+                              f"{_e(got.get('text'))}")
+            except (ZalyvError, UploadError) as exc:
+                zbii += 1
+                console.print(f"  [warn]![/warn] #{pid}: {_e(exc)}")
+    finally:
+        if c is not None:
+            c.close()
+    if c is None:
+        console.print("[dim]нічого не залито — справді заливати: --zalyty[/dim]")
+    if zbii:
+        raise typer.Exit(code=1)
