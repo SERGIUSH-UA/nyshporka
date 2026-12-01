@@ -378,6 +378,9 @@ class ImportArgs(BaseModel):
                                     description="без смерті й народжені від цього року — живі")
     trust_tree: bool = Field(default=False,
                              description="факти з датою чи місцем — confirmed, а не hypothesis")
+    include_identifiers: bool = Field(
+        default=False,
+        description="переносити SSN, IDNO, контакти — лише для осіб, не позначених private")
     dry_run: bool = Field(default=False, description="лише порахувати, нічого не писати")
 
 
@@ -396,7 +399,8 @@ def canon_import(a: ImportArgs) -> Envelope:
 
     opts = G.Options(source_id=a.source_id, source_title=a.source_title,
                      authority=a.authority, alias_prefix=a.alias_prefix,
-                     private_born_after=a.private_born_after, trust_tree=a.trust_tree)
+                     private_born_after=a.private_born_after, trust_tree=a.trust_tree,
+                     include_identifiers=a.include_identifiers)
     try:
         rep = G.import_file(_root(), Path(a.file).expanduser(), opts, dry_run=a.dry_run)
     except G.GedcomError as exc:
@@ -405,7 +409,23 @@ def canon_import(a: ImportArgs) -> Envelope:
     if rep.private:
         env.warn("private_persons",
                  f"{rep.private} осіб позначено живими (private): без дати смерті й "
-                 f"народжені від {a.private_born_after} або без року народження")
+                 f"народжені від {a.private_born_after} або без року народження, "
+                 f"або закриті в самому дереві (RESN confidential/privacy)")
+    if rep.sensitive_skipped:
+        env.warn("identifiers_skipped",
+                 f"{rep.sensitive_skipped} ідентифікаторів і контактів (SSN, IDNO, EMAIL…) "
+                 f"не перенесено" + ("" if a.include_identifiers
+                                     else " — перенести для неживих: --include-identifiers"))
+    if unknown := sorted(t for t, c in rep.tags.items() if c.unknown):
+        env.warn("unknown_tags",
+                 f"невідомі теги перенесено як other з тегом за мітку: {', '.join(unknown)}")
+    if rep.broken_refs:
+        env.warn("broken_refs",
+                 f"посилань на записи, яких у файлі немає: {len(rep.broken_refs)} "
+                 f"({', '.join(rep.broken_refs[:5])}{'…' if len(rep.broken_refs) > 5 else ''})")
+    if rep.dates_as_text:
+        env.warn("dates_as_text",
+                 f"дат, яких розбирач не зрозумів: {rep.dates_as_text} — їхній текст у note факту")
     if a.dry_run:
         env.warn("dry_run", "пробний прогін — нічого не записано")
     return env

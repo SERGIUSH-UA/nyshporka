@@ -369,3 +369,33 @@ def test_canon_from_every_tag_passes_the_check(space: Path, ged: Path) -> None:
     G.import_file(space, ged)
     report = C.check(space)
     assert report.ok, [i for i in report.issues if i.severity == "ERROR"]
+
+
+# ── оп і командний рядок ─────────────────────────────────────────────────────
+def test_the_op_takes_the_flag_and_warns_about_skipped_identifiers(space: Path, ged: Path) -> None:
+    from nyshporka import ops as O
+
+    env = O.call("canon.import", {"file": str(ged), "dry_run": True})
+    assert env.ok and env.data["sensitive_skipped"] == 8
+    assert env.data["tags"]["FACT"]["other"] == 2
+    codes = {w.code for w in env.warnings}
+    assert {"identifiers_skipped", "broken_refs", "dates_as_text"} <= codes
+    env = O.call("canon.import", {"file": str(ged), "include_identifiers": True})
+    assert env.ok and env.data["written"] and env.data["sensitive_skipped"] == 1
+
+
+def test_the_cli_prints_what_went_where_by_tag(space: Path, ged: Path) -> None:
+    """R6: і `--dry-run`, і справжній прогін друкують звіт по тегах."""
+    from typer.testing import CliRunner
+
+    from nyshporka.cli import app
+
+    res = CliRunner().invoke(app, ["canon", "import", str(ged), "--dry-run"])
+    assert res.exit_code == 0, res.output
+    lines = {ln.split()[0]: ln for ln in res.output.splitlines() if ln.strip()}
+    assert "FACT" in lines and "_XYZ" in lines and "SSN" in lines
+    assert "--include-identifiers" in lines["SSN"]
+    assert "невідомий" in lines["_XYZ"]
+    res = CliRunner().invoke(app, ["canon", "import", str(ged), "--include-identifiers"])
+    assert res.exit_code == 0, res.output
+    assert "FACT" in res.output
