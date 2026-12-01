@@ -512,3 +512,45 @@ def test_a_fact_note_shows_in_the_life_and_hides_with_the_card_notes(space: Path
     docs = B.build(space, public=True, html=False).out / "docs"
     assert "Судно Kaiser" in (docs / "persons" / "I9001.md").read_text(encoding="utf-8")
     assert "Вік: 20" not in _text(docs), "Петро — батько прихованої: нотатки не публікуються"
+
+
+def test_a_recent_cremation_counts_as_a_recent_death(space: Path) -> None:
+    """Кремація (і спадкова справа) без запису смерті — та сама смерть, що й
+    поховання: недавня означає живих найближчих (#45 — до нього `CREM` і
+    `PROB` губились при імпорті, тож і не публікувались)."""
+    from nyshporka.site.config import SiteConfig
+
+    cfg = SiteConfig()
+    recent = cfg.died_after + 1
+    cremated = _p("I9101", "Петро", "Тестовий", "M", born="1910")
+    cremated.facts.append(Fact(type="cremation", date=GedDate(value=str(recent))))
+    probated = _p("I9102", "Павло", "Тестовий", "M", born="1910")
+    probated.facts.append(Fact(type="probate", date=GedDate(value=str(recent))))
+    hidden = PUB.hidden_ids([cremated, probated], cfg)
+    assert {"I9101", "I9102"} <= hidden
+
+
+def test_a_living_spouse_keeps_the_family_fact_notes_off_even_the_private_site(
+        space: Path) -> None:
+    """`note` живого не друкується й у приватній збірці — і нотатка шлюбу теж:
+    «вінчались на вулиці Ринок, 5» — адреса живої людини."""
+    _w(space, "persons", _p("I9006", "Тарас", "Тестовий", "M", born="1880", died="1950",
+                            spouse_families=["F9003"]))
+    _w(space, "persons", _p("I9005", "Олена", "Тестова", "F", born="1885",
+                            private=True, spouse_families=["F9003"]))
+    _w(space, "families", Family(
+        id="F9003", husband="I9006", wife="I9005",
+        facts=[Fact(type="marriage", date=GedDate(value="1910"), status="confirmed",
+                    note="вінчались на вулиці Ринок, 5", citations=_cite())]))
+    docs = B.build(space, public=False, html=False).out / "docs"
+    assert "вулиці Ринок" not in _text(docs)
+
+
+def test_a_fact_note_is_text_not_markup(space: Path) -> None:
+    _w(space, "persons", _p("I9001", "Іван", "Тестовий", "M", born="1850", died="1910",
+                            spouse_families=["F9001"]).model_copy(update={"facts": [
+        Fact(type="residence", note="<div class=\"x\">кв. 4 & <b>двір</b>",
+             status="confirmed", citations=_cite())]}))
+    page = (B.build(space, public=False, html=False).out / "docs" / "persons"
+            / "I9001.md").read_text(encoding="utf-8")
+    assert '<div class="x">' not in page and "&lt;b&gt;двір&lt;/b&gt;" in page

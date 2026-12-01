@@ -456,3 +456,177 @@ def test_the_dashboard_card_shows_the_fact_note() -> None:
     facts = re.search(r"const facts = \(c\.facts \|\| \[\]\)\.map\(.*?\.join\(''\);", js, re.S)
     assert facts, "рядок фактів у картці не знайдено"
     assert "f.note" in facts.group(0) and "esc(f.note)" in facts.group(0)
+
+
+# ── межові випадки з рецензії гілки ──────────────────────────────────────────
+def _seed(space: Path, text: str, **opts: object) -> G.ImportReport:
+    p = space / "incoming" / "edge.ged"
+    p.parent.mkdir(exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+    return G.import_file(space, p, G.Options(**opts))  # type: ignore[arg-type]
+
+
+def _read(space: Path, i: int) -> Person:
+    return read_person(space / "data" / "canonical" / "persons" / f"{person_id(i)}.md")
+
+
+_HEAD = "0 HEAD\n1 CHAR UTF-8\n1 GEDC\n2 VERS 5.5.1\n"
+
+
+def test_identifiers_outside_the_fixed_list_are_still_identifiers(space: Path) -> None:
+    """🔴 R7 називає клас («`_EMAIL` тощо»), а не перелік: `_SSN`, `EMAI`,
+    `_PHONE` чи `FACT` з `TYPE SSN` живої людини не мусять опинитися в каноні."""
+    rep = _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Жива /Тестова/
+1 BIRT
+2 DATE 1985
+1 _SSN 222-33-4444
+1 EMAI скринька
+1 _PHONE 555-0101
+1 FACT 333-44-5555
+2 TYPE Social Security Number
+1 EVEN 444-55-6666
+2 TYPE SSN
+1 FACT блакитні
+2 TYPE Колір очей
+0 @I2@ INDI
+1 NAME Покійний /Тестовий/
+1 DEAT Y
+1 FACT 777-88-9999
+2 TYPE SSN
+0 TRLR
+""", include_identifiers=True)
+    text = " ".join(f"{f.value} {f.note}" for f in _read(space, 1).facts)
+    for secret in ("222-33", "скринька", "555-0101", "333-44", "444-55"):
+        assert secret not in text, secret
+    assert "Колір очей: блакитні" in text, "звичайний FACT лишається фактом"
+    assert rep.sensitive_skipped == 5
+    assert _one(_read(space, 2), "other", "777").value == "SSN: 777-88-9999"
+
+
+def test_family_media_and_restriction_are_not_reported_as_carried(space: Path) -> None:
+    """У картки родини немає медіа: фото весілля — пропуск із причиною, а не
+    «у картку». `RESN` родини закриває подружжя, а контакти родини з живою
+    дитиною не пишуться навіть із прапорцем."""
+    rep = _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Чоловік /Тестовий/
+1 DEAT Y
+1 FAMS @F1@
+0 @I2@ INDI
+1 NAME Дружина /Тестова/
+1 DEAT Y
+1 FAMS @F1@
+0 @I3@ INDI
+1 NAME Батько /Тестовий/
+1 DEAT Y
+1 FAMS @F2@
+0 @I4@ INDI
+1 NAME Дитина /Тестова/
+1 BIRT
+2 DATE 1990
+1 FAMC @F2@
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 RESN confidential
+1 OBJE
+2 FILE wedding.jpg
+0 @F2@ FAM
+1 HUSB @I3@
+1 CHIL @I4@
+1 PHON 555-0200
+0 TRLR
+""", include_identifiers=True)
+    assert rep.tags["OBJE"].card == 0 and sum(rep.tags["OBJE"].skipped.values()) == 1
+    assert _read(space, 1).private and _read(space, 2).private
+    assert not _read(space, 3).private
+    fam = read_family(space / "data" / "canonical" / "families" / f"{family_id(2)}.md")
+    assert not [f for f in fam.facts if "555" in (f.value or "")]
+    assert sum(rep.tags["PHON"].skipped.values()) == 1
+
+
+def test_gedcom7_shared_notes_are_read(space: Path) -> None:
+    """GEDCOM 7: спільна нотатка — запис `SNOTE`; `@VOID@` — явне «нічого»,
+    а не посилання в нікуди."""
+    rep = _seed(space, """0 HEAD
+1 GEDC
+2 VERS 7.0
+0 @N1@ SNOTE Спільна сьома
+0 @I1@ INDI
+1 NAME Іван /Тестовий/
+1 DEAT Y
+1 SNOTE @N1@
+1 FAMC @VOID@
+1 RESI
+2 SNOTE @N1@
+0 TRLR
+""")
+    ivan = _read(space, 1)
+    assert "Спільна сьома" in ivan.notes
+    assert _one(ivan, "residence").note == "Спільна сьома"
+    assert rep.broken_refs == [] and "SNOTE" not in rep.records_skipped
+
+
+def test_address_parts_survive_and_are_not_reported_as_lost(space: Path) -> None:
+    rep = _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Іван /Тестовий/
+1 DEAT Y
+1 RESI
+2 ADDR вул. Київська, 5
+3 CITY Київ
+3 CTRY Україна
+1 ADDR 1 Main St
+2 CITY Springfield
+2 CTRY USA
+0 TRLR
+""", include_identifiers=True)
+    ivan = _read(space, 1)
+    assert "вул. Київська, 5, Київ, Україна" in _one(ivan, "residence").note
+    assert _one(ivan, "other", "Main").value == "Address: 1 Main St, Springfield, USA"
+    assert "CITY" not in rep.subtags_skipped and "CTRY" not in rep.subtags_skipped
+
+
+def test_death_cause_record_keeps_its_note(space: Path) -> None:
+    rep = _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Іван /Тестовий/
+1 DEAT
+2 DATE 1900
+1 _DCAUSE тиф
+2 NOTE за метричною книгою
+2 SOUR @S1@
+0 TRLR
+""")
+    death = _one(_read(space, 1), "death")
+    assert death.value == "тиф" and "за метричною книгою" in death.note
+    assert rep.subtags_skipped == {"SOUR": 1}
+
+
+def test_an_event_closed_in_the_tree_is_skipped_with_a_reason(space: Path) -> None:
+    rep = _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Іван /Тестовий/
+1 DEAT Y
+1 EVEN
+2 TYPE Arrival
+2 RESN confidential
+2 NOTE приїхав із братом
+0 TRLR
+""")
+    assert not [f for f in _read(space, 1).facts if f.type == "other"]
+    assert rep.tags["EVEN"].other == 0 and sum(rep.tags["EVEN"].skipped.values()) == 1
+
+
+def test_html_from_a_foreign_tree_becomes_plain_text(space: Path) -> None:
+    """MyHeritage кладе в NOTE шматки HTML: на сайт вони йшли б як є, разом із
+    `<script>` із чужого дерева. Текст лишається, розмітка — ні."""
+    _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Іван /Тестовий/
+1 DEAT Y
+1 NOTE <p>Перший абзац</p><p>Другий &amp; останній</p><script>x()</script>
+1 RESI
+2 NOTE <div class="x">Адреса з перепису<br>кв. 4
+0 TRLR
+""")
+    ivan = _read(space, 1)
+    assert "Перший абзац\n" in ivan.notes and "Другий & останній" in ivan.notes
+    assert "<" not in ivan.notes
+    assert _one(ivan, "residence").note == "Адреса з перепису\nкв. 4"

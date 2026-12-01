@@ -279,6 +279,14 @@ def _build(
     else:
         citation_docs = _load_citation_docs(project_root, docs_dir)
 
+    # 🔴 `note` факту родини, де є живий (private) чи прихований, не друкується
+    # в жодній збірці: «вінчались на вулиці Ринок, 5» — адреса живої людини, як
+    # і `note` її власних фактів (`privacy.redact_person`). Тут, а не в шаблоні,
+    # бо ті самі факти йдуть і в «Життя» кожного з подружжя.
+    closed = {p.id for p in persons_raw if p.private} | set(hidden)
+    families = [f.model_copy(update={"facts": _no_notes(f.facts)})
+                if _family_members(f) & closed else f for f in families]
+
     # Persons.
     persons = [redact_person(p) for p in shown]
     families_by_id = {f.id: f for f in families}
@@ -378,7 +386,7 @@ def _build(
     family_tpl = env.get_template("family.md.j2")
     for f in families:
         if public and _family_members(f) & hidden:
-            f = f.model_copy(update={"notes": _notes_withheld(), "facts": _no_notes(f.facts)})
+            f = f.model_copy(update={"notes": _notes_withheld()})
         used = _used_sources_for(f.facts, sources_by_id, published_sources)
         out = docs_dir / "families" / f"{f.id}.md"
         out.write_text(
@@ -695,13 +703,13 @@ def _build(
 # Нотатки на межі з живими описують їх прозою — ім'я, адреса,
 # вулиця й хата — без ID і часто у відмінку, тож ні заміна посилань, ні проби
 # імен їх не ловлять. На відкритому сайті такі нотатки не публікуються цілком.
-def _no_notes(facts: list[Fact]) -> list[Fact]:
-    """Факти без `note`: у відкритій збірці вона ховається разом із нотатками картки."""
-    return [f.model_copy(update={"note": ""}) if f.note else f for f in facts]
-
-
 def _notes_withheld() -> str:
     return f"_{_t('notes.withheld')}_"
+
+
+def _no_notes(facts: list[Fact]) -> list[Fact]:
+    """Факти без `note`: вона ховається там само, де нотатки картки."""
+    return [f.model_copy(update={"note": ""}) if f.note else f for f in facts]
 
 
 def _touches_hidden(p: Person, families_by_id: dict[str, Family], hidden: frozenset[str]) -> bool:
@@ -1195,13 +1203,10 @@ def _life(p: Person, families_by_id: dict[str, Family] | None = None,
         if partner and partner in hidden:
             continue
         who = (names or {}).get(partner) if partner else None
-        # Нотатки фактів родини, що торкається прихованого, — як і її нотатки.
-        withheld = bool(_family_members(fam) & hidden)
         for f in fam.facts:
             lead = f"⚭ {who}" if who else ""
             value = "; ".join(x for x in (lead, f.value or "") if x) or None
-            facts.append(f.model_copy(update={"value": value,
-                                              "note": "" if withheld else f.note}))
+            facts.append(f.model_copy(update={"value": value}))
     return sorted(facts, key=lambda f: (f.date is None, f.date.value if f.date else ""))
 
 

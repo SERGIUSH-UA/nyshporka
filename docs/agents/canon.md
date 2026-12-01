@@ -140,14 +140,16 @@ aliases: []
 | `BIRT` `DEAT` `BAPM`/`CHR`/`CHRA` `BURI` `CREM` `EMIG` `IMMI` `NATU` `CENS` `RESI` `CONF` `PROB` `WILL` `GRAD` `RETI` `OCCU`/`_EMPLOY` `EDUC`/`_DEG` `RELI` `NATI` `DSCR` `TITL` `_MILT`; родина: `MARR` `DIV` `ENGA` | факт свого типу |
 | `EVEN` `FACT` `FCOM` `BARM` `BASM` `BLES` `ADOP` `ORDN` `PROP` `CAST` `NCHI` `NMR` `_MDCL` `_FUN` `_ELEC` `_EXCM` `NO`, обряди LDS; родина: `MARB` `MARC` `MARL` `MARS` `ANUL` `DIVF` `_SEPR` | `other`, `value` = «<`TYPE` або назва тегу>: <значення>» |
 | невідомий тег (`_XYZ`) | `other` із самим тегом за мітку + рядок «невідомий» у звіті |
-| `NAME` `SEX` `FAMC` `FAMS` `HUSB` `WIFE` `CHIL` `OBJE` `RIN` `NOTE` `RESN` | частина картки; `NOTE` запису — у тіло під «З GEDCOM»; `RESN confidential` → `private: true` |
-| `SSN` `IDNO` `_MILTID` `EMAIL` `PHON` `FAX` `WWW` `ADDR` першого рівня | 🔴 пропуск; `--include-identifiers` — `other`, лише для не-`private` |
+| `NAME` `SEX` `FAMC` `FAMS` `HUSB` `WIFE` `CHIL` `OBJE` `RIN` `NOTE`/`SNOTE` `RESN` | частина картки; `NOTE` запису — у тіло під «З GEDCOM»; `RESN confidential` особи → `private: true`, родини — `private: true` подружжю; `OBJE` родини — пропуск (медіа в картці родини немає) |
+| `SSN` `IDNO` `_MILTID` `EMAIL` `PHON` `FAX` `WWW` `ADDR` першого рівня, схожі (`_SSN`, `EMAI`, `_PHONE`, `_URL`…), `FACT`/`EVEN` з `TYPE` на кшталт «SSN», «Passport», «ID» | 🔴 пропуск; `--include-identifiers` — `other`, лише для не-`private` (контакти родини — коли ніхто з її людей не `private`) |
+| подія з `RESN confidential` | пропуск із причиною |
 | `SOUR` `CHAN` `_UID`/`UID`/`REFN`/`AFN`/`RFN` `SUBM` `ASSO` `ALIA` | пропуск із причиною |
 
 Під подією: `DATE`, `PLAC` (і для атрибутів), `TYPE`, значення тегу; `CAUS`
 смерті й `_DCAUSE` — `value` факту смерті (без `DEAT` смерть не створюється —
 `other`, щоб не зняти `private`); `NOTE` (і `@N…@`), `AGE`, `ADDR`, вік
-подружжя, нерозібрана дата — `note`. `SOUR` під подією не переноситься:
+подружжя, нерозібрана дата — `note`. HTML із нотаток (MyHeritage) стає
+текстом. `SOUR` під подією не переноситься:
 цитатою всіх фактів лишається сам файл. Що не перенеслось — `subtags_skipped`
 і `records_skipped` у звіті; посилання в нікуди — `broken_refs`.
 

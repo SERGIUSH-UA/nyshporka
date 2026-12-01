@@ -114,7 +114,7 @@ private: {{ "true" if person.private else "false" }}
 {% endif %}
 {% if f.note %}
 
-{{ f.note | replace("\n", "  \n") }}
+{{ f.note | e | replace("\n", "  \n") }}
 {% endif %}
 {{ fact_crops(life_crops[loop.index0]) }}
 </li>

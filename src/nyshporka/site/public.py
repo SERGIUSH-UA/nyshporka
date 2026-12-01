@@ -193,11 +193,13 @@ def hidden_ids(persons: list[Person], cfg: SiteConfig,
             if died >= cfg.died_after:
                 out.add(p.id)
             continue
-        buried = _year(p, "burial")
-        if buried is not None:
-            # Поховання без запису смерті — та сама смерть: недавнє означає
-            # живих найближчих, як і `died_after`.
-            if buried >= cfg.died_after:
+        # Поховання, кремація чи спадкова справа без запису смерті — та сама
+        # смерть: недавня означає живих найближчих, як і `died_after`. Береться
+        # найраніша: вона найближча до самої смерті.
+        ended = [y for y in (_year(p, k) for k in ("burial", "cremation", "probate"))
+                 if y is not None]
+        if ended:
+            if min(ended) >= cfg.died_after:
                 out.add(p.id)
             continue
         b = born(p)

@@ -26,6 +26,7 @@ Ancestry пропало 167 `FACT`, 21 `_MILT`, 13 `NATU` і нотатки ~850
 """
 from __future__ import annotations
 
+import html
 import io
 import re
 import shutil
@@ -96,6 +97,17 @@ _SENSITIVE: dict[str, str] = {
     "EMAIL": "Email", "_EMAIL": "Email", "PHON": "Phone", "FAX": "Fax",
     "WWW": "Website", "ADDR": "Address",
 }
+#: 🔴 R7 описує клас, а не перелік: програми пишуть `_SSN`, `EMAI`, `_PHONE`,
+#: `_MOBILE`, `_URL`. Тег, схожий на ідентифікатор чи контакт, — чутливий, хоч
+#: його й немає в `_SENSITIVE`; інакше він ішов би `other` у канон живих.
+_SENSITIVE_TAG = re.compile(
+    r"^_?(SSN|IDNO|MILTID|E?MAILS?|EMAI|PHONE?|MOBILE|CELL|FAX|WWW|URL|WEB(SITE)?)$")
+#: `FACT`/`EVEN`/`IDNO` з таким `TYPE` — номер документа, а не подія.
+_ID_TYPE = re.compile(r"\b(ssn|social security|passport|паспорт\w*|id|id number|"
+                      r"identifi\w*|ідентифік\w*|tax|іпн|інн|e-?mail|phone|телефон\w*)\b",
+                      re.IGNORECASE)
+_SENSITIVE_NO_FLAG = "чутливе: потрібен --include-identifiers"
+_SENSITIVE_PRIVATE = "чутливе: особа жива (private)"
 #: Те, що свідомо не переноситься, — з причиною для звіту.
 _ID_REASON = "ID запису в чужій програмі (#44)"
 _CHAN_REASON = "службове: коли запис правили в програмі"
@@ -119,6 +131,8 @@ _FACT_SUBTAGS = frozenset({"DATE", "PLAC", "TYPE", "NOTE", "SNOTE", "AGE", "CAUS
                            "_DCAUSE", "ADDR", "HUSB", "WIFE"})
 _ADDR_PARTS = ("ADR1", "ADR2", "ADR3", "CITY", "STAE", "POST", "CTRY")
 _POINTER = re.compile(r"^@[^@]+@$")
+#: GEDCOM 7: явне «нічого» замість посилання — не бите посилання.
+_VOID = "@VOID@"
 
 
 class GedcomError(ValueError):
@@ -189,7 +203,8 @@ class ImportReport:
 
     @property
     def sensitive_skipped(self) -> int:
-        return sum(sum(c.skipped.values()) for t, c in self.tags.items() if t in _SENSITIVE)
+        return sum(n for c in self.tags.values() for why, n in c.skipped.items()
+                   if why in (_SENSITIVE_NO_FLAG, _SENSITIVE_PRIVATE))
 
     def as_dict(self) -> dict[str, Any]:
         return {"persons": self.persons, "families": self.families, "places": self.places,
@@ -216,6 +231,8 @@ class _Ctx:
     notes_used: set[str] = field(default_factory=set)
     #: ID канону осіб, позначених `private`: родині з ними контакти не пишуться.
     private_ids: set[str] = field(default_factory=set)
+    #: xref подружжя з родин `RESN confidential/privacy`: вони стають private.
+    closed: set[str] = field(default_factory=set)
     skipped_refs: list[str] = field(default_factory=list)
     tags: dict[str, TagCount] = field(default_factory=dict)
     subtags_skipped: dict[str, int] = field(default_factory=dict)
@@ -294,10 +311,12 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
 
     data, fixes = fix_orphan_continuations(ged_path.read_bytes())
     try:
-        with GedcomReader(io.BytesIO(data)) as g:
+        with GedcomReader(io.BytesIO(data), encoding=_gedcom7_encoding(data)) as g:
             indi = list(g.records0("INDI"))
             fams = list(g.records0("FAM"))
-            notes = {str(r.xref_id): r.value for r in g.records0("NOTE")
+            # GEDCOM 7 кладе спільні нотатки в записи SNOTE, 5.5.1 — у NOTE.
+            notes = {str(r.xref_id): r.value
+                     for r in [*g.records0("NOTE"), *g.records0("SNOTE")]
                      if r.xref_id and isinstance(r.value, str)}
             level0 = [str(r.tag) for r in g.records0()]
     except Exception as exc:
@@ -323,13 +342,14 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
                           note=f"Перенесено з GEDCOM ({ged_path.name})."),
         opts=opts,
         notes=notes,
+        closed=_closed_spouses(fams),
     )
     persons = [_person(r, ctx) for r in indi]
     families = [_family(r, ctx) for r in fams]
 
     records_skipped: dict[str, int] = {}
     for tag in level0:
-        if tag not in ("HEAD", "TRLR", "INDI", "FAM", "NOTE"):
+        if tag not in ("HEAD", "TRLR", "INDI", "FAM", "NOTE", "SNOTE"):
             records_skipped[tag] = records_skipped.get(tag, 0) + 1
     if unused := len(set(notes) - ctx.notes_used):
         records_skipped["NOTE"] = unused
@@ -392,23 +412,51 @@ def _note_text(value: Any, ctx: _Ctx) -> str:
     """Текст NOTE: сам рядок або запис NOTE за посиланням `@N…@`."""
     if not isinstance(value, str) or not value:
         return ""
+    if value == _VOID:
+        return ""
     if not _POINTER.match(value):
-        return value
+        return _plain(value)
     if value not in ctx.notes:
         ctx.broken(value)
         return ""
     ctx.notes_used.add(value)
-    return ctx.notes[value]
+    return _plain(ctx.notes[value])
+
+
+_BLOCK_TAG = re.compile(r"<\s*(br|/?p|/?div|/?li|/?tr|/?h\d)\b[^>]*>", re.IGNORECASE)
+_ANY_TAG = re.compile(r"<\s*/?\s*[a-zA-Z!][^>]*>")
+_SCRIPT = re.compile(r"<\s*(script|style)\b.*?<\s*/\s*\1\s*>", re.IGNORECASE | re.DOTALL)
+
+
+def _plain(text: str) -> str:
+    """HTML із чужого дерева → текст.
+
+    🔴 MyHeritage кладе в NOTE шматки HTML, а сайт роду друкує нотатки як
+    Markdown: незакритий `<div>` ламав «Життя», а `<script>` із чужого дерева
+    опинився б на відкритому сайті. Текст лишається, розмітка — ні.
+    """
+    if "<" not in text and "&" not in text:
+        return text
+    text = _SCRIPT.sub("", text)
+    text = _BLOCK_TAG.sub("\n", text)
+    text = html.unescape(_ANY_TAG.sub("", text))
+    return re.sub(r"\n{3,}", "\n\n", text).strip("\n")
 
 
 def _address(sub: Any) -> str:
-    """ADDR зі склеєним CONT і частинами (місто, країна…) одним рядком."""
+    """ADDR зі склеєним CONT і частинами (місто, країна…) одним рядком.
+
+    Частина, що вже стоїть у рядку адреси окремим шматком, не повторюється; але
+    порівнюються шматки, а не підрядки: «Київ» у «вул. Київська» — не місто.
+    """
     head = sub.value.replace("\n", ", ") if isinstance(sub.value, str) else ""
-    parts = [p for p in (_text(sub, t) for t in _ADDR_PARTS) if p and p not in head]
+    have = {x.strip().casefold() for x in head.split(",")}
+    parts = [p for p in (_text(sub, t) for t in _ADDR_PARTS) if p and p.casefold() not in have]
     return ", ".join(x for x in (head, *parts) if x)
 
 
-def _fact(kind: FactType, label: str | None, sub: Any, ctx: _Ctx) -> Fact:
+def _fact(kind: FactType, label: str | None, sub: Any, ctx: _Ctx,
+          consumed: frozenset[str] = frozenset()) -> Fact:
     """Подія чи атрибут цілком: DATE, PLAC, TYPE, значення, CAUS, NOTE, AGE, ADDR.
 
     `label` — мітка для `other`, коли в тегу немає `TYPE`. Значення `Y`
@@ -444,7 +492,7 @@ def _fact(kind: FactType, label: str | None, sub: Any, ctx: _Ctx) -> Fact:
             note.append(f"Адреса: {addr}")
         elif s.tag in ("NOTE", "SNOTE") and (text := _note_text(s.value, ctx)):
             note.append(text)
-        elif s.tag not in _FACT_SUBTAGS:
+        elif s.tag not in _FACT_SUBTAGS and s.tag not in consumed:
             ctx.subtags_skipped[s.tag] = ctx.subtags_skipped.get(s.tag, 0) + 1
     return Fact(type=kind, date=when, place_id=where, value=value, note="\n".join(note),
                 citations=[ctx.citation], status=_status(bool(when or where or body), ctx.opts))
@@ -462,14 +510,18 @@ def _record_facts(record: Any, ctx: _Ctx) -> tuple[list[Fact], list[Any], list[A
         tag = sub.tag
         if tag in _CARD:
             continue
-        if tag in _TYPED:
+        if _restricted(sub):
+            # Подію закрито в самому дереві: не переносимо її зовсім, а не
+            # переносимо й друкуємо з нотаткою.
+            ctx.count(tag, "skipped", "подію закрито в дереві (RESN)")
+        elif _is_sensitive(sub):
+            sensitive.append(sub)
+        elif tag in _TYPED:
             facts.append(_fact(_TYPED[tag], None, sub, ctx))
             ctx.count(tag, "typed")
         elif tag in _OTHER:
             facts.append(_fact("other", _OTHER[tag], sub, ctx))
             ctx.count(tag, "other")
-        elif tag in _SENSITIVE:
-            sensitive.append(sub)
         elif tag in _SKIPPED:
             ctx.count(tag, "skipped", _SKIPPED[tag])
         elif tag == "_DCAUSE":
@@ -495,10 +547,15 @@ def _death_causes(causes: list[Any], facts: list[Fact], ctx: _Ctx) -> None:
             facts.append(_fact("other", "Cause of death", sub, ctx))
             ctx.count("_DCAUSE", "other")
             continue
+        # Підзаписи (NOTE, SOUR…) проходять той самий розбір: нотатка — у смерть,
+        # решта — у звіт, а не мовчки геть.
+        extra = _fact("death", None, sub, ctx).note
+        lines = [death.note, extra]
         if cause and not death.value:
             death.value = cause
         elif cause and cause != death.value:
-            death.note = "\n".join(x for x in (death.note, f"Причина смерті: {cause}") if x)
+            lines.append(f"Причина смерті: {cause}")
+        death.note = "\n".join(x for x in lines if x)
         ctx.count("_DCAUSE", "typed")
 
 
@@ -507,15 +564,16 @@ def _identifiers(sensitive: list[Any], allowed: bool, ctx: _Ctx) -> list[Fact]:
     facts: list[Fact] = []
     for sub in sensitive:
         if allowed:
-            fact = _fact("other", _SENSITIVE[sub.tag], sub, ctx)
+            label = _SENSITIVE.get(sub.tag, sub.tag)
+            fact = _fact("other", label, sub, ctx, consumed=frozenset(_ADDR_PARTS))
             if sub.tag == "ADDR" and (addr := _address(sub)):
-                fact.value = f"{_SENSITIVE['ADDR']}: {addr}"
+                fact.value = f"{label}: {addr}"
             facts.append(fact)
             ctx.count(sub.tag, "other")
         elif ctx.opts.include_identifiers:
-            ctx.count(sub.tag, "skipped", "чутливе: особа жива (private)")
+            ctx.count(sub.tag, "skipped", _SENSITIVE_PRIVATE)
         else:
-            ctx.count(sub.tag, "skipped", "чутливе: потрібен --include-identifiers")
+            ctx.count(sub.tag, "skipped", _SENSITIVE_NO_FLAG)
     return facts
 
 
@@ -529,16 +587,50 @@ def _record_notes(record: Any, ctx: _Ctx) -> str:
 def _count_card(record: Any, ctx: _Ctx) -> None:
     """Частини картки — у звіт; те, що з них не вмістилось, — пропуском з причиною."""
     famc_seen = False
+    family = record.tag == "FAM"
     for s in record.sub_records:
         if s.tag not in _CARD:
             continue
-        if s.tag == "FAMC" and famc_seen:
+        if family and s.tag == "OBJE":
+            ctx.count(s.tag, "skipped", "у картки родини немає медіа: фото — до картки особи")
+        elif s.tag == "RESN" and not _restricted(record):
+            ctx.count(s.tag, "skipped", "обмеження без confidential/privacy: канон його не тримає")
+        elif s.tag == "FAMC" and famc_seen:
             ctx.count(s.tag, "skipped", "друга батьківська родина: канон тримає одну (#43)")
         elif s.tag == "OBJE" and _media(s) is None:
             ctx.count(s.tag, "skipped", "медіа без FILE або посилання на запис OBJE")
         else:
             famc_seen = famc_seen or s.tag == "FAMC"
             ctx.count(s.tag, "card")
+
+
+def _is_sensitive(sub: Any) -> bool:
+    """Ідентифікатор чи контакт: за тегом або, у `FACT`/`EVEN`/`IDNO`, — за `TYPE`."""
+    if sub.tag in _SENSITIVE or _SENSITIVE_TAG.match(sub.tag):
+        return True
+    return sub.tag in ("FACT", "EVEN") and bool(_ID_TYPE.search(_text(sub, "TYPE") or ""))
+
+
+def _closed_spouses(fams: list[Any]) -> set[str]:
+    """xref подружжя з родин, закритих у дереві (`RESN confidential/privacy`).
+
+    Позначки private у родини немає: сайт ховає родину через її людей, тож
+    закрита родина закриває подружжя.
+    """
+    out: set[str] = set()
+    for f in fams:
+        if _restricted(f):
+            out |= {v for v in (_sub(f, "HUSB"), _sub(f, "WIFE")) if isinstance(v, str)}
+    return out
+
+
+def _gedcom7_encoding(data: bytes) -> str | None:
+    """GEDCOM 7 — завжди UTF-8 і без `CHAR`; ged4py без `CHAR` бере ANSEL і
+    падає на першій кирилиці. Для 5.5.1 кодування вирішує сам ged4py."""
+    head = data[:4096]
+    if re.search(rb"\n\s*2 VERS 7", head) and not re.search(rb"\n\s*1 CHAR ", head):
+        return "utf-8"
+    return None
 
 
 def _restricted(record: Any) -> bool:
@@ -554,7 +646,7 @@ def _aliases(record: Any, ctx: _Ctx) -> list[str]:
 
 def _ref(xref: Any, table: dict[str, str], ctx: _Ctx) -> str | None:
     """Посилання на запис, якого у файлі немає, — пропуск, а не падіння імпорту."""
-    if not isinstance(xref, str) or not xref:
+    if not isinstance(xref, str) or not xref or xref == _VOID:
         return None
     if xref not in table:
         ctx.broken(xref)
@@ -578,7 +670,8 @@ def _person(record: Any, ctx: _Ctx) -> Person:
                 spouse_families.append(fid)
     _count_card(record, ctx)
     pid = ctx.person_map[record.xref_id]
-    private = _is_private(facts, ctx.opts.private_born_after) or _restricted(record)
+    private = (_is_private(facts, ctx.opts.private_born_after) or _restricted(record)
+               or record.xref_id in ctx.closed)
     if private:
         ctx.private_ids.add(pid)
     facts += _identifiers(sensitive, ctx.opts.include_identifiers and not private, ctx)
@@ -605,8 +698,10 @@ def _family(record: Any, ctx: _Ctx) -> Family:
     husband = _ref(_sub(record, "HUSB"), ctx.person_map, ctx)
     wife = _ref(_sub(record, "WIFE"), ctx.person_map, ctx)
     _count_card(record, ctx)
-    # Контакти родини — лише коли жоден із подружжя не прихований.
-    allowed = ctx.opts.include_identifiers and not ({husband, wife} & ctx.private_ids)
+    # Контакти родини — лише коли ніхто з її людей не прихований: адреса родини
+    # з живою дитиною — адреса живої людини.
+    allowed = (ctx.opts.include_identifiers and not _restricted(record)
+               and not ({husband, wife, *children} & ctx.private_ids))
     facts += _identifiers(sensitive, allowed, ctx)
     return Family(
         id=ctx.family_map[record.xref_id],

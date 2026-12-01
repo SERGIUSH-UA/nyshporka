@@ -229,6 +229,15 @@ def test_a_probably_living_person_without_private_is_flagged(family: Path) -> No
     assert "maybe_living" not in _codes(C.check(family), "WARN")
 
 
+def test_cremation_or_probate_without_death_is_not_maybe_living(family: Path) -> None:
+    """Як і поховання: кремація чи спадкова справа без `death` — смерть є."""
+    for kind in ("cremation", "probate"):
+        p = _person("I9003", "Петро", "M", born="1990", parent_family="F9001")
+        p.facts.append(Fact(type=kind, date=GedDate(value="2020")))
+        _write(family, "persons", p)
+        assert "maybe_living" not in _codes(C.check(family), "WARN"), kind
+
+
 def test_regions_are_required_only_when_coverage_uses_them(family: Path) -> None:
     from nyshporka.models import CoverageSpan
 
