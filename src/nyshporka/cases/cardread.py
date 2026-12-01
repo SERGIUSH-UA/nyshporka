@@ -712,15 +712,17 @@ def confirm(rows: list[Row], repo: str, own: str | None, *, accept_ocr: bool = F
 
 # ── каталог FamilySearch: назви груп плівки ──────────────────────────────────
 
-_LET = "A-Za-zА-Яа-яІіЇїЄє"
+_IDX = "АБABабab"                  # буквений індекс при номері — лише А/Б (кирилиця чи латиниця)
+_ANY = "A-Za-zА-Яа-яІіЇїЄє"        # будь-яка літера: «3й» у «3й округ» — не номер справи
+_CASE_NUM = rf"(\d+[{_IDX}]?)(?![{_ANY}\d])"
 #: Шифра з «/» чи «-» між описом і справою; далі — сусідні справи тієї ж групи.
-_REF_HEAD = re.compile(
-    rf"(?<![\d-])(\d+)-(\d+)[/-](\d+[{_LET}]?)(?![{_LET}\d])(\s*\(cont\.?\))?")
-_REF_TAIL_VOL = re.compile(rf"\s*[-,]\s*(\d+[{_LET}]?)(?![{_LET}\d])")
-_REF_TAIL = re.compile(rf"[/-](\d+[{_LET}]?)(?![{_LET}\d])")
-#: Латинські двійники кириличних літер (OCR і каталог змішують «A» і «А»).
-_LOOK = str.maketrans({"A": "А", "B": "В", "C": "С", "E": "Е", "H": "Н", "K": "К",
-                       "M": "М", "O": "О", "P": "Р", "T": "Т", "X": "Х"})
+_REF_HEAD = re.compile(rf"(?<![\d-])(\d+)-(\d+)[/-]{_CASE_NUM}(\s*\(cont\.?\))?")
+_REF_TAIL_VOL = re.compile(rf"\s*([-,])\s*{_CASE_NUM}")
+_REF_TAIL = re.compile(rf"([/-]){_CASE_NUM}")
+#: Найбільший проміжок «80-81»…«107-110», який розгортаємо; більший — назва хибна для порядку.
+_RANGE_MAX = 15
+#: Латинські двійники індексів: «B» — це «Б», бо інших літер індекс не має.
+_LOOK = str.maketrans({"A": "А", "B": "Б"})
 
 
 def _is_year(num: str) -> bool:
@@ -735,10 +737,13 @@ def parse_group_ref(ref: str) -> list[tuple[str, bool]]:
     (cont — продовження з попередньої плівки, лише в справи, біля якої стоїть),
     `211-1-60/61`, `211-1-65-66_1835-1837` (рік після «_» — не номер),
     `211-3-90,  3й округ_211-3-91` (слово-префікс), `211-1-452_1906,
-    211-2-1А_1817-1836` (різні описи), літера при номері (`1А`) лишається.
-    Порожня чи непридатна назва — порожній перелік. «Volume …» як шифру для
-    серверного паспорта `share/rozklad.py` навмисно не бере; тут це лише
-    підказка карти плівки, яку підтверджують правила `confirm_catalog`.
+    211-2-1А_1817-1836` (різні описи), індекс при номері (`1А`) — лише А/Б.
+    🔴 Дефіс між номерами — ПРОМІЖОК, а не пара (005598826: «211-1/107 (cont.)-110»
+    = 107, 108, 109, 110); кома й «/» — перелік. Проміжок розгортається, лише коли
+    кінець більший за початок не більш як на 15; інакше назва хибна для порядку, і
+    перелік порожній. Порожня чи непридатна назва — порожній перелік. «Volume …»
+    як шифру для серверного паспорта `share/rozklad.py` навмисно не бере; тут це
+    лише підказка карти плівки, яку підтверджують правила `confirm_catalog`.
     """
     text = (ref or "").strip()
     tail = _REF_TAIL_VOL if re.match(r"(?i)volume\b", text) else _REF_TAIL
@@ -750,10 +755,20 @@ def parse_group_ref(ref: str) -> list[tuple[str, bool]]:
         if _is_year(first):
             continue
         out.append((f"{f}-{o}-{first}", bool(m.group(4))))
+        last = first
         while (t := tail.match(text, pos)):
-            if not _is_year(t.group(1)):
-                out.append((f"{f}-{o}-{t.group(1)}", False))
+            sep, num = t.group(1), t.group(2)
             pos = t.end()
+            if _is_year(num):
+                continue
+            if sep == "-" and last.isdigit() and num.isdigit():
+                a, b = int(last), int(num)
+                if not 0 < b - a <= _RANGE_MAX:
+                    return []
+                out += [(f"{f}-{o}-{k}", False) for k in range(a + 1, b + 1)]
+            else:
+                out.append((f"{f}-{o}-{num}", False))
+            last = num
     return out
 
 
@@ -762,7 +777,7 @@ def _norm_code(code: str) -> str:
     return (code or "").upper().translate(_LOOK)
 
 
-_CODE_FORM = re.compile(rf"\d+-\d+-(\d+)[{_LET}]?")
+_CODE_FORM = re.compile(rf"\d+-\d+-(\d+)[{_IDX}]?")
 
 
 def _wellformed(ocr: str) -> bool:
@@ -774,8 +789,9 @@ def _wellformed(ocr: str) -> bool:
 def _contradicts(ocr: str, codes: set[str]) -> bool:
     """OCR твердо суперечить переліку: форма ф-о-с, не рік, поза переліком.
 
-    Обрізане прочитання (211-1-11 замість 211-1-119) — початок номера з
-    переліку, а не суперечність: обрізання — типова вада картки.
+    Обрізане прочитання (211-1-11 замість 211-1-119, 211-1-1 при 211-1-101) —
+    початок номера з переліку, а не суперечність: обрізання — типова вада картки.
+    Для `catalog` (OCR ∈ переліку) префікс не годиться — лише точний збіг.
     """
     if not _wellformed(ocr):
         return False

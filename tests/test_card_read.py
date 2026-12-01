@@ -274,6 +274,12 @@ def test_op_names_missing_frames(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
 @pytest.mark.parametrize("ref,want", [
     ("Volume 211-1/80 (cont.)-81", [("211-1-80", True), ("211-1-81", False)]),
+    ("Volume 211-1/107 (cont.)-110", [("211-1-107", True), ("211-1-108", False),
+                                      ("211-1-109", False), ("211-1-110", False)]),
+    ("Volume 211-1/96 (cont.)-98", [("211-1-96", True), ("211-1-97", False), ("211-1-98", False)]),
+    ("Volume 211-1/10 (cont.)-90", []),           # проміжок > 15 — хибна назва
+    ("211-1-60/61/70", [("211-1-60", False), ("211-1-61", False), ("211-1-70", False)]),
+    ("211-2-1Б_1830", [("211-2-1Б", False)]),
     ("Volume 211-1/115 (cont.)-116, 119",
      [("211-1-115", True), ("211-1-116", False), ("211-1-119", False)]),
     ("211-1-60/61", [("211-1-60", False), ("211-1-61", False)]),
@@ -370,3 +376,17 @@ def test_catalog_groups_read_from_meta_then_source(tmp_path: Path) -> None:
     assert CR.catalog_groups(tmp_path) == [{"ref": "a"}]
     (tmp_path / "meta.json").write_text('{"catalog_groups": [{"ref": "b"}]}', encoding="utf-8")
     assert CR.catalog_groups(tmp_path) == [{"ref": "b"}]
+
+
+def test_order_accepts_truncated_ocr_but_catalog_rule_does_not() -> None:
+    cat = [_grp("211-1-98/99", 1, 100)]
+    rows = _case_rows([(1, 50, "211-1-9"), (51, 100, "211-3-1")])
+    CR.confirm(rows, "ANRM", None, catalog=cat)
+    assert [r.confirmed for r in rows] == ["", ""]          # 211-3-1 суперечить
+    rows = _case_rows([(1, 50, "211-1-9"), (51, 100, "211-1-1843")])
+    CR.confirm(rows, "ANRM", None, catalog=cat)
+    assert [(r.spr, r.confirmed) for r in rows] == [
+        ("ANRM 211-1-98", "catalog_order"), ("ANRM 211-1-99", "catalog_order")]
+    rows = _case_rows([(1, 50, "211-1-9")])
+    CR.confirm(rows, "ANRM", None, catalog=[_grp("211-1-98/99", 1, 100)])
+    assert rows[0].confirmed == ""                          # префікс ≠ точний збіг
