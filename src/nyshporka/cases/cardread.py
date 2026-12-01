@@ -845,12 +845,17 @@ def confirm_catalog(rows: list[Row], repo: str, catalog: list[dict[str, Any]]) -
     gs = _groups(catalog)
     if not gs:
         return
-    # Сусідні групи часто повторюють справу (004058959: «211-1-452_1906» і
-    # «211-1-452_1906, 211-2-1А_…, 211-2-1_…», далі «211-2-1»): один рядок — одна справа.
+    # Одна справа в кількох групах — один рядок плівки: перелік унікальний за першою
+    # появою. FS ділить плівку на дві групи з ОДНАКОВОЮ назвою по межі справ
+    # (005598634: «Volume 211-1/86 (cont.)-87» двічі → 86, 87, а не 86, 87, 86, 87),
+    # а сусідні назви перекриваються (004058959: «211-1-452_1906» і
+    # «211-1-452_1906, 211-2-1А_…, 211-2-1_…», далі «211-2-1»).
     film: list[tuple[str, bool]] = []
+    seen: set[str] = set()
     for g in gs:
         for code, cont in g["items"]:
-            if not film or _norm_code(film[-1][0]) != _norm_code(code):
+            if _norm_code(code) not in seen:
+                seen.add(_norm_code(code))
                 film.append((code, cont))
     film_codes = {_norm_code(c) for c, _ in film}
     cases = [r for r in rows if r.kind == "case"]

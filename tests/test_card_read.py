@@ -390,3 +390,13 @@ def test_order_accepts_truncated_ocr_but_catalog_rule_does_not() -> None:
     rows = _case_rows([(1, 50, "211-1-9")])
     CR.confirm(rows, "ANRM", None, catalog=[_grp("211-1-98/99", 1, 100)])
     assert rows[0].confirmed == ""                          # префікс ≠ точний збіг
+
+
+def test_catalog_order_with_same_ref_in_two_groups() -> None:
+    # 005598634: FS поділив плівку на дві групи з однаковою назвою по межі справ
+    ref = "Volume 211-1/86 (cont.)-87"
+    cat = [_grp(ref, 1, 60), _grp(ref, 61, 120)]
+    rows = _case_rows([(1, 60, ""), (61, 120, "")])
+    CR.confirm(rows, "ANRM", None, catalog=cat)
+    assert [(r.spr, r.confirmed) for r in rows] == [
+        ("ANRM 211-1-86", "catalog_order"), ("ANRM 211-1-87", "catalog_order")]
