@@ -2579,6 +2579,7 @@ xlsx = [
 [package.dev-dependencies]
 dev = [
     { name = "fastapi" },
+    { name = "ged4py" },
     { name = "httpx" },
     { name = "mkdocs-material" },
     { name = "mkdocs-roamlinks-plugin" },
@@ -2663,6 +2664,7 @@ provides-extras = ["all", "app", "archives", "cfshield", "cloud", "docs", "fast"
 [package.metadata.requires-dev]
 dev = [
     { name = "fastapi", specifier = ">=0.115" },
+    { name = "ged4py", specifier = ">=0.5" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "mkdocs-material", specifier = ">=9.5" },
     { name = "mkdocs-roamlinks-plugin", specifier = ">=0.3" },

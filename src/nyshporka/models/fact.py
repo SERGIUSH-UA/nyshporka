@@ -21,6 +21,20 @@ FactType = Literal[
     "military",
     "religion",
     "nationality",
+    # Події, які GEDCOM має окремими тегами (#45): у `other` вони розмивались,
+    # і перевірка хронології не могла їх розрізнити.
+    "immigration",
+    "naturalization",
+    "census",
+    "confirmation",
+    "probate",
+    "will",
+    "cremation",
+    "engagement",
+    "graduation",
+    "retirement",
+    "description",
+    "title",
     "other",
 ]
 
@@ -38,6 +52,10 @@ class Fact(BaseModel):
     value: str | None = None
     citations: list[Citation] = []
     status: FactStatus = "hypothesis"
+    #: Супровід події, для якого немає окремого поля: `NOTE`, `AGE`, `ADDR` з
+    #: GEDCOM. В експортах Ancestry саме тут зміст запису — адреса з перепису,
+    #: судно, порт. Порожньо — нічого; картки без поля читаються як і були.
+    note: str = ""
     #: Картка гіпотези (`H…`), що каже, чим цей факт вирішиться. Для `disputed`
     #: обов'язкова: спірний факт без неї `canon check` не пропускає.
     hypothesis: str | None = None
