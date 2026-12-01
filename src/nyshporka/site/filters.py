@@ -8,6 +8,7 @@ from typing import Any
 
 from nyshporka.models import Fact, GedDate
 from nyshporka.site import i18n as I18N
+from nyshporka.utils.text import md_text
 
 _MONTHS_UK = (
     "січня",
@@ -38,22 +39,6 @@ _MONTHS_UK_NOMINATIVE = (
     "листопад",
     "грудень",
 )
-
-_FACT_LABELS = {
-    "birth": "Народження",
-    "death": "Смерть",
-    "marriage": "Шлюб",
-    "divorce": "Розлучення",
-    "residence": "Місце проживання",
-    "occupation": "Професія",
-    "baptism": "Хрещення",
-    "burial": "Поховання",
-    "emigration": "Еміграція",
-    "religion": "Віросповідання",
-    "nationality": "Національність",
-    "military": "Військова служба",
-    "other": "Подія",
-}
 
 
 def format_date(date: GedDate | None, *, decade_only: bool = False, lang: str = "uk") -> str:
@@ -120,7 +105,7 @@ def fact_label(fact_type: str, lang: str = "uk") -> str:
     key = f"f.{fact_type}"
     if key in I18N.S[I18N.DEFAULT]:
         return I18N.t(lang, key)
-    return _FACT_LABELS.get(fact_type, fact_type.capitalize())
+    return fact_type.capitalize()
 
 
 def fact_summary(fact: Fact, place_lookup: dict[str, str], *, decade_only: bool = False,
@@ -162,25 +147,6 @@ def plain(text: str | None) -> str:
     передчасно."""
     out = " ".join(_EMPHASIS.sub("", _WIKI.sub("", text or "")).split())
     return out.replace("[", "(").replace("]", ")")
-
-
-#: Одинарні дужки — посилання й зображення Markdown; подвійні `[[…]]` —
-#: посилання на картку (roamlinks), їх не чіпаємо.
-_MD_BRACKET = re.compile(r"(?<!\[)\[(?!\[)|(?<!\])\](?!\])")
-
-
-def md_text(text: str | None) -> str:
-    """Простий текст → Markdown, що показується саме цим текстом.
-
-    🔴 Значення й нотатки фактів, а з імпорту GEDCOM — і тіло картки, несуть
-    текст чужого дерева, а сайт друкує їх як Markdown. Без екранування `<img
-    onerror=…>` ставав HTML, `[x](javascript:…)` — посиланням, а `{: onclick=…}`
-    наприкінці рядка — атрибутом (`attr_list`). `&` не чіпаємо: сутність
-    показується текстом, а не розміткою.
-    """
-    out = (text or "").replace("\\", "\\\\").replace("<", "&lt;").replace(">", "&gt;")
-    out = out.replace("{", "\\{").replace("}", "\\}")
-    return _MD_BRACKET.sub(lambda m: "\\" + m.group(0), out)
 
 
 #: Стани гіпотези в порядку показу: від того, що чекає рішення людини.

@@ -30,8 +30,9 @@ import html
 import io
 import re
 import shutil
+from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -50,8 +51,8 @@ from nyshporka.models import (
 )
 from nyshporka.models.common import LangCode
 from nyshporka.models.fact import FactStatus, FactType
-from nyshporka.site.filters import md_text
 from nyshporka.storage.files import write_entity
+from nyshporka.utils.text import md_text
 
 _MONTHS = {
     "JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6,
@@ -108,21 +109,19 @@ _SENSITIVE_TAG = re.compile(
 #: «Phone Directory» в Ancestry — свідчення проживання з датою й місцем, і як
 #: «ідентифікатор» вони губились навіть у давно померлих.
 _ID_TYPE = re.compile(
-    r"\b(ssn|social security|passport|паспорт\w*|id|id number|identifi\w*|ідентифік\w*|"
+    r"\b(ssn|social security|passport|паспорт\w*|id|identifi\w*|ідентифік\w*|"
     r"tax ?(id|number|no|code)|taxpayer|іпн|інн|e-?mail|(tele)?phone(?! director| book)|"
     r"телефон[уи]?)\b", re.IGNORECASE)
 _SENSITIVE_NO_FLAG = "чутливе: потрібен --include-identifiers"
 _SENSITIVE_PRIVATE = "чутливе: особа жива (private)"
 #: Те, що свідомо не переноситься, — з причиною для звіту.
-_ID_REASON = "ID запису в чужій програмі (#44)"
-_CHAN_REASON = "службове: коли запис правили в програмі"
 _SKIPPED: dict[str, str] = {
     "SOUR": "цитата дерева: цитатою всіх фактів є сам файл GEDCOM",
-    "CHAN": _CHAN_REASON, "CREA": _CHAN_REASON, "_UPD": _CHAN_REASON,
-    "_UID": _ID_REASON, "UID": _ID_REASON, "REFN": _ID_REASON, "AFN": _ID_REASON,
-    "RFN": _ID_REASON, "EXID": _ID_REASON, "_FSFTID": _ID_REASON,
+    **dict.fromkeys(("CHAN", "CREA", "_UPD"), "службове: коли запис правили в програмі"),
+    **dict.fromkeys(("_UID", "UID", "REFN", "AFN", "RFN", "EXID", "_FSFTID"),
+                    "ID запису в чужій програмі (#44)"),
     "SUBM": "службове: хто надіслав файл",
-    "ANCI": "службове: інтереси дослідника", "DESI": "службове: інтереси дослідника",
+    **dict.fromkeys(("ANCI", "DESI"), "службове: інтереси дослідника"),
     "ASSO": "зв'язок поза родиною (хрещені, свідки): у моделі канону його немає",
     "ALIA": "посилання на ймовірного двійника: їх зводять руками",
     "_PHOTO": "посилання на медіа-запис, а не файл",
@@ -142,6 +141,8 @@ _FACT_SUBTAGS = frozenset({"DATE", "PLAC", "TYPE", "NOTE", "SNOTE", "AGE", "CAUS
                            "_DCAUSE", "ADDR", "HUSB", "WIFE"})
 _ADDR_PARTS = ("ADR1", "ADR2", "ADR3", "CITY", "STAE", "POST", "CTRY")
 _POINTER = re.compile(r"^@[^@]+@$")
+#: Записи нульового рівня, які імпорт бере; решта — у `records_skipped`.
+_LEVEL0_KEPT = frozenset({"HEAD", "TRLR", "INDI", "FAM", "NOTE", "SNOTE"})
 #: GEDCOM 7: явне «нічого» замість посилання — не бите посилання.
 _VOID = "@VOID@"
 
@@ -184,10 +185,6 @@ class TagCount:
     def total(self) -> int:
         return self.typed + self.other + self.card + sum(self.skipped.values())
 
-    def as_dict(self) -> dict[str, Any]:
-        return {"typed": self.typed, "other": self.other, "card": self.card,
-                "skipped": dict(self.skipped), "unknown": self.unknown}
-
 
 @dataclass
 class ImportReport:
@@ -204,9 +201,9 @@ class ImportReport:
     #: повним, а повним не є, гірше за явно неповне: «вже є» ніхто не шукає.
     tags: dict[str, TagCount] = field(default_factory=dict)
     #: Підзаписи подій, які не переносяться (`SOUR` під подією тощо).
-    subtags_skipped: dict[str, int] = field(default_factory=dict)
+    subtags_skipped: Counter[str] = field(default_factory=Counter)
     #: Записи нульового рівня, крім осіб, родин і нотаток, на які є посилання.
-    records_skipped: dict[str, int] = field(default_factory=dict)
+    records_skipped: Counter[str] = field(default_factory=Counter)
     #: Посилання на запис, якого у файлі немає (родина, особа, нотатка).
     broken_refs: list[str] = field(default_factory=list)
     #: Дати, яких розбирач не зрозумів: їхній текст лежить у `note` факту.
@@ -222,7 +219,7 @@ class ImportReport:
                 "private": self.private, "preprocess_fixes": self.preprocess_fixes,
                 "source_id": self.source_id, "copied_to": self.copied_to,
                 "written": self.written,
-                "tags": {t: c.as_dict() for t, c in sorted(self.tags.items())},
+                "tags": {t: asdict(c) for t, c in sorted(self.tags.items())},
                 "subtags_skipped": dict(sorted(self.subtags_skipped.items())),
                 "records_skipped": dict(sorted(self.records_skipped.items())),
                 "broken_refs": list(self.broken_refs),
@@ -244,22 +241,21 @@ class _Ctx:
     private_ids: set[str] = field(default_factory=set)
     #: xref подружжя з родин `RESN confidential/privacy`: вони стають private.
     closed: set[str] = field(default_factory=set)
-    skipped_refs: list[str] = field(default_factory=list)
-    tags: dict[str, TagCount] = field(default_factory=dict)
-    subtags_skipped: dict[str, int] = field(default_factory=dict)
-    dates_as_text: int = 0
+    #: Звіт збирається по ходу; лічильники записів `import_file` дописує в кінці.
+    rep: ImportReport = field(default_factory=ImportReport)
 
-    def count(self, tag: str, bucket: Literal["typed", "other", "card", "skipped"],
-              reason: str = "") -> None:
-        c = self.tags.setdefault(tag, TagCount())
-        if bucket == "skipped":
-            c.skipped[reason] = c.skipped.get(reason, 0) + 1
-        else:
-            setattr(c, bucket, getattr(c, bucket) + 1)
+    def count(self, tag: str, bucket: Literal["typed", "other", "card"]) -> TagCount:
+        c = self.rep.tags.setdefault(tag, TagCount())
+        setattr(c, bucket, getattr(c, bucket) + 1)
+        return c
+
+    def skip(self, tag: str, reason: str) -> None:
+        c = self.rep.tags.setdefault(tag, TagCount())
+        c.skipped[reason] = c.skipped.get(reason, 0) + 1
 
     def broken(self, xref: str) -> None:
-        if xref not in self.skipped_refs:
-            self.skipped_refs.append(xref)
+        # Повтори прибирає `import_file`: перевірка `in` по списку тут була б O(n²).
+        self.rep.broken_refs.append(xref)
 
 
 # ── передобробка ─────────────────────────────────────────────────────────────
@@ -294,7 +290,7 @@ def _continuation_level(line: bytes) -> int | None:
     """Рівень CONC після цього рядка, якщо це NOTE/CONC/CONT; інакше None."""
     if not _LEVEL.match(line):
         return None
-    head = line.split()
+    head = line.split(None, 3)  # рівень, [xref,] тег — решта рядка не потрібна
     if len(head) > 2 and head[1].startswith(b"@"):  # `0 @N1@ NOTE …`
         head = [head[0], *head[2:]]
     if len(head) < 2 or head[1] not in (b"NOTE", b"CONC", b"CONT"):
@@ -338,7 +334,9 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
             notes = {str(r.xref_id): r.value
                      for r in [*g.records0("NOTE"), *g.records0("SNOTE")]
                      if r.xref_id and isinstance(r.value, str)}
-            level0 = [str(r.tag) for r in g.records0()]
+            # Теги — з індексу ged4py: `records0()` без тегу розбирав би весь
+            # файл удруге (заміряно: пробний імпорт 5 тис. осіб — 8 с проти 5,4 с).
+            records_skipped = Counter(tag for _, tag in g.index0 if tag not in _LEVEL0_KEPT)
     except Exception as exc:
         raise GedcomError(f"GEDCOM не читається: {type(exc).__name__}: {exc}") from exc
     if not indi:
@@ -369,19 +367,15 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
     persons = [_person(r, k, ctx) for r, k in zip(indi, pkeys, strict=True)]
     families = [_family(r, k, ctx) for r, k in zip(fams, fkeys, strict=True)]
 
-    records_skipped: dict[str, int] = {}
-    for tag in level0:
-        if tag not in ("HEAD", "TRLR", "INDI", "FAM", "NOTE", "SNOTE"):
-            records_skipped[tag] = records_skipped.get(tag, 0) + 1
     if unused := len(set(notes) - ctx.notes_used):
         records_skipped["NOTE"] = unused
-    rep = ImportReport(persons=len(persons), families=len(families),
-                       places=len(ctx.places), private=sum(p.private for p in persons),
-                       preprocess_fixes=fixes, source_id=source.id,
-                       copied_to=dest.relative_to(root).as_posix(),
-                       tags=ctx.tags, subtags_skipped=ctx.subtags_skipped,
-                       records_skipped=records_skipped, broken_refs=list(ctx.skipped_refs),
-                       dates_as_text=ctx.dates_as_text)
+    rep = ctx.rep
+    rep.persons, rep.families, rep.places = len(persons), len(families), len(ctx.places)
+    rep.private = sum(p.private for p in persons)
+    rep.preprocess_fixes, rep.source_id = fixes, source.id
+    rep.copied_to = dest.relative_to(root).as_posix()
+    rep.records_skipped = records_skipped
+    rep.broken_refs = list(dict.fromkeys(rep.broken_refs))
     if dry_run:
         return rep
 
@@ -465,6 +459,7 @@ _ANY_TAG = re.compile(
     r"th|thead|tr|tt|u|ul)\b[^>]*>|<!--.*?-->|<!doctype[^>]*>",
     re.IGNORECASE | re.DOTALL)
 _SCRIPT = re.compile(r"<(script|style)\b.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
+_BLANK_LINES = re.compile(r"\n{3,}")
 
 
 def _plain(text: str) -> str:
@@ -486,7 +481,7 @@ def _plain(text: str) -> str:
         text = html.unescape(_ANY_TAG.sub("", text))
         if text == before:
             break
-    return re.sub(r"\n{3,}", "\n\n", text).strip("\n")
+    return _BLANK_LINES.sub("\n\n", text).strip("\n")
 
 
 def _address(sub: Any) -> str:
@@ -533,7 +528,7 @@ def _fact(kind: FactType, label: str | None, sub: Any, ctx: _Ctx,
         # Дату, якої розбирач не зрозумів («Abt. 1850», «весна 1897»), не
         # викидаємо: дослідник прочитає її сам.
         note.append(f"Дата: {getattr(dv, 'phrase', None) or dv}")
-        ctx.dates_as_text += 1
+        ctx.rep.dates_as_text += 1
     raw_place = _sub(sub, "PLAC")
     where = ctx.places[raw_place].id if isinstance(raw_place, str) and raw_place in ctx.places else None
 
@@ -547,15 +542,15 @@ def _fact(kind: FactType, label: str | None, sub: Any, ctx: _Ctx,
         elif s.tag in ("NOTE", "SNOTE") and (text := _note_text(s.value, ctx)):
             note.append(text)
         elif s.tag not in _FACT_SUBTAGS and s.tag not in consumed:
-            ctx.subtags_skipped[s.tag] = ctx.subtags_skipped.get(s.tag, 0) + 1
+            ctx.rep.subtags_skipped[s.tag] += 1
     has_data = when or where or (kind in _ATTRIBUTES and (body or subtype))
     return Fact(type=kind, date=when, place_id=where, value=_plain(value) if value else None,
                 note="\n".join(note), citations=[ctx.citation],
                 status=_status(bool(has_data), ctx.opts))
 
 
-def _record_facts(record: Any, ctx: _Ctx) -> tuple[list[Fact], list[Any], list[Any]]:
-    """Факти запису з таблиць; чутливе й `_DCAUSE` — окремо, на потім.
+def _record_facts(record: Any, ctx: _Ctx) -> tuple[list[Fact], list[Any]]:
+    """Факти запису з таблиць і `_DCAUSE`; чутливе — окремо, на потім.
 
     Частини картки (`_CARD`) рахує `_count_card`; тут — усе інше.
     """
@@ -569,7 +564,7 @@ def _record_facts(record: Any, ctx: _Ctx) -> tuple[list[Fact], list[Any], list[A
         if _restricted(sub):
             # Подію закрито в самому дереві: не переносимо її зовсім, а не
             # переносимо й друкуємо з нотаткою.
-            ctx.count(tag, "skipped", "подію закрито в дереві (RESN)")
+            ctx.skip(tag, "подію закрито в дереві (RESN)")
         elif _is_sensitive(sub):
             sensitive.append(sub)
         elif tag in _TYPED:
@@ -579,15 +574,15 @@ def _record_facts(record: Any, ctx: _Ctx) -> tuple[list[Fact], list[Any], list[A
             facts.append(_fact("other", _OTHER[tag], sub, ctx))
             ctx.count(tag, "other")
         elif tag in _SKIPPED:
-            ctx.count(tag, "skipped", _SKIPPED[tag])
+            ctx.skip(tag, _SKIPPED[tag])
         elif tag == "_DCAUSE":
             causes.append(sub)
         else:
             # Невідомий тег не губиться: `other` із самим тегом за мітку.
             facts.append(_fact("other", tag, sub, ctx))
-            ctx.count(tag, "other")
-            ctx.tags[tag].unknown = True
-    return facts, sensitive, causes
+            ctx.count(tag, "other").unknown = True
+    _death_causes(causes, facts, ctx)
+    return facts, sensitive
 
 
 def _death_causes(causes: list[Any], facts: list[Fact], ctx: _Ctx) -> None:
@@ -596,9 +591,9 @@ def _death_causes(causes: list[Any], facts: list[Fact], ctx: _Ctx) -> None:
     🔴 Без `DEAT` смерть НЕ створюється: факт смерті знімає з особи `private`, і
     причина з чужого дерева відкрила б сайтові живу людину. Тоді — `other`.
     """
+    death = next((f for f in facts if f.type == "death"), None)
     for sub in causes:
         cause = sub.value if isinstance(sub.value, str) and sub.value else None
-        death = next((f for f in facts if f.type == "death"), None)
         if death is None:
             facts.append(_fact("other", "Cause of death", sub, ctx))
             ctx.count("_DCAUSE", "other")
@@ -635,10 +630,9 @@ def _identifiers(sensitive: list[Any], allowed: bool, ctx: _Ctx) -> list[Fact]:
                 fact.value = f"{label}: {addr}"
             facts.append(fact)
             ctx.count(sub.tag, "other")
-        elif ctx.opts.include_identifiers:
-            ctx.count(sub.tag, "skipped", _SENSITIVE_PRIVATE)
         else:
-            ctx.count(sub.tag, "skipped", _SENSITIVE_NO_FLAG)
+            ctx.skip(sub.tag, _SENSITIVE_PRIVATE if ctx.opts.include_identifiers
+                     else _SENSITIVE_NO_FLAG)
     return facts
 
 
@@ -665,26 +659,34 @@ def _count_card(record: Any, ctx: _Ctx, famc: Any = None) -> None:
         if s.tag not in _CARD:
             continue
         if s.tag not in own:
-            ctx.count(s.tag, "skipped",
-                      f"у картці {'родини' if family else 'особи'} такого поля немає")
+            ctx.skip(s.tag, f"у картці {'родини' if family else 'особи'} такого поля немає")
         elif family and s.tag == "OBJE":
-            ctx.count(s.tag, "skipped", "у картки родини немає медіа: фото — до картки особи")
+            ctx.skip(s.tag, "у картки родини немає медіа: фото — до картки особи")
         elif s.tag == "RESN" and not _restricted(record):
-            ctx.count(s.tag, "skipped", "обмеження без confidential/privacy: канон його не тримає")
+            ctx.skip(s.tag, "обмеження без confidential/privacy: канон його не тримає")
         elif s.tag == "FAMC" and s is not famc:
-            ctx.count(s.tag, "skipped",
-                      "@VOID@: явне «нічого», а не родина" if s.value == _VOID
-                      else "посилання на родину, якої у файлі немає"
-                      if s.value not in ctx.family_map
-                      else "друга батьківська родина: канон тримає одну (#43)")
+            ctx.skip(s.tag, _famc_skip_reason(s.value, ctx))
         elif s.tag == "OBJE" and _media(s) is None:
-            ctx.count(s.tag, "skipped", "медіа без FILE або посилання на запис OBJE")
+            ctx.skip(s.tag, "медіа без FILE або посилання на запис OBJE")
         else:
             ctx.count(s.tag, "card")
 
 
+def _famc_skip_reason(xref: Any, ctx: _Ctx) -> str:
+    """Чому FAMC не стала батьківською родиною."""
+    if xref == _VOID:
+        return "@VOID@: явне «нічого», а не родина"
+    if xref not in ctx.family_map:
+        return "посилання на родину, якої у файлі немає"
+    return "друга батьківська родина: канон тримає одну (#43)"
+
+
 def _is_sensitive(sub: Any) -> bool:
-    """Ідентифікатор чи контакт: за тегом або, у `FACT`/`EVEN`/`IDNO`, — за `TYPE`."""
+    """Ідентифікатор чи контакт: за тегом або, у `FACT`/`EVEN`, — за `TYPE`.
+
+    `_SENSITIVE` тут додає до `_SENSITIVE_TAG` лише `ADDR`: решту його тегів
+    ловить і регекс, тож правка одного без другого нічого не зламає.
+    """
     if sub.tag in _SENSITIVE or _SENSITIVE_TAG.match(sub.tag):
         return True
     return sub.tag in ("FACT", "EVEN") and bool(_ID_TYPE.search(_text(sub, "TYPE") or ""))
@@ -739,8 +741,7 @@ def _ref(xref: Any, table: dict[str, str], ctx: _Ctx) -> str | None:
 
 
 def _person(record: Any, key: str, ctx: _Ctx) -> Person:
-    facts, sensitive, causes = _record_facts(record, ctx)
-    _death_causes(causes, facts, ctx)
+    facts, sensitive = _record_facts(record, ctx)
     media: list[MediaRef] = []
     spouse_families: list[str] = []
     for sub in record.sub_records:
@@ -780,8 +781,7 @@ def _person(record: Any, key: str, ctx: _Ctx) -> Person:
 
 
 def _family(record: Any, key: str, ctx: _Ctx) -> Family:
-    facts, sensitive, causes = _record_facts(record, ctx)
-    _death_causes(causes, facts, ctx)
+    facts, sensitive = _record_facts(record, ctx)
     children = [c for c in (_ref(s.value, ctx.person_map, ctx)
                             for s in record.sub_records if s.tag == "CHIL") if c]
     husband = _ref(_sub(record, "HUSB"), ctx.person_map, ctx)

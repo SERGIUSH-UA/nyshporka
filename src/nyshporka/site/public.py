@@ -25,6 +25,7 @@ import re
 from pathlib import Path
 
 from nyshporka.models import Family, Person
+from nyshporka.models.fact import AFTER_DEATH
 from nyshporka.site.config import SiteConfig
 
 #: «Приватна», а не «жива»: прихованим буває й той, про кого нічого не відомо.
@@ -196,10 +197,9 @@ def hidden_ids(persons: list[Person], cfg: SiteConfig,
         # Поховання, кремація чи спадкова справа без запису смерті — та сама
         # смерть: недавня означає живих найближчих, як і `died_after`. Береться
         # найраніша: вона найближча до самої смерті.
-        ended = [y for y in (_year(p, k) for k in ("burial", "cremation", "probate"))
-                 if y is not None]
-        if ended:
-            if min(ended) >= cfg.died_after:
+        ended = min((y for k in AFTER_DEATH if (y := _year(p, k)) is not None), default=None)
+        if ended is not None:
+            if ended >= cfg.died_after:
                 out.add(p.id)
             continue
         b = born(p)

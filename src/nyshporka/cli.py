@@ -17,6 +17,7 @@ import typer
 from nyshporka import __version__, brand
 from nyshporka.cli_emit import answer as _answer
 from nyshporka.cli_emit import notes as _notes
+from nyshporka.cli_emit import untrusted as _untrusted
 
 # ⚠ `core.morph` навмисно холодний (імпортує лише `dataclasses`), тож на
 # час запуску консолі це не впливає — а довідка `--paradigm` мусить
@@ -3832,7 +3833,6 @@ def _print_gedcom_tags(d: dict[str, Any]) -> None:
     🔴 Друкується і в `--dry-run`, і в справжньому прогоні: саме з нього
     дослідник бачить, чого дерево НЕ принесло, ще до того, як повірити канону.
     """
-    from rich.markup import escape
     from rich.table import Table
 
     table = Table(box=None, pad_edge=False)
@@ -3842,14 +3842,14 @@ def _print_gedcom_tags(d: dict[str, Any]) -> None:
     for tag, c in d["tags"].items():
         skipped = sum(c["skipped"].values())
         why = "; ".join(c["skipped"]) or ("невідомий тег: мітка — сам тег" if c["unknown"] else "")
-        table.add_row(escape(tag), *(str(n) if n else "·" for n in
-                                     (c["typed"], c["other"], c["card"], skipped)),
-                      escape(why))
+        table.add_row(_untrusted(tag), *(str(n) if n else "·" for n in
+                                         (c["typed"], c["other"], c["card"], skipped)),
+                      _untrusted(why))
     console.print(table)
     for key, label in (("subtags_skipped", "під подіями не перенесено"),
                        ("records_skipped", "записів нульового рівня не перенесено")):
         if d[key]:
-            console.print(f"{label}: " + ", ".join(f"{escape(t)} {n}" for t, n in d[key].items()))
+            console.print(f"{label}: " + ", ".join(f"{_untrusted(t)} {n}" for t, n in d[key].items()))
 
 
 @app.command("migrate")

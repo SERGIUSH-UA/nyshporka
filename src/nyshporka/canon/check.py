@@ -31,6 +31,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ValidationError
 
 from nyshporka.models import Family, GedDate, Hypothesis, Person, Place, Source
+from nyshporka.models.fact import AFTER_DEATH
 from nyshporka.models.hypothesis import MAX_HITS
 from nyshporka.storage.files import read_entity
 
@@ -396,7 +397,7 @@ def _chronology(c: Canon, r: Report) -> None:
         # імовірно живий без неї — це дати й нотатки живої людини на сторінці.
         if (by and not dy and not p.private
                 and by >= date.today().year - LIVING_WINDOW
-                and not any(f.type in ("burial", "cremation", "probate") for f in p.facts)):
+                and not any(f.type in AFTER_DEATH for f in p.facts)):
             r.add("WARN", "maybe_living", pid,
                   f"народжений {by}, смерті немає, а private: false — якщо живий, "
                   f"позначити private: true",
