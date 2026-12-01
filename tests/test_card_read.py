@@ -268,3 +268,105 @@ def test_op_names_missing_frames(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     env = O.call("cases.cards", {"case_dir": str(d), "sheet_dir": str(tmp_path / "s")})
     assert env.ok and env.data["missing"] == ["0001.jpg", "0004.jpg", "0005.jpg"]
     assert "need_frames" in [w.code for w in env.warnings]
+
+
+# ── каталог FamilySearch (01.12.2026, 005598585 / 005598917) ─────────────────
+
+@pytest.mark.parametrize("ref,want", [
+    ("Volume 211-1/80 (cont.)-81", [("211-1-80", True), ("211-1-81", False)]),
+    ("Volume 211-1/115 (cont.)-116, 119",
+     [("211-1-115", True), ("211-1-116", False), ("211-1-119", False)]),
+    ("211-1-60/61", [("211-1-60", False), ("211-1-61", False)]),
+    ("211-3-89/90", [("211-3-89", False), ("211-3-90", False)]),
+    ("211-1-65-66_1835-1837", [("211-1-65", False), ("211-1-66", False)]),
+    ("211-3-90,  3й округ_211-3-91", [("211-3-90", False), ("211-3-91", False)]),
+    ("1ый округ_211-3-19", [("211-3-19", False)]),
+    ("колонии_211-3-215", [("211-3-215", False)]),
+    ("211-1-452_1906, 211-2-1А_1817-1836, 211-2-1_1812-1813",
+     [("211-1-452", False), ("211-2-1А", False), ("211-2-1", False)]),
+    ("211-1-452_1906", [("211-1-452", False)]),
+    ("", []), ("Без шифри 1842", []),
+])
+def test_parse_group_ref(ref: str, want: list) -> None:
+    assert CR.parse_group_ref(ref) == want
+
+
+def _grp(ref: str, a: int, b: int) -> dict:
+    return {"ref": ref, "first": a, "last": b, "frames": b - a + 1, "years": ["1842", "1842"]}
+
+
+def _case_rows(spans: list[tuple[int, int, str]]) -> list[CR.Row]:
+    return [CR.Row(f"{a:04d}.jpg", f"{b:04d}.jpg", "case", ocr=o) for a, b, o in spans]
+
+
+def test_catalog_rule_ocr_in_overlapping_group() -> None:
+    rows = _case_rows([(1, 40, "211-1-60"), (41, 90, "211-1-61")])
+    CR.confirm(rows, "ANRM", None, catalog=[_grp("211-1-60/61", 1, 90)])
+    assert [(r.spr, r.confirmed) for r in rows] == [
+        ("ANRM 211-1-60", "catalog"), ("ANRM 211-1-61", "catalog")]
+    assert CR.Row("0001.jpg", "0002.jpg", "case", spr="ANRM 211-1-60",
+                  confirmed="catalog").as_map()["confirmed"] == "catalog"
+
+
+def test_catalog_bounds_single_case_group() -> None:
+    cat = [_grp("211-1-452_1906", 1, 235), _grp("211-2-1", 236, 400)]
+    rows = _case_rows([(2, 233, ""), (237, 399, "211-2-1")])
+    CR.confirm(rows, "ANRM", None, catalog=cat)
+    assert [(r.spr, r.confirmed) for r in rows] == [
+        ("ANRM 211-1-452", "catalog_bounds"), ("ANRM 211-2-1", "catalog")]
+    # OCR, що суперечить групі, межами не підтверджується
+    rows = _case_rows([(1, 235, "211-1-453")])
+    CR.confirm(rows, "ANRM", None, catalog=cat[:1])
+    assert rows[0].spr == "?"
+
+
+def test_catalog_order_with_cont_and_year_ocr() -> None:
+    cat = [_grp("Volume 211-1/80 (cont.)-81", 1, 100)]
+    rows = _case_rows([(1, 30, "211-1-1843"), (31, 100, "")])   # рік замість номера
+    CR.confirm(rows, "ANRM", None, catalog=cat)
+    assert [(r.spr, r.confirmed) for r in rows] == [
+        ("ANRM 211-1-80", "catalog_order"), ("ANRM 211-1-81", "catalog_order")]
+
+
+def test_catalog_order_blocked_by_contradiction_or_count() -> None:
+    cat = [_grp("211-1-60/61", 1, 100)]
+    rows = _case_rows([(1, 30, "211-1-77"), (31, 100, "")])
+    CR.confirm(rows, "ANRM", None, catalog=cat)
+    assert [r.spr for r in rows] == ["?", "?"]
+    rows = _case_rows([(1, 20, ""), (21, 50, ""), (51, 100, "")])   # три рядки, дві справи
+    CR.confirm(rows, "ANRM", None, catalog=cat)
+    assert [r.spr for r in rows] == ["?", "?", "?"]
+    # обрізане прочитання не суперечить
+    rows = _case_rows([(1, 30, "211-1-6"), (31, 100, "")])
+    CR.confirm(rows, "ANRM", None, catalog=cat)
+    assert [r.confirmed for r in rows] == ["catalog_order"] * 2
+
+
+def test_catalog_dedup_of_overlapping_groups_in_order() -> None:
+    cat = [_grp("211-1-452_1906", 1, 235),
+           _grp("211-1-452_1906, 211-2-1А_1817-1836, 211-2-1_1812-1813", 236, 285),
+           _grp("211-2-1", 286, 400)]
+    rows = _case_rows([(1, 235, ""), (236, 285, ""), (286, 400, "")])
+    CR.confirm(rows, "ANRM", None, catalog=cat)
+    assert [r.spr for r in rows] == ["ANRM 211-1-452", "ANRM 211-2-1А", "ANRM 211-2-1"]
+
+
+def test_ocr_vs_catalog_warning_and_no_field_is_unchanged() -> None:
+    cat = [_grp("211-1-60/61", 1, 100)]
+    rows = _case_rows([(1, 100, "211-1-99")])
+    CR.confirm(rows, "ANRM", None, catalog=cat)
+    assert rows[0].spr == "?"
+    rd = CR.Reading(Path("."), _names(100), True, [], [], "ok", rows=rows)
+    assert "ocr_vs_catalog" in [c for c, _ in CR.checks(rd, None, catalog=cat)]
+    assert "ocr_vs_catalog" not in [c for c, _ in CR.checks(rd, None)]
+    rows = _case_rows([(1, 40, "211-1-60"), (41, 100, "")])
+    CR.confirm(rows, "ANRM", None)
+    assert [r.spr for r in rows] == ["?", "?"]
+
+
+def test_catalog_groups_read_from_meta_then_source(tmp_path: Path) -> None:
+    assert CR.catalog_groups(tmp_path) is None
+    (tmp_path / "_source.json").write_text('{"catalog_groups": [{"ref": "a"}]}', encoding="utf-8")
+    assert CR.catalog_groups(tmp_path) == [{"ref": "a"}]
+    (tmp_path / "meta.json").write_text('{"catalog_groups": [{"ref": "b"}]}', encoding="utf-8")
+    assert CR.catalog_groups(tmp_path) == [{"ref": "b"}]
