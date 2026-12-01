@@ -887,13 +887,13 @@ def confirm_catalog(rows: list[Row], repo: str, catalog: list[dict[str, Any]]) -
             put(r, code, "catalog_bounds")
     if not cases or len(cases) != len(film):           # 3. catalog_order
         return
-    for r, (code, _cont) in zip(cases, film):
+    for r, (code, _cont) in zip(cases, film, strict=True):
         have = _spr_code(r)
         if have and _norm_code(have) != _norm_code(code):
             return
         if not have and r.ocr and _contradicts(r.ocr, {_norm_code(code)}):
             return
-    for r, (code, _cont) in zip(cases, film):
+    for r, (code, _cont) in zip(cases, film, strict=True):
         if r.spr in (UNKNOWN, ""):
             put(r, code, "catalog_order")
 
