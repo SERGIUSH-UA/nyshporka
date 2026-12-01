@@ -624,3 +624,69 @@ def test_insha_adresa_z_tymy_samymy_lankamy_ne_zatyraie_dokaz(
     rows = journal.read(journal.IMPORTED)
     for row in rows:
         assert bundle.sha256_of(Path(row["path"])) == row["sha256"]
+
+
+# ── відгук №26 (24.11.2026): ім'я тримає ІНША справа ───────────────────────
+
+def test_imia_inshoi_spravy_paket_liahaie_poruch(space: Path, tmp_path: Path) -> None:
+    """🔴 Голе `spr-8433` іншої справи не блокує прийом і не перезаписується."""
+    root = _htr(space)
+    own = make_run(root, "spr-8433", case_key="DATO/318/1/8433")
+    (own / "0001.txt").write_text("СВОЄ", encoding="utf-8")
+
+    got = accept.accept(str(handmade(tmp_path / "p.nyshtext")))
+
+    assert got["runs"] == ["dahmo-spr-8433"]
+    assert got["runs_renamed"] == {"spr-8433": "dahmo-spr-8433"}
+    assert got["runs_busy"] == {"spr-8433": "DATO/318/1/8433"}
+    assert (own / "0001.txt").read_text(encoding="utf-8") == "СВОЄ"
+    meta = json.loads((root / "dahmo-spr-8433" / bundle.META_NAME).read_text(encoding="utf-8"))
+    assert meta["shared"]["pool_run"] == "spr-8433"
+    assert not _leftovers(root)
+
+
+def test_povtornyi_pryiom_znakhodyt_svoiu_perejmenovanu_teku(space: Path,
+                                                             tmp_path: Path) -> None:
+    """Той самий пакет удруге — у ту саму теку (`--force`), а не в третю."""
+    root = _htr(space)
+    make_run(root, "spr-8433", case_key="DATO/318/1/8433")
+    accept.accept(str(handmade(tmp_path / "a.nyshtext", pages=5)))
+
+    with pytest.raises(accept.AcceptError, match="--force"):
+        accept.accept(str(handmade(tmp_path / "b.nyshtext", pages=3)))
+    got = accept.accept(str(handmade(tmp_path / "b.nyshtext", pages=3)), force=True)
+
+    assert got["runs"] == ["dahmo-spr-8433"]
+    assert len(list((root / "dahmo-spr-8433").glob("*.txt"))) == 3
+    assert not (root / "dahmo-315-spr-8433").exists()
+
+
+def test_i_prefiks_zainiatyi_inshoiu_spravoiu_bere_fond(space: Path, tmp_path: Path) -> None:
+    root = _htr(space)
+    make_run(root, "spr-8433", case_key="DATO/318/1/8433")
+    make_run(root, "dahmo-spr-8433", case_key="DAHMO/17/1/8433")
+
+    got = accept.accept(str(handmade(tmp_path / "p.nyshtext")))
+
+    assert got["runs"] == ["dahmo-315-spr-8433"]
+
+
+def test_ta_sama_sprava_bez_kliucha_po_staromu(space: Path, tmp_path: Path) -> None:
+    """Без ключа в меті справу не розрізнити — діє стара відмова «ВАШІ»."""
+    root = _htr(space)
+    own = make_run(root, "spr-8433", case_key="")
+    with pytest.raises(accept.AcceptError, match="ВАШІ"):
+        accept.accept(str(handmade(tmp_path / "p.nyshtext")))
+    assert sorted(p.name for p in root.iterdir() if not p.name.startswith(".")) == [own.name]
+
+
+@pytest.mark.parametrize("have", ["DAHMO/315/_/8433", "ДАХмО 315-1-8433", "DAHMO/315/8433"])
+def test_ta_sama_sprava_inshym_zapysom_kliucha_lyshaie_vidmovu(
+        space: Path, tmp_path: Path, have: str) -> None:
+    """Невідомий опис, шифра замість ключа чи ключ до 0.22 — та сама справа:
+    вдруге під новим іменем вона не лягає, діє стара відмова «ВАШІ»."""
+    root = _htr(space)
+    make_run(root, "spr-8433", case_key=have)
+    with pytest.raises(accept.AcceptError, match="ВАШІ"):
+        accept.accept(str(handmade(tmp_path / "p.nyshtext")))
+    assert not (root / "dahmo-spr-8433").exists()

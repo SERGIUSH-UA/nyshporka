@@ -1249,3 +1249,30 @@ def text_verdicts(a: TextVerdictsArgs) -> Envelope:
 
     V.autosave_env(env, f"Вердикти гортача: {a.case or a.path}")
     return env
+
+
+class TextRenameRunArgs(BaseModel):
+    old: str = Field(description="нинішнє ім'я прогону (тека в reports/htr)")
+    new: str = Field(description="нове ім'я прогону")
+    dry_run: bool = Field(default=False, description="лише показати, що буде перейменовано")
+
+
+# Відгук №26 (24.11.2026): прогони розрізняються лише іменем теки, а команди
+# перейменування не було — людина переносила теку руками й перебирала весь стор.
+@op("text.rename_run", summary="Перейменувати прогін: тека, голоси, прив'язка, стор пошуку",
+    args=TextRenameRunArgs, mutates=True, section=SECTION, tier="rare",
+    when="два прогони претендують на одне ім'я; голе ім'я прогону треба зробити з шифрою")
+def text_rename_run(a: TextRenameRunArgs) -> Envelope:
+    from nyshporka.htr.rename import RenameError, rename
+
+    try:
+        got = rename(a.old.strip(), a.new.strip(), dry_run=a.dry_run)
+    except RenameError as exc:
+        return fail(str(exc))
+    env = ok(got)
+    if not a.dry_run:
+        env.suggest("cases.build", "оновити реєстр справ під нові імена прогонів")
+        # Чесно про межу: записи, що назвали прогін на ім'я, не переписуються.
+        env.warn("old_refs", "нотатки справи (`nysh note`) і журнал прийому, що називають "
+                             f"«{a.old}», лишаються зі старим іменем")
+    return env

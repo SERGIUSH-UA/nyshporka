@@ -226,7 +226,6 @@ def test_search_prefers_the_store_once_it_covers_the_scope(space: Path) -> None:
     assert res["hits"]
 
 
-
 # ── правки за третім раундом рецензій 08.09 ──────────────────────────────────
 def test_verbose_flag_disables_the_literal_prefilter() -> None:
     from nyshporka.search.store import literals_of
@@ -248,7 +247,6 @@ def test_grep_latin_literal_cut_before_the_vowel_of_sch_still_finds_the_line(spa
     list(ST.ensure_all(["проба"]))
     got = ST.grep(r"Kowalsch", ["проба"])
     assert got["total"] == 1, got
-
 
 
 # ── швидкість за третім раундом: кеш свіпів, передфільтр partial, правила ────
@@ -967,3 +965,27 @@ def test_reindex_under_the_same_name_shows_only_the_new_text(space: Path) -> Non
         assert _automerge(conn) == ST.FTS_AUTOMERGE_DEFAULT
     finally:
         conn.close()
+
+
+def test_rename_run_perenosyt_proghin_u_stori(space: Path) -> None:
+    """Відгук №26: після `text rename-run` стор знає нове ім'я, а старого — ні."""
+    from nyshporka import htr_store as S
+    from nyshporka.htr import rename as RN
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all(["проба"]))
+    conn = ST.connect(readonly=True)
+    try:
+        rid = conn.execute("select id from runs where run='проба'").fetchone()[0]
+    finally:
+        conn.close()
+    S._RUNS_CACHE = None
+    got = RN.rename("проба", "dazpo-проба")
+    assert got["in_store"] == 1 and got["indexed"] == ["dazpo-проба"]
+    conn = ST.connect(readonly=True)
+    try:
+        runs = {r[0]: r[1] for r in conn.execute("select run, id from runs")}
+    finally:
+        conn.close()
+    assert runs == {"dazpo-проба": rid}, "той самий рядок: сторінки й слід пошуку лишаються"
+    assert ST.is_fresh("dazpo-проба")

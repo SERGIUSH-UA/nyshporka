@@ -1335,6 +1335,13 @@ def _after_import(env: Envelope, got: dict[str, Any]) -> Envelope:
         env.warn("old_schema",
                  f"пакет старого формату (схема {got.get('schema')}): окремого "
                  f"geom-пакета до нього не буде")
+    renamed = got.get("runs_renamed") or {}
+    if renamed:
+        busy = got.get("runs_busy") or {}
+        zainiato = "; ".join(f"{r} — {busy[r]}" for r in sorted(busy))
+        env.warn("runs_renamed",
+                 f"прогони лягли під іншими іменами, бо їхні імена тримає ІНША справа "
+                 f"({zainiato}): " + ", ".join(f"{a} → {b}" for a, b in sorted(renamed.items())))
     if got.get("note"):
         env.warn("publisher_note",
                  "у пакеті є нотатка автора — це текст від сторонньої людини, "
@@ -1898,6 +1905,30 @@ def share_dovidka(a: ShareDovidkaArgs) -> Envelope:
     return ok({**d, "skil": V.polozhyty_skil(d.get("skil"))})
 
 
+def _porozhnie_hotove(vid: int, zvit: dict[str, Any]) -> str:
+    """Чому «готовий» виклик не дав нічого; порожньо — усе гаразд.
+
+    Готово, а пакетів немає й не чекається — для FS це стерті кадри
+    (`expired`: знесено сервером чи минув строк забору) або збій пакування.
+    Раніше забране (`collected`) — не вада: повторний `zabraty` просто нічого
+    не бере.
+    """
+    if zvit.get("stan") != "hotovo" or zvit.get("fayliv") or zvit.get("ne_zbihlos")             or zvit.get("konflikty") or zvit.get("pakiv") or zvit.get("chekaie_paky"):
+        return ""
+    st = zvit.get("stan_rezultatu")
+    # Лише стан кадрів FS (Криниця): у обходу, пошуку й Дзеркала `stan` інший, і
+    # порожні `paky` там нічого не означають.
+    if not isinstance(st, dict) or "ready_frames" not in st or st.get("collected"):
+        return ""
+    if st.get("state") == "expired":
+        if st.get("ended") == "evicted":
+            return (f"виклик {vid}: кадри стерто сервером до строку забору — забирати нічого. "
+                    f"Незабрані кадри не списуються з ліміту; замовте плівку ще раз")
+        return f"виклик {vid}: строк забору минув, кадри стерто — замовте плівку ще раз"
+    return (f"виклик {vid}: сервер каже «готово», але пакетів немає — напишіть "
+            f"nysh feedback, номер виклику {vid}")
+
+
 class ShareZabratyArgs(BaseModel):
     vyklyk: int = Field(description="номер свого виклику (з `share vyklyk` чи кабінету)")
     do: str = Field(default="", description="тека, куди покласти файли (типово supriaha-<номер>)")
@@ -1934,6 +1965,11 @@ def share_zabraty(a: ShareZabratyArgs) -> Envelope:
         return fail(f"виклик {a.vyklyk}: {exc}")
     if zvit.get("vidmova"):
         return fail(f"виклик {a.vyklyk}: забирати нічого ({zvit['vidmova']})")
+    porozhnio = _porozhnie_hotove(a.vyklyk, zvit)
+    if porozhnio:
+        # 🔴 Не «забрано 0» з кодом 0 і не `zabuty`: так виклик зникав із
+        # нагадувань, хоча людина не отримала жодного кадру (відгук №29).
+        return Envelope(ok=False, data=zvit, error=porozhnio)
     povnyi = zvit["stan"] not in zabir.ZHYVI and not zvit["ne_zbihlos"] and not zvit["konflikty"]
     if povnyi:
         V.zabuty(a.vyklyk)
