@@ -75,7 +75,22 @@ _FACT_UK = {"birth": "народження", "death": "смерті", "marriage"
             "divorce": "розлучення", "residence": "проживання", "occupation": "заняття",
             "education": "освіти", "baptism": "хрещення", "burial": "поховання",
             "emigration": "еміграції", "military": "служби", "religion": "віри",
-            "nationality": "народності", "other": "іншого виду"}
+            "nationality": "народності", "immigration": "імміграції",
+            "naturalization": "натуралізації", "census": "перепису",
+            "confirmation": "конфірмації", "probate": "спадщини", "will": "заповіту",
+            "cremation": "кремації", "engagement": "заручин", "graduation": "випуску",
+            "retirement": "виходу на пенсію", "description": "опису",
+            "title": "титулу", "other": "іншого виду"}
+
+#: Подія, що не буває раніше за іншу: (раніша, пізніша, речення для людини).
+#: 🔴 Лише WARN. Дати сюди найчастіше приходять із чужих дерев, а людина могла
+#: прибути двічі: натуралізація раніше ПЕРШОЇ записаної імміграції — привід
+#: подивитись ще раз, а не доказ брехні канону.
+_EVENT_ORDER: tuple[tuple[str, str, str], ...] = (
+    ("immigration", "naturalization", "Натуралізація {late} раніше за імміграцію {early}"),
+    ("death", "probate", "Спадщина {late} раніше за смерть {early}"),
+    ("death", "cremation", "Кремація {late} раніше за смерть {early}"),
+)
 
 #: Хто без дати смерті й народжений не раніше стількох років тому, імовірно живий.
 LIVING_WINDOW = 100
@@ -393,6 +408,7 @@ def _chronology(c: Canon, r: Report) -> None:
         elif by and dy and dy - by > MAX_LIFESPAN:
             r.add("WARN", "chronology", pid, f"прожив {dy - by} років",
                   say=f"Тривалість життя {dy - by} (роки {by}–{dy})")
+        _event_order(pid, p, r)
 
     for fid, f in c.families.items():
         married = [y for y in (year_of(m.date) for m in f.facts if m.type == "marriage") if y]
@@ -447,6 +463,20 @@ def _chronology(c: Canon, r: Report) -> None:
                           f"{role} {who} помер(ла) {dy}, а {cid} народився {cy}",
                           say=f"{_ROLE_UK[role]} {died} {dy}, а дитина {cid} народжена {cy}",
                           who=who)
+
+
+def _event_order(pid: str, p: Person, r: Report) -> None:
+    """Пари подій, з яких одна не буває раніше за іншу (`_EVENT_ORDER`)."""
+    def first(kind: str) -> int | None:
+        years = [y for y in (year_of(f.date) for f in p.facts if f.type == kind) if y]
+        return min(years) if years else None
+
+    for early_kind, late_kind, say in _EVENT_ORDER:
+        early, late = first(early_kind), first(late_kind)
+        if early and late and late < early:
+            r.add("WARN", "chronology", pid,
+                  f"{late_kind} {late} раніше за {early_kind} {early}",
+                  say=say.format(late=late, early=early), who=pid)
 
 
 def _facts(c: Canon) -> Iterable[tuple[str, Any]]:

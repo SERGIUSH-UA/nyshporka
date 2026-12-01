@@ -127,6 +127,48 @@ def test_chronology_errors(family: Path) -> None:
     assert "мати I9002 мав(ла) 3 років" in texts
 
 
+def test_chronology_of_the_new_event_types_warns(family: Path) -> None:
+    """#45: натуралізація раніше за прибуття, спадщина чи кремація раніше за
+    смерть — WARN, а не ERROR: дати з чужих дерев брудні, а людина могла
+    прибути двічі."""
+    def fact(kind: str, year: str) -> Fact:
+        return Fact(type=kind, date=GedDate(value=year))
+
+    ivan = _person("I9001", "Іван", "M", born="1800", died="1870",
+                   spouse_families=["F9001"])
+    ivan.facts += [fact("immigration", "1850"), fact("naturalization", "1845"),
+                   fact("probate", "1869"), fact("cremation", "1868")]
+    _write(family, "persons", ivan)
+    rep = C.check(family)
+    said = [i.say for i in rep.issues if i.code == "chronology" and i.who == "I9001"]
+    assert all(i.severity == "WARN" for i in rep.issues
+               if i.code == "chronology" and i.who == "I9001")
+    assert "Натуралізація 1845 раніше за імміграцію 1850" in said
+    assert "Спадщина 1869 раніше за смерть 1870" in said
+    assert "Кремація 1868 раніше за смерть 1870" in said
+
+
+def test_every_fact_type_has_a_word_for_the_person() -> None:
+    """Речення `say` бере вид факту з `_FACT_UK`: новий тип без слова дав би
+    KeyError посеред перевірки, а не підпис."""
+    import typing
+
+    from nyshporka.models.fact import FactType
+
+    assert set(typing.get_args(FactType)) <= set(C._FACT_UK)
+
+
+def test_new_event_types_in_order_stay_quiet(family: Path) -> None:
+    ivan = _person("I9001", "Іван", "M", born="1800", died="1870",
+                   spouse_families=["F9001"])
+    ivan.facts += [Fact(type=k, date=GedDate(value=y)) for k, y in
+                   (("immigration", "1840"), ("naturalization", "1845"),
+                    ("probate", "1871"), ("cremation", "1870"))]
+    _write(family, "persons", ivan)
+    rep = C.check(family)
+    assert not [i for i in rep.issues if i.code == "chronology"]
+
+
 def test_an_issue_speaks_to_a_person_about_the_person(family: Path) -> None:
     """🔴 Людині — речення про особу, агентові — поля й ID родини.
 
