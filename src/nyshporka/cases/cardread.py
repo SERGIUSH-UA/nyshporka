@@ -507,12 +507,14 @@ class Row:
     end_kind: str = ""                     # end_item · cont_on · next_start · end_roll · film_end
     cont_from: bool = False
     selective: bool = False
-    confirmed: str = ""                    # passport · pair · numbers · ocr (з дозволу людини)
+    confirmed: str = ""                    # passport · pair · catalog · catalog_bounds · catalog_order · ocr
 
     def as_map(self) -> dict[str, Any]:
         row: dict[str, Any] = {"spr": self.spr, "first": self.first, "last": self.last}
         if self.ocr:
             row["ocr"] = self.ocr
+        if self.confirmed:
+            row["confirmed"] = self.confirmed      # звідки шифра: видно в map.json
         if self.kind == "case":
             row["years"] = self.years
             row["end"] = self.end_kind
@@ -639,6 +641,19 @@ def _passport(case_dir: Path) -> dict[str, Any]:
     return meta if isinstance(meta, dict) else {}
 
 
+def catalog_groups(case_dir: Path) -> list[dict[str, Any]] | None:
+    """Групи каталогу FS плівки: `meta.json` (паспорт завантаження), далі `_source.json`."""
+    for name in ("meta.json", "_source.json"):
+        try:
+            meta = json.loads((case_dir / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        g = meta.get("catalog_groups") if isinstance(meta, dict) else None
+        if isinstance(g, list) and g:
+            return g
+    return None
+
+
 def own_shifra(case_dir: Path) -> tuple[str, str | None]:
     """Архів і фонд-опис-справа з паспорта теки (справа — лише номер, не «film…»)."""
     meta = _passport(case_dir)
@@ -655,7 +670,8 @@ def own_fond(case_dir: Path) -> str | None:
     return f if re.fullmatch(r"\d+[А-ЯA-Zа-яa-z]?", f) else None
 
 
-def confirm(rows: list[Row], repo: str, own: str | None, *, accept_ocr: bool = False) -> None:
+def confirm(rows: list[Row], repo: str, own: str | None, *, accept_ocr: bool = False,
+            catalog: list[dict[str, Any]] | None = None) -> None:
     """Вписати в карту шифри, яким можна вірити.
 
     🔴 Підтверджено — лише коли (а) картка називає шифру самої теки з паспорта,
@@ -667,23 +683,219 @@ def confirm(rows: list[Row], repo: str, own: str | None, *, accept_ocr: bool = F
     і помилка буває однаковою на обох картках, якщо номер узято з англ.
     тексту. Одиночне — «?» з підказкою: текст під сусідньою шифрою гірший за
     збірну теку. `accept_ocr` — слово людини взяти й одиночні.
+
+    📚 01.12.2026: (в) каталог FamilySearch (`catalog_groups` паспорта плівки) —
+    друге незалежне джерело, див. `confirm_catalog`. Іде ДО `accept_ocr`:
+    каталог певніший за одиночне прочитання, а слово людини — останнє.
     """
-    for r in rows:
-        if r.kind != "case" or r.spr not in (UNKNOWN, ""):
+    def run(*, ocr_word: bool) -> None:
+        for r in rows:
+            if r.kind != "case" or r.spr not in (UNKNOWN, "") or not r.ocr:
+                continue
+            agree = [x for x in r.reads if x == r.ocr]
+            if own and r.ocr == own and r.reads:
+                r.confirmed = "passport"
+            elif (len(agree) >= 2 and len(agree) == len(r.reads) and not r.contested
+                  and r.ocr in r.native):
+                r.confirmed = "pair"
+            elif ocr_word and accept_ocr:
+                r.confirmed = "ocr"
+            else:
+                continue
+            r.spr = f"{repo} {r.ocr}".strip()
+
+    run(ocr_word=False)
+    if catalog:
+        confirm_catalog(rows, repo, catalog)
+    run(ocr_word=True)
+
+
+# ── каталог FamilySearch: назви груп плівки ──────────────────────────────────
+
+_IDX = "АБABабab"                  # буквений індекс при номері — лише А/Б (кирилиця чи латиниця)
+_ANY = "A-Za-zА-Яа-яІіЇїЄє"        # будь-яка літера: «3й» у «3й округ» — не номер справи
+_CASE_NUM = rf"(\d+[{_IDX}]?)(?![{_ANY}\d])"
+#: Шифра з «/» чи «-» між описом і справою; далі — сусідні справи тієї ж групи.
+_REF_HEAD = re.compile(rf"(?<![\d-])(\d+)-(\d+)[/-]{_CASE_NUM}(\s*\(cont\.?\))?")
+_REF_TAIL_VOL = re.compile(rf"\s*([-,])\s*{_CASE_NUM}")
+_REF_TAIL = re.compile(rf"([/-]){_CASE_NUM}")
+#: Найбільший проміжок «80-81»…«107-110», який розгортаємо; більший — назва хибна для порядку.
+_RANGE_MAX = 15
+#: Латинські двійники індексів: «B» — це «Б», бо інших літер індекс не має.
+_LOOK = str.maketrans({"A": "А", "B": "Б"})
+
+
+def _is_year(num: str) -> bool:
+    return num.isdigit() and 1700 <= int(num) <= 2100
+
+
+def parse_group_ref(ref: str) -> list[tuple[str, bool]]:
+    """Назва групи каталогу FS → упорядкований перелік справ `[(фонд-опис-справа, cont)]`.
+
+    📚 FamilySearch називає справи плівки в назві групи, часто одній на всю
+    плівку (005598585, 005598917). Форми: `Volume 211-1/80 (cont.)-81, 119`
+    (cont — продовження з попередньої плівки, лише в справи, біля якої стоїть),
+    `211-1-60/61`, `211-1-65-66_1835-1837` (рік після «_» — не номер),
+    `211-3-90,  3й округ_211-3-91` (слово-префікс), `211-1-452_1906,
+    211-2-1А_1817-1836` (різні описи), індекс при номері (`1А`) — лише А/Б.
+    🔴 Дефіс між номерами — ПРОМІЖОК, а не пара (005598826: «211-1/107 (cont.)-110»
+    = 107, 108, 109, 110); кома й «/» — перелік. Проміжок розгортається, лише коли
+    кінець більший за початок не більш як на 15; інакше назва хибна для порядку, і
+    перелік порожній. Порожня чи непридатна назва — порожній перелік. «Volume …»
+    як шифру для серверного паспорта `share/rozklad.py` навмисно не бере; тут це
+    лише підказка карти плівки, яку підтверджують правила `confirm_catalog`.
+    """
+    text = (ref or "").strip()
+    tail = _REF_TAIL_VOL if re.match(r"(?i)volume\b", text) else _REF_TAIL
+    out: list[tuple[str, bool]] = []
+    pos = 0
+    while (m := _REF_HEAD.search(text, pos)):
+        f, o, first = m.group(1), m.group(2), m.group(3)
+        pos = m.end()
+        if _is_year(first):
             continue
-        if not r.ocr:
+        out.append((f"{f}-{o}-{first}", bool(m.group(4))))
+        last = first
+        while (t := tail.match(text, pos)):
+            sep, num = t.group(1), t.group(2)
+            pos = t.end()
+            if _is_year(num):
+                continue
+            if sep == "-" and last.isdigit() and num.isdigit():
+                a, b = int(last), int(num)
+                if not 0 < b - a <= _RANGE_MAX:
+                    return []
+                out += [(f"{f}-{o}-{k}", False) for k in range(a + 1, b + 1)]
+            else:
+                out.append((f"{f}-{o}-{num}", False))
+            last = num
+    return out
+
+
+def _norm_code(code: str) -> str:
+    """Шифра для порівняння: латинські двійники літер — кириличні, регістр — великий."""
+    return (code or "").upper().translate(_LOOK)
+
+
+_CODE_FORM = re.compile(rf"\d+-\d+-(\d+)[{_IDX}]?")
+
+
+def _wellformed(ocr: str) -> bool:
+    """OCR має форму ф-о-с, а номер справи — не рік (рік замість номера: 211-1-1843)."""
+    m = _CODE_FORM.fullmatch(ocr or "")
+    return bool(m) and not _is_year(m.group(1))
+
+
+def _contradicts(ocr: str, codes: set[str]) -> bool:
+    """OCR твердо суперечить переліку: форма ф-о-с, не рік, поза переліком.
+
+    Обрізане прочитання (211-1-11 замість 211-1-119, 211-1-1 при 211-1-101) —
+    початок номера з переліку, а не суперечність: обрізання — типова вада картки.
+    Для `catalog` (OCR ∈ переліку) префікс не годиться — лише точний збіг.
+    """
+    if not _wellformed(ocr):
+        return False
+    n = _norm_code(ocr)
+    return not any(c.startswith(n) for c in codes)
+
+
+def _frame_no(name: str) -> int | None:
+    m = re.match(r"(\d+)", Path(name).stem)
+    return int(m.group(1)) if m else None
+
+
+def _groups(catalog: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for g in catalog or []:
+        try:
+            a, b = int(g["first"]), int(g["last"])
+        except (KeyError, TypeError, ValueError):
             continue
-        agree = [x for x in r.reads if x == r.ocr]
-        if own and r.ocr == own and r.reads:
-            r.confirmed = "passport"
-        elif (len(agree) >= 2 and len(agree) == len(r.reads) and not r.contested
-              and r.ocr in r.native):
-            r.confirmed = "pair"
-        elif accept_ocr:
-            r.confirmed = "ocr"
-        else:
+        items = parse_group_ref(str(g.get("ref") or ""))
+        if items:
+            out.append({"a": a, "b": b, "items": items})
+    return out
+
+
+def _spr_code(r: Row) -> str:
+    return r.spr.split(" ", 1)[-1] if r.spr not in (UNKNOWN, "", OUTSIDE) else ""
+
+
+def confirm_catalog(rows: list[Row], repo: str, catalog: list[dict[str, Any]]) -> None:
+    """Підтвердити «?» назвами справ із каталогу FamilySearch (`catalog_groups`).
+
+    📚 01.12.2026: на ф.211 ANRM лишилось 204 шматки «?» (106 тис. кадрів), хоча
+    FS сам називає справи плівки: назва групи й межі кадрів групи (005598585,
+    005598917). Три правила від найсуворішого; кожне ставить `confirmed`:
+
+    - `catalog` — OCR рядка є серед справ груп, що перетинаються з рядком (нема
+      перетину — серед справ усієї плівки): два незалежні джерела збіглись.
+    - `catalog_bounds` — межі рядка збігаються (±3 кадри) з групою, у назві якої
+      рівно одна справа, а OCR немає або він такий самий. Два рядки на одну
+      групу шифри не ділять.
+    - `catalog_order` — рядків-справ на плівці рівно стільки, скільки справ у
+      переліку плівки: i-й рядок ↔ i-та справа. Лише якщо жоден підтверджений
+      рядок і жоден OCR не суперечить порядку (рік чи сміття замість номера й
+      обрізане прочитання — не суперечність). Перша справа з `(cont.)` —
+      продовження: та сама шифра, склейку з попередньою плівкою робить
+      `cases join`.
+
+    Нема `catalog_groups` чи назв, що розбираються, — нічого не змінюється.
+    """
+    gs = _groups(catalog)
+    if not gs:
+        return
+    # Одна справа в кількох групах — один рядок плівки: перелік унікальний за першою
+    # появою. FS ділить плівку на дві групи з ОДНАКОВОЮ назвою по межі справ
+    # (005598634: «Volume 211-1/86 (cont.)-87» двічі → 86, 87, а не 86, 87, 86, 87),
+    # а сусідні назви перекриваються (004058959: «211-1-452_1906» і
+    # «211-1-452_1906, 211-2-1А_…, 211-2-1_…», далі «211-2-1»).
+    film: list[tuple[str, bool]] = []
+    seen: set[str] = set()
+    for g in gs:
+        for code, cont in g["items"]:
+            if _norm_code(code) not in seen:
+                seen.add(_norm_code(code))
+                film.append((code, cont))
+    film_codes = {_norm_code(c) for c, _ in film}
+    cases = [r for r in rows if r.kind == "case"]
+    spans = {id(r): (_frame_no(r.first), _frame_no(r.last)) for r in cases}
+
+    def close(g: dict[str, Any], r: Row) -> bool:
+        a, b = spans[id(r)]
+        return a is not None and b is not None and abs(g["a"] - a) <= 3 and abs(g["b"] - b) <= 3
+
+    def put(r: Row, code: str, how: str) -> None:
+        r.spr, r.confirmed = f"{repo} {code}".strip(), how
+
+    for r in cases:                                    # 1. catalog
+        a, b = spans[id(r)]
+        if r.spr not in (UNKNOWN, "") or not r.ocr or a is None or b is None:
             continue
-        r.spr = f"{repo} {r.ocr}".strip()
+        near = {_norm_code(c) for g in gs if g["a"] <= b and g["b"] >= a
+                for c, _ in g["items"]} or film_codes
+        if _norm_code(r.ocr) in near:
+            put(r, r.ocr, "catalog")
+    for r in cases:                                    # 2. catalog_bounds
+        if r.spr not in (UNKNOWN, ""):
+            continue
+        hit = [g for g in gs if len(g["items"]) == 1 and close(g, r)]
+        if len(hit) != 1 or any(x is not r and close(hit[0], x) for x in cases):
+            continue
+        code = hit[0]["items"][0][0]
+        if not r.ocr or _norm_code(r.ocr) == _norm_code(code):
+            put(r, code, "catalog_bounds")
+    if not cases or len(cases) != len(film):           # 3. catalog_order
+        return
+    for r, (code, _cont) in zip(cases, film):
+        have = _spr_code(r)
+        if have and _norm_code(have) != _norm_code(code):
+            return
+        if not have and r.ocr and _contradicts(r.ocr, {_norm_code(code)}):
+            return
+    for r, (code, _cont) in zip(cases, film):
+        if r.spr in (UNKNOWN, ""):
+            put(r, code, "catalog_order")
 
 
 # ── уся плівка ───────────────────────────────────────────────────────────────
@@ -753,12 +965,14 @@ def read(case_dir: str | Path, *, run_ocr: bool = True, accept_ocr: bool = False
         rd.microfilm = first.microfilm if first else None
     rd.rows = build_rows(c.names, rd.cards)
     repo, own = own_shifra(c.case_dir)
-    confirm(rd.rows, repo, own, accept_ocr=accept_ocr)
-    rd.warnings = checks(rd, own, own_fond(c.case_dir))
+    cat = catalog_groups(c.case_dir)
+    confirm(rd.rows, repo, own, accept_ocr=accept_ocr, catalog=cat)
+    rd.warnings = checks(rd, own, own_fond(c.case_dir), catalog=cat)
     return rd
 
 
-def checks(rd: Reading, own: str | None, fond: str | None = None) -> list[tuple[str, str]]:
+def checks(rd: Reading, own: str | None, fond: str | None = None,
+           catalog: list[dict[str, Any]] | None = None) -> list[tuple[str, str]]:
     """Що в межах плівки вимагає рішення: чужа плівка, продовження, вибірковість, кілька справ, «?»."""
     out: list[tuple[str, str]] = []
     cases = rd.cases
@@ -803,6 +1017,15 @@ def checks(rd: Reading, own: str | None, fond: str | None = None) -> list[tuple[
     if own and not any(r.ocr == own for r in cases):
         out.append(("own_not_seen", f"жодна картка не називає шифри теки {own}: звірте паспорт "
                                     f"із листом карток"))
+    gs = _groups(catalog or [])
+    if gs:
+        codes = {_norm_code(c) for g in gs for c, _ in g["items"]}
+        bad = [r for r in cases if r.ocr and r.confirmed in ("", "ocr") and _contradicts(r.ocr, codes)]
+        if bad:
+            out.append(("ocr_vs_catalog",
+                        "OCR картки суперечить справам каталогу FamilySearch (шифру не вписано): "
+                        + ", ".join(f"{r.first}–{r.last} OCR {r.ocr}" for r in bad)
+                        + f"; каталог плівки: {', '.join(sorted(codes))}"))
     unk = [r for r in cases if r.spr == UNKNOWN]
     if unk:
         out.append(("fill_numbers", f"справ без підтвердженої шифри {len(unk)} із {len(cases)}: "
