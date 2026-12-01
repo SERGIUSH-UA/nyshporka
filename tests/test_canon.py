@@ -128,7 +128,7 @@ def test_chronology_errors(family: Path) -> None:
 
 
 def test_chronology_of_the_new_event_types_warns(family: Path) -> None:
-    """#45: натуралізація раніше за прибуття, спадщина чи кремація раніше за
+    """#45: натуралізація раніше за прибуття, спадкова справа чи кремація раніше за
     смерть — WARN, а не ERROR: дати з чужих дерев брудні, а людина могла
     прибути двічі."""
     def fact(kind: str, year: str) -> Fact:
@@ -144,7 +144,7 @@ def test_chronology_of_the_new_event_types_warns(family: Path) -> None:
     assert all(i.severity == "WARN" for i in rep.issues
                if i.code == "chronology" and i.who == "I9001")
     assert "Натуралізація 1845 раніше за імміграцію 1850" in said
-    assert "Спадщина 1869 раніше за смерть 1870" in said
+    assert "Спадкова справа 1869 раніше за смерть 1870" in said
     assert "Кремація 1868 раніше за смерть 1870" in said
 
 

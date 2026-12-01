@@ -77,9 +77,9 @@ _FACT_UK = {"birth": "народження", "death": "смерті", "marriage"
             "emigration": "еміграції", "military": "служби", "religion": "віри",
             "nationality": "народності", "immigration": "імміграції",
             "naturalization": "натуралізації", "census": "перепису",
-            "confirmation": "конфірмації", "probate": "спадщини", "will": "заповіту",
+            "confirmation": "конфірмації", "probate": "спадкової справи", "will": "заповіту",
             "cremation": "кремації", "engagement": "заручин", "graduation": "випуску",
-            "retirement": "виходу на пенсію", "description": "опису",
+            "retirement": "виходу на пенсію", "description": "зовнішності",
             "title": "титулу", "other": "іншого виду"}
 
 #: Подія, що не буває раніше за іншу: (раніша, пізніша, речення для людини).
@@ -88,7 +88,7 @@ _FACT_UK = {"birth": "народження", "death": "смерті", "marriage"
 #: подивитись ще раз, а не доказ брехні канону.
 _EVENT_ORDER: tuple[tuple[str, str, str], ...] = (
     ("immigration", "naturalization", "Натуралізація {late} раніше за імміграцію {early}"),
-    ("death", "probate", "Спадщина {late} раніше за смерть {early}"),
+    ("death", "probate", "Спадкова справа {late} раніше за смерть {early}"),
     ("death", "cremation", "Кремація {late} раніше за смерть {early}"),
 )
 

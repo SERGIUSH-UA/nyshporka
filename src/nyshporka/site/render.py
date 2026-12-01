@@ -287,7 +287,7 @@ def _build(
     person_tpl = env.get_template("person.md.j2")
     for p in persons:
         if public and _touches_hidden(p, families_by_id, hidden):
-            p = p.model_copy(update={"notes": _notes_withheld()})
+            p = p.model_copy(update={"notes": _notes_withheld(), "facts": _no_notes(p.facts)})
         life = _life(p, families_by_id, person_names,
                      hidden if public else set())
         used = _used_sources_for(life, sources_by_id, published_sources)
@@ -378,7 +378,7 @@ def _build(
     family_tpl = env.get_template("family.md.j2")
     for f in families:
         if public and _family_members(f) & hidden:
-            f = f.model_copy(update={"notes": _notes_withheld()})
+            f = f.model_copy(update={"notes": _notes_withheld(), "facts": _no_notes(f.facts)})
         used = _used_sources_for(f.facts, sources_by_id, published_sources)
         out = docs_dir / "families" / f"{f.id}.md"
         out.write_text(
@@ -695,6 +695,11 @@ def _build(
 # Нотатки на межі з живими описують їх прозою — ім'я, адреса,
 # вулиця й хата — без ID і часто у відмінку, тож ні заміна посилань, ні проби
 # імен їх не ловлять. На відкритому сайті такі нотатки не публікуються цілком.
+def _no_notes(facts: list[Fact]) -> list[Fact]:
+    """Факти без `note`: у відкритій збірці вона ховається разом із нотатками картки."""
+    return [f.model_copy(update={"note": ""}) if f.note else f for f in facts]
+
+
 def _notes_withheld() -> str:
     return f"_{_t('notes.withheld')}_"
 
@@ -1190,10 +1195,13 @@ def _life(p: Person, families_by_id: dict[str, Family] | None = None,
         if partner and partner in hidden:
             continue
         who = (names or {}).get(partner) if partner else None
+        # Нотатки фактів родини, що торкається прихованого, — як і її нотатки.
+        withheld = bool(_family_members(fam) & hidden)
         for f in fam.facts:
             lead = f"⚭ {who}" if who else ""
             value = "; ".join(x for x in (lead, f.value or "") if x) or None
-            facts.append(f.model_copy(update={"value": value}))
+            facts.append(f.model_copy(update={"value": value,
+                                              "note": "" if withheld else f.note}))
     return sorted(facts, key=lambda f: (f.date is None, f.date.value if f.date else ""))
 
 

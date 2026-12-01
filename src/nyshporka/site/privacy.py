@@ -27,6 +27,11 @@ def redact_person(p: Person) -> Person:
 
 
 def _redact_fact(f: Fact) -> Fact:
+    # 🔴 `note` факту — той самий наратив, що й нотатки картки: адреса з
+    # перепису, вік, а то й дата, якої розбирач не зрозумів («Дата: 12 травня
+    # 1995»). Округлення дати до десятиліття її не прикрило б.
+    if f.note:
+        f = f.model_copy(update={"note": ""})
     if f.date is None:
         return f
     new_date = f.date.model_copy(

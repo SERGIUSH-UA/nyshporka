@@ -157,6 +157,11 @@ S: dict[str, dict[str, str]] = {
         "f.residence": "Місце проживання", "f.occupation": "Професія", "f.baptism": "Хрещення",
         "f.burial": "Поховання", "f.emigration": "Еміграція", "f.religion": "Віросповідання",
         "f.nationality": "Національність", "f.military": "Військова служба", "f.other": "Подія",
+        "f.immigration": "Імміграція", "f.naturalization": "Натуралізація",
+        "f.census": "Перепис", "f.confirmation": "Конфірмація", "f.probate": "Спадкова справа",
+        "f.will": "Заповіт", "f.cremation": "Кремація", "f.engagement": "Заручини",
+        "f.graduation": "Закінчення навчання", "f.retirement": "Вихід на пенсію",
+        "f.description": "Зовнішність", "f.title": "Титул", "f.education": "Освіта",
     },
 }
 
@@ -265,6 +270,11 @@ S["en"] = {
     "f.residence": "Residence", "f.occupation": "Occupation", "f.baptism": "Baptism", "f.burial": "Burial",
     "f.emigration": "Emigration", "f.religion": "Religion", "f.nationality": "Nationality",
     "f.military": "Military service", "f.other": "Event",
+    "f.immigration": "Immigration", "f.naturalization": "Naturalization", "f.census": "Census",
+    "f.confirmation": "Confirmation", "f.probate": "Probate", "f.will": "Will",
+    "f.cremation": "Cremation", "f.engagement": "Engagement", "f.graduation": "Graduation",
+    "f.retirement": "Retirement", "f.description": "Physical description", "f.title": "Title",
+    "f.education": "Education",
 }
 
 S["pl"] = {
@@ -372,6 +382,12 @@ S["pl"] = {
     "f.residence": "Miejsce zamieszkania", "f.occupation": "Zawód", "f.baptism": "Chrzest", "f.burial": "Pochówek",
     "f.emigration": "Emigracja", "f.religion": "Wyznanie", "f.nationality": "Narodowość",
     "f.military": "Służba wojskowa", "f.other": "Wydarzenie",
+    "f.immigration": "Imigracja", "f.naturalization": "Naturalizacja",
+    "f.census": "Spis ludności", "f.confirmation": "Bierzmowanie",
+    "f.probate": "Postępowanie spadkowe", "f.will": "Testament", "f.cremation": "Kremacja",
+    "f.engagement": "Zaręczyny", "f.graduation": "Ukończenie nauki",
+    "f.retirement": "Przejście na emeryturę", "f.description": "Wygląd", "f.title": "Tytuł",
+    "f.education": "Wykształcenie",
 }
 
 S["ro"] = {
@@ -479,6 +495,11 @@ S["ro"] = {
     "f.residence": "Domiciliu", "f.occupation": "Ocupație", "f.baptism": "Botez", "f.burial": "Înmormântare",
     "f.emigration": "Emigrare", "f.religion": "Religie", "f.nationality": "Naționalitate",
     "f.military": "Serviciu militar", "f.other": "Eveniment",
+    "f.immigration": "Imigrare", "f.naturalization": "Naturalizare", "f.census": "Recensământ",
+    "f.confirmation": "Confirmare", "f.probate": "Succesiune", "f.will": "Testament",
+    "f.cremation": "Incinerare", "f.engagement": "Logodnă", "f.graduation": "Absolvire",
+    "f.retirement": "Pensionare", "f.description": "Descriere fizică", "f.title": "Titlu",
+    "f.education": "Studii",
 }
 
 S["fr"] = {
@@ -586,6 +607,11 @@ S["fr"] = {
     "f.residence": "Résidence", "f.occupation": "Profession", "f.baptism": "Baptême", "f.burial": "Inhumation",
     "f.emigration": "Émigration", "f.religion": "Religion", "f.nationality": "Nationalité",
     "f.military": "Service militaire", "f.other": "Événement",
+    "f.immigration": "Immigration", "f.naturalization": "Naturalisation",
+    "f.census": "Recensement", "f.confirmation": "Confirmation", "f.probate": "Succession",
+    "f.will": "Testament", "f.cremation": "Crémation", "f.engagement": "Fiançailles",
+    "f.graduation": "Fin d’études", "f.retirement": "Retraite",
+    "f.description": "Description physique", "f.title": "Titre", "f.education": "Instruction",
 }
 
 S["de"] = {
@@ -693,6 +719,11 @@ S["de"] = {
     "f.residence": "Wohnort", "f.occupation": "Beruf", "f.baptism": "Taufe", "f.burial": "Begräbnis",
     "f.emigration": "Auswanderung", "f.religion": "Konfession", "f.nationality": "Nationalität",
     "f.military": "Militärdienst", "f.other": "Ereignis",
+    "f.immigration": "Einwanderung", "f.naturalization": "Einbürgerung",
+    "f.census": "Volkszählung", "f.confirmation": "Konfirmation",
+    "f.probate": "Nachlassverfahren", "f.will": "Testament", "f.cremation": "Einäscherung",
+    "f.engagement": "Verlobung", "f.graduation": "Abschluss", "f.retirement": "Ruhestand",
+    "f.description": "Personenbeschreibung", "f.title": "Titel", "f.education": "Bildung",
 }
 
 S["ru"] = {
@@ -800,6 +831,11 @@ S["ru"] = {
     "f.residence": "Место жительства", "f.occupation": "Занятие", "f.baptism": "Крещение", "f.burial": "Погребение",
     "f.emigration": "Эмиграция", "f.religion": "Вероисповедание", "f.nationality": "Национальность",
     "f.military": "Военная служба", "f.other": "Событие",
+    "f.immigration": "Иммиграция", "f.naturalization": "Натурализация", "f.census": "Перепись",
+    "f.confirmation": "Конфирмация", "f.probate": "Наследственное дело", "f.will": "Завещание",
+    "f.cremation": "Кремация", "f.engagement": "Помолвка", "f.graduation": "Окончание учёбы",
+    "f.retirement": "Выход на пенсию", "f.description": "Внешность", "f.title": "Титул",
+    "f.education": "Образование",
 }
 
 def t(lang: str, key: str, **kw: Any) -> str:

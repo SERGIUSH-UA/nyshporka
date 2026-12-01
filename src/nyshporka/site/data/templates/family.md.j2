@@ -65,6 +65,10 @@ title: {{ t("family.of", id=family.id) | q }}
 
 {{ f.value }}
 {% endif %}
+{% if f.note %}
+
+{{ f.note | replace("\n", "  \n") }}
+{% endif %}
 {{ fact_crops(life_crops[loop.index0]) }}
 </li>
 {% endfor %}

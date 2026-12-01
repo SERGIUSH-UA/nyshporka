@@ -399,3 +399,60 @@ def test_the_cli_prints_what_went_where_by_tag(space: Path, ged: Path) -> None:
     res = CliRunner().invoke(app, ["canon", "import", str(ged), "--include-identifiers"])
     assert res.exit_code == 0, res.output
     assert "FACT" in res.output
+
+
+# ── підписи типів фактів ─────────────────────────────────────────────────────
+def test_every_fact_type_has_a_label_in_every_site_language() -> None:
+    """R9: без підпису сайт показував би сирий тег («Naturalization» в
+    українській збірці) — читач не знає, що це наш тип, а не текст запису."""
+    from nyshporka.site.i18n import S
+
+    for lang, strings in S.items():
+        missing = [t for t in typing.get_args(FactType) if f"f.{t}" not in strings]
+        assert not missing, (lang, missing)
+
+
+def test_every_fact_type_has_a_label_in_every_dashboard_language() -> None:
+    import re
+    from pathlib import Path as _P
+
+    import nyshporka.daemon as D
+
+    folder = _P(D.__file__).parent / "static" / "core" / "strings"
+    langs = sorted(folder.glob("*.js"))
+    assert len(langs) == 7
+    for js in langs:
+        text = js.read_text(encoding="utf-8")
+        for prefix in ("fact", "canon.ft"):
+            have = set(re.findall(rf"'{re.escape(prefix)}\.(\w+)'\s*:", text))
+            missing = [t for t in typing.get_args(FactType) if t not in have]
+            assert not missing, (js.name, prefix, missing)
+
+
+def test_new_life_events_feed_the_timeline_and_the_lifespan() -> None:
+    """Перепис чи натуралізація кажуть, що людина жила того року; спадкова
+    справа — ні (буває через роки після смерті), тож її рік життя не подовжує."""
+    from nyshporka.models import GedDate, NameVariant
+    from nyshporka.storage import reindex as R
+
+    p = Person(id=person_id(1), names=[NameVariant(form="Іван", primary=True)], facts=[
+        Fact(type="census", date=GedDate(value="1897")),
+        Fact(type="naturalization", date=GedDate(value="1905")),
+        Fact(type="probate", date=GedDate(value="1930"))])
+    assert R._life_fact_year_range(p.facts) == (1897, 1905)
+    events = R._build_events([p], [])
+    assert [e["label"] for e in events] == ["Натуралізація — Іван"]
+
+
+def test_the_dashboard_card_shows_the_fact_note() -> None:
+    """Картка канону в консолі показує `note` факту — інакше перенесене з
+    GEDCOM (судно, адреса з перепису) видно лише у файлі."""
+    import re
+    from pathlib import Path as _P
+
+    import nyshporka.daemon as D
+
+    js = (_P(D.__file__).parent / "static" / "screens" / "canon.js").read_text(encoding="utf-8")
+    facts = re.search(r"const facts = \(c\.facts \|\| \[\]\)\.map\(.*?\.join\(''\);", js, re.S)
+    assert facts, "рядок фактів у картці не знайдено"
+    assert "f.note" in facts.group(0) and "esc(f.note)" in facts.group(0)

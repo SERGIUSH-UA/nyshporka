@@ -480,3 +480,35 @@ def test_wikilink_to_a_person_is_labelled_with_the_name(tmp_path: Path) -> None:
     H.on_files([], config=cfg)
     out = H.on_page_markdown("Син [[I9001]], брат [[I9099]].", page=None, config=cfg, files=None)
     assert out == "Син [[I9001|Іван Тестовий]], брат *I9099*."
+
+
+def test_a_fact_note_shows_in_the_life_and_hides_with_the_card_notes(space: Path) -> None:
+    """#45: `note` факту (NOTE, AGE, ADDR з GEDCOM) — під фактом у «Житті».
+
+    🔴 Ховається там само, де нотатки картки: у живого — навіть у приватній
+    збірці (там бувають адреса з перепису й дата, яку розбирач не зрозумів, тож
+    округлення до десятиліття її не прикрило б); у відкритій — у кожного, хто
+    торкається прихованого."""
+    def with_note(p: Person, text: str) -> Person:
+        return p.model_copy(update={"facts": [
+            *p.facts, Fact(type="immigration", date=GedDate(value="1900"), note=text,
+                           status="confirmed", citations=_cite())]})
+
+    _w(space, "persons", with_note(
+        _p("I9001", "Іван", "Тестовий", "M", born="1850", died="1910",
+           spouse_families=["F9001"]), "Судно Kaiser\nпорт Гамбург"))
+    _w(space, "persons", with_note(
+        _p("I9003", "Петро", "Тестовий", "M", born="1880", died="1950",
+           parent_family="F9001", spouse_families=["F9002"]), "Вік: 20"))
+    _w(space, "persons", with_note(
+        _p("I9004", "Оксана", "Тестова", "F", born="1975", parent_family="F9002",
+           private=True), "Дата: 12 травня 1995"))
+    docs = B.build(space, public=False, html=False).out / "docs"
+    ivan = (docs / "persons" / "I9001.md").read_text(encoding="utf-8")
+    assert "Судно Kaiser" in ivan[ivan.index("nysh-life"):] and "порт Гамбург" in ivan
+    assert "Вік: 20" in (docs / "persons" / "I9003.md").read_text(encoding="utf-8")
+    assert "12 травня" not in (docs / "persons" / "I9004.md").read_text(encoding="utf-8")
+
+    docs = B.build(space, public=True, html=False).out / "docs"
+    assert "Судно Kaiser" in (docs / "persons" / "I9001.md").read_text(encoding="utf-8")
+    assert "Вік: 20" not in _text(docs), "Петро — батько прихованої: нотатки не публікуються"
