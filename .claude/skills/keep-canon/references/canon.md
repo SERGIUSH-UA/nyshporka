@@ -119,6 +119,40 @@ aliases: []
 * **Живі й недавні** — `private: true`. Приватна версія сайту показує їх лише
   десятиліттями, відкрита не показує зовсім. `check` попереджає (`maybe_living`)
   про особу без смерті, народжену за останні 100 років, без цієї позначки.
+* **Факт**: `type` — `birth`, `death`, `marriage`, `divorce`, `engagement`,
+  `baptism`, `confirmation`, `burial`, `cremation`, `residence`, `census`,
+  `occupation`, `education`, `graduation`, `retirement`, `military`,
+  `emigration`, `immigration`, `naturalization`, `religion`, `nationality`,
+  `will`, `probate`, `description`, `title`, `other`; `value` — значення
+  («коваль», причина смерті, для `other` — «<мітка>: <значення>»); `note` —
+  супровід без окремого поля (вік, адреса, зміст запису). `note` живого сайт не
+  друкує.
+
+## Засів із GEDCOM: що куди йде
+
+`nysh canon import` — лише в порожній канон. 🔴 **Нуль мовчки пропущених
+тегів**: кожен тег першого рівня `INDI`/`FAM` у звіті — фактом, `other`, у
+картку або пропущено з причиною. Звіт друкується і з `--dry-run`; читай його
+ДО того, як сказати людині «дерево перенесено».
+
+| що в GEDCOM | що в каноні |
+|---|---|
+| `BIRT` `DEAT` `BAPM`/`CHR`/`CHRA` `BURI` `CREM` `EMIG` `IMMI` `NATU` `CENS` `RESI` `CONF` `PROB` `WILL` `GRAD` `RETI` `OCCU`/`_EMPLOY` `EDUC`/`_DEG` `RELI` `NATI` `DSCR` `TITL` `_MILT`; родина: `MARR` `DIV` `ENGA` | факт свого типу |
+| `EVEN` `FACT` `FCOM` `BARM` `BASM` `BLES` `ADOP` `ORDN` `PROP` `CAST` `NCHI` `NMR` `_MDCL` `_FUN` `_ELEC` `_EXCM` `NO`, обряди LDS; родина: `MARB` `MARC` `MARL` `MARS` `ANUL` `DIVF` `_SEPR` | `other`, `value` = «<`TYPE` або назва тегу>: <значення>» |
+| невідомий тег (`_XYZ`) | `other` із самим тегом за мітку + рядок «невідомий» у звіті |
+| `NAME` `SEX` `FAMC` `FAMS` `HUSB` `WIFE` `CHIL` `OBJE` `RIN` `NOTE` `RESN` | частина картки; `NOTE` запису — у тіло під «З GEDCOM»; `RESN confidential` → `private: true` |
+| `SSN` `IDNO` `_MILTID` `EMAIL` `PHON` `FAX` `WWW` `ADDR` першого рівня | 🔴 пропуск; `--include-identifiers` — `other`, лише для не-`private` |
+| `SOUR` `CHAN` `_UID`/`UID`/`REFN`/`AFN`/`RFN` `SUBM` `ASSO` `ALIA` | пропуск із причиною |
+
+Під подією: `DATE`, `PLAC` (і для атрибутів), `TYPE`, значення тегу; `CAUS`
+смерті й `_DCAUSE` — `value` факту смерті (без `DEAT` смерть не створюється —
+`other`, щоб не зняти `private`); `NOTE` (і `@N…@`), `AGE`, `ADDR`, вік
+подружжя, нерозібрана дата — `note`. `SOUR` під подією не переноситься:
+цитатою всіх фактів лишається сам файл. Що не перенеслось — `subtags_skipped`
+і `records_skipped` у звіті; посилання в нікуди — `broken_refs`.
+
+🛑 `--include-identifiers` ставиться лише з прямої згоди людини: це номери
+документів і контакти, і з канону вони йдуть далі — на сайт і в Супрягу.
 
 ---
 
