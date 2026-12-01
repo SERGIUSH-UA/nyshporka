@@ -44,6 +44,7 @@ from nyshporka.library import (
     _norm_spr,
     _pdf_pages,
     _sidecar_opys,
+    _strip_links,
     case_base,
     default_opys,
     load_verdicts,
@@ -546,7 +547,7 @@ def _sidecar_near(rel: str) -> dict[str, Any]:
                 # по полях (`church` + `place`). Без цього складання 13 справ
                 # парафії Фараонівка лишались «без назви» при повному описі поруч.
                 title = " ".join(x for x in (str(m.get("church") or "").strip(),
-                                             str(m.get("place") or "").strip()) if x)
+                                             _strip_links(m.get("place"))) if x)
             # ⚠ Заявлений стан «ще не ототожнено» тримає сайдкар навіть без
             # назви: там нічого називати, зате є те, чим матеріал адресується
             # (номер плівки). Мовчазний пропуск повертав би такі теки в «без
@@ -566,7 +567,7 @@ def _sidecar_near(rel: str) -> dict[str, Any]:
             return {"title": title,
                     "doc_type": str(m.get("record_type") or m.get("doc_type") or "").strip(),
                     "year_from": yf, "year_to": yt or yf,
-                    "place": str(m.get("place") or m.get("church") or "").strip(),
+                    "place": _strip_links(m.get("place") or m.get("church")),
                     "opys": _sidecar_opys(m),
                     "shifra": str(m.get("shifra") or "").strip(),
                     "film": str(m.get("film") or "").strip(),
@@ -884,7 +885,7 @@ def collect_rows(index: LibraryIndex | None = None, *,
             year_from=int(str(yf)[:4]) if str(yf or "").strip()[:4].isdigit() else None,
             year_to=(int(str(meta.get("year_to"))[:4])
                      if str(meta.get("year_to") or "").strip()[:4].isdigit() else None),
-            place_raw=str(meta.get("place") or meta.get("church") or "").strip(),
+            place_raw=_strip_links(meta.get("place") or meta.get("church")),
             path=rel, frames=0, state="ordered", desc_source="source_json",
             expected=meta.get("frames") if isinstance(meta.get("frames"), int) else None,
         )

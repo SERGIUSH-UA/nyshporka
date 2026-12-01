@@ -1311,9 +1311,19 @@ def _archium_desc(row: dict[str, Any]) -> dict[str, Any]:
             "rtypes_final": None if any(g in desc.lower() for g in _ARCHIUM_GENRE) else []}
 
 
-def _strip_links(text: str) -> str:
-    """Прибрати `[[PL-місце]]`-лінки з поля сайдкара («Назва села … — [[PL-місце]]»)."""
-    t = re.sub(r"\[\[[^\]]*\]\]", "", text or "")
+def _strip_links(text: Any) -> str:
+    """Прибрати `[[PL-місце]]`-лінки з поля сайдкара («Назва села … — [[PL-місце]]»).
+
+    `covers`/`place` буває й списком сіл — скіл `share-case` велить писати
+    `covers` саме так (ЦДІАК 224-3-126: чотири села). Список з'єднується через «; »;
+    доки його подавали в `re.sub` як є, `cases build` падав на першій такій
+    справі й не вносив у реєстр жодної наступної (відгук №33).
+    """
+    if isinstance(text, (list, tuple)):
+        text = "; ".join(s for s in (_strip_links(x) for x in text) if s)
+    elif not isinstance(text, str):
+        text = str(text) if text is not None else ""
+    t = re.sub(r"\[\[[^\]]*\]\]", "", text)
     return re.sub(r"\s+", " ", t).strip().rstrip("—-–").strip()
 
 

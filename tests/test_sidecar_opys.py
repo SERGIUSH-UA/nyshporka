@@ -97,3 +97,24 @@ def test_unfiled_row_takes_opys_and_shifra_from_passport(lib, tmp_path: Path,
     side = C._sidecar_near("data/raw/dacho_1462/spr-11348")
     assert side.get("opys") == "1", "опис із поля `opis` загубився"
     assert side.get("shifra") == "ДАЧО 1462-1-11348", "шифру паспорта не передано"
+
+
+@pytest.mark.parametrize("field", ["covers", "place"])
+def test_fallback_name_takes_place_as_list(lib, tmp_path: Path, monkeypatch,
+                                           field: str) -> None:
+    """Список сіл у паспорті не валить збірку реєстру (відгук №33).
+
+    Скіл `share-case` пише `covers` списком сіл; `_strip_links`
+    чекав рядок, і `cases build` падав `TypeError` на першій такій справі.
+    """
+    monkeypatch.setattr(lib, "case_base", lambda: tmp_path)
+    rel = "data/raw/cdiak_224/spr-126"
+    case = tmp_path / rel
+    case.mkdir(parents=True)
+    side = {"shifra": "ЦДІАК 224-3-126", "year_from": 1780,
+            field: ["Село А [[PL-a]]", "Село Б", "", "Село В"]}
+    for title in ("Сповідні розписи", ""):
+        (case / "_source.json").write_text(
+            json.dumps({**side, "title": title}, ensure_ascii=False), encoding="utf-8")
+        got = lib._fallback_name(rel, None)
+        assert got["place"] == "Село А; Село Б; Село В"
