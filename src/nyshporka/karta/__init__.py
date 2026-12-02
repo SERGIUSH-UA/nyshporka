@@ -237,8 +237,9 @@ NYZKA = frozenset({"nechitko", "kvalifikator", "prykmetnyk", "latynka_slabko"})
 
 
 #: Контури сучасних областей: Україна — OCHA COD-AB (джерело районів карти) з
-#: допуском ~200 м, Молдова — Natural Earth. Збирає `scripts/build-heo-kontury.py
-#: --codab … --kliient` сервера Супряги. Київ і Севастополь — першими: кільця без
+#: допуском ~200 м, Молдова — Natural Earth. Файл збирає сервер Супряги (збирач
+#: контурів `build-heo-kontury.py --codab … --kliient` у його репо), у пакет він
+#: приходить готовим. Київ і Севастополь — першими: кільця без
 #: дірок, і Київська область інакше накрила б місто.
 KONTURY = Path(__file__).resolve().parent / "oblasti.json"
 
