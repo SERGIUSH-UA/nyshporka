@@ -450,9 +450,10 @@ def _chronology(c: Canon, r: Report) -> None:
         # Приватна збірка сайту ховає живих лише за позначкою `private`, тож
         # імовірно живий без неї — це дати й нотатки живої людини на сторінці.
         # Народження «між» — за пізнішим кінцем: людина могла народитись і тоді.
-        if (b and not d and not p.private
+        # Смерть і без дати — смерть, як і для `private` в імпорті.
+        if (b and not p.private
                 and (b.hi or b.year) >= date.today().year - LIVING_WINDOW
-                and not any(f.type in AFTER_DEATH for f in p.facts)):
+                and not any(f.type == "death" or f.type in AFTER_DEATH for f in p.facts)):
             r.add("WARN", "maybe_living", pid,
                   f"народжений {b}, смерті немає, а private: false — якщо живий, "
                   f"позначити private: true",

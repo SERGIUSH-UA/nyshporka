@@ -285,6 +285,15 @@ def test_a_birth_between_years_is_maybe_living_by_its_later_end(family: Path) ->
         "Народження між 1900 і 1990, смерті немає — можливо, живий, а на сайті не прихований"]
 
 
+def test_a_death_without_a_date_is_not_maybe_living(family: Path) -> None:
+    """Смерть лише з місцем (MyHeritage так пише померлих без дати) — смерть: імпорт
+    знімає з такої особи `private`, і `check` не мусить казати «смерті немає»."""
+    p = _person("I9003", "Петро", "M", born="1990", parent_family="F9001")
+    p.facts.append(Fact(type="death", place_id="PL9001"))
+    _write(family, "persons", p)
+    assert "maybe_living" not in _codes(C.check(family), "WARN")
+
+
 def test_cremation_or_probate_without_death_is_not_maybe_living(family: Path) -> None:
     """Як і поховання: кремація чи спадкова справа без `death` — смерть є."""
     for kind in ("cremation", "probate"):
