@@ -52,7 +52,7 @@ log = logging.getLogger("nyshporka.karta")
 
 #: Номер правил прив'язки. Сервер додає його до відбитка книги (`app.heo.vidbytok`):
 #: зміна правил тут перераховує весь пул без окремого кроку на сервері.
-PRAVYLA = 16
+PRAVYLA = 17
 
 POD = ["вінниц", "хмельниц", "одес"]
 VOL = ["волин", "рівнен", "житомир", "тернопіл", "хмельниц"]
@@ -1017,6 +1017,16 @@ def _z_hazetyra(dov: Dovidnyk, nazva: str, kt: _Kontekst) -> dict[str, Any] | No
     return v[0] if len(v) == 1 else None
 
 
+def _poruch(d: dict[str, Any], kt: _Kontekst) -> bool:
+    """Поселення поруч із рештою книги: її точками, а коли їх ще немає — в області
+    справи. Сусідів за описом тут не беремо: опис фонду протопопії чи полку
+    розкиданий на сотні кілометрів, і звірка з ним відкидала правильні точки
+    (Нехвороща, Біляки, Лазки — звірка на пулі 02.12.2026)."""
+    if kt.tochky:
+        return min(_km(d, t) for t in kt.tochky) <= SUSID_KM
+    return not kt.obl or any(o in d["obl"] for o in kt.obl)
+
+
 def _z_kvalifikatorom(dov: Dovidnyk, nazva: str, kt: _Kontekst) -> dict[str, Any] | None:
     """«Радуляны» → «Старые Радуляны», лише якщо в повіті такий один."""
     n = _chystyty(nazva).translate(STARE)
@@ -1396,10 +1406,14 @@ def pryviazaty(dov: Dovidnyk, *, repo: str, title: str, place: str,
                             d, rez = d2, "varianty"
                             break
                     break
+            # Двозначне газетир розводить лише поруч із рештою книги: картка
+            # газетира знає одне з однойменних сіл, а не обов'язково те, про яке
+            # книга. 02.12.2026 «Мостище» київських метрик (поруч Жуляни, Гореничі)
+            # лягало б на Козелеччину, бо картка ЦДІАК є лише в козелецького.
             if d is None and rez in ("nema", "dvoznachno"):
                 for v in z["var"]:
                     dh = _z_hazetyra(dov, v, kt)
-                    if dh:
+                    if dh and (rez == "nema" or _poruch(dh, kt)):
                         d, rez = dh, "hazetyr"
                         break
             if d is None and rez == "nema" and prokhid == 2:
