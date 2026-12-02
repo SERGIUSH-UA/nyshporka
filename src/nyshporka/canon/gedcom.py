@@ -37,6 +37,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from nyshporka.canon.check import span_of
 from nyshporka.ids import family_id, person_id, place_id
 from nyshporka.models import (
     Citation,
@@ -910,9 +911,8 @@ def _is_private(facts: Iterable[Fact], born_after: int) -> bool:
     for f in facts:
         if f.type == "death" or f.type in AFTER_DEATH:
             return False
-        if f.type == "birth" and f.date and f.date.qualifier != "after":
-            year = (f.date.range_end or f.date.value)[:4]
-            birth_year = int(year) if year.isdigit() else birth_year
+        if f.type == "birth" and (s := span_of(f.date)) and s.hi is not None:
+            birth_year = s.hi
     return birth_year is None or birth_year >= born_after
 
 

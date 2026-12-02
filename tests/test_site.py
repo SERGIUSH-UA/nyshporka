@@ -422,6 +422,39 @@ def test_a_recent_burial_counts_as_a_recent_death() -> None:
     assert "I9006" in PUB.hidden_ids([p], CFG.SiteConfig())
 
 
+def _dated(pid: str, **dates: GedDate) -> Person:
+    return Person(id=pid, names=[NameVariant(form=pid, lang="uk", primary=True)],
+                  facts=[Fact(type=k, date=d) for k, d in dates.items()])  # type: ignore[arg-type]
+
+
+def _range(year: str, qualifier: str, end: str | None = None) -> GedDate:
+    return GedDate(value=year, precision="year", qualifier=qualifier, range_end=end)
+
+
+def test_the_public_site_takes_the_latest_year_a_date_allows() -> None:
+    """«Між 1900 і 1990» — це й 1990: перший рік відкривав би, можливо, живого.
+    Дата «до» вже й так читалась своєю межею."""
+    hidden = PUB.hidden_ids([
+        _dated("I9101", birth=_range("1900", "between", "1990")),
+        _dated("I9102", birth=GedDate(value="1910"), death=_range("1990", "between", "2005")),
+        _dated("I9103", birth=GedDate(value="1850"), death=_range("1900", "before")),
+    ], CFG.SiteConfig())
+    assert hidden == {"I9101", "I9102"}
+
+
+def test_an_after_date_decides_only_when_its_own_year_does() -> None:
+    """«Після 1900» живого не виключає, як і в імпорті: вирішує решта картки, а не
+    знає ніхто — прихований."""
+    hidden = PUB.hidden_ids([
+        _dated("I9201", birth=_range("1900", "after")),
+        _dated("I9202", birth=_range("1900", "after"), census=GedDate(value="1910")),
+        _dated("I9203", death=_range("1880", "after")),
+        _dated("I9204", birth=GedDate(value="1850"), death=_range("1880", "after")),
+        _dated("I9205", birth=GedDate(value="1850"), death=_range("2001", "after")),
+    ], CFG.SiteConfig())
+    assert hidden == {"I9201", "I9203", "I9205"}
+
+
 def test_the_build_folder_is_ignored_by_git(space: Path) -> None:
     rep = B.build(space, html=False)
     assert (rep.out / ".gitignore").read_text(encoding="utf-8").strip() == "*"
