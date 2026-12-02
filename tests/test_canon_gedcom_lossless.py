@@ -273,6 +273,8 @@ def test_notes_go_to_the_fact_and_to_the_card_body(space: Path, ged: Path) -> No
     assert "Нотатка особи" in ivan.notes and "Спільна нотатка" in ivan.notes
     assert "Нотатка родини" in fam.notes
     assert "@N9@" in rep.broken_refs
+    # `@N9@` нічого не дав картці: це пропуск із причиною, а не «у картку».
+    assert rep.tags["NOTE"].card == 3 and sum(rep.tags["NOTE"].skipped.values()) == 1
 
 
 def test_age_addr_and_unparsed_date_are_kept_in_the_note(space: Path, ged: Path) -> None:
@@ -489,6 +491,11 @@ def test_identifiers_outside_the_fixed_list_are_still_identifiers(space: Path) -
 2 TYPE SSN
 1 FACT блакитні
 2 TYPE Колір очей
+1 FACT 12 Main St, Springfield
+2 TYPE Address
+1 EVEN вул. Шевченка, 1
+2 TYPE Адреса
+1 _ADDR 5 Elm St
 0 @I2@ INDI
 1 NAME Покійний /Тестовий/
 1 DEAT Y
@@ -497,10 +504,11 @@ def test_identifiers_outside_the_fixed_list_are_still_identifiers(space: Path) -
 0 TRLR
 """, include_identifiers=True)
     text = " ".join(f"{f.value} {f.note}" for f in _read(space, 1).facts)
-    for secret in ("222-33", "скринька", "555-0101", "333-44", "444-55"):
+    for secret in ("222-33", "скринька", "555-0101", "333-44", "444-55", "Main St",
+                   "Шевченка", "Elm St"):
         assert secret not in text, secret
     assert "Колір очей: блакитні" in text, "звичайний FACT лишається фактом"
-    assert rep.sensitive_skipped == 5
+    assert rep.sensitive_skipped == 8
     assert _one(_read(space, 2), "other", "777").value == "SSN: 777-88-9999"
 
 
@@ -659,12 +667,15 @@ def test_encoded_markup_does_not_come_back_as_live_html(space: Path) -> None:
 
 
 def test_angle_brackets_that_are_not_html_are_kept(space: Path) -> None:
-    """Імпорт без втрат: «<son>» чи «x < y > z» у нотатці — текст, а не тег."""
+    """Імпорт без втрат: «<son>», «<b. 1850>» чи «x < y > z» у нотатці — текст, а
+    не тег: тег HTML — це назва, за якою пробіл, `/` або `>`, а не межа слова."""
     _seed(space, _HEAD + """0 @I1@ INDI
 1 NAME Іван /Тестовий/
 1 DEAT Y
 1 RESI
 2 NOTE John <son> b. 1850
+1 CENS
+2 NOTE Son of Mary <b. 1850> and <b>Ivan</b> <i.e. Jack>; see <p. 45>
 1 EVEN
 2 TYPE Прибуття
 2 NOTE x < y and z > w
@@ -672,6 +683,7 @@ def test_angle_brackets_that_are_not_html_are_kept(space: Path) -> None:
 """)
     ivan = _read(space, 1)
     assert _one(ivan, "residence").note == "John <son> b. 1850"
+    assert _one(ivan, "census").note == "Son of Mary <b. 1850> and Ivan <i.e. Jack>; see <p. 45>"
     assert _one(ivan, "other", "Прибуття").note == "x < y and z > w"
 
 
@@ -824,3 +836,38 @@ def test_trust_tree_confirms_events_only_with_a_date_or_a_place(space: Path) -> 
     ivan = _read(space, 1)
     assert _one(ivan, "death").status == "hypothesis"
     assert _one(ivan, "occupation").status == "confirmed"
+
+
+
+def test_the_text_of_a_death_survives_next_to_its_cause(space: Path) -> None:
+    """`CAUS` стає значенням смерті, але власний текст `DEAT` — не причина: він
+    лишається в нотатці факту, а не зникає."""
+    _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Іван /Тестовий/
+1 DEAT Died at home
+2 CAUS pneumonia
+0 TRLR
+""")
+    death = _one(_read(space, 1), "death")
+    assert death.value == "pneumonia" and "Died at home" in death.note
+
+
+def test_a_trace_after_death_ends_privacy_as_a_death_does(space: Path) -> None:
+    """Поховання, кремація, заповіт без запису смерті: `canon check` і відкритий
+    сайт (`AFTER_DEATH`) уже вважають особу померлою — імпорт теж, а не ховає її
+    як живу."""
+    _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Похований /Тестовий/
+1 BURI
+2 DATE 1900
+0 @I2@ INDI
+1 NAME Спалений /Тестовий/
+1 CREM
+2 DATE 1900
+0 @I3@ INDI
+1 NAME Спадкодавець /Тестовий/
+1 PROB
+2 DATE 1900
+0 TRLR
+""")
+    assert [_read(space, i).private for i in (1, 2, 3)] == [False, False, False]

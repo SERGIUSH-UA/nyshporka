@@ -39,9 +39,9 @@ FactType = Literal[
 ]
 
 #: Сліди смерті, що вже настала: без запису смерті вони кажуть те саме, що й
-#: вона. Один перелік на `canon check` (`maybe_living`) і відкритий сайт
-#: (`public.hidden_ids`): розійдуться — сайт покаже того, кого check не
-#: попередив, або навпаки.
+#: вона. Один перелік на `canon check` (`maybe_living`), відкритий сайт
+#: (`public.hidden_ids`) і `private` з імпорту GEDCOM: розійдуться — сайт
+#: покаже того, кого check не попередив, або навпаки.
 AFTER_DEATH: tuple[FactType, ...] = ("burial", "cremation", "probate")
 
 FactStatus = Literal["confirmed", "hypothesis", "disputed"]

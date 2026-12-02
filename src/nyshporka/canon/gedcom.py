@@ -50,7 +50,7 @@ from nyshporka.models import (
     Source,
 )
 from nyshporka.models.common import LangCode
-from nyshporka.models.fact import FactStatus, FactType
+from nyshporka.models.fact import AFTER_DEATH, FactStatus, FactType
 from nyshporka.storage.files import write_entity
 from nyshporka.utils.text import md_text
 
@@ -103,7 +103,8 @@ _SENSITIVE: dict[str, str] = {
 #: `_MOBILE`, `_URL`. Тег, схожий на ідентифікатор чи контакт, — чутливий, хоч
 #: його й немає в `_SENSITIVE`; інакше він ішов би `other` у канон живих.
 _SENSITIVE_TAG = re.compile(
-    r"^_?(SSN|IDNO|MILTID|E?MAILS?|EMAI|PHONE?|MOBILE|CELL|FAX|WWW|URL|WEB(SITE)?)$")
+    r"^_?(SSN|IDNO|MILTID|E?MAILS?|EMAI|PHONE?|MOBILE|CELL|FAX|WWW|URL|WEB(SITE)?|"
+    r"ADDR(ESS)?)$")
 #: `FACT`/`EVEN` з таким `TYPE` — номер документа чи контакт, а не подія.
 #: 🔴 Словосполучення, а не голі «tax»/«phone»: «Tax List», «Tax Assessment»,
 #: «Phone Directory» в Ancestry — свідчення проживання з датою й місцем, і як
@@ -111,7 +112,7 @@ _SENSITIVE_TAG = re.compile(
 _ID_TYPE = re.compile(
     r"\b(ssn|social security|passport|паспорт\w*|id|identifi\w*|ідентифік\w*|"
     r"tax ?(id|number|no|code)|taxpayer|іпн|інн|e-?mail|(tele)?phone(?! director| book)|"
-    r"телефон[уи]?)\b", re.IGNORECASE)
+    r"телефон[уи]?|address(es)?|адрес[аиуі]?)\b", re.IGNORECASE)
 _SENSITIVE_NO_FLAG = "чутливе: потрібен --include-identifiers"
 _SENSITIVE_PRIVATE = "чутливе: особа жива (private)"
 #: Те, що свідомо не переноситься, — з причиною для звіту.
@@ -449,14 +450,17 @@ def _note_text(value: Any, ctx: _Ctx) -> str:
     return _plain(ctx.notes[value])
 
 
-_BLOCK_TAG = re.compile(r"<(br|/?p|/?div|/?li|/?tr|/?h\d)\b[^>]*>", re.IGNORECASE)
+#: Назва тегу кінчається пробілом, `/` чи `>`, як і для браузера: з межею слова
+#: `\b` «<b. 1850>», «<i.e. Jack>», «<p. 45>» зникали з нотаток як теги.
+_NAME_END = r"(?=[\s/>])"
+_BLOCK_TAG = re.compile(rf"<(br|/?p|/?div|/?li|/?tr|/?h\d){_NAME_END}[^>]*>", re.IGNORECASE)
 #: Лише відомі теги HTML: «John <son> b. 1850» чи «x < y > z» — текст, а не
 #: розмітка, і імпорт без втрат його не ріже.
 _ANY_TAG = re.compile(
     r"</?(a|abbr|b|big|blockquote|body|br|center|cite|code|dd|del|div|dl|dt|em|embed|"
     r"font|form|h\d|head|hr|html|i|iframe|img|input|ins|kbd|li|link|mark|meta|object|ol|"
     r"p|pre|q|s|script|small|span|strike|strong|style|sub|sup|svg|table|tbody|td|tfoot|"
-    r"th|thead|tr|tt|u|ul)\b[^>]*>|<!--.*?-->|<!doctype[^>]*>",
+    rf"th|thead|tr|tt|u|ul){_NAME_END}[^>]*>|<!--.*?-->|<!doctype[^>]*>",
     re.IGNORECASE | re.DOTALL)
 _SCRIPT = re.compile(r"<(script|style)\b.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
 _BLANK_LINES = re.compile(r"\n{3,}")
@@ -510,6 +514,9 @@ def _fact(kind: FactType, label: str | None, sub: Any, ctx: _Ctx,
     body = raw
     if cause and kind == "death":
         body = cause
+        if raw and raw != cause:
+            # Текст самої смерті («Died at home») — не причина: лишається поруч.
+            note.append(_plain(raw))
     elif cause:
         note.append(f"Причина: {cause}")
     if kind == "residence" and raw:
@@ -668,6 +675,9 @@ def _count_card(record: Any, ctx: _Ctx, famc: Any = None) -> None:
             ctx.skip(s.tag, _famc_skip_reason(s.value, ctx))
         elif s.tag == "OBJE" and _media(s) is None:
             ctx.skip(s.tag, "медіа без FILE або посилання на запис OBJE")
+        elif (s.tag in ("NOTE", "SNOTE") and isinstance(s.value, str)
+              and _POINTER.match(s.value) and s.value != _VOID and s.value not in ctx.notes):
+            ctx.skip(s.tag, "посилання на нотатку, якої у файлі немає")
         else:
             ctx.count(s.tag, "card")
 
@@ -682,11 +692,7 @@ def _famc_skip_reason(xref: Any, ctx: _Ctx) -> str:
 
 
 def _is_sensitive(sub: Any) -> bool:
-    """Ідентифікатор чи контакт: за тегом або, у `FACT`/`EVEN`, — за `TYPE`.
-
-    `_SENSITIVE` тут додає до `_SENSITIVE_TAG` лише `ADDR`: решту його тегів
-    ловить і регекс, тож правка одного без другого нічого не зламає.
-    """
+    """Ідентифікатор чи контакт: за тегом або, у `FACT`/`EVEN`, — за `TYPE`."""
     if sub.tag in _SENSITIVE or _SENSITIVE_TAG.match(sub.tag):
         return True
     return sub.tag in ("FACT", "EVEN") and bool(_ID_TYPE.search(_text(sub, "TYPE") or ""))
@@ -842,10 +848,14 @@ def _media(sub: Any) -> MediaRef | None:
 
 
 def _is_private(facts: Iterable[Fact], born_after: int) -> bool:
-    """Живий, поки не доведено протилежне: без смерті й без року народження — теж."""
+    """Живий, поки не доведено протилежне: без смерті й без року народження — теж.
+
+    Поховання, кремація, заповіт (`AFTER_DEATH`) — теж смерть, як і для `canon
+    check` та відкритого сайту.
+    """
     birth_year: int | None = None
     for f in facts:
-        if f.type == "death":
+        if f.type == "death" or f.type in AFTER_DEATH:
             return False
         if f.type == "birth" and f.date and f.date.value[:4].isdigit():
             birth_year = int(f.date.value[:4])
