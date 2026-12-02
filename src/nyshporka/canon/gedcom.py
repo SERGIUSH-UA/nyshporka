@@ -58,6 +58,22 @@ _MONTHS = {
     "JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6,
     "JUL": 7, "AUG": 8, "SEP": 9, "OCT": 10, "NOV": 11, "DEC": 12,
 }
+#: Ancestry пише дати по-людськи: «Abt. 1850», «Bef. 12 Mar 1850», «After 1891»,
+#: «12 April 1870», а MyHeritage — й німецькою («5 März 1861»). Розбирач GEDCOM
+#: бере лише ABT/BEF/AFT і три літери місяця — решта лягала текстом у нотатку,
+#: поза хронологією й часовою шкалою.
+_DATE_WORDS = {
+    **dict.fromkeys(("abt", "about"), "ABT"), **dict.fromkeys(("bef", "before"), "BEF"),
+    **dict.fromkeys(("aft", "after"), "AFT"), **dict.fromkeys(("bet", "between"), "BET"),
+    "est": "EST", "cal": "CAL", "sept": "SEP",
+    **{w: m[:3].upper() for m in ("january", "february", "march", "april", "may", "june",
+                                  "july", "august", "september", "october", "november",
+                                  "december") for w in (m, m[:3])},
+    "januar": "JAN", "februar": "FEB", **dict.fromkeys(("märz", "mär", "mrz"), "MAR"),
+    "mai": "MAY", "juni": "JUN", "juli": "JUL", **dict.fromkeys(("oktober", "okt"), "OCT"),
+    **dict.fromkeys(("dezember", "dez"), "DEC"),
+}
+_DATE_WORD = re.compile(rf"\b({'|'.join(_DATE_WORDS)})\b\.?", re.IGNORECASE)
 
 #: Тег першого рівня → тип факту. Однаково для INDI і FAM: тег, якого програма
 #: не мала б класти в родину, однаково не губиться.
@@ -84,7 +100,7 @@ _OTHER: dict[str, str] = {
     "FCOM": "First communion", "BARM": "Bar mitzvah", "BASM": "Bat mitzvah",
     "BLES": "Blessing", "ADOP": "Adoption", "ORDN": "Ordination",
     "PROP": "Property", "CAST": "Caste", "NCHI": "Number of children",
-    "NMR": "Number of marriages", "_MDCL": "Medical", "_FUN": "Funeral",
+    "NMR": "Number of marriages", "_MDCL": "Medical", "_FUN": "Funeral", "_WLNK": "Web link",
     "_ELEC": "Elected office", "_EXCM": "Excommunication",
     "BAPL": "LDS baptism", "CONL": "LDS confirmation", "ENDL": "LDS endowment",
     "INIL": "LDS initiatory", "SLGC": "LDS child sealing", "SLGS": "LDS spouse sealing",
@@ -128,10 +144,11 @@ _SKIPPED: dict[str, str] = {
     "_PHOTO": "посилання на медіа-запис, а не файл",
 }
 #: Теги, що стають не фактом, а частиною картки: ім'я, стать, зв'язки, медіа,
-#: псевдонім, нотатки, обмеження доступу.
+#: псевдонім, нотатки й мітки дерева (`_MTTAG` Ancestry), обмеження доступу.
 _CARD_PERSON = frozenset({"NAME", "SEX", "FAMC", "FAMS", "OBJE", "RIN", "NOTE", "SNOTE",
+                          "_MTTAG", "RESN"})
+_CARD_FAMILY = frozenset({"HUSB", "WIFE", "CHIL", "OBJE", "RIN", "NOTE", "SNOTE", "_MTTAG",
                           "RESN"})
-_CARD_FAMILY = frozenset({"HUSB", "WIFE", "CHIL", "OBJE", "RIN", "NOTE", "SNOTE", "RESN"})
 _CARD = _CARD_PERSON | _CARD_FAMILY
 #: Атрибути: їхній зміст — значення. Подія без дати й місця — лише згадка, і
 #: `--trust-tree` її не підтверджує (довідка: «факти з датою чи місцем»).
@@ -143,7 +160,7 @@ _FACT_SUBTAGS = frozenset({"DATE", "PLAC", "TYPE", "NOTE", "SNOTE", "AGE", "CAUS
 _ADDR_PARTS = ("ADR1", "ADR2", "ADR3", "CITY", "STAE", "POST", "CTRY")
 _POINTER = re.compile(r"^@[^@]+@$")
 #: Записи нульового рівня, які імпорт бере; решта — у `records_skipped`.
-_LEVEL0_KEPT = frozenset({"HEAD", "TRLR", "INDI", "FAM", "NOTE", "SNOTE"})
+_LEVEL0_KEPT = frozenset({"HEAD", "TRLR", "INDI", "FAM", "NOTE", "SNOTE", "_MTTAG"})
 #: GEDCOM 7: явне «нічого» замість посилання — не бите посилання.
 _VOID = "@VOID@"
 
@@ -238,6 +255,8 @@ class _Ctx:
     #: Записи NOTE за xref — для `NOTE @N…@`.
     notes: dict[str, str] = field(default_factory=dict)
     notes_used: set[str] = field(default_factory=set)
+    #: Назви міток дерева Ancestry за xref — для `_MTTAG @T…@`.
+    marks: dict[str, str] = field(default_factory=dict)
     #: ID канону осіб, позначених `private`: родині з ними контакти не пишуться.
     private_ids: set[str] = field(default_factory=set)
     #: xref подружжя з родин `RESN confidential/privacy`: вони стають private.
@@ -261,42 +280,50 @@ class _Ctx:
 
 # ── передобробка ─────────────────────────────────────────────────────────────
 _LEVEL = re.compile(rb"^\s*\d+ ")
+#: Кінці рядків — як у ged4py: `\r` теж. MyHeritage пише й `\r\r\n`, і ріжучи
+#: лише по `\n`, латка не бачила порожнього рядка, на якому падав ged4py.
+_LINE_END = re.compile(rb"\r\n|\r|\n")
+#: Теги з текстом, що триває рядками `CONC`/`CONT`: нотатка й текст цитати.
+_TEXT_TAGS = (b"NOTE", b"TEXT")
 
 
 def fix_orphan_continuations(data: bytes) -> tuple[bytes, int]:
-    """Приклеїти рядки NOTE, які програма перенесла без `n CONC`.
+    """Приклеїти рядки тексту, які програма перенесла без `n CONT`.
 
-    MyHeritage кладе в NOTE фрагменти HTML з голими переносами рядка; за
-    GEDCOM 5.5.1 кожен рядок починається з рівня й тегу, і строгий парсер на
-    такому падає. Лікується лише рядок одразу після NOTE/CONC/CONT — усе інше
-    лишається помилкою файлу, а не нашою здогадкою.
+    MyHeritage кладе в NOTE фрагменти HTML, а в TEXT цитати — записи сайту, з
+    голими й порожніми рядками; за GEDCOM 5.5.1 кожен рядок починається з рівня
+    й тегу, і строгий парсер на такому падає. Лікується лише рядок одразу після
+    NOTE/TEXT/CONC/CONT — усе інше лишається помилкою файлу, а не здогадкою.
 
-    🔴 Рівень CONC — на один глибше за NOTE (і той самий, що в CONC/CONT перед
-    ним). Завжди `2 CONC` валив увесь файл на першій нотатці події (`2 NOTE`):
-    ged4py бачив продовження не того рівня.
+    Голий рядок — це перенос у тексті, тож `CONT`: з `CONC` слова зливались
+    («(born Becker)Wife»).
+
+    🔴 Рівень продовження — на один глибше за NOTE/TEXT (і той самий, що в
+    CONC/CONT перед ним). Завжди `2 CONC` валив увесь файл на першій нотатці
+    події (`2 NOTE`): ged4py бачив продовження не того рівня.
     """
-    lines = data.split(b"\n")
+    lines = _LINE_END.split(data)
     fixes = 0
     for i, line in enumerate(lines):
-        if not line.strip(b"\r") or _LEVEL.match(line) or line.startswith(b"\xef\xbb\xbf"):
+        if i == 0 or _LEVEL.match(line) or (not line and i == len(lines) - 1):
             continue
-        level = _continuation_level(lines[i - 1]) if i > 0 else None
+        level = _continuation_level(lines[i - 1])
         if level is not None:
-            lines[i] = b"%d CONC " % level + line
+            lines[i] = b"%d CONT " % level + line
             fixes += 1
     return b"\n".join(lines), fixes
 
 
 def _continuation_level(line: bytes) -> int | None:
-    """Рівень CONC після цього рядка, якщо це NOTE/CONC/CONT; інакше None."""
+    """Рівень продовження після цього рядка, якщо це NOTE/TEXT/CONC/CONT; інакше None."""
     if not _LEVEL.match(line):
         return None
     head = line.split(None, 3)  # рівень, [xref,] тег — решта рядка не потрібна
     if len(head) > 2 and head[1].startswith(b"@"):  # `0 @N1@ NOTE …`
         head = [head[0], *head[2:]]
-    if len(head) < 2 or head[1] not in (b"NOTE", b"CONC", b"CONT"):
+    if len(head) < 2 or head[1] not in (*_TEXT_TAGS, b"CONC", b"CONT"):
         return None
-    return int(head[0]) + (head[1] == b"NOTE")
+    return int(head[0]) + (head[1] in _TEXT_TAGS)
 
 
 # ── імпорт ───────────────────────────────────────────────────────────────────
@@ -335,6 +362,7 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
             notes = {str(r.xref_id): r.value
                      for r in [*g.records0("NOTE"), *g.records0("SNOTE")]
                      if r.xref_id and isinstance(r.value, str)}
+            marks = _marks(g.records0("_MTTAG"))
             # Теги — з індексу ged4py: `records0()` без тегу розбирав би весь
             # файл удруге (заміряно: пробний імпорт 5 тис. осіб — 8 с проти 5,4 с).
             records_skipped = Counter(tag for _, tag in g.index0 if tag not in _LEVEL0_KEPT)
@@ -363,6 +391,7 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
                           note=f"Перенесено з GEDCOM ({ged_path.name})."),
         opts=opts,
         notes=notes,
+        marks=marks,
         closed=_closed_spouses(fams),
     )
     persons = [_person(r, k, ctx) for r, k in zip(indi, pkeys, strict=True)]
@@ -509,6 +538,9 @@ def _fact(kind: FactType, label: str | None, sub: Any, ctx: _Ctx,
     прапорець «подія була», а не текст.
     """
     raw = sub.value if isinstance(sub.value, str) and sub.value and sub.value != "Y" else None
+    if raw is None and (title := _text(sub, "TITL")):
+        # `_WLNK` Ancestry: назва посилання — у TITL, сама адреса — у NOTE.
+        raw, consumed = title, consumed | {"TITL"}
     cause = _text(sub, "CAUS") or _text(sub, "_DCAUSE")
     note: list[str] = []
     body = raw
@@ -532,7 +564,7 @@ def _fact(kind: FactType, label: str | None, sub: Any, ctx: _Ctx,
     dv = _sub(sub, "DATE")
     when = _convert_date(dv) if dv is not None else None
     if dv is not None and when is None:
-        # Дату, якої розбирач не зрозумів («Abt. 1850», «весна 1897»), не
+        # Дату, якої розбирач не зрозумів («весна 1897», «між війнами»), не
         # викидаємо: дослідник прочитає її сам.
         note.append(f"Дата: {getattr(dv, 'phrase', None) or dv}")
         ctx.rep.dates_as_text += 1
@@ -644,7 +676,8 @@ def _identifiers(sensitive: list[Any], allowed: bool, ctx: _Ctx) -> list[Fact]:
 
 
 def _record_notes(record: Any, ctx: _Ctx) -> str:
-    """NOTE першого рівня (і за посиланням) → тіло картки з позначкою джерела.
+    """NOTE першого рівня (і за посиланням) і мітки Ancestry → тіло картки з
+    позначкою джерела.
 
     🔴 Тіло картки — Markdown, і сайт друкує його як є. Текст чужого дерева
     екранується (`md_text`): інакше `[x](javascript:…)` чи `{: onclick=…}`
@@ -652,6 +685,9 @@ def _record_notes(record: Any, ctx: _Ctx) -> str:
     """
     texts = [md_text(t) for t in (_note_text(s.value, ctx) for s in record.sub_records
                                   if s.tag in ("NOTE", "SNOTE")) if t]
+    if marks := [ctx.marks[s.value] for s in record.sub_records
+                 if s.tag == "_MTTAG" and s.value in ctx.marks]:
+        texts.append(md_text("Мітки Ancestry: " + ", ".join(marks)))
     return "### З GEDCOM\n\n" + "\n\n".join(texts) if texts else ""
 
 
@@ -678,6 +714,8 @@ def _count_card(record: Any, ctx: _Ctx, famc: Any = None) -> None:
         elif (s.tag in ("NOTE", "SNOTE") and isinstance(s.value, str)
               and _POINTER.match(s.value) and s.value != _VOID and s.value not in ctx.notes):
             ctx.skip(s.tag, "посилання на нотатку, якої у файлі немає")
+        elif s.tag == "_MTTAG" and s.value not in ctx.marks:
+            ctx.skip(s.tag, "посилання на мітку, якої у файлі немає")
         else:
             ctx.count(s.tag, "card")
 
@@ -837,6 +875,20 @@ def _split_name(sub: Any) -> tuple[str | None, str | None]:
     return given, surname
 
 
+def _marks(records: Iterable[Any]) -> dict[str, str]:
+    """Мітки дерева Ancestry за xref: `0 @T1@ _MTTAG` / `1 NAME Direct Ancestor`.
+
+    ged4py ділить NAME на ім'я й прізвище і тут: назва мітки — їх склейка.
+    """
+    out: dict[str, str] = {}
+    for r in records:
+        name = r.sub_tag("NAME")
+        text = " ".join(p.strip() for p in _split_name(name) if p and p.strip()) if name else ""
+        if r.xref_id and text:
+            out[str(r.xref_id)] = text
+    return out
+
+
 def _media(sub: Any) -> MediaRef | None:
     url = caption = None
     for s in sub.sub_records:
@@ -851,20 +903,41 @@ def _is_private(facts: Iterable[Fact], born_after: int) -> bool:
     """Живий, поки не доведено протилежне: без смерті й без року народження — теж.
 
     Поховання, кремація, заповіт (`AFTER_DEATH`) — теж смерть, як і для `canon
-    check` та відкритого сайту.
+    check` та відкритого сайту. Рік народження — верхня межа: «після 1900» живого
+    не виключає, а з «між 1900 і 1990» береться 1990.
     """
     birth_year: int | None = None
     for f in facts:
         if f.type == "death" or f.type in AFTER_DEATH:
             return False
-        if f.type == "birth" and f.date and f.date.value[:4].isdigit():
-            birth_year = int(f.date.value[:4])
+        if f.type == "birth" and f.date and f.date.qualifier != "after":
+            year = (f.date.range_end or f.date.value)[:4]
+            birth_year = int(year) if year.isdigit() else birth_year
     return birth_year is None or birth_year >= born_after
 
 
 def _convert_date(dv: Any) -> GedDate | None:
-    """ged4py DateValue → GedDate."""
+    """ged4py DateValue → GedDate; дата словами (`_DATE_WORDS`) — після їх заміни."""
+    if (got := _gedcom_date(dv)) is not None:
+        return got
+    text = getattr(dv, "phrase", None) or str(dv)
+    words = _DATE_WORD.sub(lambda m: _DATE_WORDS[m.group(1).lower()], text)
+    if words == text:
+        return None
+    from ged4py.date import DateValue
+    return _gedcom_date(DateValue.parse(words))
+
+
+def _gedcom_date(dv: Any) -> GedDate | None:
+    """DateValue → GedDate або None, якщо дати не зрозуміли.
+
+    🔴 ged4py бере будь-яке слово за місяць («12 Juni 1900»): від дати з
+    незнайомим лишався рік, і ніщо про це не казало.
+    """
     cls = type(dv).__name__
+    parts = [d for a in ("date", "date1", "date2") if (d := getattr(dv, a, None)) is not None]
+    if any(d.month and str(d.month).upper() not in _MONTHS for d in parts):
+        return None
 
     def value(cal: Any) -> tuple[str, str]:
         y = cal.year
@@ -879,7 +952,8 @@ def _convert_date(dv: Any) -> GedDate | None:
     simple = {"DateValueSimple": "exact", "DateValueAbout": "about",
               "DateValueBefore": "before", "DateValueAfter": "after",
               "DateValueEstimated": "estimated", "DateValueInterpreted": "estimated",
-              "DateValueCalculated": "calculated"}
+              "DateValueCalculated": "calculated",
+              "DateValueFrom": "after", "DateValueTo": "before"}
     if cls in simple:
         v, p = value(dv.date)
         return GedDate(value=v, precision=p, qualifier=simple[cls])  # type: ignore[arg-type]

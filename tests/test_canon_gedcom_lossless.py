@@ -741,7 +741,7 @@ def test_a_bare_line_break_in_an_event_note_does_not_abort_the_import(space: Pat
 0 TRLR
 """)
     resi = _one(_read(space, 1), "residence")
-    assert "рядок один" in resi.note and "рядок два" in resi.note
+    assert resi.note == "рядок один\nрядок два", "з `CONC` рядки зливались в одне слово"
     assert resi.date is not None and rep.preprocess_fixes == 1
 
 
@@ -871,3 +871,132 @@ def test_a_trace_after_death_ends_privacy_as_a_death_does(space: Path) -> None:
 0 TRLR
 """)
     assert [_read(space, i).private for i in (1, 2, 3)] == [False, False, False]
+
+
+def test_myheritage_bare_and_blank_lines_in_texts_do_not_abort_the_import(space: Path) -> None:
+    """🔴 MyHeritage: голі й порожні рядки в `TEXT` цитати і `\\r\\r\\n` у нотатці.
+    Латка знала лише NOTE, минала порожні рядки й різала лише по `\\n`, а ged4py
+    вважає кінцем рядка й `\\r`: файл не читався зовсім."""
+    rep = _seed(space, _HEAD + "0 @I1@ INDI\n1 NAME Іван /Тестовий/\n1 DEAT Y\n"
+                "1 BIRT\n2 DATE 1850\n2 SOUR @S1@\n3 DATA\n4 TEXT Birth: 1850\n"
+                "Death: Russia\n\n\tBerlin\n"
+                "1 NOTE перший абзац\r\r\nдругий абзац\n"
+                "0 @S1@ SOUR\n1 TITL Дерево\n0 TRLR\n")
+    ivan = _read(space, 1)
+    assert rep.persons == 1 and _one(ivan, "birth").date is not None
+    assert "перший абзац\n\nдругий абзац" in ivan.notes
+
+
+def test_ancestry_dates_are_dates_not_text(space: Path) -> None:
+    """Ancestry пише «Abt. 1850», «Bef. 12 Mar 1850», «12 April 1870»: розбирач
+    GEDCOM їх не брав, і дата лягала текстом у нотатку. «28 June 1901» він брав,
+    але від дати лишався рік."""
+    rep = _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Іван /Тестовий/
+1 BIRT
+2 DATE Abt. 1850
+1 BAPM
+2 DATE Bef. 12 Mar 1850
+1 RESI
+2 DATE 12 April 1870
+1 OCCU коваль
+2 DATE Bet. 1880 and 1890
+1 EMIG
+2 DATE After 1891
+1 DEAT
+2 DATE 28 June 1901
+1 BURI
+2 DATE весна 1901
+0 TRLR
+""")
+    got = {f.type: f.date and (f.date.value, f.date.qualifier) for f in _read(space, 1).facts}
+    assert got == {"birth": ("1850", "about"), "baptism": ("1850-03-12", "before"),
+                   "residence": ("1870-04-12", "exact"), "occupation": ("1880", "between"),
+                   "emigration": ("1891", "after"), "death": ("1901-06-28", "exact"),
+                   "burial": None}
+    assert rep.dates_as_text == 1, "«весна 1901» — справді текст"
+
+
+def test_ancestry_tags_are_named_in_the_card_body(space: Path) -> None:
+    """`_MTTAG @T1@` — посилання на мітку дерева Ancestry («Direct Ancestor»):
+    факт `other` зі значенням «@T1@» нічого не казав, а назва лежить у записі."""
+    rep = _seed(space, _HEAD + """0 @T1@ _MTTAG
+1 NAME Direct Ancestor
+0 @T2@ _MTTAG
+1 NAME Never Married \n0 @I1@ INDI
+1 NAME Іван /Тестовий/
+1 DEAT Y
+1 _MTTAG @T1@
+1 _MTTAG @T2@
+1 _MTTAG @T9@
+0 TRLR
+""")
+    ivan = _read(space, 1)
+    assert "Мітки Ancestry: Direct Ancestor, Never Married" in ivan.notes
+    assert not [f for f in ivan.facts if "@T" in (f.value or "")]
+    assert rep.tags["_MTTAG"].card == 2 and sum(rep.tags["_MTTAG"].skipped.values()) == 1
+    assert "_MTTAG" not in rep.records_skipped
+
+
+def test_a_web_link_keeps_its_title_and_address(space: Path) -> None:
+    """Ancestry `_WLNK`: назва — у `TITL`, адреса — у `NOTE`. Назва йшла у звіт
+    пропуском, а значенням факту був сам тег."""
+    rep = _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Іван /Тестовий/
+1 DEAT Y
+1 _WLNK
+2 TITL Метрики парафії 1850-1873
+2 NOTE https://example.org/m/1
+0 TRLR
+""")
+    link = _one(_read(space, 1), "other", "Метрики")
+    assert (link.value, link.note) == ("Web link: Метрики парафії 1850-1873",
+                                       "https://example.org/m/1")
+    assert not rep.tags["_WLNK"].unknown and "TITL" not in rep.subtags_skipped
+
+
+def test_a_birth_after_or_between_years_does_not_prove_death(space: Path) -> None:
+    """«Народився після 1900» живого не виключає, а «між 1900 і 1990» межа —
+    верхня. Дати Ancestry («Aft. 1900») досі лягали текстом і лишали особу
+    живою; розібрані, вони не мусять відкрити її сайтові."""
+    _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Після /Тестовий/
+1 BIRT
+2 DATE Aft. 1900
+0 @I2@ INDI
+1 NAME Між /Тестовий/
+1 BIRT
+2 DATE Bet. 1900 and 1990
+0 @I3@ INDI
+1 NAME Близько /Тестовий/
+1 BIRT
+2 DATE Abt. 1850
+0 TRLR
+""")
+    assert [_read(space, i).private for i in (1, 2, 3)] == [True, True, False]
+
+
+def test_a_month_the_parser_does_not_know_is_not_dropped(space: Path) -> None:
+    """ged4py бере будь-яке слово за місяць: від «12 Juni 1900» лишався рік, і
+    ніщо про це не казало. Німецькі місяці MyHeritage («5 März 1861») — місяці;
+    незнайоме слово — текст у нотатці. `FROM`/`TO` без пари — теж дата."""
+    rep = _seed(space, _HEAD + """0 @I1@ INDI
+1 NAME Іван /Тестовий/
+1 BIRT
+2 DATE 12 Juni 1900
+1 BAPM
+2 DATE 5 März 1901
+1 DEAT
+2 DATE 12 Foo 1950
+1 OCCU коваль
+2 DATE FROM 1919
+1 RESI
+2 DATE TO 1930
+0 TRLR
+""")
+    ivan = _read(space, 1)
+    got = {f.type: f.date and (f.date.value, f.date.qualifier) for f in ivan.facts}
+    assert got == {"birth": ("1900-06-12", "exact"), "baptism": ("1901-03-05", "exact"),
+                   "death": None, "occupation": ("1919", "after"),
+                   "residence": ("1930", "before")}
+    assert "12 FOO 1950" in _one(ivan, "death").note.upper() and rep.dates_as_text == 1
