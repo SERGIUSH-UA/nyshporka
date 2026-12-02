@@ -37,12 +37,13 @@ from nyshporka.storage.files import write_entity
 SRC = "S_TEST_BOOK"
 
 
-def _person(pid: str, name: str, sex: str = "M", born: str | None = None,
-            died: str | None = None, **kw) -> Person:
+def _person(pid: str, name: str, sex: str = "M", born: str | GedDate | None = None,
+            died: str | GedDate | None = None, **kw) -> Person:
     facts = []
     for kind, val in (("birth", born), ("death", died)):
         if val:
-            facts.append(Fact(type=kind, date=GedDate(value=val), status="confirmed",
+            when = val if isinstance(val, GedDate) else GedDate(value=val)
+            facts.append(Fact(type=kind, date=when, status="confirmed",
                               citations=[Citation(source_id=SRC, confidence="direct",
                                                   accessed=date(2026, 1, 1))]))
     return Person(id=pid, names=[NameVariant(form=name, lang="uk", primary=True)],
@@ -148,6 +149,53 @@ def test_chronology_of_the_new_event_types_warns(family: Path) -> None:
     assert "Кремація 1868 раніше за смерть 1870" in said
 
 
+def _bound(year: str, qualifier: str, end: str | None = None) -> GedDate:
+    return GedDate(value=year, precision="year", qualifier=qualifier, range_end=end)
+
+
+def test_a_bound_that_can_fit_is_not_a_contradiction(family: Path) -> None:
+    """#45: «до» й «після» — межі, а не рік. Смерть «FROM 1880» з дерева MyHeritage
+    читалась як смерть у 1880 і давала ERROR на дитину 1886 року."""
+    _write(family, "persons", _person("I9002", "Марія", "F", born="1805",
+                                      died=_bound("1820", "after"),
+                                      spouse_families=["F9001"]))
+    _write(family, "persons", _person("I9003", "Петро", "M", born="1830",
+                                      died=_bound("1820", "between", "1880"),
+                                      parent_family="F9001"))
+    ivan = _person("I9001", "Іван", "M", born="1800", died="1832",
+                   spouse_families=["F9001"])
+    ivan.facts.append(Fact(type="cremation", date=_bound("1830", "after")))
+    _write(family, "persons", ivan)
+    _write(family, "families", Family(
+        id="F9001", husband="I9001", wife="I9002", children=["I9003"],
+        facts=[Fact(type="marriage", date=_bound("1835", "before"))]))
+    rep = C.check(family)
+    assert [i.text for i in rep.issues if i.code == "chronology"] == []
+
+
+def test_a_contradiction_under_every_reading_names_the_bound(family: Path) -> None:
+    _write(family, "persons", _person("I9002", "Марія", "F", born=_bound("1775", "before"),
+                                      spouse_families=["F9001"]))
+    _write(family, "persons", _person("I9003", "Петро", "M", born=_bound("1830", "after"),
+                                      died=_bound("1820", "before"), parent_family="F9001"))
+    rep = C.check(family)
+    said = {i.say for i in rep.issues if i.code == "chronology"}
+    assert "Народження після 1830 пізніше за смерть до 1820" in said
+    assert "Мати у віці щонайменше 55, дитина I9003 народжена після 1830" in said
+
+
+def test_birth_years_conflict_only_when_no_year_fits_both(family: Path) -> None:
+    petro = _person("I9003", "Петро", "M", born="1830", parent_family="F9001")
+    petro.facts.append(Fact(type="birth", date=_bound("1840", "before")))
+    _write(family, "persons", petro)
+    assert "conflict" not in _codes(C.check(family), "ERROR")
+    petro.facts[-1] = Fact(type="birth", date=_bound("1825", "before"))
+    _write(family, "persons", petro)
+    rep = C.check(family)
+    assert [i.say for i in rep.issues if i.code == "conflict"] == [
+        "Роки народження розходяться: до 1825, 1830"]
+
+
 def test_every_fact_type_has_a_word_for_the_person() -> None:
     """Речення `say` бере вид факту з `_FACT_UK`: новий тип без слова дав би
     KeyError посеред перевірки, а не підпис."""
@@ -227,6 +275,14 @@ def test_a_probably_living_person_without_private_is_flagged(family: Path) -> No
     _write(family, "persons", _person("I9003", "Петро", "M", born="1990",
                                       parent_family="F9001", private=True))
     assert "maybe_living" not in _codes(C.check(family), "WARN")
+
+
+def test_a_birth_between_years_is_maybe_living_by_its_later_end(family: Path) -> None:
+    _write(family, "persons", _person("I9003", "Петро", "M", parent_family="F9001",
+                                      born=_bound("1900", "between", "1990")))
+    rep = C.check(family)
+    assert [i.say for i in rep.issues if i.code == "maybe_living"] == [
+        "Народження між 1900 і 1990, смерті немає — можливо, живий, а на сайті не прихований"]
 
 
 def test_cremation_or_probate_without_death_is_not_maybe_living(family: Path) -> None:
