@@ -141,3 +141,31 @@ def test_kesh_local_reads_za_shtampom(monkeypatch: pytest.MonkeyPatch,
     stamp["v"] = "b"
     third = S.local_reads()
     assert len(built) == 2 and third["K/1/1/1"]["own"] == ["run2"]
+
+
+# ── друк результату `share pull --take`: словник чи список ───────────────────
+
+@pytest.mark.parametrize("imported, ochikuiemo", [
+    ({"shifra": "ANRM 134-2-229", "alignment": {"label": "exact"},
+      "pages": 5, "runs": ["r1"]}, "прийнято: ANRM 134-2-229"),
+    ([{"label": f"ANRM 134-2-229 · {n}", "case_key": "k", "pages": 10 + n,
+       "runs": [f"r{n}"], "alignment": "exact"} for n in range(3)],
+     "прийнято пакетів 3"),
+])
+def test_druk_pull_take_slovnyk_i_spysok(monkeypatch: pytest.MonkeyPatch,
+                                         imported: Any, ochikuiemo: str) -> None:
+    from typer.testing import CliRunner
+
+    from nyshporka import ops as O
+    from nyshporka.cli import app
+    from nyshporka.core.envelope import ok
+    from nyshporka.share import cli as SC
+
+    data = {"found": [], "count": 0, "of": 0, "catalog": "x", "imported": imported}
+    monkeypatch.setattr(O, "call", lambda name, args: ok(data))
+    monkeypatch.setattr(SC, "_kliuch_abo_vkhid", lambda as_json: None)
+    res = CliRunner().invoke(app, ["share", "pull", "ANRM 134-2-229", "--take"])
+    assert res.exit_code == 0, res.output
+    assert ochikuiemo in res.output
+    if isinstance(imported, list):
+        assert "стор. 33" in res.output and "ANRM 134-2-229 · 2" in res.output

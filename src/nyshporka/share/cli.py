@@ -1109,12 +1109,24 @@ def pull_cmd(
     for r in (d.get("found") or [])[:20]:
         console.print(f"  {_e(r.get('shifra')):<24} {_e(r.get('pages')):>6} стор. · "
                       f"{_e(r.get('models') or '—')} · {_e(r.get('publisher') or '—')}")
-    if d.get("imported"):
-        i = d["imported"]
-        console.print(f"\nприйнято: [bold]{_e(i.get('shifra'))}[/bold] · "
-                      f"прив'язка {_e((i.get('alignment') or {}).get('label'))}")
-    if d.get("geometry"):
-        g = d["geometry"]
+    imp = d.get("imported")
+    if isinstance(imp, dict):
+        console.print(f"\nприйнято: [bold]{_e(imp.get('shifra'))}[/bold] · "
+                      f"прив'язка {_e((imp.get('alignment') or {}).get('label'))}")
+    elif imp:
+        # 🔴 Справа сегментами (`_take_segments`) і серія віддають СПИСОК пакетів,
+        # одиночний прийом — словник. Доти друк чекав лише словник і падав
+        # `'list' object has no attribute 'get'` уже ПІСЛЯ прийому (13 сегментів
+        # ANRM 134-2-229, 02.12.2026): дані лягали, а команда казала «помилка».
+        pages = sum(int(i.get("pages") or 0) for i in imp)
+        console.print(f"\nприйнято пакетів [bold]{len(imp)}[/bold] · стор. {pages}")
+        for i in imp:
+            al = i.get("alignment")
+            al = al.get("label") if isinstance(al, dict) else al
+            console.print(f"  ← {_e(i.get('label') or i.get('case_key'))}: "
+                          f"{_e(i.get('pages'))} стор. · прив'язка {_e(al)}")
+    geo = d.get("geometry")
+    for g in (geo if isinstance(geo, list) else [geo] if geo else []):
         console.print(f"геометрія: сторінок {_e(g.get('pages'))} · кроп готовий")
     _notes(env)
 
