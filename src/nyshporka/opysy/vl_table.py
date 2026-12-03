@@ -844,17 +844,28 @@ def smuhy(spravy: list[dict[str, Any]], khvist: list[dict[str, Any]],
     return out
 
 
-def storinky(vl_dir: Path) -> dict[int, tuple[list[dict[str, Any]], dict[str, Any]]]:
-    """Справи кожного кадру (`NNNN.md`, з 1) у порядку таблиці й блоки сторінки. Рядок без назви
-    й без дат (номери колонок, що не склались у шапку) — не справа."""
-    out: dict[int, tuple[list[dict[str, Any]], dict[str, Any]]] = {}
+#: Ім'я файлу розмітки: сторінка `NNNN` або половина розвороту `NNNN_K` (K = 0 ліва, 1 права), яку рушій
+#: друку читав окремо (`pages.rozrizaty`).
+_STEM = re.compile(r"^(\d+)(?:_(\d))?$")
+
+
+def kliuch(stem: str) -> tuple[int, int] | None:
+    """(сторінка, половина) з імені файлу розмітки; не наше ім'я — None."""
+    m = _STEM.match(stem)
+    return (int(m.group(1)), int(m.group(2) or 0)) if m else None
+
+
+def storinky(vl_dir: Path) -> dict[tuple[int, int], tuple[list[dict[str, Any]], dict[str, Any]]]:
+    """Справи кожного кадру (`NNNN.md`, з 1) чи половини розвороту (`NNNN_K.md`) у порядку таблиці й блоки.
+    Рядок без назви й без дат (номери колонок, що не склались у шапку) — не справа."""
+    out: dict[tuple[int, int], tuple[list[dict[str, Any]], dict[str, Any]]] = {}
     prev = None
-    for p in sorted(Path(vl_dir).glob("[0-9]*.md")):
-        n = int(re.search(r"(\d+)", p.stem).group(1))  # type: ignore[union-attr]
+    fails = [(k, p) for p in Path(vl_dir).glob("[0-9]*.md") if (k := kliuch(p.stem)) is not None]
+    for k, p in sorted(fails):
         sides, prev = records(p.read_text(encoding="utf-8", errors="replace"), prev)
         bl = p.with_name(f"{p.stem}.blocks.json")
         blocks = json.loads(bl.read_text(encoding="utf-8")) if bl.exists() else {}
-        out[n] = ([r for side in sides for r in side if r.get("cont") or r["title"] or r["dates"]],
+        out[k] = ([r for side in sides for r in side if r.get("cont") or r["title"] or r["dates"]],
                   blocks)
     return out
 
@@ -921,13 +932,14 @@ def _poriadok_storinok(recs: list[dict[str, Any]]) -> list[int]:
     ДАВіО ф.792 (25.11.2026): кадри 10, 11, 12 мають 59–66, 76–84, 67–75 — VL читав правильно, а ланцюжок
     за порядком файлів «виправляв» правильні номери. Переставляються лише такі пари: ряди з ≥ 3 номерів,
     ≥ 70 % кроків +1 (VL буває задвоює номер), і стик точний з обох боків."""
+    # одиниця — кадр, а розворот, який рушій читав половинами, — кожна половина (`_od`)
     storinky: list[int] = []
     for r in recs:
-        if r["src_page"] not in storinky:
-            storinky.append(r["src_page"])
+        if r["_od"] not in storinky:
+            storinky.append(r["_od"])
     riad: dict[int, tuple[int, int] | None] = {}
     for st in storinky:
-        nn = [r["_n"][0] for r in recs if r["src_page"] == st and r["_n"][0] is not None and not r["_n"][1]]
+        nn = [r["_n"][0] for r in recs if r["_od"] == st and r["_n"][0] is not None and not r["_n"][1]]
         if nn:
             # уривки років між номерами («818», «1824») — геть: від медіани сторінки далі, ніж рядків + 5
             med = sorted(nn)[len(nn) // 2]
@@ -966,20 +978,24 @@ def build(vl_dir: Path, out_tsv: Path, opys: str = "",
     сторінки таблиці з метаданих опису (`Meta.u_tablytsi`): титул і засвідчувальний напис — поза нею."""
     st = storinky(Path(vl_dir))
     if u_tablytsi is not None:
-        st = {k: v for k, v in st.items() if u_tablytsi(f"{k:04d}")}
+        st = {k: v for k, v in st.items() if u_tablytsi(f"{k[0]:04d}")}
     recs: list[dict[str, Any]] = []
     stat = {"sprav": 0, "mistse_vl": 0, "bez_ramky": 0}
-    for page in sorted(st):
+    poperednii: tuple[int, int] | None = None
+    for od, (page, part) in enumerate(sorted(st)):
         stem = f"{page:04d}"
-        vse, blocks = st[page]
+        vse, blocks = st[(page, part)]
         khvist = [v for v in vse if v.get("cont")]
         # Рядок, де стоїть лише рік (1799, 1828…), — заголовок року між справами машинопису, не справа:
         # VL дає його рядком таблиці з числом у колонці №. Без цього опис ДАВіО ф.792 мав 169 «справ»
         # замість 114, а роки, що йдуть один за одним, збивали ланцюжок номерів.
         spravy = [v for v in vse if not v.get("cont") and not _rik_zaholovok(v)]
         stat["sprav"] += len(spravy)
-        # хвіст справи з попередньої сторінки — до неї
-        prev = recs[-1] if recs and recs[-1]["src_page"] == page - 1 else None
+        # хвіст справи з попередньої сторінки (чи лівої половини того самого розвороту) — до неї
+        sumizhna = poperednii is not None and (
+            (poperednii[0] == page and poperednii[1] == part - 1) or (poperednii[0] == page - 1 and part == 0))
+        prev = recs[-1] if recs and sumizhna and recs[-1]["_kl"] == poperednii else None
+        poperednii = (page, part)
         tekst = [t for v in khvist for t in v["title"] if not _SHAPKA_RYADOK.search(t)]
         if prev is not None and tekst:
             prev["title"] = _zlyty([prev["title"], *tekst])
@@ -994,7 +1010,8 @@ def build(vl_dir: Path, out_tsv: Path, opys: str = "",
                 stat["bez_ramky"] += 1
             fol = [x for x in re.findall(r"\d+", " ".join(v["folios"])) if x.strip("0")]
             recs.append({
-                "page": stem, "part": "0", "row": len(recs), "src_page": page,
+                "page": stem, "part": str(part), "row": len(recs), "src_page": page,
+                "_od": od, "_kl": (page, part),
                 "y": f"{y0}-{max(y1, y0 + 1)}", "mistse": "vl", "golos": "vl",
                 "no_read": (v.get("zsuv_z") or v.get("no_raw") or v.get("literna")
                             or ("" if v.get("no") is None else str(v["no"]))),
@@ -1008,7 +1025,7 @@ def build(vl_dir: Path, out_tsv: Path, opys: str = "",
                 recs[-1]["_dobudovano"] = True  # номер — з виправлення зсуву колонки №, не з читання
     # номери — у порядку сторінок ОПИСУ: архів буває викладає два аркуші переставленими
     poriadok = _poriadok_storinok(recs)
-    za_opysom = sorted(recs, key=lambda r: (poriadok.index(r["src_page"]), r["row"]))
+    za_opysom = sorted(recs, key=lambda r: (poriadok.index(r["_od"]), r["row"]))
     _nomery(za_opysom)
     _lantsiuzhkom(za_opysom)
     out_tsv = Path(out_tsv)

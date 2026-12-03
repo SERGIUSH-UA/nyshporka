@@ -1042,7 +1042,18 @@ def opysy_read(a: ReadOpysArgs) -> Envelope:
         druk = W.druk_pages_dir(d)
         if not PG.render(pdf, druk, target_h=VT.VYSOTA).get("skip"):
             kroky.append("сторінки під рушій друку" if not tekst else "сторінки")
-        vl_hotovo = len(list(W.vl_dir(d).glob("*.md"))) >= len(list(druk.glob("*.jpg")))
+        # Розворот машинопису рушій читає половинами: цілим він вигадує праву сторінку (ЦДІАК ф.1346 оп.1 і
+        # ф.1379 оп.1: 133 справи з 191 і 205 з 369). Розмітку, уже прочитану цілими розворотами, не чіпаємо.
+        chytaty = druk
+        pol = W.druk_polovyny_dir(d)
+        if not tekst and (pol.is_dir() or (not any(W.vl_dir(d).glob("*.md")) and PG.rozvoroty(druk))):
+            r = PG.rozrizaty(druk, pol)
+            chytaty = pol
+            if r["bez_zhynu"]:
+                poperedzhennia_hmary.append(f"розворот без видимого згину — читається цілим: "
+                                            f"{', '.join(r['bez_zhynu'])}")
+        vl_hotovo = ({p.stem for p in W.vl_dir(d).glob("*.md")}
+                     >= {p.stem for p in chytaty.glob("*.jpg")})
         if tekst and not vl_hotovo:
             z = TS.zapysaty(pdf, W.vl_dir(d), meta.storinky)
             kroky.append(f"текстовий шар PDF: {z['storinok']} сторінок, з таблицею {z['z_tablytseiu']} — "
@@ -1050,13 +1061,14 @@ def opysy_read(a: ReadOpysArgs) -> Envelope:
             vl_hotovo = True
         if not (H.stan(d).get("druk") or {}).get("zabrano") and not vl_hotovo:
             try:
-                stan, zap = _hmara_etap(d, "druk", druk, W.vl_dir(d), a)
+                stan, zap = _hmara_etap(d, "druk", chytaty, W.vl_dir(d), a)
             except H.HmaraError as exc:
                 return fail(f"машинопис читає рушій друку лише в хмарі, а захід не поставлено: {exc}")
             if stan != "gotovo":
                 return _hmara_vidpovid(d, a, kroky, "druk", stan, zap)
             kroky.append("читання (хмара, друк)")
-        if len(list(W.run_dir(d).glob("*.txt"))) < len(list(W.vl_dir(d).glob("*.md"))):
+        if ({p.stem for p in W.run_dir(d).glob("*.txt")}
+                < {p.stem.split("_")[0] for p in W.vl_dir(d).glob("*.md")}):
             H.vl_do_run(W.vl_dir(d), W.run_dir(d), druk)
         if (H.stan(d).get("druk") or {}).get("nepovno"):
             poperedzhennia_hmary.append(f"рушій друку скінчив з нестачею: прочитано "

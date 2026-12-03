@@ -46,7 +46,7 @@ IMENA = re.compile(
     r"^(?:navchannia\.json|opys\.json|opys_meta\.json|table\.tsv"
     r"|run(?:-[A-Za-z0-9_.]{1,40})?/(?:\d{4}\.txt|\d{4}\.lines\.json\.gz|model\.json)"
     r"|dochyt/(?:dochyt\.json|kropy/\d{4}__[a-z]\d{3}\.jpg|kropy_out/\d{4}__[a-z]\d{3}\.txt)"
-    r"|vl/\d{4}\.(?:md|blocks\.json))$")
+    r"|vl/\d{4}(?:_\d)?\.(?:md|blocks\.json))$")
 
 #: Стелі під найбільший опис, який ми бачили (тисяча сторінок): ф.445 оп.5 — 2,4 МБ на 29 сторінок
 #: (737 кропів колонки №), тобто ~82 МБ на тисячу. Кропи — JPEG, стиснення їх не зменшує.

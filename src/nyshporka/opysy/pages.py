@@ -60,6 +60,113 @@ def _zberehty(im: Any, out: Path, target_h: int | None = None) -> None:
         tmp.unlink(missing_ok=True)
 
 
+#: Кадр — розворот, коли ширина більша за висоту в стільки разів (як `pack_dir.is_spread`).
+ROZVOROT = 1.2
+#: Де шукати згин: середня смуга кадру (частки ширини).
+ZHYN_SMUHA = (0.42, 0.58)
+#: Найбільша частка рядків, які знак зачіпає в колонці згину: більше — просвіту немає, кадр не ріжеться. Шум
+#: краю аркуша на справжньому згині — до 0,03 (ЦДІАК ф.1379 оп.1); колонка тексту таблиці — від 0,4.
+ZHYN_CHORNYLO = 0.05
+#: Темна смуга згину — темніша за цю частку медіанної яскравості середньої смуги.
+ZHYN_TEMNA = 0.6
+
+
+def zhyn(im: Any) -> int | None:
+    """x згину розвороту в середній смузі кадру (рядки 10–90 % висоти), двома ступенями.
+
+    1. **Темна смуга** між сторінками (фон сканера, тінь згину): найтемніша колонка, згладжена на ~0,5 %
+       ширини, темніша за `ZHYN_TEMNA` медіани смуги. Лінія таблиці тонка й після згладжування світла.
+       ЦДІАК ф.1346 оп.1: смуга 46–71 при медіані 160–195.
+    2. **Просвіт без знаків**, коли темної смуги немає (ф.1379 оп.1): колонка, біля якої (±0,33 % ширини)
+       рядок не має знака — різкого перепаду яскравості. З колонок, де рядків зі знаком не більше
+       `ZHYN_CHORNYLO`, береться найближча до середини — не найпорожніша і не з найширшої смуги:
+       порожні колонки аркушів і «Зазначки» лівої сторінки теж просвіт, і ширший за згин (ф.1379, кадр 17:
+       89 px проти 40, кадр 16 — згин 11 px), а різ по них віддав би номери аркушів правій половині.
+       Найсвітліша колонка просвітом не є: колонка № машинопису майже порожня, і різ ішов крізь номери
+       («148.», ф.1346, кадр 19).
+
+    Кадр не розворот або ні смуги, ні просвіту (широка таблиця на одній сторінці) — None."""
+    import numpy as np
+
+    a = np.asarray(im.convert("L")).astype(np.int16)
+    h, w = a.shape
+    if w <= ROZVOROT * h:
+        return None
+    tilo = a[int(0.1 * h):int(0.9 * h)]
+    x0, x1 = int(ZHYN_SMUHA[0] * w), int(ZHYN_SMUHA[1] * w)
+    k = max(3, w // 200)
+    yaskravist = np.convolve(tilo.mean(axis=0), np.ones(k) / k, mode="same")[x0:x1]
+    i = int(np.argmin(yaskravist))
+    if yaskravist[i] < ZHYN_TEMNA * float(np.median(yaskravist)):
+        return i + x0
+    perepad = np.zeros(tilo.shape, dtype=bool)
+    perepad[:, 1:] |= np.abs(np.diff(tilo, axis=1)) > 70
+    perepad[1:, :] |= np.abs(np.diff(tilo, axis=0)) > 70
+    r = max(3, w // 300)
+    # знак у вікні ±r навколо колонки — через кумулятивну суму по рядку
+    cs = np.pad(np.cumsum(perepad.astype(np.int32), axis=1), ((0, 0), (1, 0)))
+    lo = np.clip(np.arange(w) - r, 0, w)
+    hi = np.clip(np.arange(w) + r + 1, 0, w)
+    zachepleno = ((cs[:, hi] - cs[:, lo]) > 0).mean(axis=0)[x0:x1]
+    kandydaty = np.flatnonzero(zachepleno <= ZHYN_CHORNYLO) + x0
+    if not len(kandydaty):
+        return None
+    return int(kandydaty[np.argmin(np.abs(kandydaty - w / 2))])
+
+
+def rozvoroty(teka: Path) -> bool:
+    """Більшість сторінок теки — розвороти."""
+    from PIL import Image
+
+    kadry = [p for p in Path(teka).glob("*.jpg") if p.stem.isdigit()]
+    rozv = 0
+    for p in kadry:
+        with Image.open(p) as im:
+            rozv += im.width > ROZVOROT * im.height
+    return bool(kadry) and rozv > len(kadry) / 2
+
+
+def rozrizaty(vid: Path, kudy: Path) -> dict[str, Any]:
+    """Сторінки `NNNN.jpg` → `kudy`: розворот — дві половини `NNNN_0.jpg` (ліва) і `NNNN_1.jpg` (права) за
+    згином, решта — ціла `NNNN.jpg` (жорстке посилання, інакше копія). Висота половин та сама, тож місце
+    справи (`y`) у половині — те саме, що в кадрі.
+
+    Навіщо: рушій друку на розвороті машинопису вигадує праву сторінку — повторює рядки, плутає номери,
+    зсуває клітинки (ЦДІАК ф.1346 оп.1 і ф.1379 оп.1: 133 справи з 191 і 205 з 369). Готове не
+    переробляється."""
+    import os
+    import shutil
+
+    from PIL import Image
+
+    kudy = Path(kudy)
+    kudy.mkdir(parents=True, exist_ok=True)
+    rizano, tsili, bez_zhynu = 0, 0, []
+    for p in sorted(x for x in Path(vid).glob("*.jpg") if x.stem.isdigit()):
+        if (kudy / f"{p.stem}_0.jpg").exists() and (kudy / f"{p.stem}_1.jpg").exists():
+            rizano += 1
+            continue
+        if (kudy / p.name).exists():
+            tsili += 1
+            continue
+        with Image.open(p) as raw:
+            im = raw.convert("L")
+        x = zhyn(im)
+        if x is None:
+            if im.width > ROZVOROT * im.height:
+                bez_zhynu.append(p.stem)
+            try:
+                os.link(p, kudy / p.name)
+            except OSError:
+                shutil.copy2(p, kudy / p.name)
+            tsili += 1
+            continue
+        _zberehty(im.crop((0, 0, x, im.height)), kudy / f"{p.stem}_0.jpg")
+        _zberehty(im.crop((x, 0, im.width, im.height)), kudy / f"{p.stem}_1.jpg")
+        rizano += 1
+    return {"rozvorotiv": rizano, "tsilykh": tsili, "bez_zhynu": bez_zhynu}
+
+
 def render(pdf: Path, out_dir: Path, *, target_h: int = TARGET_H, force: bool = False) -> dict[str, Any]:
     """PDF чи тека кадрів → `<out_dir>/NNNN.jpg` (з 1).
 

@@ -428,22 +428,32 @@ def vl_do_run(vl: Path, run: Path, pages: Path) -> int:
     """Розмітка рушія друку → прогін `run`, який бачать таблиця, пакет і пошук.
 
     Текст сторінки — `NNNN.txt` рушія; мета прогону — модель друку; геометрія — лише розмір
-    сторінки (пакет рахує місце справи в частках сторінки, а VL дає одну рамку на таблицю)."""
+    сторінки (пакет рахує місце справи в частках сторінки, а VL дає одну рамку на таблицю).
+    Розворот, прочитаний половинами (`NNNN_0`, `NNNN_1`), — одна сторінка прогону: текст лівої, потім
+    правої, розмір — цілого кадру `pages/NNNN.jpg` (за ним пакет і бачить розворот)."""
     from PIL import Image
 
     from nyshporka.htr.layout import write_geometry
+    from nyshporka.opysy.vl_table import kliuch
 
     run = Path(run)
     run.mkdir(parents=True, exist_ok=True)
+    storinky: dict[int, list[tuple[int, Path]]] = {}
+    for md in Path(vl).glob("*.md"):
+        k = kliuch(md.stem)
+        if k is not None:
+            storinky.setdefault(k[0], []).append((k[1], md))
     n = 0
-    for md in sorted(Path(vl).glob("*.md")):
-        stem = md.stem
+    for page in sorted(storinky):
+        stem = f"{page:04d}"
         src = next((p for p in (Path(pages) / f"{stem}.jpg", Path(pages) / f"{stem}.png") if p.exists()), None)
         if src is None:
             continue
-        txt = Path(vl) / f"{stem}.txt"
-        (run / f"{stem}.txt").write_text(txt.read_text(encoding="utf-8") if txt.exists()
-                                         else md.read_text(encoding="utf-8"), encoding="utf-8")
+        chastyny = []
+        for _, md in sorted(storinky[page]):
+            txt = md.with_suffix(".txt")
+            chastyny.append(txt.read_text(encoding="utf-8") if txt.exists() else md.read_text(encoding="utf-8"))
+        (run / f"{stem}.txt").write_text("\n".join(chastyny), encoding="utf-8")
         w, h = Image.open(src).size
         write_geometry(run, stem, {"boxes": [], "size": [w, h]})
         n += 1

@@ -51,6 +51,12 @@ def druk_pages_dir(d: Path) -> Path:
     return Path(d) / "pages_druk"
 
 
+def druk_polovyny_dir(d: Path) -> Path:
+    """Сторінки під рушій друку, розвороти розрізано навпіл (`pages.rozrizaty`): `NNNN_0.jpg`, `NNNN_1.jpg`,
+    одиночні — `NNNN.jpg`. Є тека — рушій читав звідси."""
+    return Path(d) / "pages_druk_pol"
+
+
 def vl_dir(d: Path) -> Path:
     """Розмітка рушія друку (`NNNN.md`, `NNNN.blocks.json`), забрана з хмари."""
     return Path(d) / "vl"
