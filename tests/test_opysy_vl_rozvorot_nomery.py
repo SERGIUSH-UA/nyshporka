@@ -122,3 +122,20 @@ def test_kolonka_nomera_livishe_za_shapku() -> None:
     sides = [{"no": 1}]
     V._no_livishe(g, 1, sides)
     assert sides[0]["no"] == 0
+
+
+def test_literna_zi_splutanoiu_tsyfroiu() -> None:
+    # «189а» одразу за 139 — це 139а (машинопис плутає 3 і 8); «140а» за 140 лишається
+    recs = [{"no": n, "no_src": "read", "confirmed": "neighbors"} for n in ("138", "139", "189а", "140", "140а")]
+    V._literni_splutani(recs, list(range(len(recs))))
+    assert [r["no"] for r in recs] == ["138", "139", "139а", "140", "140а"] and recs[2]["confirmed"] == ""
+
+
+def test_zaholovok_rozdilu_ne_sprava() -> None:
+    assert V._rozdil_zaholovok({"no": 1, "no_raw": "У1.", "title": ["ЛАБ 6 МАЛОРОССИЙСКОГО КОННОГО КАЗАЧЕГО ПОЛКА"],
+                                "dates": [], "folios": []})
+    # справа з номером 1 і звичайною назвою — справа
+    assert not V._rozdil_zaholovok({"no": 1, "no_raw": "1.", "title": ["Приказы по полку за 1855 год"],
+                                    "dates": ["1855 г."], "folios": ["12"]})
+    assert not V._rozdil_zaholovok({"no": 1, "no_raw": "1.", "title": ["Приказы по полку"], "dates": [],
+                                    "folios": []})

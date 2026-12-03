@@ -1027,6 +1027,26 @@ def _poza_poriadkom(recs: list[dict[str, Any]], idx: list[int]) -> None:
             ryad[t] = (k, nove)  # type: ignore[assignment]
             v_poriadku.add(t)
         r.update(no=nove, no_src="seq" if nove != "" else "", confirmed="")
+    _literni_splutani(recs, idx)
+
+
+def _literni_splutani(recs: list[dict[str, Any]], idx: list[int]) -> None:
+    """Літерна справа, чия основа — не попередній номер, а одна сплутана цифра робить її ним: «189а» одразу
+    за 139 — це 139а (ЦДІАК ф.1346 оп.1, кадр 18; машинопис плутає 3 і 8). Не підтверджено — «звірити»."""
+    pered: int | None = None
+    for i in idx:
+        r = recs[i]
+        v = str(r.get("no") or "")
+        if v.isdigit():
+            pered = int(v)
+            continue
+        m = re.fullmatch(r"(\d+)([^\W\d_]{1,2})", v)
+        if not m or pered is None or int(m.group(1)) == pered:
+            continue
+        s = m.group(1)
+        if len(s) == len(str(pered)) and any(
+                s[:j] + c + s[j + 1:] == str(pered) for j, d in enumerate(s) for c in SPLUTANI.get(d, "")):
+            r.update(no=f"{pered}{m.group(2)}", no_src="seq", confirmed="")
 
 
 def _zlyty(chastyny: list[str]) -> str:
@@ -1194,6 +1214,20 @@ def _poriadok_storinok(recs: list[dict[str, Any]]) -> list[int]:
     return p
 
 
+#: Римський номер розділу, як його читає VL («VI.» → «У1.», «І.», «XII»).
+_RYMSKYI = re.compile(r"[IVXІУЛ1]{1,5}\.?")
+
+
+def _rozdil_zaholovok(v: dict[str, Any]) -> bool:
+    """Рядок таблиці — заголовок розділу, а не справа: у колонці № римський номер («У1.» — це VI), назва
+    великими літерами, без дат і аркушів («VI. ШТАБ 6 МАЛОРОССИЙСКОГО КОННОГО КАЗАЧЬЕГО ПОЛКА», ЦДІАК
+    ф.1379 оп.1, кадр 36). Інакше він ставав справою №1 і рвав ланцюжок номерів."""
+    if v.get("dates") or v.get("folios") or not _RYMSKYI.fullmatch((v.get("no_raw") or "").strip()):
+        return False
+    litery = re.findall(r"[^\W\d_]", " ".join(v.get("title") or []))
+    return len(litery) >= 10 and sum(ch.isupper() for ch in litery) >= 0.8 * len(litery)
+
+
 def _rik_zaholovok(v: dict[str, Any]) -> bool:
     """Рядок таблиці — рік, а не справа: число 1500–2030 у колонці № і без аркушів, а назва — уривок
     сусідньої колонки дат («ЗАНВАРА») чи штамп («ЦИФРОВА КОПІЯ»), коротше 12 літер. Довша назва —
@@ -1229,7 +1263,7 @@ def build(vl_dir: Path, out_tsv: Path, opys: str = "",
         # Рядок, де стоїть лише рік (1799, 1828…), — заголовок року між справами машинопису, не справа:
         # VL дає його рядком таблиці з числом у колонці №. Без цього опис ДАВіО ф.792 мав 169 «справ»
         # замість 114, а роки, що йдуть один за одним, збивали ланцюжок номерів.
-        spravy = [v for v in vse if not v.get("cont") and not _rik_zaholovok(v)]
+        spravy = [v for v in vse if not v.get("cont") and not _rik_zaholovok(v) and not _rozdil_zaholovok(v)]
         stat["sprav"] += len(spravy)
         # хвіст справи з попередньої сторінки (чи лівої половини того самого розвороту) — до неї
         sumizhna = poperednii is not None and (
