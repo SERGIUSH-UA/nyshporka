@@ -5,8 +5,10 @@ from __future__ import annotations
 import csv
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from nyshporka.opysy import hmara as H
@@ -102,6 +104,41 @@ def test_tablytsia_z_polovyn(tmp_path: Path) -> None:
         ("0001", "0"), ("0001", "0"), ("0002", "0"), ("0002", "0"), ("0002", "1"), ("0002", "1"),
         ("0003", "0"), ("0003", "0"), ("0003", "1"), ("0003", "1")]
     assert all(int(r["y"].split("-")[1]) <= 2100 for r in rows)
+
+
+def test_read_rozvoroty_v_khmaru_polovynamy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Машинописний скан розворотами: у хмару йдуть половини, власною текою заходу (мітка `pol`); стан, що
+    пам'ятає захід цілими розворотами, не вважається готовим."""
+    from nyshporka import ops_opysy as OO
+    from nyshporka.opysy import remote as R
+    from nyshporka.opysy import tekst_shar as TS
+
+    monkeypatch.setattr(R, "policy", lambda repo, fond, base="": {"open": True})
+    monkeypatch.setattr(OO, "_orenda_ye", lambda: False)
+    monkeypatch.setattr(TS, "storinky", lambda p: [TS.Storinka(900.0, 720.0, (), 0, 1.0)] * 2)
+    teky: list[Path] = []
+
+    def _go(args: list[str]) -> Any:
+        teky.append(Path(args[0]))
+        return 0, {"verdict": "detached", "run_id": "druk-1",
+                   "out_dir": str(Path(args[args.index("--out-root") + 1]) / Path(args[0]).name)}, ""
+
+    monkeypatch.setattr(H, "_cloud_go", _go)
+    pdf = tmp_path / "opys.pdf"
+    kadr = _kadr(temna_smuha=True, zhyn=1500)
+    kadr.save(pdf, save_all=True, append_images=[kadr])
+    d = tmp_path / "opys"
+    url = "https://upload.wikimedia.org/wikipedia/commons/a/ab/Opys.pdf"
+    assert OO.opysy_read(OO.ReadOpysArgs(dir=str(d), pdf=str(pdf), repo="ЦДІАК", fond="1346", opys="1",
+                                         url=url, language="ru")).data.get("meta_potribni")
+    assert OO.opysy_meta(OO.MetaArgs(dir=str(d), forma="typed", kolonky="nomer,nazva,pochatok,arkushi",
+                                     sprav=10, dzherelo="останній номер", storinky="1-2")).ok
+    H._zapysaty(d, "druk", {"run_id": "staryi", "zabrano": "2026-12-03T10:00:00Z", "kadriv": 2})
+    env = OO.opysy_read(OO.ReadOpysArgs(dir=str(d), language="ru"))
+    assert env.ok, env
+    assert len(teky) == 1 and teky[0].name.endswith("-druk-pol"), teky
+    assert sorted(p.name for p in teky[0].glob("*.jpg")) == ["0001_0.jpg", "0001_1.jpg", "0002_0.jpg", "0002_1.jpg"]
+    assert H.stan(d)["druk"]["mitka"] == "pol" and not H.stan(d)["druk"].get("zabrano")
 
 
 def test_vl_do_run_zvodyt_polovyny(tmp_path: Path) -> None:

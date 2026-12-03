@@ -1044,11 +1044,15 @@ def opysy_read(a: ReadOpysArgs) -> Envelope:
             kroky.append("сторінки під рушій друку" if not tekst else "сторінки")
         # Розворот машинопису рушій читає половинами: цілим він вигадує праву сторінку (ЦДІАК ф.1346 оп.1 і
         # ф.1379 оп.1: 133 справи з 191 і 205 з 369). Розмітку, уже прочитану цілими розворотами, не чіпаємо.
-        chytaty = druk
+        chytaty, mitka_druku = druk, ""
         pol = W.druk_polovyny_dir(d)
         if not tekst and (pol.is_dir() or (not any(W.vl_dir(d).glob("*.md")) and PG.rozvoroty(druk))):
             r = PG.rozrizaty(druk, pol)
-            chytaty = pol
+            # власна мітка — власна тека заходу й результату: у теці заходу цілими розворотами лежать
+            # `NNNN.md`, і таблиця склеїла б їх із половинами; старий захід такий і не підхоплюється
+            chytaty, mitka_druku = pol, "pol"
+            if (H.stan(d).get("druk") or {}).get("mitka", "") != mitka_druku:
+                H.zabuty(d, "druk")  # стан пам'ятає захід цілими розворотами — не наш
             if r["bez_zhynu"]:
                 poperedzhennia_hmary.append(f"розворот без видимого згину — читається цілим: "
                                             f"{', '.join(r['bez_zhynu'])}")
@@ -1061,7 +1065,7 @@ def opysy_read(a: ReadOpysArgs) -> Envelope:
             vl_hotovo = True
         if not (H.stan(d).get("druk") or {}).get("zabrano") and not vl_hotovo:
             try:
-                stan, zap = _hmara_etap(d, "druk", chytaty, W.vl_dir(d), a)
+                stan, zap = _hmara_etap(d, "druk", chytaty, W.vl_dir(d), a, mitka=mitka_druku)
             except H.HmaraError as exc:
                 return fail(f"машинопис читає рушій друку лише в хмарі, а захід не поставлено: {exc}")
             if stan != "gotovo":
