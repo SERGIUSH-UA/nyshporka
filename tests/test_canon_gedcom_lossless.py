@@ -464,7 +464,8 @@ def test_the_dashboard_card_shows_the_fact_note() -> None:
 def _seed(space: Path, text: str, **opts: object) -> G.ImportReport:
     p = space / "incoming" / "edge.ged"
     p.parent.mkdir(exist_ok=True)
-    p.write_text(text, encoding="utf-8")
+    # newline="": на Windows write_text перекладає \n у \r\n, і «\r\r\n» тесту MyHeritage ставав «\r\r\r\n»
+    p.write_text(text, encoding="utf-8", newline="")
     return G.import_file(space, p, G.Options(**opts))  # type: ignore[arg-type]
 
 
