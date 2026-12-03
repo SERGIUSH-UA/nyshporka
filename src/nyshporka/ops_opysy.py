@@ -523,10 +523,11 @@ def opysy_table(a: TableArgs) -> Envelope:
         return fail(f"немає прочитаних сторінок — `nysh read {W.pages_dir(d)} --out {W.run_dir(d)}`")
     from nyshporka.opysy import dochyt as DC
     from nyshporka.opysy import meta as M
+    from nyshporka.opysy import tekst_shar as TS
 
     meta = M.load(d)
     dd = W.dochyt_dir(d)
-    if meta is not None and meta.forma == "typed":
+    if meta is not None and (meta.forma == "typed" or TS.z_shar(W.vl_dir(d))):
         from nyshporka.opysy import vl_table as VT
 
         if not any(W.vl_dir(d).glob("*.md")):
@@ -1026,15 +1027,27 @@ def opysy_read(a: ReadOpysArgs) -> Envelope:
     from nyshporka.opysy import hmara as H
 
     poperedzhennia_hmary: list[str] = []
-    if meta.forma == "typed":
+    from nyshporka.opysy import tekst_shar as TS
+
+    pdf = Path(W.load(d)["pdf"])
+    # Набраний PDF (текстовий шар, не скан) — текст уже є: таблиця з нього, без хмари й рушія, хоч би яку форму
+    # назвав агент (рішення дослідника 03.12.2026: ЦДІАК ф.1351 оп.1, ф.1325 оп.2)
+    tekst = TS.z_shar(W.vl_dir(d)) or (not (H.stan(d).get("druk") or {}).get("zabrano")
+                                       and TS.ye_shar(pdf, meta.storinky))
+    if meta.forma == "typed" or tekst:
         # Машинопис читає лише рушій друку, а він — лише в хмарі. Сторінки — під його висоту.
         from nyshporka.opysy import pages as PG
         from nyshporka.opysy import vl_table as VT
 
         druk = W.druk_pages_dir(d)
-        if not PG.render(Path(W.load(d)["pdf"]), druk, target_h=VT.VYSOTA).get("skip"):
-            kroky.append("сторінки під рушій друку")
+        if not PG.render(pdf, druk, target_h=VT.VYSOTA).get("skip"):
+            kroky.append("сторінки під рушій друку" if not tekst else "сторінки")
         vl_hotovo = len(list(W.vl_dir(d).glob("*.md"))) >= len(list(druk.glob("*.jpg")))
+        if tekst and not vl_hotovo:
+            z = TS.zapysaty(pdf, W.vl_dir(d), meta.storinky)
+            kroky.append(f"текстовий шар PDF: {z['storinok']} сторінок, з таблицею {z['z_tablytseiu']} — "
+                         f"без хмари")
+            vl_hotovo = True
         if not (H.stan(d).get("druk") or {}).get("zabrano") and not vl_hotovo:
             try:
                 stan, zap = _hmara_etap(d, "druk", druk, W.vl_dir(d), a)

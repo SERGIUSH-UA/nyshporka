@@ -447,6 +447,10 @@ def vl_do_run(vl: Path, run: Path, pages: Path) -> int:
         w, h = Image.open(src).size
         write_geometry(run, stem, {"boxes": [], "size": [w, h]})
         n += 1
-    (run / "_htr_meta.json").write_text(json.dumps({"model": "paddleocr_vl", "engine": "print"}),
-                                        encoding="utf-8")
+    from nyshporka.opysy import tekst_shar as TS
+
+    # розмітку з текстового шару набраного PDF рушій не читав — голос так і зветься
+    golos = ({"model": "pdf_text_layer", "engine": "text"} if TS.z_shar(Path(vl))
+             else {"model": "paddleocr_vl", "engine": "print"})
+    (run / "_htr_meta.json").write_text(json.dumps(golos), encoding="utf-8")
     return n
