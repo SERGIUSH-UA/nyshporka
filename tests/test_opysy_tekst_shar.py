@@ -80,6 +80,37 @@ def test_storinka_bez_shapky_bere_kolonky_poperednoi() -> None:
     assert [r["no"] for r in recs[1:]] == [2]
 
 
+def test_napys_i_rik_ne_lypnut_do_nazvy() -> None:
+    """Засвідчувальний напис під останньою справою й заголовок року між справами — не назва справи."""
+    vv = [*SHAPKA, *_sprava(106.0, "1", ["Ревізька казка"], ["1816 р."], "97"),
+          V(200.0, 150.0, 260.0, 160.0, "1817 год"),
+          *_sprava(170.0, "2", ["Посімейні списки"], ["1817 р."], "173"),
+          V(120.4, 230.0, 400.0, 240.0, "В опис внесено 2 справи, у тому числі"),
+          V(120.4, 244.0, 300.0, 254.0, "літерних немає")]
+    md, _, _ = TS.rozmitka(_storinka(vv))
+    recs, _ = _spravy(md)
+    assert [(r["no"], r["title"]) for r in recs] == [(1, ["Ревізька казка"]), (2, ["Посімейні списки"])]
+
+
+def test_perenos_i_defis() -> None:
+    """PDFium позначає однаково і перенос, і справжній дефіс у кінці рядка; розрізняє словник документа."""
+    assert TS._zlyty(["Діло\x02", "водний номер"]) == "Діловодний номер"
+    assert TS._zlyty(["біля мостів у сл. Ново\x02", "Катеринослав"]) == "біля мостів у сл. Ново-Катеринослав"
+    assert TS._zlyty(["біля мостів у сл. Ново-", "Катеринослав"]) == "біля мостів у сл. Ново-Катеринослав"
+    assert TS._zlyty(["1844 р. –", "1 січня 1845 р."]) == "1844 р. – 1 січня 1845 р."
+    assert TS._zlyty(["Кавалерійського полку 1\x02", "го округу"]) == "Кавалерійського полку 1-го округу"
+    sl = TS.Slovnyk(z_defisom=frozenset({"прибутково-видаткова"}), tsili=frozenset({"військових"}))
+    assert TS._zlyty(["Прибутково\x02", "видаткова книга"], sl) == "Прибутково-видаткова книга"
+    # без словника мала літера після дефіса — перенос (у вузьких клітинках він частіший)
+    assert TS._zlyty(["Прибутково\x02", "видаткова книга"]) == "Прибуткововидаткова книга"
+    assert TS._zlyty(["військо\x02", "вих поселян"], sl) == "військових поселян"
+    sl2 = TS.Slovnyk(tsili=frozenset({"робітничого", "водний"}))
+    assert TS._zlyty(["військово\x02", "робітничого батальйону"], sl2) == "військово-робітничого батальйону"
+    assert TS._zlyty(["Діло\x02", "водний номер"], sl2) == "Діловодний номер"  # «діло» — не прикметник
+    assert TS.rozvyazaty("державно\x02владних органах; Ново\x02Катеринослав", sl) == \
+        "державновладних органах; Ново-Катеринослав"
+
+
 def test_storinka_bez_tablytsi_lyshe_tekst() -> None:
     md, blocks, kol = TS.rozmitka(_storinka([V(85.0, 60.0, 500.0, 70.0, "ПЕРЕДМОВА до опису фонду")]))
     assert kol is None and "<table" not in md and blocks == {"blocks": []}
@@ -140,3 +171,40 @@ def test_read_nabranyi_bez_hmary(tmp_path: Path, server: None, monkeypatch: pyte
     assert [r["no"] for r in rows] == ["1", "2", "3"] and rows[2]["year_to"] == "1829"
     # повтор — нічого не перечитує й хмари не кличе
     assert OO.opysy_read(OO.ReadOpysArgs(dir=str(d), language="uk")).ok
+
+
+def test_read_many_nabranyi_poza_chergoiu_hmary(tmp_path: Path, server: None,
+                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """Кілька тек разом: набраний опис складається тут, у спільний захід хмари йде лише машинописний скан."""
+    from nyshporka.opysy import hmara as H
+
+    vyklyky: list[list[str]] = []
+
+    def _go(args: list[str]) -> Any:
+        vyklyky.append(args)
+        out = Path(args[args.index("--out-root") + 1]) / Path(args[0]).name
+        return 0, {"verdict": "detached", "run_id": "druk-1", "out_dir": str(out)}, ""
+
+    monkeypatch.setattr(H, "_cloud_go", _go)
+    nabranyi = _storinka([*SHAPKA, *_sprava(106.0, "1", ["Ревізька казка слободи"], ["1816 р."], "97")])
+    skan = TS.Storinka(595.0, 842.0, (), 0, 1.0)
+    pdfy = {}
+    for imia in ("tekst", "skan"):
+        p = tmp_path / f"{imia}.pdf"
+        Image.new("RGB", (595, 842), "white").save(p)
+        pdfy[imia] = p
+    monkeypatch.setattr(TS, "storinky", lambda p: [nabranyi] if Path(p).stem == "tekst" else [skan])
+    url = "https://upload.wikimedia.org/wikipedia/commons/a/ab/Opys.pdf"
+    tekyy = []
+    for imia, fond in (("tekst", "1325"), ("skan", "1346")):
+        d = tmp_path / imia
+        assert OO.opysy_read(OO.ReadOpysArgs(dir=str(d), pdf=str(pdfy[imia]), repo="ЦДІАК", fond=fond, opys="1",
+                                             url=url, language="uk")).data.get("meta_potribni")
+        assert OO.opysy_meta(OO.MetaArgs(dir=str(d), forma="typed", kolonky="nomer,nazva,pochatok,arkushi",
+                                         sprav=1, dzherelo="останній номер", storinky="1-1")).ok
+        tekyy.append(str(d))
+    env = OO.opysy_read_many(OO.ReadManyArgs(dirs=tekyy, language="uk"))
+    assert env.ok, env
+    stany = {Path(r["dir"]).name: r["stan"] for r in env.data["opysy"]}
+    assert stany["tekst"] == "hotovo" and stany["skan"] == "postavleno", stany
+    assert len(vyklyky) == 1 and env.data["zakhody"][0]["tek"] == 1

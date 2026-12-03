@@ -51,6 +51,8 @@ NAZVY = {"no": "Порядковий номер", "dv": "Діловодний н
          "dates": "Крайні дати", "folios": "Кількість аркушів", "note": "Зазначки"}
 #: Номер справи в колонці №: «12», «159а», «3.».
 _NOMER = re.compile(r"\d{1,5}\s?[а-яa-z]?\.?")
+#: Засвідчувальний напис, якого не ловить `vl_table._ZASVIDCHENNIA`: «В опис внесено…», «У цей опис внесено…».
+_NAPYS = re.compile(r"[ву]\s+(?:\w+\s+)?опис\w*\s+внесен", re.I)
 
 
 @dataclass(frozen=True)
@@ -72,13 +74,71 @@ class Storinka:
     h: float
     vidrizky: tuple[Vidrizok, ...]
     znakiv: int
-    zobrazhennia: float  # найбільша частка сторінки під одним зображенням
+    zobrazhennia: float  # частка сторінки під зображеннями (сума: скан буває порізано на смуги)
     tekst: str = ""  # текст сторінки в порядку PDF: проза — реченнями, а не відрізками
 
 
+#: Дефіс у кінці рядка, як його віддає PDFium («Діло\x02водний»; у тексті сторінки — U+FFFE). PDFium так само
+#: позначає й справжній дефіс («Ново\x02Катеринослав», «державно\x02владних»): ні код символу, ні текстовий
+#: об'єкт їх не розрізняють (перевірено на ЦДІАК ф.1351 оп.1 і ф.1325 оп.2). Знак лишається до злиття
+#: рядків, а там вирішує `perenos` за словником самого документа.
+MYAKYI = "\x02"
+
+
+@dataclass(frozen=True)
+class Slovnyk:
+    """Слова документа: з дефісом посеред рядка («прибутково-видаткова») і цілі («діловодний»)."""
+    z_defisom: frozenset[str] = frozenset()
+    tsili: frozenset[str] = frozenset()
+
+
+def slovnyk(ss: list[Storinka]) -> Slovnyk:
+    z, ts = set(), set()
+    for st in ss:
+        for t in [st.tekst, *(v.t for v in st.vidrizky)]:
+            for tok in re.findall(r"[\w'’-]+", t):
+                tok = tok.strip("-").lower()
+                if re.search(r"[^\W\d_]-[^\W\d_]", tok):
+                    z.add(tok)
+                elif tok and "-" not in tok:
+                    ts.add(tok)
+    return Slovnyk(frozenset(z), frozenset(ts))
+
+
+def perenos(liva: str, prava: str, sl: Slovnyk | None = None) -> bool:
+    """Дефіс у кінці рядка — перенос (злити без дефіса), а не справжній дефіс (лишити)?
+
+    Порядок: форма з дефісом трапляється в документі посеред рядка — дефіс; злите слово трапляється цілим —
+    перенос; перед дефісом цифра («1-го»), складний прикметник («військово-робітничого») чи далі велика
+    літера («Ново-Катеринослав») — дефіс; решта — перенос (у вузьких клітинках таблиці перенос частіший)."""
+    ml, mp = re.search(r"[\w'’]+$", liva), re.match(r"[\w'’]+", prava)
+    if not ml or not mp:
+        return False
+    lv, pr = ml.group(), mp.group()
+    if lv[-1].isdigit():
+        return False
+    sl = sl or Slovnyk()
+    if f"{lv}-{pr}".lower() in sl.z_defisom:
+        return False
+    if f"{lv}{pr}".lower() in sl.tsili:
+        return True
+    # складний прикметник: «військово-» + «робітничого» — права частина сама є словом документа
+    # (ліва частина — від 5 літер: «діло-» + «водний» лишається переносом)
+    if len(lv) >= 5 and lv[-1].lower() in "ое" and len(pr) >= 4 and pr.lower() in sl.tsili:
+        return False
+    return not pr[:1].isupper()
+
+
+def rozvyazaty(tekst: str, sl: Slovnyk | None = None) -> str:
+    """Знаки `MYAKYI` у тексті сторінки — перенос геть або дефіс на місце."""
+    def zamina(m: re.Match[str]) -> str:
+        return m.group(1) + ("" if perenos(m.group(1), m.group(2), sl) else "-") + m.group(2)
+
+    return re.sub(MYAKYI + r"\s*", "-", re.sub(rf"([\w'’]*){MYAKYI}\s*([\w'’]+)", zamina, tekst))
+
+
 def _chystyi(t: str) -> str:
-    # PDFium віддає м'який перенос як \x02 («Діло\x02водний»)
-    return t.replace("\x02", "-").replace("\r", " ").replace("\n", " ").replace("\xa0", " ")
+    return t.replace("￾", MYAKYI).replace("\r", " ").replace("\n", " ").replace("\xa0", " ")
 
 
 def storinky(pdf: Path) -> list[Storinka]:
@@ -103,11 +163,13 @@ def storinky(pdf: Path) -> list[Storinka]:
             for o in pg.get_objects(max_depth=2):
                 if o.type == pdfium_c.FPDF_PAGEOBJ_IMAGE:
                     le, bo, ri, to = o.get_pos()
-                    zobr = max(zobr, abs((ri - le) * (to - bo)) / (w * h))
+                    zobr += abs((ri - le) * (to - bo)) / (w * h)
             # `force_this` — сам текстовий ряд сторінки в порядку PDF (без нього PDFium мовчки бере `bounded`)
             syryi = tp.get_text_range(force_this=True)
-            tekst = re.sub(r"[ \t]+\n", "\n", syryi.replace("\x02", "-").replace("\r", ""))
-            out.append(Storinka(w, h, tuple(vv), tp.count_chars(), zobr, tekst))
+            # знак переносу лишається: його вирішує `rozvyazaty` за словником усього документа
+            tekst = re.sub(r"[ \t]+\n", "\n", syryi.replace("￾", MYAKYI).replace(MYAKYI + "\r\n", MYAKYI)
+                           .replace("\r", ""))
+            out.append(Storinka(w, h, tuple(vv), tp.count_chars(), min(zobr, 1.0), tekst))
             tp.close()
             pg.close()
     finally:
@@ -115,12 +177,19 @@ def storinky(pdf: Path) -> list[Storinka]:
     return out
 
 
+def skan(st: Storinka) -> bool:
+    return st.zobrazhennia >= ZOBRAZHENNIA
+
+
 def nabranyi(st: Storinka) -> bool:
-    return st.znakiv >= ZNAKIV_MIN and st.zobrazhennia < ZOBRAZHENNIA
+    return st.znakiv >= ZNAKIV_MIN and not skan(st)
 
 
 def ye_shar(pdf: Path, u_tablytsi: tuple[int, int] | None = None) -> bool:
-    """Опис набраний: на сторінках таблиці (або на всіх) щонайменше 90 % — з текстом і без скану."""
+    """Опис набраний: на сторінках таблиці (або на всіх) жодного скану, і з текстом — щонайменше половина.
+
+    Проти голосує лише скан (зображення на сторінці): бідна на текст сторінка (перелік скорочень, 120 знаків,
+    ЦДІАК ф.1325 оп.2, стор. 6) — нейтральна, інакше набраний опис ішов би в хмару даремно."""
     if Path(pdf).is_dir() or not Path(pdf).is_file():
         return False
     try:
@@ -129,14 +198,14 @@ def ye_shar(pdf: Path, u_tablytsi: tuple[int, int] | None = None) -> bool:
         return False
     if u_tablytsi:
         ss = ss[u_tablytsi[0] - 1:u_tablytsi[1]]
-    return bool(ss) and sum(nabranyi(s) for s in ss) >= 0.9 * len(ss)
+    return bool(ss) and not any(skan(s) for s in ss) and sum(nabranyi(s) for s in ss) >= 0.5 * len(ss)
 
 
 # ── сторінка → колонки й рядки ────────────────────────────────────────────────
 
 
 def _rol(t: str) -> str | None:
-    s = t.strip().lower()
+    s = t.replace(MYAKYI, "").strip().lower()
     for r, rx in ROLI:
         if re.search(rx, s):
             return r
@@ -202,21 +271,25 @@ def _kolonky_vidrizkiv(tilo: list[Vidrizok], kol: list[tuple[str, float, float]]
     return roli
 
 
-def _zlyty(chastyny: list[str]) -> str:
-    """Рядки клітинки в один текст: перенос «Діловод-» + «ний» — без дефіса й пробілу."""
+def _zlyty(chastyny: list[str], sl: Slovnyk | None = None) -> str:
+    """Рядки клітинки в один текст. Дефіс у кінці рядка («Діло\\x02» + «водний», «Ново\\x02» + «Катеринослав»)
+    або знімається як перенос, або лишається — без пробілу після нього, інакше пошук за назвою села
+    промахнеться (`perenos`)."""
     out = ""
     for c in chastyny:
         c = c.strip()
         if not c:
             continue
-        if out.endswith("-") and c[:1].islower() and not out.endswith(" -"):
-            out = out[:-1] + c
+        if out.endswith(MYAKYI):
+            out = out[:-1] + ("" if perenos(out[:-1], c, sl) else "-") + c
+        elif out.endswith("-") and not out.endswith(" -") and c[:1].isalpha():
+            out += c
         else:
             out = f"{out} {c}" if out else c
-    return re.sub(r"\s{2,}", " ", out)
+    return re.sub(r"\s{2,}", " ", out.replace(MYAKYI, "-"))
 
 
-def rozmitka(st: Storinka, poperedni: list[tuple[str, float, float]] | None = None
+def rozmitka(st: Storinka, poperedni: list[tuple[str, float, float]] | None = None, sl: Slovnyk | None = None
              ) -> tuple[str, dict[str, Any], list[tuple[str, float, float]] | None]:
     """Сторінка → (розмітка HTML, блоки з рамкою таблиці у пікселях `VYSOTA`, колонки для наступної).
 
@@ -233,28 +306,47 @@ def rozmitka(st: Storinka, poperedni: list[tuple[str, float, float]] | None = No
         # номер сторінки над таблицею — геть: самі цифри у верхніх 7 % сторінки
         tilo = [v for v in vv if not (v.y0 < 0.07 * st.h and re.fullmatch(r"\s*-?\s*\d{1,4}\s*-?\s*", v.t))]
     else:
-        return f"<div>{html.escape(st.tekst)}</div>", {"blocks": []}, None
+        return f"<div>{html.escape(rozvyazaty(st.tekst, sl))}</div>", {"blocks": []}, None
+    from nyshporka.opysy.vl_table import _ROK_ZAHOLOVOK, _ZASVIDCHENNIA
+
     roli = _kolonky_vidrizkiv(tilo, kol)
     poriadok = [r for r, _, _ in kol]
-    # Справа — смуга від її номера донизу. Рядок назви буває на пів пункту ВИЩЕ номера своєї справи (інший
-    # шрифт: «52» — 106,3, назва — 105,8, ЦДІАК ф.1325 оп.2), тож межа — з допуском на пів рядка.
-    nomery = sorted((v for v, r in zip(tilo, roli, strict=True) if r == "no" and _NOMER.fullmatch(v.t.strip())),
-                    key=lambda v: v.y0)
-    riadky: list[dict[str, list[Vidrizok]]] = [{}] + [{"no": [v]} for v in nomery]
+    # Рядок таблиці відкриває номер справи — смуга від нього донизу. Ще два відкривачі, щоб чуже не липло до
+    # назви останньої справи: засвідчувальний напис («В опис внесено…» з усім, що під ним до наступного
+    # номера, — у таблицю не йде; справи нижче лишаються, бо їх відкриває номер) і заголовок року («1855 год» —
+    # сам-один рядок, `vl_table` його пропускає).
+    pochatky: list[tuple[Vidrizok, str]] = []
     for v, r in zip(tilo, roli, strict=True):
-        if any(v is n for n in nomery):
+        t = v.t.replace(MYAKYI, "").strip()
+        if r == "no" and _NOMER.fullmatch(t):
+            pochatky.append((v, "no"))
+        elif r != "no" and (_ZASVIDCHENNIA.match(t) or _NAPYS.match(t)):
+            pochatky.append((v, "napys"))
+        elif _ROK_ZAHOLOVOK.fullmatch(t):
+            pochatky.append((v, "rik"))
+    pochatky.sort(key=lambda p: p[0].y0)
+    rol_v = {id(v): r for v, r in zip(tilo, roli, strict=True)}
+    riadky: list[dict[str, list[Vidrizok]]] = [{}] + [{rol_v[id(v)]: [v]} for v, _ in pochatky]
+    for v, r in zip(tilo, roli, strict=True):
+        if any(v is p for p, _ in pochatky):
             continue
+        # Рядок назви буває на пів пункту ВИЩЕ номера своєї справи (інший шрифт: «52» — 106,3, назва — 105,8,
+        # ЦДІАК ф.1325 оп.2), тож межа — з допуском на пів рядка. Заголовок року чужого не бере.
         dopusk = (v.y1 - v.y0) / 2
-        k = sum(1 for n in nomery if n.y0 <= v.y0 + dopusk)  # 0 — хвіст справи з попередньої сторінки
+        k = 0  # 0 — хвіст справи з попередньої сторінки
+        for i, (p, vyd) in enumerate(pochatky, 1):
+            if p.y0 <= v.y0 + dopusk and vyd != "rik":
+                k = i
         riadky[k].setdefault(r, []).append(v)
-    if not riadky[0]:
-        riadky = riadky[1:]
+    vydy = ["khvist"] + [vyd for _, vyd in pochatky]
     tr = ["<tr>" + "".join(f"<td>{NAZVY[r]}</td>" for r in poriadok) + "</tr>"]
-    for rd in riadky:
+    for rd, vyd in zip(riadky, vydy, strict=True):
+        if not rd or vyd == "napys":
+            continue
         komirky = []
         for r in poriadok:
             chastyny = sorted(rd.get(r, []), key=lambda v: (round(v.y0, 0), v.x0))
-            komirky.append(f"<td>{html.escape(_zlyty([v.t for v in chastyny]))}</td>")
+            komirky.append(f"<td>{html.escape(_zlyty([v.t for v in chastyny], sl))}</td>")
         tr.append("<tr>" + "".join(komirky) + "</tr>")
     s = VYSOTA / st.h
     vsi = [v for v in vv if v.y0 >= (niz - 30 if sh is not None else 0)] or vv
@@ -272,19 +364,21 @@ def zapysaty(pdf: Path, vl_dir: Path, u_tablytsi: tuple[int, int] | None = None)
     vl = Path(vl_dir)
     vl.mkdir(parents=True, exist_ok=True)
     ss = storinky(Path(pdf))
+    sl = slovnyk(ss)
     kol = None
     tablyts = 0
     for i, st in enumerate(ss, 1):
         stem = f"{i:04d}"
+        tekst = rozvyazaty(st.tekst, sl)
         u_tab = u_tablytsi is None or u_tablytsi[0] <= i <= u_tablytsi[1]
         if u_tab:
-            md, blocks, kol = rozmitka(st, kol)
+            md, blocks, kol = rozmitka(st, kol, sl)
             tablyts += md.startswith("<table")
         else:
-            md, blocks = f"<div>{html.escape(st.tekst)}</div>", {"blocks": []}
+            md, blocks = f"<div>{html.escape(tekst)}</div>", {"blocks": []}
         (vl / f"{stem}.md").write_text(md, encoding="utf-8")
         (vl / f"{stem}.blocks.json").write_text(json.dumps(blocks), encoding="utf-8")
-        (vl / f"{stem}.txt").write_text(st.tekst, encoding="utf-8")
+        (vl / f"{stem}.txt").write_text(tekst, encoding="utf-8")
     zvit = {"storinok": len(ss), "z_tablytseiu": tablyts, "dzherelo": "pdf_text_layer"}
     (vl / POZNACHKA).write_text(json.dumps(zvit, ensure_ascii=False), encoding="utf-8")
     return zvit
