@@ -305,7 +305,8 @@ def build(d: Path, *, norm_model: str = "", tool: str = "nysh opys build",
     m = PD.manifest(repo=pas["repo"], fond=pas["fond"], opys=pas["opys"], language=lang,
                     source=source, pages=total, spread=spread,
                     engines=[n for n, _ in voices],
-                    # рукопис — `low`: нормалізація тоді обов'язкова воротами
+                    # рукопис — `low`: нормалізація тоді обов'язкова воротами. Набраний PDF (текстовий шар) — теж
+                    # `low`: покажчик власних назв Засік будується лише з нормалізованої назви
                     quality={"klass": "low", "form": pas["form"]}, tool=tool,
                     norm_model=norm_model, normalized=normalized, na_obmin=na_obmin)
     work = PD.write(paket_dir(d), m, pages, rows)
