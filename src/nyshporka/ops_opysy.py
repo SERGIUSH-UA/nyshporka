@@ -1045,12 +1045,12 @@ def opysy_read(a: ReadOpysArgs) -> Envelope:
         # Розворот машинопису рушій читає половинами: цілим він вигадує праву сторінку (ЦДІАК ф.1346 оп.1 і
         # ф.1379 оп.1: 133 справи з 191 і 205 з 369). Розмітку, уже прочитану цілими розворотами, не чіпаємо.
         chytaty, mitka_druku = druk, ""
-        pol = W.druk_polovyny_dir(d)
-        if not tekst and (pol.is_dir() or (not any(W.vl_dir(d).glob("*.md")) and PG.rozvoroty(druk))):
-            r = PG.rozrizaty(druk, pol)
+        polovyny = W.druk_polovyny_dir(d)
+        if not tekst and (polovyny.is_dir() or (not any(W.vl_dir(d).glob("*.md")) and PG.rozvoroty(druk))):
+            r = PG.rozrizaty(druk, polovyny)
             # власна мітка — власна тека заходу й результату: у теці заходу цілими розворотами лежать
             # `NNNN.md`, і таблиця склеїла б їх із половинами; старий захід такий і не підхоплюється
-            chytaty, mitka_druku = pol, "pol"
+            chytaty, mitka_druku = polovyny, "pol"
             if (H.stan(d).get("druk") or {}).get("mitka", "") != mitka_druku:
                 H.zabuty(d, "druk")  # стан пам'ятає захід цілими розворотами — не наш
             if r["bez_zhynu"]:

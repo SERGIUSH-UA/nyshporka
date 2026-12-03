@@ -71,8 +71,8 @@ def test_rozrizaty(tmp_path: Path) -> None:
     assert r == {"rozvorotiv": 2, "tsilykh": 1, "bez_zhynu": []}
     imena = sorted(p.name for p in (tmp_path / "pol").glob("*.jpg"))
     assert imena == ["0001.jpg", "0002_0.jpg", "0002_1.jpg", "0003_0.jpg", "0003_1.jpg"]
-    with Image.open(tmp_path / "pol" / "0002_0.jpg") as l, Image.open(tmp_path / "pol" / "0002_1.jpg") as p:
-        assert l.height == p.height == HH and abs(l.width - 1500) <= 15 and l.width + p.width == W
+    with Image.open(tmp_path / "pol" / "0002_0.jpg") as liva, Image.open(tmp_path / "pol" / "0002_1.jpg") as p:
+        assert liva.height == p.height == HH and abs(liva.width - 1500) <= 15 and liva.width + p.width == W
     # повтор нічого не переробляє
     assert PG.rozrizaty(vid, tmp_path / "pol") == r
 
