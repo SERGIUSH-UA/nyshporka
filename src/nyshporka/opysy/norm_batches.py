@@ -106,7 +106,13 @@ def export(table: Path, out_dir: Path, *, source: str, mova: str = "ru",
 
 def collect(out_dir: Path, out_tsv: Path) -> dict[str, Any]:
     """Відповіді → TSV (`page`, `part`, `row`, `title`, `title_norm`). Пачки без відповіді чи з
-    битою — у звіті."""
+    битою — у звіті.
+
+    🔴 Уже прийняті нормалізації з `out_tsv`, яких немає в пачках теки, лишаються (`kept`). Після
+    перебудови таблиці `export` нарізає пачки лише з НОВИХ назв, і доти `collect` переписував TSV лише
+    ними: опис на 2 655 справ лишався з 8 нормалізованими, а ворота — «нормалізовано < 95 %» (ДАВіО ф.468
+    оп.1, 01.12.2026). Ключ — `key` (сторінка, половина, назва): нова відповідь на той самий ключ заступає
+    стару."""
     from nyshporka.opysy import normalize as NZ
 
     d = Path(out_dir)
@@ -125,9 +131,17 @@ def collect(out_dir: Path, out_tsv: Path) -> dict[str, Any]:
         for k, title, norm in zip(b["keys"], b["titles"], got, strict=True):
             rows.append({**k, "title": title, "title_norm": norm})
     out = Path(out_tsv)
+    nove = {key(r["page"], r["part"], r["title"]) for r in rows}
+    kept = 0
+    if out.exists():
+        with out.open(encoding="utf-8", newline="") as fh:
+            for r in csv.DictReader(fh, delimiter="\t"):
+                if key(r["page"], r["part"], r["title"]) not in nove:
+                    rows.append({c: r.get(c, "") for c in ("page", "part", "row", "title", "title_norm")})
+                    kept += 1
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=["page", "part", "row", "title", "title_norm"], delimiter="\t")
         w.writeheader()
         w.writerows(rows)
-    return {"rows": len(rows), "missing": missing, "bad": bad, "file": str(out)}
+    return {"rows": len(rows), "kept": kept, "missing": missing, "bad": bad, "file": str(out)}

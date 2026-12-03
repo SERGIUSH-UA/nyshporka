@@ -96,6 +96,28 @@ def test_norm_batches_roundtrip_and_strict_length(tmp_path: Path) -> None:
     assert NB.collect(d, tmp_path / "norm2.tsv")["bad"]
 
 
+def test_collect_keeps_accepted_when_only_new_titles_batched(tmp_path: Path) -> None:
+    # ДАВіО ф.468 оп.1, 01.12.2026: після перебудови таблиці `export` нарізає пачку лише з нових назв, а
+    # `collect` переписував norm.tsv лише нею — 2 647 прийнятих нормалізацій зникали
+    run = _run(tmp_path)
+    RU.build(run, tmp_path / "t.tsv", title_starts=True)
+    d = tmp_path / "norm"
+    b0 = NB.export(tmp_path / "t.tsv", d, source="x")[0]
+    titles = json.loads(b0.read_text(encoding="utf-8"))["titles"]
+    b0.with_name("batch_000.out.txt").write_text(json.dumps(titles, ensure_ascii=False), encoding="utf-8")
+    NB.collect(d, tmp_path / "norm.tsv")
+    for p in list(d.iterdir()):  # старі пачки прибрано, як після перебудови таблиці
+        p.unlink()
+    nova = {"keys": [{"page": "0002", "part": "0", "row": "9"}], "titles": ["Дело о новой справе"], "n": 1,
+            "request": "x"}
+    (d / "batch_000.json").write_text(json.dumps(nova, ensure_ascii=False), encoding="utf-8")
+    (d / "batch_000.out.txt").write_text(json.dumps(["Дело о новой справе"], ensure_ascii=False), encoding="utf-8")
+    res = NB.collect(d, tmp_path / "norm.tsv")
+    assert res["rows"] == 5 and res["kept"] == 4
+    have = NB.known(tmp_path / "norm.tsv")
+    assert len(have) == 5 and have[NB.key("0002", "0", "Дело о новой справе")] == "Дело о новой справе"
+
+
 def test_pack_dir_passes_gates(tmp_path: Path) -> None:
     """Робоча тека з прочитаного: два голоси сторінок, рядки з місцем і нормалізацією; ворота
     пакета пропускають."""

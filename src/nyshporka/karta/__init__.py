@@ -9,7 +9,8 @@
 (поселення Wikidata з координатами й усіма адмінодиницями P131, зокрема
 районами до 2020) і газетир ЦДІАК `geog` (історичне село → район і область
 «нині»). Немає паків — немає й точок, і це не помилка. Сучасна область точки —
-з контурів `oblasti.json` (Natural Earth; та сама геометрія, що на карті).
+з контурів `oblasti.json` (Україна — OCHA COD-AB, як і райони карти; Молдова —
+Natural Earth).
 
 🔴 Губернія чи повіт на картці — це РАЙОН ПОШУКУ, а не покриття (рішення
 дослідника 19.10.2026): справа «про вбивство в містечку Мястківка» з шапкою
@@ -52,7 +53,7 @@ log = logging.getLogger("nyshporka.karta")
 
 #: Номер правил прив'язки. Сервер додає його до відбитка книги (`app.heo.vidbytok`):
 #: зміна правил тут перераховує весь пул без окремого кроку на сервері.
-PRAVYLA = 16
+PRAVYLA = 18
 
 POD = ["вінниц", "хмельниц", "одес"]
 VOL = ["волин", "рівнен", "житомир", "тернопіл", "хмельниц"]
@@ -235,7 +236,11 @@ DUBL_KM = 5
 NYZKA = frozenset({"nechitko", "kvalifikator", "prykmetnyk", "latynka_slabko"})
 
 
-#: Контури сучасних областей (Natural Earth) — та сама геометрія, що на карті.
+#: Контури сучасних областей: Україна — OCHA COD-AB (джерело районів карти) з
+#: допуском ~200 м, Молдова — Natural Earth. Файл збирає сервер Супряги (збирач
+#: контурів `build-heo-kontury.py --codab … --kliient` у його репо), у пакет він
+#: приходить готовим. Київ і Севастополь — першими: кільця без
+#: дірок, і Київська область інакше накрила б місто.
 KONTURY = Path(__file__).resolve().parent / "oblasti.json"
 
 
@@ -1017,6 +1022,16 @@ def _z_hazetyra(dov: Dovidnyk, nazva: str, kt: _Kontekst) -> dict[str, Any] | No
     return v[0] if len(v) == 1 else None
 
 
+def _poruch(d: dict[str, Any], kt: _Kontekst) -> bool:
+    """Поселення поруч із рештою книги: її точками, а коли їх ще немає — в області
+    справи. Сусідів за описом тут не беремо: опис фонду протопопії чи полку
+    розкиданий на сотні кілометрів, і звірка з ним відкидала правильні точки
+    (Нехвороща, Біляки, Лазки — звірка на пулі 02.12.2026)."""
+    if kt.tochky:
+        return min(_km(d, t) for t in kt.tochky) <= SUSID_KM
+    return not kt.obl or any(o in d["obl"] for o in kt.obl)
+
+
 def _z_kvalifikatorom(dov: Dovidnyk, nazva: str, kt: _Kontekst) -> dict[str, Any] | None:
     """«Радуляны» → «Старые Радуляны», лише якщо в повіті такий один."""
     n = _chystyty(nazva).translate(STARE)
@@ -1396,10 +1411,14 @@ def pryviazaty(dov: Dovidnyk, *, repo: str, title: str, place: str,
                             d, rez = d2, "varianty"
                             break
                     break
+            # Двозначне газетир розводить лише поруч із рештою книги: картка
+            # газетира знає одне з однойменних сіл, а не обов'язково те, про яке
+            # книга. 02.12.2026 «Мостище» київських метрик (поруч Жуляни, Гореничі)
+            # лягало б на Козелеччину, бо картка ЦДІАК є лише в козелецького.
             if d is None and rez in ("nema", "dvoznachno"):
                 for v in z["var"]:
                     dh = _z_hazetyra(dov, v, kt)
-                    if dh:
+                    if dh and (rez == "nema" or _poruch(dh, kt)):
                         d, rez = dh, "hazetyr"
                         break
             if d is None and rez == "nema" and prokhid == 2:

@@ -46,7 +46,10 @@ SHAPKA = 1.0
 ZAPAS = 60
 
 #: Ролі колонок за друкованими підписами шапки: українська форма 1967 р. і російська 1954 р.
-HEAD = [("no", r"поряд|порядк"), ("dv", r"д[іи]л?ов|д[іи]лов|дiлов"),
+#: «Старый архивный №», «Делопроизводственный №» — підписи форми № 4: VL буває повторює рядок шапки, і без них
+#: він ставав справою «1» («1 | Старин архивни | Делопроизводственный №»), а справжня №1 — літерною «1а» (ДАВіО ф.606).
+HEAD = [("no", r"поряд|порядк"), ("dv", r"д[іи]л?ов|д[іи]лов|дiлов|^делопроизв\w*\W*$"),
+        ("old", r"^стар\w*\s+арх\w*\W*$"),
         ("title", r"заголов|заголо|зберіг|збериг"),
         ("dates", r"дати|^даты|крайн|почат"),
         ("folios", r"к[іi]ль|^количество л|арку|apky|apkу|aркуш"),
@@ -269,14 +272,25 @@ def _starts_case(t: str) -> bool:
 #: така клітинка схожа на дату й губилась разом зі справою (ЦДІАК ф.49 оп.2, №2872–2908: «То же за 1730 г.»).
 #: Письмо буває змішане — «To же» (латинські T, o), «То ме»: інакше «To же за 1898 г.» ішов у дати, і справи
 #: 530–540 зливались із попередньою як уривки дат (ДАВіО ф.7 оп.2, стор. 49).
-_TO_ZHE = re.compile(r"\s*(?:[тt][оo]\s*[жmм][еe]|тоже|те\s*саме|те\s*ж)\b", re.I)
+#: «То не» — «То же», де VL прочитав «ж» як «н» (ДАВіО ф.468 оп.2, №11 «То не г.1»: без назви справа губилась).
+_TO_ZHE = re.compile(r"\s*(?:[тt][оo]\s*[жmмн][еe]|тоже|те\s*саме|те\s*ж)\b", re.I)
+
+#: Заголовок року між справами машинопису («1797 год», «I847 год») у колонці назви чи дат — не дата справи.
+#: VL дає його рядком таблиці без номера, і він доклеювався до дат попередньої справи («26 июля 1795 г.
+#: 1796 год» — рік кінця 1796 замість 1795), а над шапкою сторінки ставав «датою» рядка з номером сторінки:
+#: той ішов за справу з порожньою назвою (ДАВіО ф.799 оп.1, стор. 6, 17, 18, 22: «справи» 2, 6, 4, 21).
+#: Дата справи в машинописі — «1797 г.», не «год».
+#: Одиницю машинопис бив літерою I і посеред року («I8I5 год», ДАВіО ф.606).
+_ROK_ZAHOLOVOK = re.compile(r"\s*[1I]\s?[6-9][\dI]{2}\s*(?:год|годы|г[оo]д|рік|роки)\.?\s*", re.I)
+#: Шум у колонці № на місці літерного номера: VL читає «5а» як «На» (ДАВіО ф.799 оп.1, стор. 2).
+_LITERNYI_SHUM = re.compile(r"\S{0,2}[абвгab]")
 
 
 def _split(row: list[tuple[str, bool]], lo: int, hi: int) -> dict[str, Any]:
     """Клітинки одного боку розвороту за ВМІСТОМ: номер — перше число до назви; дата — місяць
     або рік; аркуші — число після дати."""
     out: dict[str, Any] = {"no": None, "no_raw": "", "old": "", "title": [], "dates": [],
-                           "folios": []}
+                           "folios": [], "shum": ""}
     for c in range(lo, min(hi, len(row))):
         text, first = row[c]
         # літеру номера VL пише верхнім індексом LaTeX: «322 $ ^{a} $» — це «322a»
@@ -286,12 +300,18 @@ def _split(row: list[tuple[str, bool]], lo: int, hi: int) -> dict[str, Any]:
         t = re.sub(r"(?<=\d)\s*\^\s*(?=\d)", "0", _bez_latex(t))
         if not first or not t:
             continue
+        if _ROK_ZAHOLOVOK.fullmatch(t):
+            out["rik"] = True
+            continue
         n = num(t)
         if n is not None and out["no"] is None and not out["title"] and not out["dates"]:
             out["no"] = n
             out["no_raw"] = t
+        elif (n is None and out["no"] is None and not out["title"] and not out["dates"] and not out["shum"]
+              and len(t) <= 3 and re.search(r"[^\W\d_]", t) and not _MONTH.search(t)):
+            out["shum"] = t  # колонка № прочитана як літери («На» замість «5а») — див. `_okrema_sprava`
         elif (out["no"] is not None and not out["old"] and not out["title"] and not out["dates"]
-              and re.search(r"\d", t) and len(t) <= 12 and not _is_date(t)):
+              and re.search(r"\d", t) and len(t) <= 12 and not _is_date(t) and not _TO_ZHE.match(t)):
             out["old"] = t
         elif (n is not None and out["title"] and not out["dates"] and re.fullmatch(r"\d{4}", t)
               and 1600 <= n <= 2030
@@ -389,6 +409,8 @@ def tekst_records(md: str) -> list[dict[str, Any]]:
             ostannii = n
             kinets_rechennia = nazva.endswith(".")
             continue
+        if _ROK_ZAHOLOVOK.fullmatch(ln):
+            continue  # заголовок року між справами — не дата попередньої справи
         if _ZASVIDCHENNIA.match(ln):
             # засвідчувальний напис розділу чи опису — далі справ на сторінці немає. Інакше напис ставав
             # «справою без номера» і збивав ланцюжок (ДАХмО ф.17 оп.2, стор. 23: №72–74 → 14–16)
@@ -412,6 +434,28 @@ def tekst_records(md: str) -> list[dict[str, Any]]:
             recs[-1]["title"].append(ln)
         kinets_rechennia = ln.rstrip().endswith(".")
     return recs
+
+
+def _arkushi(folios: list[str]) -> bool:
+    """Серед чисел колонки аркушів є саме кількість аркушів (1–3 цифри), а не рік з переносу дати."""
+    return any(re.fullmatch(r"\d{1,3}", f.strip()) for f in folios)
+
+
+def _okrema_sprava(cell: dict[str, Any], poperednia: dict[str, Any]) -> bool:
+    """Рядок без прочитаного номера — окрема справа, а не продовження назви попередньої: назва з великої
+    літери (≥ 12 літер) і СВОЇ аркуші, а попередня справа аркуші вже має. Продовження назви власних аркушів
+    не має. Інакше літерна справа, якій VL не прочитав номера («На» замість «5а»), зливалась із попередньою:
+    «…Рощаковского Федора Книга записи родившихся…» (ДАВіО ф.799 оп.1, стор. 2). Назва великими літерами —
+    заголовок розділу («МАТЕРИАЛЫ, ХАРАКТЕРИЗУЮЩИЕ…», ЦДІАК ф.49 оп.3), не справа."""
+    nazva = " ".join(cell["title"])
+    litery = re.findall(r"[^\W\d_]", nazva)
+    return (nazva[:1].isupper() and len(litery) >= 20 and len(re.findall(r"[^\W\d_]{2,}", nazva)) >= 3
+            and sum(c.isupper() for c in litery) < 0.6 * len(litery)
+            # «В описъ внесено 926 дел…» (ДАВіО ф.200 оп.1, стор. 101) — напис, не справа. У `_ZASVIDCHENNIA`
+            # цього не додано: там напис обриває таблицю, а «В опись внесены ед.хр. №100–102» стоїть і посеред
+            # опису, перед справами 103–108 (ДАВіО ф.792)
+            and not _ZASVIDCHENNIA.match(nazva) and not re.match(r"в\s+опис", nazva, re.I)
+            and _arkushi(cell["folios"]) and _arkushi(poperednia.get("folios") or []))
 
 
 def records(md: str, prev: tuple[int, list[dict[str, int]]] | None = None
@@ -447,17 +491,29 @@ def records(md: str, prev: tuple[int, list[dict[str, int]]] | None = None
         prev = (width, sides)
         per_side: list[list[dict[str, Any]]] = [[] for _ in sides]
         bounds = [s["no"] for s in sides] + [width]
-        for row in g[body:]:
+        dani = g[body:]
+        for j, row in enumerate(dani):
             for k in range(len(sides)):
                 cell = _split(row, bounds[k], bounds[k + 1])
                 recs = per_side[k]
                 if cell["no"] is not None:
                     recs.append({"no": cell["no"], "no_raw": cell["no_raw"], "old": cell["old"],
                                  "title": cell["title"], "dates": cell["dates"],
-                                 "folios": cell["folios"]})
-                elif cell["title"] and recs and recs[-1]["title"] and _starts_case(cell["title"][0]):
+                                 "folios": cell["folios"],
+                                 # кандидат на зсув колонки № — див. `_zsuv_kolonky`
+                                 **({"_rik_zsuv": True} if (
+                                     cell.get("rik") and not cell["title"] and (cell["dates"] or cell["folios"])
+                                     and j + 1 < len(dani)
+                                     and _split(dani[j + 1], bounds[k], bounds[k + 1])["no"] is not None) else {})})
+                elif cell["title"] and recs and recs[-1]["title"] and (
+                        (okrema := _okrema_sprava(cell, recs[-1])) or _starts_case(cell["title"][0])):
+                    # `vstavka` — зайвий рядок без номера для ланцюжка; номер він дістає лише з ланцюжка, а літеру —
+                    # лише з шуму в колонці № («На»): між n і n+1 це буває і літерна, і зсув колонки № (ф.200, кадр 83:
+                    # 744 без номера, а 737–743 зсунуто), тож порожній номер чесніший за вигаданий
                     recs.append({"no": None, "title": cell["title"], "dates": cell["dates"],
-                                 "folios": cell["folios"], "lost_no": True})
+                                 "folios": cell["folios"], "lost_no": True, "vstavka": True,
+                                 **({"literna": cell["shum"]} if okrema and _LITERNYI_SHUM.fullmatch(cell["shum"])
+                                    else {})})
                 elif recs and (cell["title"] or cell["dates"]):
                     recs[-1]["title"] += cell["title"]
                     recs[-1]["dates"] += cell["dates"]
@@ -465,8 +521,39 @@ def records(md: str, prev: tuple[int, list[dict[str, int]]] | None = None
                 elif cell["title"]:
                     recs.append({"no": None, "title": cell["title"], "dates": cell["dates"],
                                  "folios": [], "cont": True})
-        sides_out += per_side
+        sides_out += [_zsuv_kolonky(recs) for recs in per_side]
     return sides_out, prev
+
+
+def _zsuv_kolonky(recs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Колонку № VL зсунув на рядок угору: біля заголовка року стоять номер наступної справи й дати з аркушами
+    попередньої, кожен номер нижче теж на одиницю більший, і остання справа сторінки лишається без номера
+    (ДАВіО ф.200 оп.1, кадри 39 і 58: «332 | 1862 год | дати №331 | 76», «509 | 1877 год | 10 августа 1877г.»).
+    Тоді дати рядка — попередній справі, номер — геть, номери нижче — на одиницю менші, остання справа — наступний
+    за ними. Ланцюжку цього не лишено: з пропущеним далі в описі номером (ф.200 — 765) найдовший ланцюжок ішов
+    саме через зсунутий ряд. Без справи без номера в кінці сторінки рядок лишається: це справжня справа, якій VL
+    загубив назву, а рік прочитав поруч (кадр 93: «824 | 1915 год | 22 января 1915 г.…» — «Материалы об оценке…»)."""
+    zsuv = bool(recs) and recs[-1].get("no") is None and bool(recs[-1].get("vstavka"))
+    out: list[dict[str, Any]] = []
+    zsunuto = False
+    for r in recs:
+        if r.pop("_rik_zsuv", False) and zsuv and out and not zsunuto:
+            out[-1]["dates"] += r["dates"]
+            out[-1]["folios"] = out[-1]["folios"] or r["folios"]
+            zsunuto = True
+            continue
+        if zsunuto and isinstance(r.get("no"), int) and r["no"] > 1:
+            # прочитане VL лишається в `no_read`, номер — виведений, не підтверджений
+            r["zsuv_z"] = r.get("no_raw") or str(r["no"])
+            r["no"] -= 1
+            r["no_raw"], r["zsuv"] = str(r["no"]), True
+        out.append(r)
+    if zsunuto:
+        ostannii = next((r["no"] for r in reversed(out) if isinstance(r.get("no"), int)), None)
+        if ostannii is not None:
+            out[-1]["no"], out[-1]["no_raw"] = ostannii + 1, ""
+            out[-1]["zsuv"] = True
+    return out
 
 
 # ── номери ───────────────────────────────────────────────────────────────────
@@ -527,6 +614,16 @@ def _pershi_tsyfry(recs: list[dict[str, Any]]) -> None:
 
 def _nomery(recs: list[dict[str, Any]]) -> None:
     """Номери справ із читання VL (див. докстрінг модуля, п. 4)."""
+    # окрема справа без номера (`_okrema_sprava`), у колонці № якої шум на місці літерного («На» — «5а», ДАВіО
+    # ф.799 оп.1), — наступна літера після попередньої, без підтвердження. Решті таких номер ставить ланцюжок,
+    # а що лишилось без номера — без номера
+    for i, r in enumerate(recs):
+        if r["_n"][0] is not None or not r.get("_literna"):
+            continue
+        pered = next((recs[j]["_n"] for j in range(i - 1, -1, -1) if recs[j]["_n"][0] is not None), None)
+        if pered is not None:
+            r["_n"] = (pered[0], _NASTUPNA.get(pered[1], ""))
+            r["_vyvedena"] = True
     rozdil = 0
     ostannii: int | None = None
     for r in recs:
@@ -637,15 +734,17 @@ def _zapovnyty(recs: list[dict[str, Any]], idx: list[int], kotvy: list[tuple[int
         # лише коли в проміжку є прочитана літерна справа: саме вона з пропущеним номером дає «рядків
         # стільки ж, скільки номерів» при зсунутому ряді. Без літери узгоджений ряд зі зсувом — це
         # хибне читання, і ланцюжок його виправляє (ДАХмО ф.17 оп.2, стор. 26–32: 83–101 замість 85–102)
-        literna = any(recs[idx[k]]["_n"][1] for k in range(ka + 1, kb))
+        # окрема справа без номера (`_okrema_sprava`) — так само зайвий рядок, як і літерна: з пропущеним в описі
+        # номером дає «рядків стільки ж, скільки номерів» (ДАВіО ф.200 оп.1, стор. 39 і пропущений 393)
+        literna = any(recs[idx[k]]["_n"][1] or recs[idx[k]].get("_vstavka") for k in range(ka + 1, kb))
         chytano = dict(vnutri) if literna and _svii_riad(vnutri, ka, va, kb) else {}
         for k in range(ka + 1, kb):
             r = recs[idx[k]]
             n = chytano.get(k)
             if n is not None and (chytano.get(k - 1) == n - 1 or chytano.get(k + 1) == n + 1):
                 continue
-            if r["_n"][1] and chytano:
-                continue  # літерна справа в такому проміжку — за читанням
+            if (r["_n"][1] or r.get("_vstavka")) and chytano:
+                continue  # літерна справа (і окрема без номера) в такому проміжку — за читанням
             # добудований (перші цифри з ряду), що збігся з ланцюжком, підтверджено так само
             if str(r.get("no")) != str(va + k - ka) or (r.get("_dobudovano") and not r.get("confirmed")):
                 r.update(no=va + k - ka, no_src="seq", confirmed="between")
@@ -796,6 +895,25 @@ def _porozhni(spravy: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def _bez_dubliv(spravy: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Рядок, який VL видав двічі поспіль: назва та сама (схожість ≥ 0.9, цифри однакові), ті самі дати й
+    аркуші. Другий — геть. ДАХмО ф.17 оп.2, стор. 36: рядок №112 повторено з номером «113», і ланцюжок
+    зсував на −1 справи 102–112. Справа «То же» з тими самими датами — не дубль: назва коротка."""
+    from difflib import SequenceMatcher
+
+    out: list[dict[str, Any]] = []
+    for v in spravy:
+        p = out[-1] if out else None
+        if p is not None and v.get("dates") and v.get("folios"):
+            a, b = _zlyty(p.get("title") or []), _zlyty(v.get("title") or [])
+            if (len(a) >= 30 and re.findall(r"\d+", a) == re.findall(r"\d+", b)
+                    and " ".join(p.get("dates") or []) == " ".join(v["dates"])
+                    and p.get("folios") == v["folios"] and SequenceMatcher(None, a, b).ratio() >= 0.9):
+                continue
+        out.append(v)
+    return out
+
+
 def _poriadok_storinok(recs: list[dict[str, Any]]) -> list[int]:
     """Сторінки в порядку опису: сусідні дві, кожна зі своїм послідовним рядом номерів, що стикуються з
     сусідами лише переставленими, — переставлені (порядок файлів ≠ порядок аркушів).
@@ -865,7 +983,7 @@ def build(vl_dir: Path, out_tsv: Path, opys: str = "",
         tekst = [t for v in khvist for t in v["title"] if not _SHAPKA_RYADOK.search(t)]
         if prev is not None and tekst:
             prev["title"] = _zlyty([prev["title"], *tekst])
-        spravy = _porozhni(spravy)
+        spravy = _bez_dubliv(_porozhni(spravy))
         sm = smuhy(spravy, khvist, blocks)
         for k, v in enumerate(spravy):
             if sm is not None:
@@ -878,12 +996,16 @@ def build(vl_dir: Path, out_tsv: Path, opys: str = "",
             recs.append({
                 "page": stem, "part": "0", "row": len(recs), "src_page": page,
                 "y": f"{y0}-{max(y1, y0 + 1)}", "mistse": "vl", "golos": "vl",
-                "no_read": v.get("no_raw") or ("" if v.get("no") is None else str(v["no"])),
+                "no_read": (v.get("zsuv_z") or v.get("no_raw") or v.get("literna")
+                            or ("" if v.get("no") is None else str(v["no"]))),
+                "_literna": bool(v.get("literna")), "_vstavka": bool(v.get("vstavka")),
                 "no_old": v.get("old") or "", "title": _zlyty(v["title"]),
                 "end": " ".join(v["dates"]), "folios": fol[0] if fol else "",
                 "_n": (_nomer_vl(v.get("no_raw") or "") if v.get("no") is not None else (None, ""))})
             if recs[-1]["_n"][0] is None and v.get("no") is not None:
                 recs[-1]["_n"] = (v["no"], "")
+            if v.get("zsuv"):
+                recs[-1]["_dobudovano"] = True  # номер — з виправлення зсуву колонки №, не з читання
     # номери — у порядку сторінок ОПИСУ: архів буває викладає два аркуші переставленими
     poriadok = _poriadok_storinok(recs)
     za_opysom = sorted(recs, key=lambda r: (poriadok.index(r["src_page"]), r["row"]))

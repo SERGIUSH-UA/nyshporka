@@ -2385,6 +2385,11 @@ from nyshporka.share.cli import app as share_app  # noqa: E402
 app.add_typer(share_app, name="share")
 app.add_typer(queue_app, name="queue")
 
+# 🖼 Справа власної зйомки — на Wikimedia Commons обліковим записом людини, за її згодою.
+from nyshporka.commons_zalyv.cli import app as commons_app  # noqa: E402
+
+app.add_typer(commons_app, name="commons")
+
 # 📑 Описи фондів — друга сутність Супряги. 🔴 Лише з флагом `NYSH_OPYSY`
 # (`nyshporka.features`): функція їде в реліз вимкненою, і без флагу команди
 # `nysh opys` немає взагалі — ні в довідці, ні викликом.
