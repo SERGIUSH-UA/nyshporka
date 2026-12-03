@@ -139,3 +139,19 @@ def test_zaholovok_rozdilu_ne_sprava() -> None:
                                     "dates": ["1855 г."], "folios": ["12"]})
     assert not V._rozdil_zaholovok({"no": 1, "no_raw": "1.", "title": ["Приказы по полку"], "dates": [],
                                     "folios": []})
+
+
+def test_rowspan_shapky_ne_robyt_spravy_shapkoiu(tmp_path: Path) -> None:
+    # «Зазначки» шапки об'єднано вниз на три рядки справ: ці справи не шапка (ЦДІАК ф.1379 оп.1, кадр 26)
+    md = ("<table><tr><td>Порядковий номер</td><td>Діловодний номер</td><td>Заголовок одиниці зберігання</td>"
+          "<td>Дати початку і закінчення</td><td>Кількість аркушів</td><td rowspan=\"4\">Зазначки</td></tr>"
+          + "".join(f"<tr><td>{n}.</td><td>Дело о приеме полком провиантских телег номер {n}</td>"
+                    f"<td>29 октября 1855 г.</td><td>12</td></tr>" for n in (225, 226, 227))
+          + "<tr><td>228.</td><td>Дело о приеме в полковое хозяйство котелков</td><td>18 октября 1855 г.</td>"
+            "<td>10</td><td></td><td></td></tr></table>")
+    d = tmp_path / "vl"
+    d.mkdir()
+    (d / "0001.md").write_text(md, encoding="utf-8")
+    V.build(d, tmp_path / "t.tsv", "1")
+    rows = list(csv.DictReader((tmp_path / "t.tsv").open(encoding="utf-8"), delimiter="\t"))
+    assert [r["no"] for r in rows] == ["225", "226", "227", "228"]

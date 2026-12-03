@@ -166,7 +166,9 @@ def layout(g: list[list[tuple[str, bool]]]) -> tuple[list[dict[str, int]], int]:
         # (ЦДІАК ф.1379 оп.1, кадр 21). Число в першій клітинці ознакою не є: другий рядок шапки буває
         # з номером колонки («1 | Старый архивный | Делопроизводственный №», ДАВіО ф.606)
         found = {c: r for c, (t, _) in enumerate(row) if len(t) <= 60 and (r := _role(t))}
-        if not found:
+        # рядок шапки має хоч один власний підпис: клітинка шапки, об'єднана вниз («Зазначки» на rowspan
+        # у три рядки справ), рядки справ шапкою не робить (ЦДІАК ф.1379 оп.1, кадр 26: справи 225–227)
+        if not found or (i and not any(row[c][1] for c in found)):
             break
         for c, r in found.items():
             roles.setdefault(c, r)
