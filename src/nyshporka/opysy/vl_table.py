@@ -161,7 +161,11 @@ def layout(g: list[list[tuple[str, bool]]]) -> tuple[list[dict[str, int]], int]:
     roles: dict[int, str] = {}
     body = 0
     for i, row in enumerate(g[:4]):
-        found = {c: r for c, (t, _) in enumerate(row) if (r := _role(t))}
+        # підпис колонки короткий, назва справи — ні: інакше «…о порядке представлений к наградам» з першої
+        # справи ставав підписом «Порядковий», колонка № зсувалась праворуч, і номери сторінки губились
+        # (ЦДІАК ф.1379 оп.1, кадр 21). Число в першій клітинці ознакою не є: другий рядок шапки буває
+        # з номером колонки («1 | Старый архивный | Делопроизводственный №», ДАВіО ф.606)
+        found = {c: r for c, (t, _) in enumerate(row) if len(t) <= 60 and (r := _role(t))}
         if not found:
             break
         for c, r in found.items():
@@ -190,6 +194,20 @@ def layout(g: list[list[tuple[str, bool]]]) -> tuple[list[dict[str, int]], int]:
                 side[r] = c
         sides.append(side)
     return sides, body
+
+
+def _no_livishe(g: list[list[tuple[str, bool]]], body: int, sides: list[dict[str, int]]) -> None:
+    """Номери справ стоять на колонку лівіше від підпису «Порядковий номер»: шапка, яку прочитав VL, має
+    зайву колонку зліва («Сп | Порядковый номер | …»), а рядки — ні. Тоді колонка № першого боку — та, що
+    лівіше: у більшості (≥ 60 %, хоча б два) рядків даних, де вона непорожня, там число, а в колонці під
+    підписом — ні. Інакше номери сторінки губились (ЦДІАК ф.1346 оп.1, кадр 22: 188–191)."""
+    if not sides or sides[0]["no"] < 1:
+        return
+    s = sides[0]["no"]
+    dani = [r for r in g[body:] if len(r) > s and r[s - 1][1] and r[s - 1][0].strip()]
+    tam = [r for r in dani if num(r[s - 1][0].strip()) is not None and num(r[s][0].strip()) is None]
+    if len(tam) >= 2 and len(tam) >= 0.6 * len(dani):
+        sides[0]["no"] = s - 1
 
 
 def _zrostaiucha(a: list[int]) -> list[int]:
@@ -282,6 +300,8 @@ _TO_ZHE = re.compile(r"\s*(?:[тt][оo]\s*[жmмн][еe]|тоже|те\s*сам�
 #: Дата справи в машинописі — «1797 г.», не «год».
 #: Одиницю машинопис бив літерою I і посеред року («I8I5 год», ДАВіО ф.606).
 _ROK_ZAHOLOVOK = re.compile(r"\s*[1I]\s?[6-9][\dI]{2}\s*(?:год|годы|г[оo]д|рік|роки)\.?\s*", re.I)
+#: «127. Приказы …» — номер справи з крапкою й назва з великої літери в одній клітинці.
+_NOMER_I_NAZVA = re.compile(r"(\d{1,5})\s*\.\s+([А-ЯЁІЇЄҐѢ].*)$", re.S)
 #: Шум у колонці № на місці літерного номера: VL читає «5а» як «На» (ДАВіО ф.799 оп.1, стор. 2).
 _LITERNYI_SHUM = re.compile(r"\S{0,2}[абвгab]")
 
@@ -304,6 +324,13 @@ def _split(row: list[tuple[str, bool]], lo: int, hi: int) -> dict[str, Any]:
             out["rik"] = True
             continue
         n = num(t)
+        if (n is None and out["no"] is None and not out["title"] and not out["dates"]
+                and (m := _NOMER_I_NAZVA.match(t)) and len(re.findall(r"[^\W\d_]", m.group(2))) >= 6):
+            # номер і назва в одній клітинці, яку VL об'єднав через колонки («127. Приказы …», ЦДІАК
+            # ф.1379 оп.1, кадр 19): номер — окремо, решта — назва
+            out["no"], out["no_raw"] = int(m.group(1)), f"{m.group(1)}."
+            out["title"].append(m.group(2))
+            continue
         if n is not None and out["no"] is None and not out["title"] and not out["dates"]:
             out["no"] = n
             out["no_raw"] = t
@@ -488,6 +515,8 @@ def records(md: str, prev: tuple[int, list[dict[str, int]]] | None = None
                 sides, body = [{"no": 0}], 0
             else:
                 continue
+        else:
+            _no_livishe(g, body, sides)
         prev = (width, sides)
         per_side: list[list[dict[str, Any]]] = [[] for _ in sides]
         bounds = [s["no"] for s in sides] + [width]
@@ -612,6 +641,43 @@ def _pershi_tsyfry(recs: list[dict[str, Any]]) -> None:
             ost = n
 
 
+def _vtracheni_riady(recs: list[dict[str, Any]]) -> None:
+    """Ряд номерів, якому VL загубив перші цифри, коли за рядом номери знову йдуть від того місця, де впали:
+    «1. 2. 3. 4. 5.» після 90 і перед 97 — це 91–95, «33.–38.» між 126 і 139 — 133–138, «00. 01.–04.» між 199 і
+    205 — 200–204. Перша цифра ховається у вигині сторінки біля корінця, тож на правій половині розвороту так
+    буває цілими рядами (ЦДІАК ф.1379 оп.1, кадри 16, 19, 24). Без цього «1.» відкривало новий розділ, і
+    решта опису нумерувалась ланцюжком від хибного початку.
+
+    Ряд — номери, що йдуть один за одним (+1); добудовується, лише коли наступний за рядом номер більший за
+    останній перед падінням і не далі за `SPAD` від кінця ряду, а кожен номер ряду — закінчення відповідного
+    числа. Номери з однієї цифри — лише рядом від трьох (одна цифра надто часто шум). Добудований номер
+    підтвердженим не стає."""
+    z = [r for r in recs if r["_n"][0] is not None and not r["_n"][1]]
+    ost: int | None = None
+    i = 0
+    while i < len(z):
+        n = z[i]["_n"][0]
+        if ost is not None and n + SPAD < ost:
+            j = i
+            while j + 1 < len(z) and z[j + 1]["_n"][0] == z[j]["_n"][0] + 1:
+                j += 1
+            riad = [z[k]["_n"][0] for k in range(i, j + 1)]
+            dali = z[j + 1]["_n"][0] if j + 1 < len(z) else None
+            korotki = any(len(str(x)) < 2 for x in riad)
+            if dali is not None and ost < dali <= ost + len(riad) + SPAD and (not korotki or len(riad) >= 3):
+                c0 = next((c for c in range(ost + 1, dali - len(riad) + 1)
+                           if all(len(str(c + d)) > len(str(x)) and str(c + d).endswith(str(x))
+                                  for d, x in enumerate(riad))), None)
+                if c0 is not None:
+                    for d, k in enumerate(range(i, j + 1)):
+                        z[k]["_n"] = (c0 + d, "")
+                        z[k]["_dobudovano"] = True
+                    ost, i = c0 + len(riad) - 1, j + 1
+                    continue
+        ost = n
+        i += 1
+
+
 def _nomery(recs: list[dict[str, Any]]) -> None:
     """Номери справ із читання VL (див. докстрінг модуля, п. 4)."""
     # окрема справа без номера (`_okrema_sprava`), у колонці № якої шум на місці літерного («На» — «5а», ДАВіО
@@ -624,6 +690,7 @@ def _nomery(recs: list[dict[str, Any]]) -> None:
         if pered is not None:
             r["_n"] = (pered[0], _NASTUPNA.get(pered[1], ""))
             r["_vyvedena"] = True
+    _vtracheni_riady(recs)
     rozdil = 0
     ostannii: int | None = None
     for r in recs:
@@ -722,6 +789,41 @@ def _svii_riad(vnutri: list[tuple[int, int]], ka: int, va: int, kb: int) -> bool
             and skilky >= 0.6 * len(vnutri) and skilky > zgoda)
 
 
+#: Ряд прочитаних номерів (+1 рядок за рядком), якому ланцюжок вірить у проміжку з кількома зсувами.
+RIAD = 3
+
+
+def _riady(recs: list[dict[str, Any]], idx: list[int], ka: int, kb: int, va: int, vb: int) -> dict[int, int]:
+    """Рядки проміжку між опорами, чиї номери лишаються прочитаними: ряд від `RIAD` номерів, що ростуть на
+    одиницю рядок за рядком, увесь між значеннями опор (va < n < vb), а ряди між собою — за зростанням.
+    Рядків між опорами стільки ж, скільки номерів, буває лише випадково: рушій десь пропустив рядки
+    (зациклився на половині розвороту, загубив рядок), а десь додав зайві (продовження назви окремим
+    рядком, сміття), і ланцюжок переписував на 1–6 прочитані й підтверджені сусідами номери на 135 рядках
+    (ЦДІАК ф.1379 оп.1). Ряд, що виходить за опори (старі номери, ДАХмО ф.17 оп.2: 83–101 замість 85–102;
+    «14, 15, 16» між 71 і 75), ланцюжок виправляє, як і досі. Добудований номер (перші цифри з ряду) —
+    теж частина ряду."""
+    def n_(k: int) -> int | None:
+        n, lit = recs[idx[k]]["_n"]
+        return None if lit else n
+
+    kand: list[tuple[int, int]] = []
+    k = ka + 1
+    while k < kb:
+        n = n_(k)
+        j = k
+        while n is not None and j + 1 < kb and n_(j + 1) == n_(j) + 1:  # type: ignore[operator]
+            j += 1
+        # ряд — цілим: увесь між опорами. Ряд старих номерів, що починається нижче лівої опори (ДАХмО ф.17:
+        # 83… після 84), — ні, і його ланцюжок виправляє
+        if n is not None and j - k + 1 >= RIAD and va < n and n + j - k < vb:
+            kand += [(m, n + m - k) for m in range(k, j + 1)]
+        k = j + 1
+    # ряди мусять іти за зростанням: ряд, що вибивається («232.–238.» там, де 282–288, — машинопис
+    # плутає 3 і 8), — не опора, його виправляє ланцюжок
+    zrost = set(_zrostaiucha([n for _, n in kand]))
+    return {m: n for m, n in kand if n in zrost}
+
+
 def _zapovnyty(recs: list[dict[str, Any]], idx: list[int], kotvy: list[tuple[int, int]]) -> None:
     """Між сусідніми опорами, де рядків рівно стільки, скільки номерів, — номери за порядком. У довгому
     проміжку зі своїм узгодженим рядом прочитаних (`_svii_riad`) лишається прочитане, яке підтверджує
@@ -738,6 +840,21 @@ def _zapovnyty(recs: list[dict[str, Any]], idx: list[int], kotvy: list[tuple[int
         # номером дає «рядків стільки ж, скільки номерів» (ДАВіО ф.200 оп.1, стор. 39 і пропущений 393)
         literna = any(recs[idx[k]]["_n"][1] or recs[idx[k]].get("_vstavka") for k in range(ka + 1, kb))
         chytano = dict(vnutri) if literna and _svii_riad(vnutri, ka, va, kb) else {}
+        riady = _riady(recs, idx, ka, kb, va, vb)
+        if riady:
+            # решта рядків — від найближчих рядів чи опор, і лише там, де між ними рядків стільки ж, скільки номерів
+            opory = sorted([(ka, va), (kb, vb), *riady.items()])
+            for k in range(ka + 1, kb):
+                if k in riady:
+                    continue
+                lp = max(o for o in opory if o[0] < k)
+                rp = min(o for o in opory if o[0] > k)
+                if rp[0] - lp[0] == rp[1] - lp[1]:
+                    r = recs[idx[k]]
+                    nn = lp[1] + k - lp[0]
+                    if str(r.get("no")) != str(nn) or (r.get("_dobudovano") and not r.get("confirmed")):
+                        r.update(no=nn, no_src="seq", confirmed="between")
+            continue
         for k in range(ka + 1, kb):
             r = recs[idx[k]]
             n = chytano.get(k)
@@ -787,6 +904,129 @@ def _lantsiuzhkom(recs: list[dict[str, Any]]) -> None:
                   if (isinstance(v, int) or (isinstance(v, str) and v.isdigit()))
                   and not (recs[i].get("_dobudovano") and not recs[i].get("confirmed"))]
         _zapovnyty(recs, idx, NU.chain(reads2))
+        _poza_poriadkom(recs, idx)
+
+
+#: Цифри, які машинопис і рушій плутають між собою («118» там, де 113; «232.» там, де 282).
+SPLUTANI = {"3": "8", "8": "36", "6": "85", "5": "6", "0": "8", "1": "7", "7": "1"}
+
+
+def _indeksy_zrostaiuchoi(a: list[int]) -> list[int]:
+    """Індекси найдовшої строго зростаючої підпослідовності (O(n log n): описи бувають на тисячі рядків)."""
+    import bisect
+
+    khvosty: list[int] = []
+    kintsi: list[int] = []
+    pered = [-1] * len(a)
+    for i, x in enumerate(a):
+        j = bisect.bisect_left(khvosty, x)
+        if j == len(khvosty):
+            khvosty.append(x)
+            kintsi.append(i)
+        else:
+            khvosty[j], kintsi[j] = x, i
+        pered[i] = kintsi[j - 1] if j else -1
+    out, k = [], kintsi[-1] if kintsi else -1
+    while k >= 0:
+        out.append(k)
+        k = pered[k]
+    return out[::-1]
+
+
+def _riad_splutanyi(recs: list[dict[str, Any]], idx: list[int], ryad: list[tuple[int, int]], t: int, u: int,
+                    v_poriadku: set[int], zainiato: Counter[int]) -> None:
+    """Довгий ряд, що вибивається з порядку, виправляється лише цілим і лише однією заміною: та сама цифра
+    на тому самому місці в кожному номері ряду (машинопис сплутав 3 і 8 на цілій сторінці: «184–189» там,
+    де 134–139, ЦДІАК ф.1346 оп.1; «2287–2294» там, де 2237–2244, ДАВіО ф.468 оп.1) дає ряд за зростанням,
+    увесь між сусідами p і q і на вільних номерах. Більше ніж одна така заміна — ряд лишається, як був."""
+    p = next((ryad[s][1] for s in range(t - 1, -1, -1) if s in v_poriadku), None)
+    q = next((ryad[s][1] for s in range(u + 1, len(ryad)) if s in v_poriadku), None)
+    if p is None or q is None:
+        return
+    nomery = [str(ryad[s][1]) for s in range(t, u + 1)]
+    dovzh = len(nomery[0])
+    if any(len(x) != dovzh for x in nomery):
+        return
+    variants = []
+    for j in range(dovzh):
+        d = nomery[0][j]
+        if any(x[j] != d for x in nomery):
+            continue
+        for c in SPLUTANI.get(d, ""):
+            nov = [int(x[:j] + c + x[j + 1:]) for x in nomery]
+            if (all(p < v < q and not zainiato[v] for v in nov) and all(a < b for a, b in pairwise(nov))):
+                variants.append(nov)
+    if len(variants) != 1:
+        return
+    for s, v in zip(range(t, u + 1), variants[0], strict=True):
+        k, n = ryad[s]
+        zainiato[n] -= 1
+        zainiato[v] += 1
+        ryad[s] = (k, v)
+        v_poriadku.add(s)
+        recs[idx[k]].update(no=v, no_src="seq", confirmed="")
+
+
+def _poza_poriadkom(recs: list[dict[str, Any]], idx: list[int]) -> None:
+    """Номер, що після ланцюжка вибивається з порядку (не в найдовшій зростаючій послідовності розділу), між
+    сусідами p і q, які в порядку:
+    - одна сплутана цифра (`SPLUTANI`) дає єдиний вільний номер між p і q — він («118» між 112 і 115 — це
+      113, ЦДІАК ф.1346 оп.1, стор. 15);
+    - інакше, якщо він у сусідньому рядку за p, а q = p+2 і p+1 вільний, — p+1 («106.» між 95 і 97 — 96,
+      ф.1379 оп.1, стор. 15);
+    - інакше, якщо таке число в розділі вже є, — номер знімається: рушій вигадав рядок (повторив справу
+      під «107.»), а хибний номер у Засіках гірший за порожній.
+    Номер, що вибивається, але ніде не повторюється, лишається прочитаним: таке буває і в самому описі.
+    Виправлене не підтверджене — у Супрязі «звірити»."""
+    ryad = [(k, int(v)) for k, i in enumerate(idx) for v in [recs[idx[k]].get("no")]
+            if isinstance(v, int) or (isinstance(v, str) and v.isdigit())]
+    if len(ryad) < 3:
+        return
+    v_poriadku = set(_indeksy_zrostaiuchoi([n for _, n in ryad]))
+    zainiato = Counter(n for _, n in ryad)
+    # лише короткий збій (1–2 рядки поспіль): довгий ряд, що вибивається, — то кадр, знятий двічі, старі
+    # номери чи передмова, і ці рядки ланцюжок і людина розбирають інакше (ДАВіО ф.468 оп.1, стор. 157, 184)
+    korotkyi: set[int] = set()
+    t = 0
+    while t < len(ryad):
+        if t in v_poriadku:
+            t += 1
+            continue
+        u = t
+        while u + 1 < len(ryad) and u + 1 not in v_poriadku:
+            u += 1
+        if u - t < 2:
+            korotkyi.update(range(t, u + 1))
+        else:
+            _riad_splutanyi(recs, idx, ryad, t, u, v_poriadku, zainiato)
+        t = u + 1
+    for t in range(len(ryad)):
+        if t in v_poriadku or t not in korotkyi:
+            continue
+        p = next((ryad[s][1] for s in range(t - 1, -1, -1) if s in v_poriadku), None)
+        q = next((ryad[s][1] for s in range(t + 1, len(ryad)) if s in v_poriadku), None)
+        if p is None or q is None:
+            continue
+        k, n = ryad[t]
+        r = recs[idx[k]]
+        s = str(n)
+        kand = {int(s[:j] + c + s[j + 1:]) for j, d in enumerate(s) for c in SPLUTANI.get(d, "")}
+        kand = {c for c in kand if p < c < q and not zainiato[c]}
+        poperednii = ryad[t - 1][1] if t else None
+        if len(kand) == 1:
+            nove: int | str = kand.pop()
+        elif poperednii == p and q == p + 2 and not zainiato[p + 1] and ryad[t - 1][0] == ryad[t][0] - 1:
+            nove = p + 1
+        elif zainiato[n] > 1:
+            nove = ""
+        else:
+            continue
+        zainiato[n] -= 1
+        if nove != "":
+            zainiato[nove] += 1  # type: ignore[index]
+            ryad[t] = (k, nove)  # type: ignore[assignment]
+            v_poriadku.add(t)
+        r.update(no=nove, no_src="seq" if nove != "" else "", confirmed="")
 
 
 def _zlyty(chastyny: list[str]) -> str:
