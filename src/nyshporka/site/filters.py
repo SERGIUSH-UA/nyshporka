@@ -8,6 +8,7 @@ from typing import Any
 
 from nyshporka.models import Fact, GedDate
 from nyshporka.site import i18n as I18N
+from nyshporka.utils.text import md_text
 
 _MONTHS_UK = (
     "січня",
@@ -38,22 +39,6 @@ _MONTHS_UK_NOMINATIVE = (
     "листопад",
     "грудень",
 )
-
-_FACT_LABELS = {
-    "birth": "Народження",
-    "death": "Смерть",
-    "marriage": "Шлюб",
-    "divorce": "Розлучення",
-    "residence": "Місце проживання",
-    "occupation": "Професія",
-    "baptism": "Хрещення",
-    "burial": "Поховання",
-    "emigration": "Еміграція",
-    "religion": "Віросповідання",
-    "nationality": "Національність",
-    "military": "Військова служба",
-    "other": "Подія",
-}
 
 
 def format_date(date: GedDate | None, *, decade_only: bool = False, lang: str = "uk") -> str:
@@ -120,7 +105,7 @@ def fact_label(fact_type: str, lang: str = "uk") -> str:
     key = f"f.{fact_type}"
     if key in I18N.S[I18N.DEFAULT]:
         return I18N.t(lang, key)
-    return _FACT_LABELS.get(fact_type, fact_type.capitalize())
+    return fact_type.capitalize()
 
 
 def fact_summary(fact: Fact, place_lookup: dict[str, str], *, decade_only: bool = False,
@@ -134,7 +119,7 @@ def fact_summary(fact: Fact, place_lookup: dict[str, str], *, decade_only: bool 
         place_name = place_lookup.get(fact.place_id, fact.place_id)
         bits.append(f"[{place_name}](../places/{fact.place_id}.md)")
     if fact.value:
-        bits.append(fact.value)
+        bits.append(md_text(fact.value))
     body = ", ".join(bits) if bits else "—"
     cite = cite_marks(fact)
     return f"**{head}:** {body}{cite}"
@@ -188,6 +173,7 @@ def register(env: Any, lang: str = "uk") -> None:
     env.filters["format_date"] = _date
     env.filters["fact_label"] = lambda ft: fact_label(ft, lang)
     env.filters["plain"] = plain
+    env.filters["md_text"] = md_text
     # Рядок у лапках без екранування кирилиці: `tojson` пише \uXXXX, і
     # заголовок врізки Markdown показав би саме його.
     env.filters["q"] = lambda v: json.dumps(str(v), ensure_ascii=False)

@@ -25,12 +25,14 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date
+from math import inf
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 
 from nyshporka.models import Family, GedDate, Hypothesis, Person, Place, Source
+from nyshporka.models.fact import AFTER_DEATH
 from nyshporka.models.hypothesis import MAX_HITS
 from nyshporka.storage.files import read_entity
 
@@ -75,7 +77,22 @@ _FACT_UK = {"birth": "народження", "death": "смерті", "marriage"
             "divorce": "розлучення", "residence": "проживання", "occupation": "заняття",
             "education": "освіти", "baptism": "хрещення", "burial": "поховання",
             "emigration": "еміграції", "military": "служби", "religion": "віри",
-            "nationality": "народності", "other": "іншого виду"}
+            "nationality": "народності", "immigration": "імміграції",
+            "naturalization": "натуралізації", "census": "перепису",
+            "confirmation": "конфірмації", "probate": "спадкової справи", "will": "заповіту",
+            "cremation": "кремації", "engagement": "заручин", "graduation": "випуску",
+            "retirement": "виходу на пенсію", "description": "зовнішності",
+            "title": "титулу", "other": "іншого виду"}
+
+#: Подія, що не буває раніше за іншу: (раніша, пізніша, речення для людини).
+#: 🔴 Лише WARN. Дати сюди найчастіше приходять із чужих дерев, а людина могла
+#: прибути двічі: натуралізація раніше ПЕРШОЇ записаної імміграції — привід
+#: подивитись ще раз, а не доказ брехні канону.
+_EVENT_ORDER: tuple[tuple[str, str, str], ...] = (
+    ("immigration", "naturalization", "Натуралізація {late} раніше за імміграцію {early}"),
+    ("death", "probate", "Спадкова справа {late} раніше за смерть {early}"),
+    ("death", "cremation", "Кремація {late} раніше за смерть {early}"),
+)
 
 #: Хто без дати смерті й народжений не раніше стількох років тому, імовірно живий.
 LIVING_WINDOW = 100
@@ -225,11 +242,62 @@ def _rel(root: Path, path: Path) -> str:
         return str(path)
 
 
-def year_of(date: GedDate | None) -> int | None:
-    if date is None or not date.value:
+@dataclass(frozen=True)
+class Span:
+    """Роки, у які подія могла статись: «до 1880» — будь-який рік по 1880.
+
+    Хронологія свариться, лише коли суперечність лишається за будь-якого року
+    з проміжку: смерть «після 1880» не раніше за дитину 1886 року. `None` —
+    межі немає. «Близько» — рік, як і був.
+    """
+
+    year: int
+    qualifier: str = "exact"
+    end: int | None = None
+
+    @property
+    def lo(self) -> int | None:
+        return None if self.qualifier == "before" else self.year
+
+    @property
+    def hi(self) -> int | None:
+        return None if self.qualifier == "after" else self.end or self.year
+
+    def __str__(self) -> str:
+        if self.end:
+            return f"між {self.year} і {self.end}"
+        return {"before": "до ", "after": "після "}.get(self.qualifier, "") + str(self.year)
+
+
+def span_of(date: GedDate | None) -> Span | None:
+    m = re.match(r"\d{4}", date.value) if date else None
+    if date is None or m is None:
         return None
-    m = re.match(r"^(\d{4})", date.value)
-    return int(m.group(1)) if m else None
+    end = re.match(r"\d{4}", date.range_end or "") if date.qualifier == "between" else None
+    return Span(int(m.group()), date.qualifier, int(end.group()) if end else None)
+
+
+def _most(early: Span, late: Span) -> float:
+    """Найбільше можливе `late − early` у роках; без межі — нескінченність."""
+    return inf if late.hi is None or early.lo is None else late.hi - early.lo
+
+
+def _least(early: Span, late: Span) -> float:
+    """Найменше можливе `late − early` у роках; без межі — мінус нескінченність."""
+    return -inf if late.lo is None or early.hi is None else late.lo - early.hi
+
+
+def _first(spans: Iterable[Span]) -> Span | None:
+    return min(spans, key=_order, default=None)
+
+
+def _order(s: Span) -> tuple[int, str]:
+    return s.year, str(s)
+
+
+def _age(n: float, bound: str, *spans: Span) -> str:
+    """Вік із точних дат — число; з «до/після/між» — межа: «щонайменше 55»."""
+    return str(n) if all(s.lo == s.hi for s in spans) else f"{bound} {n}"
 
 
 # ── перевірка ────────────────────────────────────────────────────────────────
@@ -362,91 +430,111 @@ def _links(c: Canon, r: Report) -> None:
 
 
 def _chronology(c: Canon, r: Report) -> None:
-    births: dict[str, int | None] = {}
-    deaths: dict[str, int | None] = {}
+    births: dict[str, Span | None] = {}
+    deaths: dict[str, Span | None] = {}
     for pid, p in c.persons.items():
         for kind, store in (("birth", births), ("death", deaths)):
             facts = [f for f in p.facts if f.type == kind]
-            years = sorted(y for y in {year_of(f.date) for f in facts} if y is not None)
-            if len(years) > 1:
-                r.add("ERROR", "conflict", pid, f"кілька {kind} з різними роками {years}",
-                      say=f"Роки {_FACT_UK[kind]} розходяться: "
-                          f"{', '.join(str(y) for y in years)}")
+            spans = sorted({s for f in facts if (s := span_of(f.date))}, key=_order)
+            los = [s.lo for s in spans if s.lo is not None]
+            his = [s.hi for s in spans if s.hi is not None]
+            if len(spans) > 1 and los and his and max(los) > min(his):
+                said = ", ".join(map(str, spans))
+                r.add("ERROR", "conflict", pid, f"кілька {kind} з різними роками [{said}]",
+                      say=f"Роки {_FACT_UK[kind]} розходяться: {said}")
             elif len(facts) > 1:
                 r.add("WARN", "duplicate_fact", pid, f"{len(facts)} фактів {kind} (дубль?)",
                       say=f"Фактів {_FACT_UK[kind]}: {len(facts)} — можливо, дубль")
-            store[pid] = year_of(facts[0].date) if facts else None
-        by, dy = births[pid], deaths[pid]
+            store[pid] = span_of(facts[0].date) if facts else None
+        b, d = births[pid], deaths[pid]
         # Приватна збірка сайту ховає живих лише за позначкою `private`, тож
         # імовірно живий без неї — це дати й нотатки живої людини на сторінці.
-        if (by and not dy and not p.private
-                and by >= date.today().year - LIVING_WINDOW
-                and not any(f.type == "burial" for f in p.facts)):
+        # Народження «між» — за пізнішим кінцем: людина могла народитись і тоді.
+        # Смерть і без дати — смерть, як і для `private` в імпорті.
+        if (b and not p.private
+                and (b.hi or b.year) >= date.today().year - LIVING_WINDOW
+                and not any(f.type == "death" or f.type in AFTER_DEATH for f in p.facts)):
             r.add("WARN", "maybe_living", pid,
-                  f"народжений {by}, смерті немає, а private: false — якщо живий, "
+                  f"народжений {b}, смерті немає, а private: false — якщо живий, "
                   f"позначити private: true",
-                  say=f"Народження {by}, смерті немає — можливо, живий, а на сайті "
+                  say=f"Народження {b}, смерті немає — можливо, живий, а на сайті "
                       f"не прихований")
-        if by and dy and by > dy:
-            r.add("ERROR", "chronology", pid, f"народження {by} пізніше за смерть {dy}",
-                  say=f"Народження {by} пізніше за смерть {dy}")
-        elif by and dy and dy - by > MAX_LIFESPAN:
-            r.add("WARN", "chronology", pid, f"прожив {dy - by} років",
-                  say=f"Тривалість життя {dy - by} (роки {by}–{dy})")
+        if b and d and _most(b, d) < 0:
+            r.add("ERROR", "chronology", pid, f"народження {b} пізніше за смерть {d}",
+                  say=f"Народження {b} пізніше за смерть {d}")
+        elif b and d and (least := _least(b, d)) > MAX_LIFESPAN:
+            lived = _age(least, "щонайменше", b, d)
+            r.add("WARN", "chronology", pid, f"прожив {lived} років",
+                  say=f"Тривалість життя {lived} (роки {b}–{d})")
+        _event_order(pid, p, r)
 
     for fid, f in c.families.items():
-        married = [y for y in (year_of(m.date) for m in f.facts if m.type == "marriage") if y]
-        my = min(married) if married else None
-        if my:
+        m = _first(s for x in f.facts if x.type == "marriage" if (s := span_of(x.date)))
+        if m:
             for role, who in (("husband", f.husband), ("wife", f.wife)):
                 if not who:
                     continue
-                by = births.get(who)
-                dy = deaths.get(who)
-                if by and my < by:
+                b, d = births.get(who), deaths.get(who)
+                age = _most(b, m) if b else inf
+                if b and age < 0:
                     r.add("ERROR", "chronology", fid,
-                          f"шлюб {my} раніше за народження {role} {who} ({by})",
-                          say=f"Шлюб {my} раніше за народження ({by})", who=who)
-                elif by and my - by < MIN_PARENT_AGE:
+                          f"шлюб {m} раніше за народження {role} {who} ({b})",
+                          say=f"Шлюб {m} раніше за народження ({b})", who=who)
+                elif b and age < MIN_PARENT_AGE:
+                    wed = _age(age, "щонайбільше", b, m)
                     r.add("WARN", "chronology", fid,
-                          f"{role} {who} у шлюбі у віці {my - by}",
-                          say=f"{_ROLE_UK[role]} у шлюбі у віці {my - by} "
-                              f"(народж. {by}, шлюб {my})",
+                          f"{role} {who} у шлюбі у віці {wed}",
+                          say=f"{_ROLE_UK[role]} у шлюбі у віці {wed} "
+                              f"(народж. {b}, шлюб {m})",
                           who=who)
-                if dy and my > dy:
+                if d and _most(m, d) < 0:
                     r.add("ERROR", "chronology", fid,
-                          f"шлюб {my} після смерті {role} {who} ({dy})",
-                          say=f"Шлюб {my} після смерті ({dy})", who=who)
+                          f"шлюб {m} після смерті {role} {who} ({d})",
+                          say=f"Шлюб {m} після смерті ({d})", who=who)
         for cid in f.children:
-            cy = births.get(cid)
-            if not cy:
+            cb = births.get(cid)
+            if not cb:
                 continue
             for role, who, top in (("батько", f.husband, MAX_FATHER_AGE),
                                    ("мати", f.wife, MAX_MOTHER_AGE)):
                 if not who:
                     continue
-                by = births.get(who)
-                dy = deaths.get(who)
-                if by:
-                    age = cy - by
-                    # Дитина в реченні — іменем у називному: ID підміняє консоль.
-                    said = f"{_ROLE_UK[role]} у віці {age}, дитина {cid} народжена {cy}"
-                    if age < MIN_PARENT_AGE:
-                        r.add("ERROR", "chronology", fid,
-                              f"{role} {who} мав(ла) {age} років при народженні {cid}",
-                              say=said, who=who)
-                    elif age > top:
-                        r.add("WARN", "chronology", fid,
-                              f"{role} {who} мав(ла) {age} років при народженні {cid}",
-                              say=said, who=who)
+                b, d = births.get(who), deaths.get(who)
+                if b:
+                    # Замолодий — навіть за найбільшого можливого віку, застарий — за
+                    # найменшого.
+                    young, old = _most(b, cb), _least(b, cb)
+                    if young < MIN_PARENT_AGE or old > top:
+                        level: Severity = "ERROR" if young < MIN_PARENT_AGE else "WARN"
+                        aged = (_age(young, "щонайбільше", b, cb) if level == "ERROR"
+                                else _age(old, "щонайменше", b, cb))
+                        # Дитина в реченні — іменем у називному: ID підміняє консоль.
+                        r.add(level, "chronology", fid,
+                              f"{role} {who} мав(ла) {aged} років при народженні {cid}",
+                              say=f"{_ROLE_UK[role]} у віці {aged}, дитина {cid} "
+                                  f"народжена {cb}",
+                              who=who)
                 # +1 рік на посмертне народження; для матері це неможливо.
-                if dy and cy > dy + 1:
+                if d and _least(d, cb) > 1:
                     sev: Severity = "ERROR" if role == "мати" else "WARN"
                     died = "помер" if role == "батько" else "померла"
                     r.add(sev, "chronology", fid,
-                          f"{role} {who} помер(ла) {dy}, а {cid} народився {cy}",
-                          say=f"{_ROLE_UK[role]} {died} {dy}, а дитина {cid} народжена {cy}",
+                          f"{role} {who} помер(ла) {d}, а {cid} народився {cb}",
+                          say=f"{_ROLE_UK[role]} {died} {d}, а дитина {cid} народжена {cb}",
                           who=who)
+
+
+def _event_order(pid: str, p: Person, r: Report) -> None:
+    """Пари подій, з яких одна не буває раніше за іншу (`_EVENT_ORDER`)."""
+    def first(kind: str) -> Span | None:
+        return _first(s for f in p.facts if f.type == kind if (s := span_of(f.date)))
+
+    for early_kind, late_kind, say in _EVENT_ORDER:
+        early, late = first(early_kind), first(late_kind)
+        if early and late and _most(early, late) < 0:
+            r.add("WARN", "chronology", pid,
+                  f"{late_kind} {late} раніше за {early_kind} {early}",
+                  say=say.format(late=late, early=early), who=pid)
 
 
 def _facts(c: Canon) -> Iterable[tuple[str, Any]]:

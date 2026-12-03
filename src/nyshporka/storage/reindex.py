@@ -681,9 +681,12 @@ def _connected_components(
     return branch_of
 
 
-_EVENT_FACT_TYPES = {"emigration", "military", "education", "occupation", "baptism"}
+_EVENT_FACT_TYPES = {"emigration", "immigration", "naturalization", "military", "education",
+                     "occupation", "baptism"}
 _EVENT_LABELS = {
     "emigration": "Еміграція",
+    "immigration": "Імміграція",
+    "naturalization": "Натуралізація",
     "military": "Військова служба",
     "education": "Освіта",
     "occupation": "Посада",
@@ -736,9 +739,14 @@ def _build_events(persons: list[Person], families: list[Family]) -> list[dict[st
     return events
 
 
+#: Факти, що кажуть «того року людина жила». 🔴 Спадкової справи (`probate`)
+#: тут немає: її відкривають і через роки після смерті, тож вона подовжила б
+#: оцінене життя.
 _DATED_LIFE_FACTS = {
     "occupation", "education", "residence", "religion",
     "baptism", "burial", "military", "emigration", "nationality",
+    "immigration", "naturalization", "census", "confirmation", "will",
+    "cremation", "engagement", "graduation", "retirement",
 }
 _PARENT_AGE_MIN = 15
 _PARENT_AGE_MAX = 50

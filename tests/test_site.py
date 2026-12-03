@@ -422,6 +422,39 @@ def test_a_recent_burial_counts_as_a_recent_death() -> None:
     assert "I9006" in PUB.hidden_ids([p], CFG.SiteConfig())
 
 
+def _dated(pid: str, **dates: GedDate) -> Person:
+    return Person(id=pid, names=[NameVariant(form=pid, lang="uk", primary=True)],
+                  facts=[Fact(type=k, date=d) for k, d in dates.items()])  # type: ignore[arg-type]
+
+
+def _range(year: str, qualifier: str, end: str | None = None) -> GedDate:
+    return GedDate(value=year, precision="year", qualifier=qualifier, range_end=end)
+
+
+def test_the_public_site_takes_the_latest_year_a_date_allows() -> None:
+    """«Між 1900 і 1990» — це й 1990: перший рік відкривав би, можливо, живого.
+    Дата «до» вже й так читалась своєю межею."""
+    hidden = PUB.hidden_ids([
+        _dated("I9101", birth=_range("1900", "between", "1990")),
+        _dated("I9102", birth=GedDate(value="1910"), death=_range("1990", "between", "2005")),
+        _dated("I9103", birth=GedDate(value="1850"), death=_range("1900", "before")),
+    ], CFG.SiteConfig())
+    assert hidden == {"I9101", "I9102"}
+
+
+def test_an_after_date_decides_only_when_its_own_year_does() -> None:
+    """«Після 1900» живого не виключає, як і в імпорті: вирішує решта картки, а не
+    знає ніхто — прихований."""
+    hidden = PUB.hidden_ids([
+        _dated("I9201", birth=_range("1900", "after")),
+        _dated("I9202", birth=_range("1900", "after"), census=GedDate(value="1910")),
+        _dated("I9203", death=_range("1880", "after")),
+        _dated("I9204", birth=GedDate(value="1850"), death=_range("1880", "after")),
+        _dated("I9205", birth=GedDate(value="1850"), death=_range("2001", "after")),
+    ], CFG.SiteConfig())
+    assert hidden == {"I9201", "I9203", "I9205"}
+
+
 def test_the_build_folder_is_ignored_by_git(space: Path) -> None:
     rep = B.build(space, html=False)
     assert (rep.out / ".gitignore").read_text(encoding="utf-8").strip() == "*"
@@ -480,3 +513,113 @@ def test_wikilink_to_a_person_is_labelled_with_the_name(tmp_path: Path) -> None:
     H.on_files([], config=cfg)
     out = H.on_page_markdown("Син [[I9001]], брат [[I9099]].", page=None, config=cfg, files=None)
     assert out == "Син [[I9001|Іван Тестовий]], брат *I9099*."
+
+
+def test_a_fact_note_shows_in_the_life_and_hides_with_the_card_notes(space: Path) -> None:
+    """#45: `note` факту (NOTE, AGE, ADDR з GEDCOM) — під фактом у «Житті».
+
+    🔴 Ховається там само, де нотатки картки: у живого — навіть у приватній
+    збірці (там бувають адреса з перепису й дата, яку розбирач не зрозумів, тож
+    округлення до десятиліття її не прикрило б); у відкритій — у кожного, хто
+    торкається прихованого."""
+    def with_note(p: Person, text: str) -> Person:
+        return p.model_copy(update={"facts": [
+            *p.facts, Fact(type="immigration", date=GedDate(value="1900"), note=text,
+                           status="confirmed", citations=_cite())]})
+
+    _w(space, "persons", with_note(
+        _p("I9001", "Іван", "Тестовий", "M", born="1850", died="1910",
+           spouse_families=["F9001"]), "Судно Kaiser\nпорт Гамбург"))
+    _w(space, "persons", with_note(
+        _p("I9003", "Петро", "Тестовий", "M", born="1880", died="1950",
+           parent_family="F9001", spouse_families=["F9002"]), "Вік: 20"))
+    _w(space, "persons", with_note(
+        _p("I9004", "Оксана", "Тестова", "F", born="1975", parent_family="F9002",
+           private=True), "Дата: 12 травня 1995"))
+    docs = B.build(space, public=False, html=False).out / "docs"
+    ivan = (docs / "persons" / "I9001.md").read_text(encoding="utf-8")
+    assert "Судно Kaiser" in ivan[ivan.index("nysh-life"):] and "порт Гамбург" in ivan
+    assert "Вік: 20" in (docs / "persons" / "I9003.md").read_text(encoding="utf-8")
+    assert "12 травня" not in (docs / "persons" / "I9004.md").read_text(encoding="utf-8")
+
+    docs = B.build(space, public=True, html=False).out / "docs"
+    assert "Судно Kaiser" in (docs / "persons" / "I9001.md").read_text(encoding="utf-8")
+    assert "Вік: 20" not in _text(docs), "Петро — батько прихованої: нотатки не публікуються"
+
+
+def test_a_recent_cremation_counts_as_a_recent_death(space: Path) -> None:
+    """Кремація (і спадкова справа) без запису смерті — та сама смерть, що й
+    поховання: недавня означає живих найближчих (#45 — до нього `CREM` і
+    `PROB` губились при імпорті, тож і не публікувались)."""
+    from nyshporka.site.config import SiteConfig
+
+    cfg = SiteConfig()
+    recent = cfg.died_after + 1
+    cremated = _p("I9101", "Петро", "Тестовий", "M", born="1910")
+    cremated.facts.append(Fact(type="cremation", date=GedDate(value=str(recent))))
+    probated = _p("I9102", "Павло", "Тестовий", "M", born="1910")
+    probated.facts.append(Fact(type="probate", date=GedDate(value=str(recent))))
+    hidden = PUB.hidden_ids([cremated, probated], cfg)
+    assert {"I9101", "I9102"} <= hidden
+
+
+def test_a_living_spouse_keeps_the_family_fact_notes_off_even_the_private_site(
+        space: Path) -> None:
+    """`note` живого не друкується й у приватній збірці — і нотатка шлюбу теж:
+    «вінчались на вулиці Ринок, 5» — адреса живої людини."""
+    _w(space, "persons", _p("I9006", "Тарас", "Тестовий", "M", born="1880", died="1950",
+                            spouse_families=["F9003"]))
+    _w(space, "persons", _p("I9005", "Олена", "Тестова", "F", born="1885",
+                            private=True, spouse_families=["F9003"]))
+    _w(space, "families", Family(
+        id="F9003", husband="I9006", wife="I9005",
+        facts=[Fact(type="marriage", date=GedDate(value="1910"), status="confirmed",
+                    note="вінчались на вулиці Ринок, 5", citations=_cite())]))
+    docs = B.build(space, public=False, html=False).out / "docs"
+    assert "вулиці Ринок" not in _text(docs)
+
+
+def test_a_fact_note_is_text_not_markup(space: Path) -> None:
+    _w(space, "persons", _p("I9001", "Іван", "Тестовий", "M", born="1850", died="1910",
+                            spouse_families=["F9001"]).model_copy(update={"facts": [
+        Fact(type="residence", note="<div class=\"x\">кв. 4 & <b>двір</b>",
+             status="confirmed", citations=_cite())]}))
+    page = (B.build(space, public=False, html=False).out / "docs" / "persons"
+            / "I9001.md").read_text(encoding="utf-8")
+    assert '<div class="x">' not in page and "&lt;b&gt;двір&lt;/b&gt;" in page
+
+
+def test_a_fact_value_and_note_are_text_not_markup_or_links(space: Path) -> None:
+    """🔴 `value` факту тепер несе вміст `FACT`, `DSCR`, `_XYZ` із чужого дерева,
+    а `| e` у `note` не рятує від Markdown: `[x](javascript:…)` ставав посиланням.
+    Посилання дослідника на картку (`[[I…]]`) лишається посиланням."""
+    markdown = pytest.importorskip("markdown")
+    _w(space, "persons", _p("I9001", "Іван", "Тестовий", "M", born="1850", died="1910",
+                            spouse_families=["F9001"]).model_copy(update={"facts": [
+        Fact(type="other", value="_XYZ: <img src=x onerror=alert(1)>", status="confirmed",
+             citations=_cite()),
+        Fact(type="other", value="[клік](javascript:alert(1))", status="confirmed",
+             citations=_cite()),
+        Fact(type="residence", value="біля [[I9003]]", note="[джерело](javascript:alert(2))",
+             status="confirmed", citations=_cite())]}))
+    page = (B.build(space, public=False, html=False).out / "docs" / "persons"
+            / "I9001.md").read_text(encoding="utf-8")
+    html = markdown.markdown(page, extensions=["md_in_html", "attr_list"])
+    assert "<img src=x" not in html
+    assert 'href="javascript' not in html
+    assert "[[I9003]]" in page, "посилання на картку не екрануються"
+
+
+def test_family_notes_with_a_living_member_stay_off_even_the_private_site(
+        space: Path) -> None:
+    """Нотатки картки родини (тепер і `NOTE` родини з GEDCOM) — той самий наратив,
+    що й `note` її фактів: з живим у родині не друкуються в жодній збірці, як і
+    нотатки картки самої живої особи (`privacy.redact_person`)."""
+    _w(space, "persons", _p("I9006", "Тарас", "Тестовий", "M", born="1880", died="1950",
+                            spouse_families=["F9003"]))
+    _w(space, "persons", _p("I9005", "Олена", "Тестова", "F", born="1985",
+                            private=True, spouse_families=["F9003"]))
+    _w(space, "families", Family(id="F9003", husband="I9006", wife="I9005",
+                                 notes="вінчались на вулиці Ринок, 5"))
+    docs = B.build(space, public=False, html=False).out / "docs"
+    assert "вулиці Ринок" not in _text(docs)

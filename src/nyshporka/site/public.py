@@ -22,9 +22,12 @@ import contextlib
 import html
 import json
 import re
+from math import inf
 from pathlib import Path
 
+from nyshporka.canon.check import Span, span_of
 from nyshporka.models import Family, Person
+from nyshporka.models.fact import AFTER_DEATH
 from nyshporka.site.config import SiteConfig
 
 #: «Приватна», а не «жива»: прихованим буває й той, про кого нічого не відомо.
@@ -150,11 +153,18 @@ def literal_probes(persons: list[Person], hidden: set[str]) -> tuple[dict[str, l
     return probes, sorted(ambiguous)
 
 
-def _year(p: Person, kind: str) -> int | None:
-    for f in p.facts:
-        if f.type == kind and f.date and f.date.value[:4].isdigit():
-            return int(f.date.value[:4])
-    return None
+def _span(p: Person, kind: str) -> Span | None:
+    return next((s for f in p.facts if f.type == kind and (s := span_of(f.date))), None)
+
+
+def _since(s: Span | None, year: int) -> bool | None:
+    """Чи подія могла статись від `year` — за найпізнішим роком дати.
+
+    `None` — дата цього не вирішує: її немає або «після» раніше за `year`.
+    """
+    if s is None or (s.hi is None and s.year < year):
+        return None
+    return (s.hi or s.year) >= year
 
 
 def hidden_ids(persons: list[Person], cfg: SiteConfig,
@@ -165,6 +175,8 @@ def hidden_ids(persons: list[Person], cfg: SiteConfig,
     * `private: true`;
     * помер від `died_after` — у нього найближчі живі;
     * без дати смерті й народився від `born_after`;
+    * рік дати — найпізніший можливий: «між 1900 і 1990» — 1990; «після» раніше
+      за поріг нічого не вирішує, як і відсутня дата;
     * без жодного власного року — вирішує РОДИНА: батько чи мати від
       `born_after − 20`, чоловік/дружина серед прихованих, дитина від
       `born_after + 25` → прихований. 🪤 Оцінка життя з індексу тут бреше на
@@ -178,8 +190,8 @@ def hidden_ids(persons: list[Person], cfg: SiteConfig,
     show = set(cfg.extra_show)
     out = set(cfg.extra_hide) - show
 
-    def born(p: Person) -> int | None:
-        return _year(p, "birth") or _year(p, "baptism")
+    def born(p: Person) -> Span | None:
+        return _span(p, "birth") or _span(p, "baptism")
 
     undated: list[Person] = []
     for p in persons:
@@ -188,39 +200,33 @@ def hidden_ids(persons: list[Person], cfg: SiteConfig,
         if p.private:
             out.add(p.id)
             continue
-        died = _year(p, "death")
-        if died is not None:
-            if died >= cfg.died_after:
-                out.add(p.id)
-            continue
-        buried = _year(p, "burial")
-        if buried is not None:
-            # Поховання без запису смерті — та сама смерть: недавнє означає
-            # живих найближчих, як і `died_after`.
-            if buried >= cfg.died_after:
-                out.add(p.id)
-            continue
-        b = born(p)
-        if b is not None:
-            if b >= cfg.born_after:
-                out.add(p.id)
-            continue
-        undated.append(p)
+        # Поховання, кремація чи спадкова справа без запису смерті — та сама
+        # смерть: недавня означає живих найближчих, як і `died_after`. Береться
+        # найраніша: вона найближча до самої смерті.
+        ended = min((s for k in AFTER_DEATH if (s := _span(p, k))), default=None,
+                    key=lambda s: inf if s.hi is None else s.hi)
+        decided = next((d for d in (_since(_span(p, "death"), cfg.died_after),
+                                    _since(ended, cfg.died_after),
+                                    _since(born(p), cfg.born_after)) if d is not None), None)
+        if decided is None:
+            undated.append(p)
+        elif decided:
+            out.add(p.id)
 
     def near_living(p: Person) -> bool:
         fam = fams.get(p.parent_family) if p.parent_family else None
         for par in (fam.husband, fam.wife) if fam else ():
-            if par and (par in out or (born(by_id[par]) or 0) >= cfg.born_after - 20
+            if par and (par in out or _since(born(by_id[par]), cfg.born_after - 20)
                         if par in by_id else False):
                 return True
         for sf in p.spouse_families:
             fm = fams.get(sf)
             for sp in (fm.husband, fm.wife) if fm else ():
-                if sp and sp != p.id and (sp in out or (born(by_id[sp]) or 0) >= cfg.born_after - 10
+                if sp and sp != p.id and (sp in out or _since(born(by_id[sp]), cfg.born_after - 10)
                                           if sp in by_id else False):
                     return True
             for ch in fm.children if fm else ():
-                if ch in by_id and (born(by_id[ch]) or 0) >= cfg.born_after + 25:
+                if ch in by_id and _since(born(by_id[ch]), cfg.born_after + 25):
                     return True
         return False
 
@@ -235,7 +241,8 @@ def hidden_ids(persons: list[Person], cfg: SiteConfig,
     for p in undated:
         if p.id in out:
             continue
-        years = [int(f.date.value[:4]) for f in p.facts if f.date and f.date.value[:4].isdigit()]
+        # Найпізніший рік кожного факту: особа вже жила тоді; «після» цього не каже.
+        years = [s.hi for f in p.facts if (s := span_of(f.date)) and s.hi is not None]
         if years and min(years) - 15 < cfg.born_after:
             continue
         est = lived_from.get(p.id)

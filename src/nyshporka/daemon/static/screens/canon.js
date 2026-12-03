@@ -182,7 +182,8 @@ async function openCard(id) {
       ${f.date ? ` · ${esc(fmtDay(plain(f.date)))}` : ''}${f.place_id ? ` · ${named(f.place_id, refs)}` : ''}
       ${f.value ? ` · ${named(f.value, refs)}` : ''} ${pill(f.status === 'confirmed' ? 'ok' : f.status === 'disputed' ? 'warn' : 'neutral',
     tOr(`canon.fs.${f.status}`, f.status || ''))}
-      ${f.hypothesis ? ` ${named(f.hypothesis, refs)}` : ''}</li>`).join('');
+      ${f.hypothesis ? ` ${named(f.hypothesis, refs)}` : ''}
+      ${f.note ? `<div class="muted">${esc(f.note).replace(/\n/g, '<br>')}</div>` : ''}</li>`).join('');
   const cites = [...(c.citations || []).map((x) => citeRow(x, '', refs)),
     ...(c.facts || []).flatMap((f) => (f.citations || []).map((x) => citeRow(x, tOr(`canon.ft.${f.type}`, f.type), refs)))].join('');
   const issues = (d.issues || []).map((i) => `<li>${pill(i.severity === 'ERROR' ? 'err' : i.severity === 'WARN' ? 'warn' : 'neutral',

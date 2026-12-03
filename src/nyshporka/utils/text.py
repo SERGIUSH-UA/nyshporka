@@ -83,3 +83,22 @@ def latin_letters_in(s: str) -> list[str]:
         if _LAT.fullmatch(ch) and ch not in seen:
             seen.append(ch)
     return seen
+
+
+#: Одинарні дужки — посилання й зображення Markdown; подвійні `[[…]]` —
+#: посилання на картку (roamlinks), їх не чіпаємо.
+_MD_BRACKET = re.compile(r"(?<!\[)\[(?!\[)|(?<!\])\](?!\])")
+
+
+def md_text(text: str | None) -> str:
+    """Простий текст → Markdown, що показується саме цим текстом.
+
+    🔴 Значення й нотатки фактів, а з імпорту GEDCOM — і тіло картки, несуть
+    текст чужого дерева, а сайт друкує їх як Markdown. Без екранування `<img
+    onerror=…>` ставав HTML, `[x](javascript:…)` — посиланням, а `{: onclick=…}`
+    наприкінці рядка — атрибутом (`attr_list`). `&` не чіпаємо: сутність
+    показується текстом, а не розміткою.
+    """
+    out = (text or "").replace("\\", "\\\\").replace("<", "&lt;").replace(">", "&gt;")
+    out = out.replace("{", "\\{").replace("}", "\\}")
+    return _MD_BRACKET.sub(lambda m: "\\" + m.group(0), out)

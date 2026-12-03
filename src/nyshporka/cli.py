@@ -17,6 +17,7 @@ import typer
 from nyshporka import __version__, brand
 from nyshporka.cli_emit import answer as _answer
 from nyshporka.cli_emit import notes as _notes
+from nyshporka.cli_emit import untrusted as _untrusted
 
 # ⚠ `core.morph` навмисно холодний (імпортує лише `dataclasses`), тож на
 # час запуску консолі це не впливає — а довідка `--paradigm` мусить
@@ -3802,13 +3803,17 @@ def canon_import_cmd(
                                            help="без смерті й народжені від цього року — живі"),
     trust_tree: bool = typer.Option(False, "--trust-tree",
                                     help="факти з датою чи місцем — confirmed"),
+    include_identifiers: bool = typer.Option(
+        False, "--include-identifiers",
+        help="переносити SSN, IDNO, контакти — лише для осіб, не позначених private"),
     dry_run: bool = typer.Option(False, "--dry-run", help="лише порахувати"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
     """Засіяти ПОРОЖНІЙ канон із GEDCOM. Злиття з наявним немає.
 
     Факти приходять як `hypothesis` з цитатою на сам файл: дерево з іншої
-    програми — переказ джерел, а не джерело.
+    програми — переказ джерел, а не джерело. Звіт по тегах каже, що куди
+    пішло: фактом, як `other`, у картку чи пропущено — і чому.
     """
     from nyshporka import ops as O
 
@@ -3816,14 +3821,40 @@ def canon_import_cmd(
         "file": file, "source_id": source_id, "source_title": title,
         "authority": authority, "alias_prefix": alias_prefix,
         "private_born_after": private_born_after, "trust_tree": trust_tree,
-        "dry_run": dry_run})
+        "include_identifiers": include_identifiers, "dry_run": dry_run})
     if _answer(env, as_json):
         return
     d = env.data
     console.print(f"{'✅' if d['written'] else '🔎'} осіб {d['persons']} · родин "
                   f"{d['families']} · місць {d['places']} · живих {d['private']}"
                   f" · файл → {d['copied_to']}")
+    _print_gedcom_tags(d)
     _notes(env)
+
+
+def _print_gedcom_tags(d: dict[str, Any]) -> None:
+    """Звіт імпорту по тегах: що стало фактом, що — `other`, що пропущено й чому.
+
+    🔴 Друкується і в `--dry-run`, і в справжньому прогоні: саме з нього
+    дослідник бачить, чого дерево НЕ принесло, ще до того, як повірити канону.
+    """
+    from rich.table import Table
+
+    table = Table(box=None, pad_edge=False)
+    for col, right in (("тег", False), ("фактом", True), ("other", True),
+                       ("у картку", True), ("пропущено", True), ("чому", False)):
+        table.add_column(col, justify="right" if right else "left")
+    for tag, c in d["tags"].items():
+        skipped = sum(c["skipped"].values())
+        why = "; ".join(c["skipped"]) or ("невідомий тег: мітка — сам тег" if c["unknown"] else "")
+        table.add_row(_untrusted(tag), *(str(n) if n else "·" for n in
+                                         (c["typed"], c["other"], c["card"], skipped)),
+                      _untrusted(why))
+    console.print(table)
+    for key, label in (("subtags_skipped", "під подіями не перенесено"),
+                       ("records_skipped", "записів нульового рівня не перенесено")):
+        if d[key]:
+            console.print(f"{label}: " + ", ".join(f"{_untrusted(t)} {n}" for t, n in d[key].items()))
 
 
 @app.command("migrate")

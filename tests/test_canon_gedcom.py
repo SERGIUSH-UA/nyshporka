@@ -87,7 +87,7 @@ def ged(tmp_path: Path) -> Path:
 def test_orphan_note_lines_are_glued() -> None:
     fixed, n = G.fix_orphan_continuations(GED.encode())
     assert n == 1
-    assert b"2 CONC <p>" in fixed
+    assert b"2 CONT <p>" in fixed, "голий перенос — перенос рядка, а не склейка"
 
 
 def test_import_seeds_a_canon_that_passes_the_check(space: Path, ged: Path) -> None:

@@ -27,7 +27,7 @@ from nyshporka.site import i18n as I18N
 from nyshporka.site.config import GENERATIONS, SOURCE_TYPES, SiteConfig
 from nyshporka.site.filters import hypothesis_status
 from nyshporka.site.filters import register as register_filters
-from nyshporka.site.privacy import redact_person
+from nyshporka.site.privacy import redact_person, strip_notes
 from nyshporka.storage.files import (
     read_entity,
     read_family,
@@ -279,6 +279,15 @@ def _build(
     else:
         citation_docs = _load_citation_docs(project_root, docs_dir)
 
+    # 🔴 Нотатки родини, де є живий (private) чи прихований, — і картки, і
+    # `note` фактів — не друкуються в жодній збірці: «вінчались на вулиці Ринок,
+    # 5» — адреса живої людини, як і нотатки її власної картки
+    # (`privacy.redact_person`). Тут, а не в шаблоні, бо ті самі факти йдуть і в
+    # «Життя» кожного з подружжя.
+    closed = {p.id for p in persons_raw if p.private} | hidden
+    families = [_withhold_family_notes(f, closed, hidden if public else frozenset())
+                for f in families]
+
     # Persons.
     persons = [redact_person(p) for p in shown]
     families_by_id = {f.id: f for f in families}
@@ -287,7 +296,7 @@ def _build(
     person_tpl = env.get_template("person.md.j2")
     for p in persons:
         if public and _touches_hidden(p, families_by_id, hidden):
-            p = p.model_copy(update={"notes": _notes_withheld()})
+            p = p.model_copy(update={"notes": _notes_withheld(), "facts": strip_notes(p.facts)})
         life = _life(p, families_by_id, person_names,
                      hidden if public else set())
         used = _used_sources_for(life, sources_by_id, published_sources)
@@ -377,8 +386,6 @@ def _build(
     # Families.
     family_tpl = env.get_template("family.md.j2")
     for f in families:
-        if public and _family_members(f) & hidden:
-            f = f.model_copy(update={"notes": _notes_withheld()})
         used = _used_sources_for(f.facts, sources_by_id, published_sources)
         out = docs_dir / "families" / f"{f.id}.md"
         out.write_text(
@@ -697,6 +704,20 @@ def _build(
 # імен їх не ловлять. На відкритому сайті такі нотатки не публікуються цілком.
 def _notes_withheld() -> str:
     return f"_{_t('notes.withheld')}_"
+
+
+def _withhold_family_notes(f: Family, closed: set[str], hidden: frozenset[str]) -> Family:
+    """Родина з живим чи прихованим (`closed`) — без нотаток картки й `note` фактів.
+
+    Маркер «приховано» — коли нотатки були; у відкритій збірці родина з
+    прихованим (`hidden`) дістає його завжди.
+    """
+    members = _family_members(f)
+    if not members & closed:
+        return f
+    marker = bool(f.notes) or bool(members & hidden)
+    return f.model_copy(update={"facts": strip_notes(f.facts),
+                                "notes": _notes_withheld() if marker else ""})
 
 
 def _touches_hidden(p: Person, families_by_id: dict[str, Family], hidden: frozenset[str]) -> bool:
