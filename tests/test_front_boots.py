@@ -56,6 +56,9 @@ function node(tag = 'div') {
     addEventListener(t, fn) { (this._h[t] ||= []).push(fn); },
     removeEventListener() {},
     fire(t, ev) { (this._h[t] || []).forEach((fn) => fn(ev)); },
+    // `contains`: опитування черги (`queue.js`) на повільній машині встигає
+    // спрацювати під час проби й питає, чи фокус у рядку справи.
+    contains(x) { return x === this || this.children.includes(x); },
     setPointerCapture() {}, closest() { return null; },
     getBoundingClientRect() { return { left: 0, top: 0, width: 1200, height: 800 }; },
     querySelector(sel) { const k = 'q' + sel;
