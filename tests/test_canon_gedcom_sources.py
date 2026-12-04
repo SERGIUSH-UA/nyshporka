@@ -229,3 +229,26 @@ def test_dates_full_brings_back_the_sources_of_the_living(gspace: Path) -> None:
     html = B.build(gspace, public=False, html=True).out / "html"
     text = "\n".join(f.read_text(encoding="utf-8") for f in html.rglob("*.html"))
     assert "Школа 1967" in text
+
+
+NAME_ONLY = GED.replace("0 TRLR\n", """0 @I3@ INDI
+1 NAME Ганна /Коваль/
+2 SOUR Свідоцтво 1967
+1 SEX F
+1 BIRT
+2 DATE 14 MAR 1967
+0 TRLR
+""")
+
+
+@pytest.mark.parametrize("public", [False, True])
+def test_a_source_listed_only_in_the_body_of_the_living_stays_off_the_site(
+        gspace: Path, public: bool) -> None:
+    from nyshporka.canon import gedcom as G
+
+    G.import_file(gspace, _ged(gspace, NAME_ONLY), G.Options(import_sources=True))
+    assert "[[S_ANC_T" in read_person(_canon(gspace) / "persons" / f"{person_id(3)}.md").notes
+    html = B.build(gspace, public=public, html=True).out / "html"
+    text = "\n".join(f.read_text(encoding="utf-8") for f in html.rglob("*")
+                     if f.is_file() and f.suffix in (".html", ".json", ".geojson"))
+    assert "1967" not in text

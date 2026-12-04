@@ -820,17 +820,23 @@ def _family_members(f: Family) -> set[str]:
     }
 
 
+#: `[[ID]]` у тілі картки — як у `canon.check.WIKILINK`.
+_WIKILINK = re.compile(r"\[\[([A-Za-z0-9_]+)\]\]")
+
+
 def _citing_ids(persons: list[Person], families: list[Family]) -> dict[str, set[str]]:
-    """source_id → хто його цитує (ID особи або родини)."""
+    """source_id → хто його цитує (ID особи або родини).
+
+    `[[S_…]]` у тілі картки — теж цитування: так засів із GEDCOM перелічує джерела
+    імені, статі й самої особи (#46). Без цього джерело, яке згадує лише живий,
+    лишалось би на сайті з назвою, а назва часто несе рік."""
     out: dict[str, set[str]] = {}
-    for p in persons:
-        for f in p.facts:
+    for card in [*persons, *families]:
+        for f in card.facts:
             for c in f.citations:
-                out.setdefault(c.source_id, set()).add(p.id)
-    for fam in families:
-        for f in fam.facts:
-            for c in f.citations:
-                out.setdefault(c.source_id, set()).add(fam.id)
+                out.setdefault(c.source_id, set()).add(card.id)
+        for sid in _WIKILINK.findall(card.notes or ""):
+            out.setdefault(sid, set()).add(card.id)
     return out
 
 
