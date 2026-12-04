@@ -203,3 +203,15 @@ def test_who_thresholds_treats_the_recently_born_as_living(space: Path) -> None:
     text = _html(space, "private:\n  who: thresholds\n")
     assert "1983" not in text and "1980-х" in text
     assert "Ірина Порогова" in text
+
+
+def test_who_thresholds_also_holds_when_render_is_called_directly(space: Path) -> None:
+    """Сайт, зібраний `render.build` без `site.build`, теж бачить пороги: їх рахує сам рендер."""
+    from nyshporka.site import render as R
+    _config(space, "private:\n  who: thresholds\n")
+    _living(space)
+    docs = space / "docs_direct"
+    R.build(space, docs_dir=docs, cfg=CFG.load(space), public=False)
+    text = _site_text(docs)
+    assert "Ірина Порогова" in text
+    assert "1983" not in text and "1980-х" in text

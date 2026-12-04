@@ -25,6 +25,7 @@ from jinja2.bccache import Bucket
 
 from nyshporka.models import Fact, Family, Hypothesis, MediaRef, Person, Place, Source
 from nyshporka.site import i18n as I18N
+from nyshporka.site import public as PUB
 from nyshporka.site.config import GENERATIONS, SOURCE_TYPES, SiteConfig
 from nyshporka.site.filters import hypothesis_status
 from nyshporka.site.filters import register as register_filters
@@ -216,16 +217,19 @@ def _build(
         (read_person(p) for p in (canonical / "persons").glob("*.md")),
         key=lambda x: x.id,
     )
-    # Живий за порогами (`who: thresholds`) — той самий живий, що й з прапорцем:
-    # усі перевірки `p.private` нижче, шаблони й позначка «Приватна особа» беруть
-    # його без окремої гілки. Канон не міняється.
-    living = frozenset(living or ()) | {p.id for p in persons_raw if p.private}
-    persons_raw = [p.model_copy(update={"private": True}) if p.id in living and not p.private
-                   else p for p in persons_raw]
     families = sorted(
         (read_family(p) for p in (canonical / "families").glob("*.md")),
         key=lambda x: x.id,
     )
+    # Живий за порогами (`who: thresholds`) — той самий живий, що й з прапорцем:
+    # усі перевірки `p.private` нижче, шаблони й позначка «Приватна особа» беруть
+    # його без окремої гілки. Канон не міняється. Рахує сам рендер: є проєкти,
+    # що збирають сайт роду, кличучи його напряму, без `site.build`.
+    living = frozenset(living or ()) | {p.id for p in persons_raw if p.private}
+    if not public and view.who == "thresholds":
+        living |= PUB.hidden_ids(persons_raw, cfg, PUB.lived_from(project_root), families)
+    persons_raw = [p.model_copy(update={"private": True}) if p.id in living and not p.private
+                   else p for p in persons_raw]
     places = sorted(
         (read_place(p) for p in (canonical / "places").glob("*.md")),
         key=lambda x: x.id,
