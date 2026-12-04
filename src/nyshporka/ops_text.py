@@ -668,6 +668,12 @@ def text_crop(a: TextCropArgs) -> Envelope:
                  f"кадр узято не з меты прогону, а з теки справи за реєстром "
                  f"({res.get('frame')}): звірити рядок «скан:» перед вердиктом")
         env.suggest("text.ctx", "звірити текст рядка з тим, що видно на кропі")
+    if str(res.get("frame_source") or "").startswith("online:"):
+        # Локального кадру немає; аркуш узято з онлайн-оригіналу після доказу
+        # відповідності (`htr.online`). Людина мусить знати, звідки картинка.
+        url = (res.get("scan_link") or {}).get("url") or ""
+        env.warn("frame_online", f"кадру на цій машині немає — кроп із онлайн-оригіналу: "
+                                 f"{res.get('frame')}" + (f" ({url})" if url else ""))
     return env
 
 
@@ -1215,6 +1221,12 @@ def text_sheet(a: TextSheetArgs) -> Envelope:
                  f"кадри {len(by_reg)} прогонів узято не з меты, а з теки справи "
                  f"за реєстром ({', '.join(by_reg[:3])}): у цих картках звіряти "
                  f"рядок «скан:» перед вердиктом")
+    online = res.get("frames_online") or []
+    if online:
+        env.warn("frame_online",
+                 f"кадрів {len(online)} прогонів на цій машині немає — кропи взято з "
+                 f"онлайн-оригіналу (Commons, Archium); у картці посилання на сторінку "
+                 f"в джерелі ({', '.join(online[:3])})")
     env.suggest("text.verdicts", "занести вердикти з гортача у сховище сторінок")
     return env
 

@@ -306,21 +306,26 @@ class FrameError(RuntimeError):
     """Кадру сторінки на цій машині немає — з причиною для людини."""
 
 
-def engine_frame(run: str, page: str) -> dict[str, Any]:
+def engine_frame(run: str, page: str, *, online: bool = False) -> dict[str, Any]:
     """Кадр сторінки таким, яким його бачив рушій: повернутий, у масштабі рамок.
 
     Рамки рядків лежать у координатах тієї копії кадру, яку бачив рушій
     (повернутої на `orient` з мети й у розмірі `size` з `.lines.json`). Кадр на
     диску буває більший і неповернутий. Повертає `image` (RGB, повернуте),
     `k` — множник рамки до пікселів цього зображення, `orient`, `frame` і
-    `frame_source` (`meta|registry|pdf`). Спільне для кропа пошуку й нарізки
-    навчальних пар із нотатника (`train.notes`).
+    `frame_source` (`meta|registry|pdf|online:commons|online:archium`). Спільне
+    для кропа пошуку й нарізки навчальних пар із нотатника (`train.notes`).
+
+    `online` — коли ні скану, ні PDF немає, узяти сторінку з онлайн-оригіналу
+    (`htr.online`). Лише для показу людині: нарізка навчальних даних мережею не
+    ходить, бо мініатюра джерела не той кадр, який читав рушій.
     """
     from PIL import Image
 
     from nyshporka import htr_store as S
 
     size = _geometry_size(run, page)
+    frame_link: dict[str, str] | None = None
     got = S.resolve_scan_how(run, page)
     if got is not None:
         src, orient, frame_source = got
@@ -349,10 +354,22 @@ def engine_frame(run: str, page: str) -> dict[str, Any]:
             width = size[1] if meta_orient % 180 else size[0]
         try:
             base, orient, pdf, index = V.pdf_page(run, page, width=width)
+            frame, frame_source = f"{pdf} · с.{index + 1}", "pdf"
         except V.ViewError as exc:
-            raise FrameError(f"кадру для {run} · {page} на цій машині немає, і з PDF "
-                             f"справи його не відтворити: {exc}") from exc
-        frame, frame_source = f"{pdf} · с.{index + 1}", "pdf"
+            if not online:
+                raise FrameError(f"кадру для {run} · {page} на цій машині немає, і з PDF "
+                                 f"справи його не відтворити: {exc}") from exc
+            from nyshporka.htr import online as ON
+
+            try:
+                remote = ON.page_image(run, page, width=width)
+            except ON.OnlineError as exc2:
+                raise FrameError(f"кадру для {run} · {page} на цій машині немає, з PDF "
+                                 f"справи його не відтворити ({exc}), і з онлайн-оригіналу "
+                                 f"теж: {exc2}") from exc2
+            base, orient = remote.image, remote.orient
+            frame, frame_source = remote.label, f"online:{remote.source}"
+            frame_link = remote.scan_link()
     im = _rotated(base, int(orient))
     if im is not base:
         base.close()            # без повороту `_rotated` віддає той самий об'єкт
@@ -361,8 +378,11 @@ def engine_frame(run: str, page: str) -> dict[str, Any]:
         if (im.width > im.height) != (size[0] > size[1]):
             im = im.transpose(Image.Transpose.ROTATE_270)
         k = im.width / float(size[0])
-    return {"image": im, "k": k, "orient": int(orient), "frame": frame,
-            "frame_source": frame_source}
+    out: dict[str, Any] = {"image": im, "k": k, "orient": int(orient), "frame": frame,
+                           "frame_source": frame_source}
+    if frame_link is not None:
+        out["frame_link"] = frame_link
+    return out
 
 
 #: Рамка запису проти рамки рядка в геометрії прогону — допуск на округлення
@@ -540,7 +560,7 @@ def crop(scope: str, page: str, line: int, *, with_next: bool = True, wide: bool
             boxes.append(pbox)
             joined.append(prev.no)
     try:
-        fr = engine_frame(run, pg)
+        fr = engine_frame(run, pg, online=True)
     except FrameError as exc:
         return {"error": str(exc)}
     im, k, orient = fr["image"], fr["k"], fr["orient"]
@@ -571,7 +591,7 @@ def crop(scope: str, page: str, line: int, *, with_next: bool = True, wide: bool
         return {"run": run, "page": pg, "line": line, "next": nxt_no, "prev": prev_no,
                 "joined": joined,
                 "frame": frame, "frame_source": frame_source,
-                "scan_link": _scan_link(run, pg),
+                "scan_link": _scan_link(run, pg) or fr.get("frame_link"),
                 "orient": int(orient), "scale_k": round(k, 3),
                 "scale": scale,
                 "box": list(box), "out": str(dst), "width": piece.width,
@@ -1566,7 +1586,8 @@ def _verdicts_save(key: str, items: dict[str, dict[str, Any]]) -> None:
 
 
 def _crop_b64(scope: str, page: str, line: int, *, max_w: int = 1400,
-              seen: set[str] | None = None) -> str:
+              seen: set[str] | None = None, online: set[str] | None = None,
+              card: dict[str, Any] | None = None) -> str:
     """Кроп рядка як JPEG у base64 для вбудування в HTML; порожньо — не вийшло.
 
     `seen` збирає прогони, чий кадр узято НЕ з меты, а з теки за реєстром: у
@@ -1583,6 +1604,13 @@ def _crop_b64(scope: str, page: str, line: int, *, max_w: int = 1400,
         return ""
     if seen is not None and got.get("frame_source") == "registry":
         seen.add(str(got.get("run") or scope))
+    if str(got.get("frame_source") or "").startswith("online:"):
+        # Кадр із мережі: людина мусить знати, звідки аркуш, і мати посилання
+        # на сторінку в джерелі — звірити її там цілком.
+        if online is not None:
+            online.add(str(got.get("run") or scope))
+        if card is not None and not card.get("scan_link"):
+            card["scan_link"] = got.get("scan_link")
     try:
         with Image.open(got["out"]) as raw:
             im: Any = raw.convert("RGB")
@@ -1666,12 +1694,14 @@ def sheet(q: str, scope: str, *, thresh: int = 78, limit: int = 60, crops: int =
         cards.sort(key=lambda c: order[(c["triage"] or {}).get("code")])
     n_crops = 0
     by_registry: set[str] = set()
+    by_online: set[str] = set()
     for c in cards:
         if n_crops >= crops:
             break
         if (c["triage"] or {}).get("code") in ("known", "closed"):
             continue
-        c["img"] = _crop_b64(c["run"], c["page"], c["line"], seen=by_registry)
+        c["img"] = _crop_b64(c["run"], c["page"], c["line"], seen=by_registry,
+                             online=by_online, card=c)
         n_crops += bool(c["img"])
     led = got["ledger"]
     html_doc = _render_sheet(q, got, cards, led, serve_port=serve_port,
@@ -1687,7 +1717,8 @@ def sheet(q: str, scope: str, *, thresh: int = 78, limit: int = 60, crops: int =
     dst.write_text(html_doc, encoding="utf-8")
     return {"out": str(dst), "cards": len(cards), "crops": n_crops, "case_key": key,
             "total": got.get("total"), "known_verdicts": len(known), "ledger": led,
-            "frames_by_registry": sorted(by_registry), "triage": counts}
+            "frames_by_registry": sorted(by_registry),
+            "frames_online": sorted(by_online), "triage": counts}
 
 
 def _page_link(run: str, page: str, line_no: int, port: int) -> str:

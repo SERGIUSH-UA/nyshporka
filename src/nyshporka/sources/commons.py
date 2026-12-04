@@ -38,6 +38,11 @@ if TYPE_CHECKING:
 
 BASE = "https://commons.wikimedia.org"
 
+#: Ширини мініатюр сторінки PDF, які Commons віддає (від більшої до меншої).
+THUMB_WIDTHS = (1920, 1280)
+#: Сегмент сторінки й ширини в адресі мініатюри: `/page5-1280px-`.
+_PAGE_THUMB = re.compile(r"/page\d+-\d+px-")
+
 
 def _sha1_of(path: Path) -> str:
     import hashlib
@@ -238,6 +243,46 @@ class CommonsSource:
         if not ii.get("url"):
             raise SourceError(f"«{name}» є, але адреси завантаження не має")
         return ii
+
+    def page_info(self, ref: str) -> dict[str, Any]:
+        """Скільки сторінок у файлі, його SHA-1 і шаблон адреси сторінки.
+
+        Для показу окремої сторінки без завантаження файла (`htr.online`). Один
+        запит на файл: шаблон береться з мініатюри першої сторінки, а адреса
+        сторінки N складається з нього (`page_thumb_url`), без запиту на кожну.
+        """
+        name = self._name(ref)
+        url = ("/w/api.php?action=query&prop=imageinfo&iiprop=url|size|sha1"
+               f"&iiurlparam=page1-{THUMB_WIDTHS[-1]}px"
+               f"&titles={quote('File:' + name)}&format=json&formatversion=2")
+        try:
+            data = json.loads(self.http.get(url).text)
+        except (HttpError, ValueError) as exc:
+            raise SourceError(f"Commons не відповів про «{name}»: {exc}") from exc
+        pages = data.get("query", {}).get("pages") or []
+        if not pages or pages[0].get("missing"):
+            raise SourceError(f"на Commons немає файлу «{name}»")
+        ii: dict[str, Any] = (pages[0].get("imageinfo") or [{}])[0]
+        raw = ii.get("pagecount")
+        thumb = str(ii.get("thumburl") or "").split("?", 1)[0]
+        if not raw or not _PAGE_THUMB.search(thumb):
+            raise SourceError(f"«{name}» на Commons не багатосторінковий файл "
+                              f"(PDF чи DjVu) — сторінки з нього не взяти")
+        return {"name": name, "pages": int(raw), "sha1": str(ii.get("sha1") or ""),
+                "thumb": thumb}
+
+    @staticmethod
+    def page_thumb_url(info: dict[str, Any], index: int, width: int) -> str:
+        """Адреса сторінки `index` (з нуля) шириною `width` за шаблоном `page_info`.
+
+        🔴 Ширина — лише зі стандартного ряду (`THUMB_WIDTHS`). Заміряно 04.12.2026:
+        Commons віддає сторінку PDF шириною 1280 і 1920, а 1500 і 2560 відкидає
+        (400), 3840 — 429; API на прохання 1234 чи 2400 сам повертає адресу 1280.
+        """
+        if width not in THUMB_WIDTHS:
+            raise ValueError(f"ширина {width} не зі стандартного ряду Commons")
+        return _PAGE_THUMB.sub(f"/page{int(index) + 1}-{int(width)}px-",
+                               str(info["thumb"]), count=1)
 
     def manifest(self, ref: str) -> Manifest:
         """Скільки це важить і скільки має сторінок — до завантаження.

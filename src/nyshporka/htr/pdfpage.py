@@ -52,12 +52,8 @@ class Mapping:
         """Номер кадру (з одиниці) → (файл PDF, сторінка з нуля)."""
         if not 1 <= frame_no <= self.frames:
             raise PdfPageError(f"кадру {frame_no} немає: у справі їх {self.frames}")
-        left = frame_no - 1
-        for path, n in zip(self.pdfs, self.counts, strict=True):
-            if left < n:
-                return path, left
-            left -= n
-        raise PdfPageError(f"кадр {frame_no} не лягає в жоден PDF")  # недосяжно
+        i, index = locate_in(self.counts, frame_no)
+        return self.pdfs[i], index
 
 
 def frame_number(page: str) -> int | None:
@@ -111,6 +107,22 @@ def mapping(case_dir: Path, frames: list[str],
     була: вимагаємо щільності. Це не регресія, а межа знання — вгадувати
     знаменник тут не можна, бо ціна помилки чужий аркуш.
     """
+    expect = expected_frames(frames, total)
+    pdfs = case_pdfs(case_dir)
+    if not pdfs:
+        raise PdfPageError(f"у теці справи немає PDF: {case_dir}")
+    counts = page_counts(pdfs)
+    check_counts(counts, expect, what="у PDF")
+    return Mapping(pdfs=tuple(pdfs), counts=tuple(counts), frames=expect)
+
+
+def expected_frames(frames: list[str], total: int | None = None) -> int:
+    """Скільки сторінок мусить мати файл справи, щоб кадри прогону лягли на них.
+
+    Перша половина доказу `mapping`, без файлів: кадри — підмножина `1..total`
+    без повторів, а без `total` — щільно `1..N`. Спільна для PDF у теці справи
+    й для онлайн-оригіналу (`htr.online`): правило одне, і розійтися воно не може.
+    """
     nums = sorted(n for n in (frame_number(f) for f in frames) if n is not None)
     if not nums:
         raise PdfPageError("у прогоні немає кадрів із номером в імені")
@@ -125,27 +137,38 @@ def mapping(case_dir: Path, frames: list[str],
             raise PdfPageError(
                 "номери кадрів у прогоні повторюються — за іменами файлів "
                 "сторінку PDF не визначити; показувати не буду")
-        expect = total
-    else:
-        if nums != list(range(1, len(nums) + 1)):
-            # Діра в нумерації означає, що рендер не був суцільним (частину
-            # кадрів відкинули, частину доклали окремо) — і зсув пішов би далі
-            # по всій справі, тихо.
-            holes = [n for i, n in enumerate(nums, 1) if n != i][:3]
-            raise PdfPageError(
-                f"нумерація кадрів не щільна (перший розрив біля {holes}), а "
-                f"скільки кадрів мала справа, прогін не записав — "
-                f"відповідність сторінкам PDF недоведена, показувати не буду")
-        expect = len(nums)
-    pdfs = case_pdfs(case_dir)
-    if not pdfs:
-        raise PdfPageError(f"у теці справи немає PDF: {case_dir}")
-    counts = page_counts(pdfs)
+        return total
+    if nums != list(range(1, len(nums) + 1)):
+        # Діра в нумерації означає, що рендер не був суцільним (частину
+        # кадрів відкинули, частину доклали окремо) — і зсув пішов би далі
+        # по всій справі, тихо.
+        holes = [n for i, n in enumerate(nums, 1) if n != i][:3]
+        raise PdfPageError(
+            f"нумерація кадрів не щільна (перший розрив біля {holes}), а "
+            f"скільки кадрів мала справа, прогін не записав — "
+            f"відповідність сторінкам PDF недоведена, показувати не буду")
+    return len(nums)
+
+
+def check_counts(counts: list[int] | tuple[int, ...], expect: int, *, what: str) -> None:
+    """Друга половина доказу: сторінок у файлах справи рівно стільки, скільки кадрів."""
     if sum(counts) != expect:
         raise PdfPageError(
-            f"сторінок у PDF {sum(counts)}, а кадрів у справі {expect} — "
+            f"сторінок {what} {sum(counts)}, а кадрів у справі {expect} — "
             f"це різний матеріал або інший рендер; показувати не буду")
-    return Mapping(pdfs=tuple(pdfs), counts=tuple(counts), frames=expect)
+
+
+def locate_in(counts: list[int] | tuple[int, ...], frame_no: int) -> tuple[int, int]:
+    """Номер кадру (з одиниці) → (номер файла, сторінка з нуля) за кількостями сторінок."""
+    total = sum(counts)
+    if not 1 <= frame_no <= total:
+        raise PdfPageError(f"кадру {frame_no} немає: у справі їх {total}")
+    left = frame_no - 1
+    for i, n in enumerate(counts):
+        if left < n:
+            return i, left
+        left -= n
+    raise PdfPageError(f"кадр {frame_no} не лягає в жоден файл")  # недосяжно
 
 
 #: Менше стількох сторінок розгортаються в одному процесі: старт робітника

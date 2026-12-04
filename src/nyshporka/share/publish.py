@@ -437,7 +437,7 @@ def _commons_nazvy(raw: Any) -> list[str]:
     return out
 
 
-def _refs_from_sidecar(case_dir: Path | None) -> list[dict[str, str]]:
+def refs_from_sidecar(case_dir: Path | None) -> list[dict[str, str]]:
     """Стабільні посилання на джерело зйомки — єдине, що не залежить від нас.
 
     Ключ справи в кожного свій, а `File:…` у Commons або DGS у FamilySearch
@@ -501,6 +501,10 @@ def _refs_from_sidecar(case_dir: Path | None) -> list[dict[str, str]]:
                 add("url", str(url), str(url))
                 break
     return out
+
+
+#: Старе ім'я: ним кличуть `commons_zalyv` і тести.
+_refs_from_sidecar = refs_from_sidecar
 
 
 def _refs_from_links(links: list[dict[str, str]]) -> list[dict[str, str]]:

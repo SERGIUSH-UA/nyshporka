@@ -182,6 +182,27 @@ def _page_image(run: str, page: str) -> Any:
     return turn(im, orient)
 
 
+def _page_image_for_eye(run: str, page: str) -> tuple[Any, str]:
+    """Як `_page_image`, але для показу людині: третім шляхом — онлайн-оригінал.
+
+    Повертає (зображення, примітка). Примітка порожня, коли аркуш локальний, і
+    називає джерело з адресою, коли його взято з мережі (`htr.online`).
+    🔴 Лише для показу: `_page_image` кличе й нарізка навчальних даних, а їй
+    мініатюра джерела замість кадру, який читав рушій, не годиться.
+    """
+    try:
+        return _page_image(run, page), ""
+    except ViewError as exc:
+        from nyshporka.htr import online as ON
+
+        try:
+            got = ON.page_image(run, page)
+        except ON.OnlineError as exc2:
+            raise ViewError(f"{exc}\n  онлайн-оригінал: {exc2}") from exc2
+        return turn(got.image, got.orient), (f"кадру на цій машині немає — аркуш з "
+                                             f"онлайн-оригіналу: {got.label} ({got.url})")
+
+
 def pdf_page(run: str, page: str, *, width: int | None = None
              ) -> tuple[Any, int, Path, int]:
     """Сторінка справи-PDF, що відповідає кадру прогону, — НЕПОВЕРНУТА.
@@ -280,7 +301,7 @@ def shot(run: str, page: str, *, line: int | None = None,
 
     from nyshporka import htr_store as S
 
-    im = _page_image(run, page)
+    im, source_note = _page_image_for_eye(run, page)
 
     geo = S.page_lines(run, page) or {}
     boxes = geo.get("boxes") or []
@@ -295,7 +316,7 @@ def shot(run: str, page: str, *, line: int | None = None,
         im.thumbnail((PAGE_MAX, PAGE_MAX))
         return Shot(png=_png(im), width=im.width, height=im.height,
                     region="page", line=line,
-                    text="\n".join(text_lines), note=note)
+                    text="\n".join(text_lines), note=_join(note, source_note))
 
     if not boxes:
         # Прогони до 2026-08-09 рамок не писали. Це не помилка — але й мовчки
@@ -303,8 +324,9 @@ def shot(run: str, page: str, *, line: int | None = None,
         im.thumbnail((PAGE_MAX, PAGE_MAX))
         return Shot(png=_png(im), width=im.width, height=im.height,
                     region="page", line=line, text="\n".join(text_lines),
-                    note=geo.get("why")
-                    or "прогін не зберіг рамок рядків — показано всю сторінку")
+                    note=_join(geo.get("why")
+                               or "прогін не зберіг рамок рядків — показано всю сторінку",
+                               source_note))
     if not 0 <= line < len(boxes):
         raise ViewError(f"рядка {line} немає: у сторінці їх {len(boxes)}")
 
@@ -332,7 +354,11 @@ def shot(run: str, page: str, *, line: int | None = None,
         crop.thumbnail((LINE_MAX_W, LINE_MAX_W))
     txt = text_lines[line] if line < len(text_lines) else ""
     return Shot(png=_png(crop), width=crop.width, height=crop.height,
-                region="line", line=line, text=txt)
+                region="line", line=line, text=txt, note=source_note)
+
+
+def _join(*notes: str) -> str:
+    return "; ".join(n for n in notes if n)
 
 
 def _scale(size: Any, im: Any) -> tuple[float, float]:

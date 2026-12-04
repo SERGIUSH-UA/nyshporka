@@ -149,6 +149,16 @@ def test_get_zi_steleiu_viddaie_zvychainu_vidpovid() -> None:
     assert r.content == raw and r.json() == {"a": "дерево"}
 
 
+def test_get_zi_steleiu_ne_padaie_na_ne_ascii_zaholovku() -> None:
+    """04.12.2026: мініатюра Commons несе заголовок із байтами UTF-8, і пересбирання
+    відповіді зі стелею падало `UnicodeEncodeError` — кроп з Commons не брався зовсім."""
+    hdr = "inline; filename=Справа.pdf.jpg".encode()
+    client = _mock_client(b"jpeg", {"Content-Disposition": hdr})  # type: ignore[dict-item]
+    r = H.Fetcher(client=client, delay=0.0).get("https://x/t.jpg", max_bytes=1000)
+    assert r.content == b"jpeg"
+    assert r.headers.raw[0][1] == hdr
+
+
 # ── 04.10.2026: дочитування через Range і пауза за Retry-After ──────────────
 
 _FILE = bytes(range(256)) * 40                      # 10 240 байт «справи»

@@ -326,9 +326,19 @@ def _capped_get(c: Any, url: str, max_bytes: int, deadline_s: float = 0.0) -> An
         # Тіло вже розпаковане (`iter_bytes` знімає gzip транспорту), тож
         # заголовки кодування й довжини в нову відповідь не переносяться:
         # інакше httpx спробував би розпакувати його вдруге.
-        headers = [(k, v) for k, v in r.headers.multi_items()
-                   if k.lower() not in ("content-encoding", "content-length",
-                                        "transfer-encoding")]
+        # 🔴 Сирими байтами, коли вони є: httpx розкодовує значення заголовка в
+        # рядок, а назад приймає лише ASCII. Мініатюра Commons несе заголовок із
+        # байтами UTF-8, і пересбирання падало `UnicodeEncodeError` (04.12.2026).
+        raw = getattr(r.headers, "raw", None)
+        if raw is not None:
+            headers: list[tuple[Any, Any]] = [
+                (k, v) for k, v in raw
+                if k.lower() not in (b"content-encoding", b"content-length",
+                                     b"transfer-encoding")]
+        else:
+            headers = [(k, v) for k, v in r.headers.multi_items()
+                       if k.lower() not in ("content-encoding", "content-length",
+                                            "transfer-encoding")]
         return httpx.Response(r.status_code, headers=headers,
                               content=b"".join(chunks), request=r.request)
 
