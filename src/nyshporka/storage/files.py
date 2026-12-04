@@ -44,6 +44,7 @@ def read_entity(path: Path, model: type[T]) -> T:
 def write_entity(path: Path, entity: BaseModel) -> None:
     """Серіалізувати pydantic → .md атомарно. `notes` йде у тіло MD."""
     full = entity.model_dump(mode="json")
+    _omit_new_defaults(entity, full)
     notes = str(full.pop("notes", "") or "")
     post = frontmatter.Post(content=notes, **full)
 
@@ -55,6 +56,33 @@ def write_entity(path: Path, entity: BaseModel) -> None:
     # tmp тепер із pid і з перечікуванням зайнятого файлу (Windows) — спільна
     # утиліта замість власного `.tmp`, який два процеси перетирали один одному.
     atomic_write_text(path, text)
+
+
+def _omit_new_defaults(obj: Any, data: Any) -> None:
+    """Поле з `OMIT_IF_DEFAULT` моделі, що дорівнює типовому, у картку не пишеться.
+
+    🔴 Моделі канону — `extra="forbid"`, а `model_dump` пише кожне поле. Нове поле
+    без цього лягало б `null`/`[]` у кожну картку, яку щось перезапише, і такі
+    картки вже не прочитала б старіша версія пакета. Поля, що були у форматі
+    картки від початку, пишуться як і раніше: старі канони не змінюються.
+    """
+    if isinstance(obj, BaseModel) and isinstance(data, dict):
+        omit = getattr(type(obj), "OMIT_IF_DEFAULT", frozenset())
+        for name, field in type(obj).model_fields.items():
+            if name not in data:
+                continue
+            value = getattr(obj, name)
+            if name in omit and value == field.get_default(call_default_factory=True):
+                del data[name]
+            else:
+                _omit_new_defaults(value, data[name])
+    elif isinstance(obj, (list, tuple)) and isinstance(data, list):
+        for o, d in zip(obj, data, strict=False):
+            _omit_new_defaults(o, d)
+    elif isinstance(obj, dict) and isinstance(data, dict):
+        for k, o in obj.items():
+            if k in data:
+                _omit_new_defaults(o, data[k])
 
 
 #: Огорожа frontmatter — самостійний рядок із трьох дефісів, а не будь-яке `---`.
