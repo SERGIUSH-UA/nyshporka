@@ -47,8 +47,65 @@ SCREENS.sift = async () => {
   await siftLoadCrop();
 };
 
+/**
+ * Канали, якими знахідки прийшли в розбір.
+ *
+ * 🔴 `text.find` зливає в один список три канали: прізвище, імена роду поруч і
+ * ознаки родини в одному записі. Доти картка цього не казала, і рядок без
+ * прізвища, що прийшов за іменами, виглядав як хибна знахідка прізвища: збіг
+ * якоря нормалізований, тож буквальної підсвітки в рядку немає (відгук
+ * порталу №35, 04.12.2026). Хіти інших входів (`search.run`, гіпотеза) каналу
+ * не несуть — тоді картка така, як була, без плашки й без фільтра.
+ */
+const CHANNELS = ['surname', 'anchor', 'record'];
+
+function siftCounts() {
+  const n = {};
+  for (const h of ST.sift.all || ST.sift.hits) {
+    if (h.channel) n[h.channel] = (n[h.channel] || 0) + 1;
+  }
+  return n;
+}
+
+/** Що саме збіглося: написання прізвища, ім'я з по батькові чи ознаки запису. */
+function siftTerms(h) {
+  if (h.channel === 'record') {
+    const same = (h.marks || []).filter((m) => m.line_no === h.line_no);
+    return (same.length ? same : h.marks || []).map((m) => m.token || m.term).filter(Boolean);
+  }
+  return h.matched ? [h.matched] : [];
+}
+
+function siftWhy(h) {
+  const ch = h.channel;
+  if (!CHANNELS.includes(ch)) return '';
+  const terms = ch === 'record'
+    ? (h.marks || []).map((m) => m.term).filter(Boolean).join(' · ')
+    : (h.matched || '');
+  const kind = ch === 'surname' && h.match ? ` (${esc(t(`search.match.${h.match}`))})` : '';
+  const why = ch === 'surname'
+    ? (h.match ? t(`search.match.${h.match}.why`) : '')
+    : t(`search.${ch}.why`);
+  return `<p title="${esc(why)}">${t('sift.via')}: <b>${esc(t(`sift.ch.${ch}`))}</b>${
+    terms ? ` · ${t('sift.matched')}: «${esc(terms)}»${kind}` : ''}</p>`;
+}
+
 function siftDraw() {
   const h = ST.sift.hits[ST.sift.i] || {};
+  const counts = siftCounts();
+  const several = Object.keys(counts).length > 1;
+  const split = several
+    ? CHANNELS.filter((c) => counts[c]).map((c) => `${t(`sift.ch.${c}`)} ${counts[c]}`).join(' · ')
+    : '';
+  const only = several && counts.surname
+    ? `<button class="ghost" data-act="sift.only">${
+      ST.sift.only ? t('sift.all') : t('sift.only')}</button>`
+    : '';
+  // Бал прізвища й записів — різні шкали (0–100 проти ваги ознак), а в якорів
+  // його немає зовсім: показуємо лише бал прізвища, порожнього «бал» не буває.
+  const score = h.score !== undefined && h.score !== null && h.score !== ''
+    && h.channel !== 'record' && h.channel !== 'anchor'
+    ? ` · ${t('sift.score')} ${esc(h.score)}` : '';
   // 🔴 Бейдж робиться з `engine_id` (ідентичність моделі: Писар · Дяк ·
   // Скриба), а не з `engine` (вид рушія: kraken · parseq). Доти тут стояв
   // вид — а таблиця бейджів ключована ідентичністю, тож збігу не було ніколи
@@ -58,10 +115,13 @@ function siftDraw() {
   const pos = t('sift.togo').replace('{i}', ST.sift.i + 1).replace('{n}', ST.sift.hits.length);
   // Збіг підсвічується в рядку, але не вирізається з нього: сусідні слова —
   // це роль і відмінок, тобто половина того, за чим упізнають запис.
-  const line = esc(h.line || '');
-  const lit = h.matched
-    ? line.replace(esc(h.matched), `<mark>${esc(h.matched)}</mark>`)
-    : line;
+  // Якоря нормалізовані, тож буквально вони в рядку не трапляються — тоді
+  // рядок без підсвітки, а причину каже плашка над ним.
+  let lit = esc(h.line || '');
+  for (const term of siftTerms(h)) {
+    const e = esc(term);
+    if (e && lit.includes(e)) lit = lit.replace(e, `<mark>${e}</mark>`);
+  }
   setView(`
     <div class="row">
       <button data-act="sift.step" data-arg="-1"${ST.sift.i ? '' : ' disabled'}>
@@ -69,10 +129,13 @@ function siftDraw() {
       <span class="muted">${esc(pos)}</span>
       <button data-act="sift.step" data-arg="1"${
         ST.sift.i + 1 < ST.sift.hits.length ? '' : ' disabled'}>${t('sift.next')}</button>
+      ${split ? `<span class="muted" id="sift-split">${esc(split)}</span>` : ''}
+      ${only}
     </div>
     <div class="warn empty-mini">${mini('syto', 48)}<div>${t('sift.rule')}</div></div>
     <p class="mono">${esc(h.shifra || h.case_key || h.name || '')} · ${t('common.page')} ${esc(h.page || '')}
-       · ${badge} · ${t('sift.score')} ${esc(h.score || '')}</p>
+       · ${badge}${score}</p>
+    <div id="sift-why">${siftWhy(h)}</div>
     <div id="sift-crop"><p class="muted">${t('sift.crop.load')}…</p></div>
     <p class="mono">${lit}</p>
     <div id="sift-ctx"></div>
@@ -156,6 +219,22 @@ function siftCtx(h) {
 Object.assign(ACTIONS, {
   /** Вхід у розбір із видачі пошуку. */
   'sift.open': () => show('sift'),
+
+  /**
+   * Лише канал прізвища ↔ усі канали. Людина, що розбирає саме написання
+   * прізвища, гортала доти й рядки за іменами та ознаками запису (відгук №35).
+   * Стоїмо на тому самому хіті, якщо він лишився в списку.
+   */
+  'sift.only': async () => {
+    const all = ST.sift.all || ST.sift.hits;
+    const cur = ST.sift.hits[ST.sift.i];
+    ST.sift.all = all;
+    ST.sift.only = !ST.sift.only;
+    ST.sift.hits = ST.sift.only ? all.filter((h) => h.channel === 'surname') : all;
+    ST.sift.i = Math.max(0, ST.sift.hits.indexOf(cur));
+    siftDraw();
+    await siftLoadCrop();
+  },
 
   'sift.step': async (_ev, elm) => {
     const next = ST.sift.i + Number(elm.dataset.arg || 0);

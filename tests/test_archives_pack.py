@@ -234,6 +234,8 @@ def test_an_archive_may_be_written_two_ways_elsewhere() -> None:
 
     assert active().codes_for("DAVIO", "commons") == ("ДАВіО", "ДАВО")
     assert active().codes_for("DAHMO", "duck") == ("ДАХмО",)
+    # Книги РАЦС ДАСО ф.Р-7720 на Commons: без коду збирач відмовляв (відгук №36).
+    assert active().codes_for("DASO", "commons") == ("ДАСО",)
     # Невідомий архів дає порожньо, а не здогад: вигаданий код питав би про те,
     # чого в тій системі немає, і нуль читався б як відповідь.
     assert active().codes_for("XXX", "duck") == ()

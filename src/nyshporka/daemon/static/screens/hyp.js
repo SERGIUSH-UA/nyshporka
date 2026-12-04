@@ -139,7 +139,7 @@ Object.assign(ACTIONS, {
   'hyp.sift': () => {
     const hits = siftHits((OPEN || {}).hits || []);
     if (!hits.length) return null;
-    ST.sift = { hits, i: 0, q: (OPEN || {}).id || '', crop: null, ctx: null };
+    ST.sift = { hits, all: hits, only: false, i: 0, q: (OPEN || {}).id || '', crop: null, ctx: null };
     return show('sift');
   },
 });

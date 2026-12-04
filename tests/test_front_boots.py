@@ -442,6 +442,55 @@ out.siftStayedAt = ST.sift.i;
 out.siftScreenAfter = location.hash;
 if (siftLb && siftLb.close) siftLb.close();
 
+// ── розбір: чому рядок тут — канал і збіг на картці (відгук порталу №35) ──────
+{
+  const three = [
+    { name: 'прогін', page: 'a.jpg', line_index: 0, line: 'Іван Вишнивецкій син',
+      channel: 'surname', score: 88, match: 'variant', matched: 'Вишнивецкій' },
+    { name: 'прогін', page: 'b.jpg', line_index: 1, line: 'Иван Петров сын',
+      channel: 'anchor', matched: 'іван петрович' },
+    { name: 'прогін', page: 'c.jpg', line_index: 2, line_no: 3, line: 'Мястковка Иоанн',
+      channel: 'record', score: 3.21,
+      marks: [{ term: 'Мястківка', token: 'Мястковка', line_no: 3, line: 'Мястковка Иоанн' },
+              { term: 'Іван', token: 'Иоанн', line_no: 3 }] },
+  ];
+  ST.sift = { hits: three, all: three, only: false, i: 0, q: 'Вишневецький', crop: null, ctx: null };
+  location.hash = '#sift';
+  await SCREENS.sift();
+  await new Promise((r) => setTimeout(r, 30));
+  const html = () => document.getElementById('view').innerHTML || '';
+  const v0 = html();
+  out.siftSurname = {
+    split: v0.includes('прізвище 1 · імена роду 1 · ознаки запису 1'),
+    via: v0.includes('знайдено каналом') && v0.includes('<b>прізвище</b>')
+      && v0.includes('Вишнивецкій') && v0.includes('схоже слово'),
+    mark: v0.includes('<mark>Вишнивецкій</mark>'),
+    score: v0.includes('бал 88'),
+    only: v0.includes('data-act="sift.only"') };
+  await ACTIONS['sift.step'](null, { dataset: { arg: '1' } });
+  const v1 = html();
+  out.siftAnchor = { via: v1.includes('<b>імена роду</b>') && v1.includes('іван петрович'),
+    noEmptyScore: !v1.includes('· бал') };
+  await ACTIONS['sift.step'](null, { dataset: { arg: '1' } });
+  const v2 = html();
+  out.siftRecord = { via: v2.includes('<b>ознаки запису</b>') && v2.includes('Мястківка · Іван'),
+    line: v2.includes('<mark>Мястковка</mark>') && v2.includes('<mark>Иоанн</mark>'),
+    noScore: !v2.includes('· бал') };
+  await ACTIONS['sift.only']();
+  out.siftOnly = { n: ST.sift.hits.length, i: ST.sift.i, all: ST.sift.all.length,
+    back: html().includes('усі канали') };
+  await ACTIONS['sift.only']();
+  out.siftOnlyOff = { n: ST.sift.hits.length, i: ST.sift.i };
+  // Вхід без каналів (`search.run`, гіпотеза): картка як була, без плашки й фільтра.
+  ST.sift = { hits: [{ name: 'прогін', page: 'a.jpg', line_index: 0, line: 'перший рядок',
+    matched: 'рядок', score: 70 }], i: 0, q: 'рядок', crop: null, ctx: null };
+  await SCREENS.sift();
+  await new Promise((r) => setTimeout(r, 30));
+  const v3 = html();
+  out.siftPlain = { noVia: !v3.includes('знайдено каналом'), noOnly: !v3.includes('sift.only'),
+    mark: v3.includes('<mark>рядок</mark>'), score: v3.includes('бал 70') };
+}
+
 // ── посилання ззовні: #view?run=…&page=…&line=…&full=1 ─────────────────────
 location.hash = '#view?run=' + encodeURIComponent('прогін')
   + '&page=b.jpg&line=1&full=1';
@@ -819,6 +868,7 @@ globalThis.__CASE_INFO = null;
     && fh.includes('Межа: ДАВіО 904');
   out.findShowsFamily = fh.includes('Рід: Вишневецькі');
   out.findShowsAnchors = fh.includes('Імена роду поруч') && fh.includes('Іван Петрович');
+  out.findSiftChannels = ST.sift.hits.map((h) => h.channel || '').join(',');
   // «Де» — перелік, а не поле, яке треба знати: відкрити, обрати, межа стала значенням.
   await ACTIONS['search.pick']();
   await new Promise((r) => setTimeout(r, 30));
@@ -1385,6 +1435,40 @@ def test_the_family_screen_draws_an_existing_profile_too(probe) -> None:
 
 
 # ── 🔎 пошук у записах: форма хіта інша, і рендер мусить це знати ────────────
+def test_sift_card_says_which_channel_brought_the_line(probe) -> None:
+    """🔴 `text.find` зливає в розбір три канали: прізвище, імена роду поруч і
+    ознаки запису. Картка казала лише бал, а збіг якоря нормалізований і в рядку
+    не підсвічується, тож рядок без прізвища виглядав хибною знахідкою прізвища
+    (відгук порталу №35, 04.12.2026)."""
+    assert probe.get("findSiftChannels") == "surname,anchor", (
+        "пошук передав у розбір хіти без каналу — картка не скаже, звідки рядок")
+    s = probe.get("siftSurname") or {}
+    assert s.get("split"), "лічильник не розбиває знахідки за каналами"
+    assert s.get("via"), "картка прізвища не каже ні каналу, ні написання, ні виду збігу"
+    assert s.get("mark") and s.get("score"), "збіг прізвища не підсвічено або бал зник"
+    assert s.get("only"), "немає перемикача «лише прізвище» при кількох каналах"
+    a = probe.get("siftAnchor") or {}
+    assert a.get("via"), "картка якоря не каже, які імена спрацювали"
+    assert a.get("noEmptyScore"), "у якоря порожній «бал» — балу в цього каналу немає"
+    r = probe.get("siftRecord") or {}
+    assert r.get("via"), "картка запису не перелічує ознак"
+    assert r.get("line"), "рядок запису порожній або ознаки в ньому не підсвічено"
+    assert r.get("noScore"), "вагу ознак запису показано як «бал» прізвища — інша шкала"
+
+
+def test_sift_can_be_narrowed_to_the_surname_channel(probe) -> None:
+    """Хто розбирає написання прізвища, не мусить гортати рядки за іменами й
+    ознаками; повернення до всіх каналів ставить на той самий хіт."""
+    assert probe.get("siftOnly") == {"n": 1, "i": 0, "all": 3, "back": True}
+    assert probe.get("siftOnlyOff") == {"n": 3, "i": 0}
+
+
+def test_sift_without_channels_stays_as_it_was(probe) -> None:
+    """Хіти `search.run` і гіпотези каналу не несуть: мітити їх «прізвищем»
+    було б вигадкою, тож картка без плашки й без фільтра, як раніше."""
+    assert probe.get("siftPlain") == {"noVia": True, "noOnly": True, "mark": True, "score": True}
+
+
 def test_records_search_shows_what_it_found(probe) -> None:
     """🔴 Режим «в учасниках записів» показував саму шифру й бал.
 

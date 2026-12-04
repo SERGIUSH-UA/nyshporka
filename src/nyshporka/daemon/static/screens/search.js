@@ -522,7 +522,8 @@ export function inCanonNote(d) {
 
 /** Хіти лишаються під рукою: розбір відкривається з них, а не переповторює пошук. */
 function keepForSift(hits, q) {
-  ST.sift = { hits: hits.filter((h) => h.name && h.page), i: 0, q, crop: null, ctx: null };
+  const keep = hits.filter((h) => h.name && h.page);
+  ST.sift = { hits: keep, all: keep, only: false, i: 0, q, crop: null, ctx: null };
   return ST.sift.hits.length
     ? `<p><button data-act="sift.open">${ic('crop-check', 'ic-sm')} ${t('sift.open')}</button></p>`
     : '';
@@ -562,15 +563,26 @@ function renderFind(env, q) {
   const anchor = d.anchor || {};
   const record = d.record || {};
   // Запис — ознаки родини в одному записі: рядок таблиці — перелік ознак.
-  const recHits = (record.hits || []).map((h) => ({
-    ...h, shifra: h.shifra || '',
-    matched: (h.marks || []).map((m) => m.term).join(' · '),
-    note: ((h.marks || [])[0] || {}).line || '' }));
+  // 🔴 Рядок запису — з ознаки на тому самому рядку, що й хіт (`line_no`): сервер
+  // поля `line` записові не дає, і картка розбору показувала порожній рядок.
+  const recHits = (record.hits || []).map((h) => {
+    const marks = h.marks || [];
+    const own = marks.find((m) => m.line_no === h.line_no) || marks[0] || {};
+    return { ...h, shifra: h.shifra || '', channel: h.channel || 'record',
+      matched: marks.map((m) => m.term).join(' · '),
+      line: h.line || own.line || '',
+      note: own.line || '' };
+  });
+  // Канал названий у кожному хіті: розбір зливає три канали в один список і без
+  // цього не скаже, чому рядок у ньому (відгук порталу №35). Сервер мітить якорі
+  // й записи сам, прізвище — ні; список, з якого хіт прийшов, і є його каналом.
+  const surHits = hits.map((h) => ({ ...h, channel: h.channel || 'surname' }));
+  const ancHits = (anchor.hits || []).map((h) => ({ ...h, channel: h.channel || 'anchor' }));
   box.innerHTML = `
     ${renderWarnings(env)}
     ${familyLine(d)}
     ${countLine(Number(d.total ?? hits.length), hits.length, d.matches)}
-    ${keepForSift([...hits, ...(anchor.hits || []), ...recHits], q)}
+    ${keepForSift([...surHits, ...ancHits, ...recHits], q)}
     ${hitTable(hits, 'decode')}
     ${(anchor.hits || []).length ? `<h3>${t('search.ch.anchor')}</h3>
       <p class="muted">${esc(t('search.anchor.why'))}</p>${hitTable(anchor.hits, 'decode')}` : ''}
