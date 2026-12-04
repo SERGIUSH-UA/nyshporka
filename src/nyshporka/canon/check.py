@@ -315,11 +315,27 @@ def check(root: Path, *, hash_evidence: bool = False) -> Report:
     _refs(canon, report)
     _citations(canon, report)
     _media(canon, report)
+    _coords(canon, report)
     _hypotheses(canon, report)
     _evidence(canon, report, hash_evidence)
     _regions(canon, report)
     _orphans(canon, report)
     return report
+
+
+def _coords(c: Canon, r: Report) -> None:
+    """Точка місця в межах Землі; джерело точки без самої точки — описка (#51)."""
+    for pid, pl in c.places.items():
+        if pl.coords is None:
+            if pl.coords_source or pl.coords_checked:
+                r.add("WARN", "coords_source", pid,
+                      "coords_source/coords_checked без coords",
+                      say="Записано, звідки координати, а самих координат немає")
+            continue
+        lat, lon = pl.coords
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            r.add("ERROR", "coords_range", pid, f"coords {lat}, {lon} поза межами",
+                  say=f"Координати {lat}, {lon} не на Землі: широта −90…90, довгота −180…180")
 
 
 def _media(c: Canon, r: Report) -> None:

@@ -7,6 +7,13 @@ hide:
 
 <link rel="stylesheet" href="assets/vendor/leaflet.css">
 
+{% if counts.places and not counts.places_with_coords %}
+<div class="nysh-map__empty" role="status" markdown>
+<p><strong>{{ t("map.empty", b=counts.places) }}</strong></p>
+{% if not public %}<p>{{ t("map.empty.how") }}</p>{% endif %}
+</div>
+{% endif %}
+
 <div id="nysh-map" class="nysh-map nysh-app" data-geojson-url="assets/places.geojson"
      data-groups="{{ place_groups_json | e }}" data-eras="{{ eras_json | e }}">
 <div class="nysh-map__bar nysh-app__bar">

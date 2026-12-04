@@ -44,3 +44,8 @@
   /* Підпис Leaflet і кнопки — над згорнутим переліком. */
   .nysh-map .leaflet-bottom { bottom: 9.5rem; }
 }
+
+/* Порожня мапа (#51): помітно над підкладкою, а не дрібним рядком під нею. */
+.md-typeset .nysh-map__empty { margin: 0 0 1rem; padding: 0.8rem 1rem; border-left: 4px solid var(--nysh-hyp, #c77d00);
+  background: var(--nysh-surface-2, #f6f1e7); border-radius: 4px; }
+.md-typeset .nysh-map__empty p { margin: 0.2rem 0; }

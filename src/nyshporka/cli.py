@@ -3843,6 +3843,13 @@ def canon_import_cmd(
     if d.get("tree_sources") or d.get("tree_citations"):
         console.print(f"джерела дерева: карток {d['tree_sources']} · цитат фактів "
                       f"{d['tree_citations']} · переліком у картках {d['tree_refs_listed']}")
+    if d.get("places"):
+        console.print(f"місць з координатами (PLAC.MAP): {d.get('places_with_coords', 0)} "
+                      f"з {d['places']}")
+    for k, say in (("coords_invalid", "координат не розібрано"),
+                   ("coords_conflicts", "місць з різними точками в різних подіях (узято першу)")):
+        if d.get(k):
+            console.print(f"[yellow]{say}: {d[k]}[/]")
     if rels := d.get("child_relations"):
         console.print("нерідні зв'язки дітей: " + ", ".join(f"{k} {n}" for k, n in rels.items())
                       + f" · осіб з кількома батьківськими родинами {d['other_parent_families']}")

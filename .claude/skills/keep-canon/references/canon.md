@@ -113,6 +113,13 @@ aliases: []
 * **Родина** (`families/`): `husband`, `wife`, `children`, `facts` (шлюб).
   Зв'язок записується **в обох картках**: `children` родини ↔ `parent_family`
   (чи `other_parent_families`) дитини, `husband`/`wife` ↔ `spouse_families`.
+* **Місце** (`places/`): `name`, `admin` (ланцюг від країни до поселення),
+  `coords: [широта, довгота]`, `coords_source` (звідки точка: `manual`,
+  `gedcom`, `wikidata:Q…`, `osm:<id>`) і `coords_checked` (точку підтвердила
+  людина; з дерева — ні). `check`: `coords_range` (ERROR — точка не на Землі),
+  `coords_source` (джерело без самої точки). Засів із GEDCOM бере точку з
+  `PLAC.MAP.LATI/LONG`; мову латинської назви ставить лише за діакритикою
+  (`Kraków` — `pl`), «Chicago» варіанта не дістає.
 * **Джерело** (`sources/`): `type` (`archive|book|periodical|website|oral|…`),
   `title`, `repository_ref` (архів, фонд, опис, справа), `url`. ID — читабельний
   slug, наприклад `S_<АРХІВ>_<ФОНД>_<СПРАВА>`.

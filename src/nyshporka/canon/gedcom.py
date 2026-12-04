@@ -273,6 +273,11 @@ class ImportReport:
     nonbirth_primary: int = 0
     relation_conflicts: int = 0
     relation_values_unknown: Counter[str] = field(default_factory=Counter)
+    #: Координати місць з `PLAC.MAP` (#51): скільки місць їх дістали, скільки
+    #: значень не розібрано, скільки місць мали в різних подіях різні точки.
+    places_with_coords: int = 0
+    coords_invalid: int = 0
+    coords_conflicts: int = 0
 
     @property
     def sensitive_skipped(self) -> int:
@@ -300,7 +305,10 @@ class ImportReport:
                 "other_parent_families": self.other_parent_families,
                 "nonbirth_primary": self.nonbirth_primary,
                 "relation_conflicts": self.relation_conflicts,
-                "relation_values_unknown": dict(self.relation_values_unknown)}
+                "relation_values_unknown": dict(self.relation_values_unknown),
+                "places_with_coords": self.places_with_coords,
+                "coords_invalid": self.coords_invalid,
+                "coords_conflicts": self.coords_conflicts}
 
 
 @dataclass
@@ -476,7 +484,7 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
     ctx = _Ctx(
         person_map={k: person_id(i + 1) for i, k in enumerate(pkeys)},
         family_map={k: family_id(i + 1) for i, k in enumerate(fkeys)},
-        places=_collect_places([*indi, *fams]),
+        places=_collect_places([*indi, *fams], coord_stats := Counter()),
         citation=Citation(source_id=source.id, confidence="indirect", accessed=date.today(),
                           note=f"Перенесено з GEDCOM ({ged_path.name})."),
         opts=opts,
@@ -510,6 +518,9 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
         records_skipped["NOTE"] = unused
     rep = ctx.rep
     rep.persons, rep.families, rep.places = len(persons), len(families), len(ctx.places)
+    rep.places_with_coords = sum(p.coords is not None for p in ctx.places.values())
+    rep.coords_invalid = coord_stats["invalid"]
+    rep.coords_conflicts = coord_stats["conflict"]
     rep.private = sum(p.private for p in persons)
     rep.preprocess_fixes, rep.source_id = fixes, source.id
     rep.copied_to = dest.relative_to(root).as_posix()
@@ -542,22 +553,83 @@ def _key(record: Any, i: int) -> str:
     return str(record.xref_id) if record.xref_id else f"#{record.tag}{i}"
 
 
-def _collect_places(records: Iterable[Any]) -> dict[str, Place]:
+def _collect_places(records: Iterable[Any], stats: Counter[str]) -> dict[str, Place]:
+    """Місця з `PLAC` подій; координати — з `PLAC.MAP.LATI/LONG` (#51).
+
+    Та сама назва в кількох подіях з різними точками — береться перша, а
+    розбіжність іде в `stats["conflict"]`; нерозібране значення — у `invalid`."""
     names: list[str] = []
+    coords: dict[str, tuple[float, float]] = {}
     for record in records:
         for sub in record.sub_records:
             for sub2 in sub.sub_records:
-                if sub2.tag == "PLAC" and isinstance(sub2.value, str) and sub2.value \
-                        and sub2.value not in names:
+                if sub2.tag != "PLAC" or not isinstance(sub2.value, str) or not sub2.value:
+                    continue
+                if sub2.value not in names:
                     names.append(sub2.value)
+                point = _map_point(sub2, stats)
+                if point is None:
+                    continue
+                seen = coords.setdefault(sub2.value, point)
+                if seen != point and max(abs(seen[0] - point[0]), abs(seen[1] - point[1])) > 1e-4:
+                    stats["conflict"] += 1
     out: dict[str, Place] = {}
     for i, raw in enumerate(names):
         # GEDCOM PLAC іде від найвужчого (село) до країни; `admin` канону — навпаки.
         parts = [p.strip() for p in raw.split(",") if p.strip()]
         name = parts[0] if parts else raw
+        lang = _place_lang(name)
+        point = coords.get(raw)
         out[raw] = Place(id=place_id(i + 1), name=name,
-                         name_variants={_guess_lang(name): name}, admin=list(reversed(parts)))
+                         name_variants={lang: name} if lang else {},
+                         admin=list(reversed(parts)), coords=point,
+                         coords_source="gedcom" if point else None)
     return out
+
+
+_DEGREE = re.compile(r"^\s*([NSEW])?\s*([+-]?\d{1,3}(?:[.,]\d+)?)\s*([NSEW])?\s*$", re.I)
+
+
+def _degree(value: Any, axis: str) -> float | None:
+    """`N50.4501`, `E30.52`, `S12.5`, `50.45`, `-30,5` → градуси зі знаком."""
+    if not isinstance(value, str) or not (m := _DEGREE.match(value)):
+        return None
+    hemi = (m.group(1) or m.group(3) or "").upper()
+    if hemi and hemi not in (("N", "S") if axis == "lat" else ("E", "W")):
+        return None
+    deg = float(m.group(2).replace(",", "."))
+    if hemi in ("S", "W"):
+        deg = -abs(deg)
+    limit = 90 if axis == "lat" else 180
+    return deg if -limit <= deg <= limit else None
+
+
+def _map_point(plac: Any, stats: Counter[str]) -> tuple[float, float] | None:
+    for m in plac.sub_records:
+        if m.tag != "MAP":
+            continue
+        lat, lon = _degree(_sub(m, "LATI"), "lat"), _degree(_sub(m, "LONG"), "lon")
+        if lat is None or lon is None:
+            stats["invalid"] += 1
+            return None
+        return (lat, lon)
+    return None
+
+
+#: Латинка з діакритикою, що каже мову: польська, румунська, німецька. Без
+#: неї мову латинської назви не вгадати («Chicago», «Kiev»), і варіант не пишемо.
+_LATIN_HINTS: tuple[tuple[str, LangCode], ...] = (
+    ("ąćęłńśźżĄĆĘŁŃŚŹŻ", "pl"), ("ășțşţĂȘȚŞŢ", "ro"), ("äöüßÄÖÜ", "de"),
+    # «ó» буває й чеське, й угорське, але в назвах наших теренів — польське.
+    ("óÓ", "pl"))
+
+
+def _place_lang(name: str) -> LangCode | None:
+    """Мова назви місця: кирилиця — як `_guess_lang`; латинка — лише з
+    діакритикою, що її видає (#51: 739 з 746 місць пробного імпорту були `en`)."""
+    if any("Ѐ" <= ch <= "ӿ" for ch in name):
+        return _guess_lang(name)
+    return next((lang for chars, lang in _LATIN_HINTS if any(c in name for c in chars)), None)
 
 
 def _sub(record: Any, tag: str) -> Any:

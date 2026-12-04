@@ -63,6 +63,7 @@ const ISSUE_KIND = {
   hypothetical_unlinked: 'hyp', disputed_unlinked: 'hyp', wikilink: 'ref', sex: 'sex',
   schema: 'file', unreadable: 'file', file_name: 'file', regions: 'file',
   tree_only: 'proof', media_empty: 'proof', media_duplicate: 'proof',
+  coords_range: 'file', coords_source: 'file',
 };
 const issueKind = (code) => ISSUE_KIND[code]
   || (String(code).startsWith('hyp_') ? 'hyp' : String(code).startsWith('kin_') ? 'family' : 'other');
