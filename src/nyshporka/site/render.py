@@ -298,6 +298,20 @@ def _build(
             else:
                 kept.append(s)
         sources = kept
+    elif not view.exact_years:
+        # 🔴 Приватна збірка: джерело, яке цитують лише живі, — без назви й без
+        # сторінки. Назва часто сама несе рік («Школа 1967», «1940 Census»), і
+        # тоді «живі лише десятиліттями» стає неправдою. `dates: full` вертає їх.
+        closed_ids = set(living) | {f.id for f in families if _family_members(f) & set(living)}
+        citing = _citing_ids(persons_raw, families)
+        kept = []
+        for s in sources:
+            by = citing.get(s.id, set())
+            if by and by <= closed_ids:
+                withheld.append(s.id)
+            else:
+                kept.append(s)
+        sources = kept
     published_sources = {s.id for s in sources}
     if public:
         # Місце, яке згадують лише приховані (адреса живої людини), не

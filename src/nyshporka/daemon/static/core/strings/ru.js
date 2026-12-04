@@ -1822,6 +1822,7 @@ export default {
     'canon.type.interview': 'интервью',
     'canon.type.photo': 'фото',
     'canon.type.gedcom': 'дерево GEDCOM',
+    'canon.type.tree_source': 'источник из дерева',
     'ptype.estate': 'имения',
     'ptype.court': 'суды',
     'ptype.clergy_list': 'клировые ведомости',

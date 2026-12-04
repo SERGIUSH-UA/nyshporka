@@ -1822,6 +1822,7 @@ export default {
     'canon.type.interview': 'interviu',
     'canon.type.photo': 'fotografie',
     'canon.type.gedcom': 'arbore GEDCOM',
+    'canon.type.tree_source': 'sursă din arbore',
     'ptype.estate': 'moșii',
     'ptype.court': 'judecătorii',
     'ptype.clergy_list': 'liste clericale',

@@ -35,7 +35,7 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from nyshporka.canon.check import span_of
 from nyshporka.ids import family_id, person_id, place_id
@@ -138,9 +138,14 @@ _ID_TAGS = ("_UID", "UID", "REFN", "AFN", "RFN", "EXID", "_FSFTID")
 #: не сплутаються. Підрядок без регістру; невідома програма — `GED`.
 _PROGRAM_PREFIX = (("ancestry", "ANC"), ("myheritage", "MH"), ("familysearch", "FS"),
                    ("gramps", "GRAMPS"))
+#: `QUAY` посилання на джерело → `confidence` цитати. `direct` імпорт не ставить
+#: ніколи: за рубрикою канону його дає лише звірка оком, а не оцінка програми.
+_QUAY = {"0": "speculative", "1": "circumstantial"}
+#: Тип картки джерела, на яке посилалося дерево (`--import-sources`).
+TREE_SOURCE: Final = "tree_source"
 #: Те, що свідомо не переноситься, — з причиною для звіту.
 _SKIPPED: dict[str, str] = {
-    "SOUR": "цитата дерева: цитатою всіх фактів є сам файл GEDCOM",
+    "SOUR": "цитата дерева: цитатою всіх фактів є сам файл GEDCOM; перенести — --import-sources",
     **dict.fromkeys(("CHAN", "CREA", "_UPD"), "службове: коли запис правили в програмі"),
     **dict.fromkeys(_ID_TAGS, "ID запису в чужій програмі: імпорт з --no-source-id"),
     "SUBM": "службове: хто надіслав файл",
@@ -188,6 +193,9 @@ class Options:
     #: `_FSFTID`) в `aliases`: даних це не псує, а втрачене при засіві потім не
     #: відновити — повторного імпорту в непорожній канон немає. `False` — лише `RIN`.
     save_source_id: bool = True
+    #: Переносити джерела дерева (записи `SOUR`, `REPO` і посилання на них):
+    #: картки `tree_source` і цитати фактів поруч із цитатою на сам файл.
+    import_sources: bool = False
     #: Хто без дати смерті й народжений не раніше цього року, вважається живим.
     private_born_after: int = 1946
     #: Вірити дереву: факти з датою чи місцем — `confirmed`, а не `hypothesis`.
@@ -241,6 +249,11 @@ class ImportReport:
     alias_prefix: str = ""
     #: Скільки ID якого виду лягло в `aliases` (xref, RIN, UID, EXID, REFN, AFN, RFN).
     source_ids: Counter[str] = field(default_factory=Counter)
+    #: `--import-sources`: картки джерел дерева, цитати фактів на них і посилання,
+    #: перелічені в тілі картки (з самої особи чи родини, з імені, зі статі).
+    tree_sources: int = 0
+    tree_citations: int = 0
+    tree_refs_listed: int = 0
 
     @property
     def sensitive_skipped(self) -> int:
@@ -259,7 +272,9 @@ class ImportReport:
                 "dates_as_text": self.dates_as_text,
                 "sensitive_skipped": self.sensitive_skipped,
                 "alias_prefix": self.alias_prefix,
-                "source_ids": dict(sorted(self.source_ids.items()))}
+                "source_ids": dict(sorted(self.source_ids.items())),
+                "tree_sources": self.tree_sources, "tree_citations": self.tree_citations,
+                "tree_refs_listed": self.tree_refs_listed}
 
 
 @dataclass
@@ -280,6 +295,15 @@ class _Ctx:
     closed: set[str] = field(default_factory=set)
     #: Звіт збирається по ходу; лічильники записів `import_file` дописує в кінці.
     rep: ImportReport = field(default_factory=ImportReport)
+    #: `--import-sources`: картки джерел за xref запису `SOUR` і за текстом
+    #: джерела без запису (`2 SOUR Сімейна Біблія`), щоб однакові текст звести в одну.
+    tree_sources: dict[str, Source] = field(default_factory=dict)
+    text_sources: dict[str, Source] = field(default_factory=dict)
+    #: Записи `REPO` за xref → назва сховища; ті, на які послалось джерело.
+    repos: dict[str, str] = field(default_factory=dict)
+    repos_used: set[str] = field(default_factory=set)
+    #: Файл дерева — для приміток карток джерел.
+    ged_name: str = ""
 
     def count(self, tag: str, bucket: Literal["typed", "other", "card"]) -> TagCount:
         c = self.rep.tags.setdefault(tag, TagCount())
@@ -381,6 +405,9 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
                      if r.xref_id and isinstance(r.value, str)}
             marks = _marks(g.records0("_MTTAG"))
             program = _head_program(g.header)
+            sour_records = list(g.records0("SOUR")) if opts.import_sources else []
+            repos = ({str(r.xref_id): _repo_name(r) for r in g.records0("REPO")
+                      if r.xref_id} if opts.import_sources else {})
             # Теги — з індексу ged4py: `records0()` без тегу розбирав би весь
             # файл удруге (заміряно: пробний імпорт 5 тис. осіб — 8 с проти 5,4 с).
             records_skipped = Counter(tag for _, tag in g.index0 if tag not in _LEVEL0_KEPT)
@@ -414,10 +441,21 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
         notes=notes,
         marks=marks,
         closed=_closed_spouses(fams),
+        repos=repos,
+        ged_name=ged_path.name,
     )
+    for r in sour_records:
+        if r.xref_id:
+            ctx.tree_sources[str(r.xref_id)] = _tree_source(r, ctx)
     persons = [_person(r, k, ctx) for r, k in zip(indi, pkeys, strict=True)]
     families = [_family(r, k, ctx) for r, k in zip(fams, fkeys, strict=True)]
 
+    if opts.import_sources:
+        records_skipped.pop("SOUR", None)
+        if unused_repos := len(set(repos) - ctx.repos_used):
+            records_skipped["REPO"] = unused_repos
+        else:
+            records_skipped.pop("REPO", None)
     if unused := len(set(notes) - ctx.notes_used):
         records_skipped["NOTE"] = unused
     rep = ctx.rep
@@ -428,14 +466,16 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
     rep.records_skipped = records_skipped
     rep.broken_refs = list(dict.fromkeys(rep.broken_refs))
     rep.alias_prefix = opts.alias_prefix or ""
+    rep.tree_sources = len(ctx.tree_sources) + len(ctx.text_sources)
     if dry_run:
         return rep
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     if not dest.exists():
         shutil.copy2(ged_path, dest)
+    tree = [*ctx.tree_sources.values(), *ctx.text_sources.values()]
     for kind, items in (("persons", persons), ("families", families),
-                        ("places", list(ctx.places.values())), ("sources", [source])):
+                        ("places", list(ctx.places.values())), ("sources", [source, *tree])):
         for e in items:
             write_entity(canonical / kind / f"{e.id}.md", e)
     rep.written = True
@@ -593,6 +633,9 @@ def _fact(kind: FactType, label: str | None, sub: Any, ctx: _Ctx,
     raw_place = _sub(sub, "PLAC")
     where = ctx.places[raw_place].id if isinstance(raw_place, str) and raw_place in ctx.places else None
 
+    # Цитата на сам файл — завжди перша: походження факту видно, хоч би на які
+    # джерела посилалося дерево.
+    cites = [ctx.citation]
     for s in sub.sub_records:
         if s.tag == "AGE" and isinstance(s.value, str) and s.value:
             note.append(f"Вік: {s.value}")
@@ -602,11 +645,17 @@ def _fact(kind: FactType, label: str | None, sub: Any, ctx: _Ctx,
             note.append(f"Адреса: {addr}")
         elif s.tag in ("NOTE", "SNOTE") and (text := _note_text(s.value, ctx)):
             note.append(text)
+        elif s.tag == "SOUR" and ctx.opts.import_sources:
+            if (cite := _tree_citation(s, ctx)) is not None:
+                cites.append(cite)
+                ctx.rep.tree_citations += 1
+            else:
+                ctx.rep.subtags_skipped["SOUR"] += 1
         elif s.tag not in _FACT_SUBTAGS and s.tag not in consumed:
             ctx.rep.subtags_skipped[s.tag] += 1
     has_data = when or where or (kind in _ATTRIBUTES and (body or subtype))
     return Fact(type=kind, date=when, place_id=where, value=_plain(value) if value else None,
-                note="\n".join(note), citations=[ctx.citation],
+                note="\n".join(note), citations=cites,
                 status=_status(bool(has_data), ctx.opts))
 
 
@@ -634,6 +683,9 @@ def _record_facts(record: Any, ctx: _Ctx) -> tuple[list[Fact], list[Any]]:
         elif tag in _OTHER:
             facts.append(_fact("other", _OTHER[tag], sub, ctx))
             ctx.count(tag, "other")
+        elif tag == "SOUR" and ctx.opts.import_sources:
+            # Джерело про особу чи родину загалом — переліком у тілі картки.
+            ctx.count(tag, "card")
         elif tag in _ID_TAGS and ctx.opts.save_source_id:
             # Сам ID лягає в `aliases` (`_aliases`); порожній — нічого не несе.
             if _source_id(sub, ctx.opts.alias_prefix or "GED"):
@@ -716,7 +768,10 @@ def _record_notes(record: Any, ctx: _Ctx) -> str:
     if marks := [ctx.marks[s.value] for s in record.sub_records
                  if s.tag == "_MTTAG" and s.value in ctx.marks]:
         texts.append(md_text("Мітки Ancestry: " + ", ".join(marks)))
-    return "### З GEDCOM\n\n" + "\n\n".join(texts) if texts else ""
+    body = "### З GEDCOM\n\n" + "\n\n".join(texts) if texts else ""
+    if ctx.opts.import_sources and (refs := _listed_sources(record, ctx)):
+        body = (body + "\n\n" if body else "") + "### Джерела з дерева\n\n" + "\n".join(refs)
+    return body
 
 
 def _count_card(record: Any, ctx: _Ctx, famc: Any = None) -> None:
@@ -795,6 +850,127 @@ def _restricted(record: Any) -> bool:
     """`RESN confidential/privacy` — програма сама каже, що запис закритий."""
     resn = _text(record, "RESN")
     return resn is not None and any(w in resn.lower() for w in ("confidential", "privacy"))
+
+
+def _repo_name(record: Any) -> str:
+    """`NAME` запису `REPO`. ged4py розбирає будь-який `NAME` як ім'я людини —
+    кортежем (ім'я, прізвище, суфікс), тож назву сховища складаємо назад."""
+    value = _sub(record, "NAME")
+    if isinstance(value, tuple):
+        return " ".join(str(x) for x in value if x)
+    return value if isinstance(value, str) else ""
+
+
+def _tree_source_id(raw: str, ctx: _Ctx) -> str:
+    """`S_<префікс>_<xref>`: префікс той самий, що в `aliases` (#44), — ручні
+    картки джерел з ним не зіткнуться."""
+    tail = re.sub(r"[^0-9A-Za-z_-]+", "_", raw.strip("@")).strip("_") or "X"
+    return f"S_{ctx.opts.alias_prefix or 'GED'}_{tail}"
+
+
+def _tree_source(record: Any, ctx: _Ctx) -> Source:
+    """Запис `0 @S…@ SOUR` → картка `tree_source`. Не звірене джерело: на нього
+    лише посилалося дерево, тож тип окремий від архівних справ."""
+    title = (_text(record, "TITL") or _text(record, "AUTH")
+             or next((t.splitlines()[0] for t in (_note_text(s.value, ctx)
+                                                  for s in record.sub_records
+                                                  if s.tag in ("NOTE", "SNOTE")) if t), None)
+             or str(record.xref_id).strip("@"))
+    repo = _sub(record, "REPO")
+    repo_name = None
+    if isinstance(repo, str) and repo in ctx.repos:
+        ctx.repos_used.add(repo)
+        repo_name = ctx.repos[repo] or None
+    elif isinstance(repo, str) and _POINTER.match(repo) and repo != _VOID:
+        ctx.broken(repo)
+    body = [f"Джерело з дерева ({ctx.ged_name}): на нього посилалося дерево, не звірено. "
+            f"Походження — [[{ctx.citation.source_id}]]."]
+    for tag, label in (("PUBL", "Видання"), ("_APID", "Ancestry _APID")):
+        if v := _text(record, tag):
+            body.append(md_text(f"{label}: {_plain(v)}"))
+    body += [md_text(t) for t in (_note_text(s.value, ctx) for s in record.sub_records
+                                  if s.tag in ("NOTE", "SNOTE")) if t]
+    return Source(id=_tree_source_id(str(record.xref_id), ctx), type=TREE_SOURCE,
+                  title=_plain(title), authority=_text(record, "AUTH"),
+                  repository_ref=repo_name, url=_text(record, "WWW"),
+                  notes="\n\n".join(body))
+
+
+def _source_of(sour: Any, ctx: _Ctx) -> Source | None:
+    """Картка джерела для посилання `SOUR`: за xref запису чи за текстом
+    джерела без запису (однакові тексти — одна картка)."""
+    value = sour.value
+    if not isinstance(value, str) or not value.strip() or value == _VOID:
+        return None
+    if _POINTER.match(value):
+        if value not in ctx.tree_sources:
+            ctx.broken(value)
+            return None
+        return ctx.tree_sources[value]
+    key = " ".join(value.split()).casefold()
+    if key not in ctx.text_sources:
+        n = len(ctx.text_sources) + 1
+        ctx.text_sources[key] = Source(
+            id=_tree_source_id(f"T{n}", ctx), type=TREE_SOURCE, title=_plain(value.strip()),
+            notes=f"Джерело з дерева ({ctx.ged_name}) без окремого запису SOUR: "
+                  f"на нього посилалося дерево, не звірено. Походження — "
+                  f"[[{ctx.citation.source_id}]].")
+    return ctx.text_sources[key]
+
+
+def _tree_citation(sour: Any, ctx: _Ctx) -> Citation | None:
+    """Посилання `SOUR` під подією → цитата факту: `PAGE`, `DATA.TEXT`, `QUAY`;
+    `DATA.WWW`, `_APID`, `DATA.DATE`, `NOTE` — у `note`."""
+    source = _source_of(sour, ctx)
+    if source is None:
+        return None
+    data = next((s for s in sour.sub_records if s.tag == "DATA"), None)
+    note = ["Цитата з дерева, не звірено."]
+    if data is not None:
+        if (when := _sub(data, "DATE")) is not None:
+            note.append(f"Дата запису: {when}")
+        if url := _text(data, "WWW"):
+            note.append(f"WWW: {url}")
+    for tag in ("_APID", "_WPID", "_HPID"):
+        if v := _text(sour, tag):
+            note.append(f"{tag}: {v}")
+    note += [t for t in (_note_text(s.value, ctx) for s in sour.sub_records
+                         if s.tag in ("NOTE", "SNOTE")) if t]
+    page = _text(sour, "PAGE")
+    quote = _text(data, "TEXT") if data is not None else None
+    quay = (_text(sour, "QUAY") or "").strip()
+    return Citation(source_id=source.id, page=_plain(page) if page else None,
+                    quote=_plain(quote) if quote else None,
+                    confidence=_QUAY.get(quay, "indirect"),  # type: ignore[arg-type]
+                    accessed=ctx.citation.accessed, note="\n".join(note))
+
+
+def _listed_sources(record: Any, ctx: _Ctx) -> list[str]:
+    """Посилання на джерела з самої особи чи родини, з імені й зі статі — для них
+    у моделі немає цитат, тож рядки тіла картки з `[[S_…]]`."""
+    rows: list[str] = []
+
+    def add(sour: Any, what: str) -> None:
+        source = _source_of(sour, ctx)
+        if source is None:
+            return
+        page = _text(sour, "PAGE")
+        rows.append(f"- {what}[[{source.id}]]" + (f" — {md_text(_plain(page))}" if page else ""))
+        ctx.rep.tree_refs_listed += 1
+
+    for sub in record.sub_records:
+        if sub.tag == "SOUR":
+            add(sub, "")
+        elif sub.tag in ("NAME", "SEX"):
+            label = "ім'я" if sub.tag == "NAME" else "стать"
+            if sub.tag == "NAME":
+                given, surname = _split_name(sub)
+                form = " ".join(x for x in (given, surname) if x)
+                label = f"ім'я «{md_text(form)}»" if form else label
+            for s in sub.sub_records:
+                if s.tag == "SOUR":
+                    add(s, f"{label}: ")
+    return rows
 
 
 def program_prefix(program: str) -> str:

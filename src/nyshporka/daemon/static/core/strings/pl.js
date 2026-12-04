@@ -1822,6 +1822,7 @@ export default {
     'canon.type.interview': 'wywiad',
     'canon.type.photo': 'zdjęcie',
     'canon.type.gedcom': 'drzewo GEDCOM',
+    'canon.type.tree_source': 'źródło z drzewa',
     'ptype.estate': 'majątki',
     'ptype.court': 'sądy',
     'ptype.clergy_list': 'wykazy duchowieństwa',

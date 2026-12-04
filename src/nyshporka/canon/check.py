@@ -99,6 +99,8 @@ LIVING_WINDOW = 100
 
 #: Рівні доказу, з якими `confirmed` чесний. Решта — підстава для гіпотези.
 STRONG_CONFIDENCE = frozenset({"direct", "indirect"})
+#: Джерела-дерева: сам файл GEDCOM і джерела, на які він посилався (не звірені).
+TREE_TYPES = frozenset({"gedcom", "tree_source"})
 
 
 @dataclass(frozen=True)
@@ -579,6 +581,13 @@ def _citations(c: Canon, r: Report) -> None:
                   f"{sorted({ci.confidence for ci in f.citations})}",
                   say=f"Факт {_FACT_UK[f.type]} позначено доведеним, а джерела лише "
                       f"непрямі чи слабкі")
+        if f.citations and all(
+                (src := c.sources.get(ci.source_id)) is not None and src.type in TREE_TYPES
+                for ci in f.citations):
+            # Довідка, а не попередження: `--trust-tree` — свідоме рішення людини.
+            r.add("INFO", "tree_only", owner,
+                  f"{f.type}: confirmed тримається лише деревом GEDCOM — звірити з документом",
+                  say=f"Факт {_FACT_UK[f.type]} доведений лише деревом з іншої програми")
 
 
 # ── гіпотези ─────────────────────────────────────────────────────────────────

@@ -1822,6 +1822,7 @@ export default {
     'canon.type.interview': 'Interview',
     'canon.type.photo': 'Foto',
     'canon.type.gedcom': 'GEDCOM-Stammbaum',
+    'canon.type.tree_source': 'Quelle aus einem Stammbaum',
     'ptype.estate': 'Güter',
     'ptype.court': 'Gerichte',
     'ptype.clergy_list': 'Klerusverzeichnisse',

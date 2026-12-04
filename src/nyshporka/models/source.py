@@ -7,6 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 SourceType = Literal[
     "gedcom",
+    # Джерело, на яке посилалося дерево GEDCOM (`--import-sources`): не звірене.
+    "tree_source",
     "website",
     "archive",
     "book",

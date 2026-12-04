@@ -1755,6 +1755,7 @@ export default {
     'canon.type.interview': 'інтерв’ю',
     'canon.type.photo': 'фото',
     'canon.type.gedcom': 'дерево GEDCOM',
+    'canon.type.tree_source': 'джерело з дерева',
     'ptype.estate': 'маєтки',
     'ptype.court': 'суди',
     'ptype.clergy_list': 'клірові відомості',

@@ -3803,6 +3803,9 @@ def canon_import_cmd(
     no_source_id: bool = typer.Option(
         False, "--no-source-id",
         help="не зберігати ID записів (xref, _UID, EXID, REFN…) в aliases — лише RIN"),
+    import_sources: bool = typer.Option(
+        False, "--import-sources",
+        help="джерела дерева (SOUR, REPO) — картками tree_source, посилання — цитатами фактів"),
     private_born_after: int = typer.Option(1946, "--private-born-after",
                                            help="без смерті й народжені від цього року — живі"),
     trust_tree: bool = typer.Option(False, "--trust-tree",
@@ -3825,6 +3828,7 @@ def canon_import_cmd(
         "file": file, "source_id": source_id, "source_title": title,
         "authority": authority, "alias_prefix": alias_prefix,
         "save_source_id": not no_source_id,
+        "import_sources": import_sources,
         "private_born_after": private_born_after, "trust_tree": trust_tree,
         "include_identifiers": include_identifiers, "dry_run": dry_run})
     if _answer(env, as_json):
@@ -3834,6 +3838,9 @@ def canon_import_cmd(
                   f"{d['families']} · місць {d['places']} · живих {d['private']}"
                   f" · файл → {d['copied_to']}")
     _print_gedcom_tags(d)
+    if d.get("tree_sources") or d.get("tree_citations"):
+        console.print(f"джерела дерева: карток {d['tree_sources']} · цитат фактів "
+                      f"{d['tree_citations']} · переліком у картках {d['tree_refs_listed']}")
     if ids := d.get("source_ids"):
         console.print(f"ID записів в aliases (префікс {_untrusted(d['alias_prefix'])}): "
                       + ", ".join(f"{k} {n}" for k, n in ids.items()))

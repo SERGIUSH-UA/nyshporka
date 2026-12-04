@@ -379,6 +379,9 @@ class ImportArgs(BaseModel):
     save_source_id: bool = Field(default=True,
                                  description="ID записів (xref, _UID, EXID, REFN…) — в aliases; "
                                              "false — лише RIN")
+    import_sources: bool = Field(default=False,
+                                 description="джерела дерева (SOUR, REPO) — картками tree_source, "
+                                             "посилання під подією — цитатами фактів")
     private_born_after: int = Field(default=1946,
                                     description="без смерті й народжені від цього року — живі")
     trust_tree: bool = Field(default=False,
@@ -405,6 +408,7 @@ def canon_import(a: ImportArgs) -> Envelope:
     opts = G.Options(source_id=a.source_id, source_title=a.source_title,
                      authority=a.authority, alias_prefix=a.alias_prefix or None,
                      save_source_id=a.save_source_id,
+                     import_sources=a.import_sources,
                      private_born_after=a.private_born_after, trust_tree=a.trust_tree,
                      include_identifiers=a.include_identifiers)
     try:

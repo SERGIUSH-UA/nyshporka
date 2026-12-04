@@ -58,6 +58,7 @@ SOURCE_TYPES: list[tuple[str, str]] = [
     ("interview", "Інтерв'ю"),
     ("photo", "Фото"),
     ("gedcom", "GEDCOM"),
+    ("tree_source", "Джерело з дерева"),
 ]
 
 #: Покоління за роком народження для покажчиків осіб і родин.
