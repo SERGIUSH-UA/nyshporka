@@ -186,6 +186,34 @@ ATTEMPTS = 2
 
 _SOURCES: dict[str, Any] = {}
 
+#: Скільки пам'ятати, що джерело не відповідає (мережа, 429, 5xx). Гортач кропить
+#: картку за карткою, і без пам'яті кожна чекала б своїх спроб наново. Не на
+#: весь процес: `nysh serve` живе днями, і разова відмова вимкнула б онлайн до
+#: перезапуску.
+DOWN_TTL_S = 120.0
+_DOWN: dict[str, tuple[float, str]] = {}
+
+
+def _guard_down(key: str, label: str) -> None:
+    got = _DOWN.get(key)
+    if got is not None and time.monotonic() - got[0] < DOWN_TTL_S:
+        raise OnlineError(f"{label} щойно не відповів ({got[1]}) — {int(DOWN_TTL_S)} с "
+                          f"не питаю знову")
+
+
+def _note_down(key: str, exc: BaseException) -> bool:
+    """Запам'ятати відмову джерела, якщо це збій мережі чи сервера, а не цього запиту."""
+    from nyshporka.sources.http import HttpError, TooLarge
+
+    cause: BaseException | None = exc
+    while cause is not None and not isinstance(cause, HttpError):
+        cause = cause.__cause__
+    if (isinstance(cause, HttpError) and not isinstance(cause, TooLarge)
+            and (cause.status is None or cause.status == 429 or cause.status >= 500)):
+        _DOWN[key] = (time.monotonic(), str(cause))
+        return True
+    return False
+
 
 def _offline_guard(what: str) -> None:
     from nyshporka.sources.http import offline
@@ -233,6 +261,7 @@ def _commons(run: str, page: str, meta: dict[str, Any], refs: list[dict[str, str
     from nyshporka.sources.http import HttpError
 
     src = _commons_source()
+    _guard_down(COMMONS, "Commons")
     # 🔴 Одна назва Commons у двох написаннях — через «_» і через пробіл — це
     # той самий файл. Паспорт часто несе обидва (назва й адреса файла), і без
     # зведення сторінок рахувалось удвічі: 476 замість 238 (ЦДІАК 127-1014-73).
@@ -264,6 +293,8 @@ def _commons(run: str, page: str, meta: dict[str, Any], refs: list[dict[str, str
         try:
             im = _image(key, lambda u=url: src.http.get(u, max_bytes=MAX_IMAGE_BYTES).content)
         except (HttpError, OSError, OnlineError) as exc:
+            if _note_down(COMMONS, exc):
+                raise OnlineError(f"Commons не відповідає: {exc}") from exc
             errors.append(f"{w}px: {exc}")
             continue
         human = (f"https://commons.wikimedia.org/w/index.php?title="
@@ -294,6 +325,7 @@ def _info(src: Any, name: str) -> dict[str, Any]:
     try:
         data = dict(src.page_info(f"file:{name}"))
     except SourceError as exc:
+        _note_down(COMMONS, exc)
         raise OnlineError(f"Commons: {exc}") from exc
     data["at"] = time.time()
     with contextlib.suppress(OSError):
@@ -364,11 +396,14 @@ def _archium(run: str, page: str, meta: dict[str, Any], refs: list[dict[str, str
                           f"(форма 0037_f351120), тож кадр там не знайти")
     code, site = _archium_site(refs)
     src = _archium_source(code, site)
+    down = f"{ARCHIUM}|{code}"
+    _guard_down(down, f"Archium ({code})")
     url = image_url(int(ident), src.base)
     try:
         im = _image(f"archium|{src.base}|{ident}",
                     lambda: src.http.get(url, max_bytes=MAX_IMAGE_BYTES).content)
     except (HttpError, OSError) as exc:
+        _note_down(down, exc)
         raise OnlineError(f"Archium не віддав кадр {ident}: {exc}") from exc
     return Page(image=im, orient=orient, source=ARCHIUM,
                 label=f"Archium: кадр {ident} · {page}", url=url)
@@ -425,6 +460,7 @@ def _image(key: str, fetch: Any) -> Any:
     from PIL import Image, UnidentifiedImageError
 
     from nyshporka.utils.atomic import atomic_write_bytes
+    from nyshporka.utils.exif import is_upside_down, upright
 
     global _WRITES
     f = _cache_root() / (hashlib.sha256(key.encode("utf-8")).hexdigest()[:40] + ".img")
@@ -437,7 +473,10 @@ def _image(key: str, fetch: Any) -> Any:
         blob = bytes(fetch())
     try:
         with Image.open(io.BytesIO(blob)) as raw:
-            im = raw.convert("RGB")
+            # Кадр із міткою «догори ногами» рушій бачив повернутим — так само,
+            # як локальний скан у `textops.engine_frame`. Archium віддає ті самі
+            # байти, що лежали на диску, разом із міткою.
+            im = upright(raw.convert("RGB"), is_upside_down(raw))
     except (UnidentifiedImageError, OSError) as exc:
         if not fresh:
             f.unlink(missing_ok=True)

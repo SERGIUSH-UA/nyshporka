@@ -42,7 +42,7 @@ def _jpeg(im: Any, width: int) -> bytes:
 
 def _space(root: Path, monkeypatch: pytest.MonkeyPatch, *, page: str = "0002.jpg",
            side: dict[str, Any] | None = None, shared: dict[str, Any] | None = None,
-           frames_total: int = 2) -> str:
+           frames_total: int = 2, orient: int = 0) -> str:
     """Прогін без кадрів і без PDF; паспорт теки справи — `side`."""
     from nyshporka import htr_store as S
     from nyshporka.core import workspace as W
@@ -64,7 +64,7 @@ def _space(root: Path, monkeypatch: pytest.MonkeyPatch, *, page: str = "0002.jpg
         {"size": [1400, 1000], "boxes": [[200, 100, 600, 300]]}), encoding="utf-8")
     meta: dict[str, Any] = {"model": "pysar_cyr_v17.pt", "script": "cyrillic",
                             "frames_total": frames_total,
-                            "pages": {page: {"lines": 1, "orient": 0}}}
+                            "pages": {page: {"lines": 1, "orient": orient}}}
     if side is not None:
         meta["case_dir"] = str(case)
     if shared is not None:
@@ -79,6 +79,7 @@ def _space(root: Path, monkeypatch: pytest.MonkeyPatch, *, page: str = "0002.jpg
     S._RUNS_CACHE = None
     V._RENDER_CACHE.clear()
     ON._INFO.clear()
+    ON._DOWN.clear()
     list(ST.ensure_all(["onrun"]))
     return "onrun"
 
@@ -121,17 +122,23 @@ def ws_reset():
     W.reset()
 
 
-def test_crop_takes_the_page_from_commons(tmp_path: Path, monkeypatch, ws_reset) -> None:
+@pytest.mark.parametrize("orient", [0, 90])
+def test_crop_takes_the_page_from_commons(tmp_path: Path, monkeypatch, ws_reset,
+                                          orient: int) -> None:
+    """Сторінка PDF лежить неповернутою; рушій бачив її повернутою на `orient`."""
+    from PIL import Image
+
     from nyshporka.search import textops as T
 
-    run = _space(tmp_path, monkeypatch, side={"commons_title": "Справа.pdf"})
-    seen = _commons(monkeypatch, {"Справа.pdf": 2})
+    run = _space(tmp_path, monkeypatch, side={"commons_title": "Справа.pdf"}, orient=orient)
+    page = _seen() if orient == 0 else _seen().transpose(Image.Transpose.ROTATE_270)
+    seen = _commons(monkeypatch, {"Справа.pdf": 2}, image=page)
     got = T.crop(run, "2", 1, with_next=False, pad=0, out=tmp_path / "c.png")
     assert not got.get("error"), got
     assert got["frame_source"] == "online:commons"
     assert "File:Справа.pdf · с.2" in got["frame"]
     assert "page=2" in got["scan_link"]["url"]
-    assert any("/page2-1920px-" in u for u in seen), seen
+    assert any("/page2-" in u for u in seen), seen
     assert _dark(tmp_path / "c.png") < 60, "у кропі не смуга"
 
 
@@ -271,6 +278,52 @@ def test_foreign_host_from_a_pool_card_is_never_asked(tmp_path: Path, monkeypatc
     got = T.crop(run, "0002_f351120.jpg", 1, out=tmp_path / "c.png")
     assert "не серед відомих" in got["error"], got
     assert not seen
+
+
+def test_archium_frame_marked_upside_down_is_turned(tmp_path: Path, monkeypatch,
+                                                    ws_reset) -> None:
+    """Кадр із міткою EXIF «догори ногами» рушій бачив повернутим — і кроп теж."""
+    from PIL import Image
+
+    from nyshporka.search import textops as T
+    from nyshporka.sources.archium import ArchiumSource
+
+    run = _space(tmp_path, monkeypatch, page="0002_f351120.jpg",
+                 side={"fetched_from": "archium", "fetched_ref": "file:77"})
+    buf = io.BytesIO()
+    exif = Image.Exif()
+    exif[0x0112] = 3
+    _seen().transpose(Image.Transpose.ROTATE_180).save(buf, format="JPEG", exif=exif)
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda req: httpx.Response(200, content=buf.getvalue())))
+    monkeypatch.setattr(ON, "_archium_source", lambda code, site: ArchiumSource(
+        site=site, repo=code, fetcher=Fetcher(base=site.url, client=client, delay=0.0)))
+    got = T.crop(run, "0002_f351120.jpg", 1, with_next=False, pad=0, out=tmp_path / "c.png")
+    assert not got.get("error"), got
+    assert _dark(tmp_path / "c.png") < 60, "кроп із протилежного кута аркуша"
+
+
+def test_dead_network_is_asked_once_per_sheet(tmp_path: Path, monkeypatch, ws_reset) -> None:
+    """🔴 Мережа лежить: кроп — відмова словами, а наступна картка не чекає спроб наново."""
+    from nyshporka.search import textops as T
+
+    run = _space(tmp_path, monkeypatch, side={"commons_title": "Справа.pdf"})
+    calls: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(str(req.url))
+        raise httpx.ConnectError("мережі немає", request=req)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    src = CommonsSource(fetcher=Fetcher(base=BASE, client=client, delay=0.0, attempts=1))
+    monkeypatch.setattr(ON, "_commons_source", lambda: src)
+    first = T.crop(run, "2", 1, out=tmp_path / "a.png")
+    assert "Commons" in first["error"], first
+    asked = len(calls)
+    assert asked >= 1
+    second = T.crop(run, "2", 1, out=tmp_path / "b.png")
+    assert "щойно не відповів" in second["error"], second
+    assert len(calls) == asked, "друга картка знову пішла в мертву мережу"
 
 
 def test_archium_name_without_id_is_refused(tmp_path: Path, monkeypatch, ws_reset) -> None:
