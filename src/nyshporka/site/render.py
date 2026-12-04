@@ -27,7 +27,7 @@ from nyshporka.site import i18n as I18N
 from nyshporka.site.config import GENERATIONS, SOURCE_TYPES, SiteConfig
 from nyshporka.site.filters import hypothesis_status
 from nyshporka.site.filters import register as register_filters
-from nyshporka.site.privacy import redact_person, strip_notes
+from nyshporka.site.privacy import redact_family, redact_person, strip_notes
 from nyshporka.storage.files import (
     read_entity,
     read_family,
@@ -287,6 +287,10 @@ def _build(
     closed = {p.id for p in persons_raw if p.private} | hidden
     families = [_withhold_family_notes(f, closed, hidden if public else frozenset())
                 for f in families]
+    # 🔴 Далі всім виходам — лише редаговане: родини з живими з датами до
+    # десятиліття, особи через `redact_person`. Точна дата живого більше не має
+    # звідки взятись ні покажчику, ні сторінці місця, ні шлюбу в картці (#50).
+    families = [redact_family(f, closed) for f in families]
 
     # Persons.
     persons = [redact_person(p) for p in shown]
@@ -406,7 +410,7 @@ def _build(
         )
 
     # Families index — cards + jump-bar за літерою husband (або wife якщо husband порожній).
-    persons_by_id = {p.id: p for p in persons_raw}
+    persons_by_id = {p.id: redact_person(p) for p in persons_raw}
 
     def _pers(pid: str | None) -> Person | None:
         return persons_by_id.get(pid) if pid else None
@@ -441,6 +445,11 @@ def _build(
             ] if y
         ]
         pivot_year = min(years) if years else None
+        pivot_private = any(
+            _birth_year(x) == pivot_year and bool(getattr(_pers(x), "private", False))
+            for x in (f.husband, f.wife, f.hypothetical_husband, f.hypothetical_wife))
+        pivot_label = (_t("decade", y=pivot_year) if pivot_year and pivot_private
+                       else pivot_year)
         index_fams.append({
             "id": f.id,
             "husband_name": _shown_name(f.husband),
@@ -458,6 +467,7 @@ def _build(
             "letter": letter,
             "surname": surname,
             "pivot_year": pivot_year,
+            "pivot_label": pivot_label,
             "is_hypothetical": not (f.husband or f.wife) and bool(f.hypothetical_husband or f.hypothetical_wife),
         })
     index_fams.sort(key=lambda d: (
@@ -491,7 +501,7 @@ def _build(
     )
 
     # Places.
-    related_by_place = _places_related(places, shown)
+    related_by_place = _places_related(places, persons)
     place_tpl = env.get_template("place.md.j2")
     for pl in places:
         out = docs_dir / "places" / f"{pl.id}.md"
@@ -625,9 +635,9 @@ def _build(
     geojson_src = project_root / "data" / "derived" / "places.geojson"
     if geojson_src.exists():
         assets_dir.mkdir(parents=True, exist_ok=True)
+        gj = json.loads(geojson_src.read_text(encoding="utf-8"))
         if public:
             # Кожна точка мапи несе ПОІМЕННИЙ список осіб — прихованих звідти геть.
-            gj = json.loads(geojson_src.read_text(encoding="utf-8"))
             kept_places = {pl.id for pl in places}
             gj["features"] = [f for f in gj.get("features", [])
                               if (f.get("properties") or {}).get("id") in kept_places]
@@ -637,15 +647,19 @@ def _build(
                     props["persons"] = [
                         x for x in props["persons"] if x.get("id") not in hidden
                     ]
-            (assets_dir / "places.geojson").write_text(
-                json.dumps(gj, ensure_ascii=False), encoding="utf-8"
-            )
-        else:
-            shutil.copy2(geojson_src, assets_dir / "places.geojson")
+        # 🔴 Рік події живого — до десятиліття, як на його сторінці: reindex
+        # округлює `lived_*`, а `fact_year` ні (#50). Тут, а не лише в reindex,
+        # бо похідний файл може бути старішим за пакет.
+        _decade_geojson(gj, {p.id for p in persons_raw if p.private})
+        (assets_dir / "places.geojson").write_text(
+            json.dumps(gj, ensure_ascii=False), encoding="utf-8"
+        )
 
     # Безпечна копія graph.json: приватні особи без імен і точних років.
-    # Поряд — повна графа graph.full.json для локального dev-перегляду
-    # (під .gitignore, не публікується).
+    # 🔴 Повних `*.full.json` у docs немає: жоден скрипт сайту їх не читав, а
+    # в приватній збірці вони несли точні роки живих (#50). Старі — геть.
+    for name in ("graph.full.json", "tree.full.json"):
+        (assets_dir / name).unlink(missing_ok=True)
     graph_src = project_root / "data" / "derived" / "graph.json"
     if graph_src.exists():
         assets_dir.mkdir(parents=True, exist_ok=True)
@@ -654,10 +668,6 @@ def _build(
         (assets_dir / "graph.json").write_text(
             json.dumps(safe, ensure_ascii=False), encoding="utf-8"
         )
-        if not public:
-            (assets_dir / "graph.full.json").write_text(
-                json.dumps(raw_graph, ensure_ascii=False), encoding="utf-8"
-            )
 
     # Те саме для tree.json (нова multi-pane візуалізація).
     tree_src = project_root / "data" / "derived" / "tree.json"
@@ -669,10 +679,6 @@ def _build(
         (assets_dir / "tree.json").write_text(
             json.dumps(safe_tree, ensure_ascii=False), encoding="utf-8"
         )
-        if not public:
-            (assets_dir / "tree.full.json").write_text(
-                json.dumps(raw_tree, ensure_ascii=False), encoding="utf-8"
-            )
 
     # coverage.json для карти покриття джерел — публічний як є (без raw_path,
     # приватних осіб там немає).
@@ -773,6 +779,26 @@ def _used_sources_for(
         else:
             out.append({"id": sid, "title": sources_by_id[sid].title, "withheld": False})
     return out
+
+
+def _year_text(date: Any) -> str:
+    """Рік дати для підпису; дата, округлена редакцією, — десятиліттям («1990-х»)."""
+    if date is None or not date.value[:4].isdigit():
+        return ""
+    if date.precision == "decade":
+        return _t("decade", y=int(date.value[:4]) // 10 * 10)
+    return str(date.value[:4])
+
+
+def _decade_geojson(gj: dict[str, Any], private: set[str]) -> None:
+    """Роки подій приватних осіб у точках мапи — до десятиліття, без кінця діапазону."""
+    for feat in gj.get("features", []):
+        for x in (feat.get("properties") or {}).get("persons") or []:
+            if not isinstance(x, dict) or not (x.get("private") or x.get("id") in private):
+                continue
+            y = x.get("fact_year")
+            x["fact_year"] = y // 10 * 10 if isinstance(y, int) else None
+            x["fact_year_end"] = None
 
 
 def _first_year(p: Person, fact_type: str) -> str | None:
@@ -1175,7 +1201,7 @@ def _kin(person: Person, families_by_id: dict[str, Family],
                 "id": fid,
                 "partner": card(partner, partner_hyp) if partner else None,
                 "children": sorted(children, key=birth_key),
-                "year": marriage.date.value[:4] if marriage and marriage.date else "",
+                "year": _year_text(marriage.date) if marriage else "",
             })
         return out
 
@@ -1353,7 +1379,7 @@ def _places_related(places: list[Place], persons: list[Person]) -> dict[str, lis
     for p in persons:
         for f in p.facts:
             if f.place_id and f.place_id in result:
-                ctx_date = f.date.value[:4] if f.date else "—"
+                ctx_date = _year_text(f.date) or "—"
                 result[f.place_id].append(
                     {
                         "id": p.id,

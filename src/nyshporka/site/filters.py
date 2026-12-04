@@ -77,6 +77,9 @@ def _format_value(value: str, precision: str, lang: str = "uk") -> str:
         # «12 March 1868» читається всюди, тож формат один, лише назва місяця
         # мовою збірки.
         return f"{int(d)} {month} {y}" if lang != "de" else f"{int(d)}. {month} {y}"
+    if precision == "decade" and parts and parts[0].isdigit():
+        # Дата живого, уже округлена редакцією (`privacy`): «1990» тут — не рік.
+        return I18N.t(lang, "decade", y=int(parts[0]) // 10 * 10)
     if precision == "month" and len(parts) >= 2:
         y, m = parts[0], parts[1]
         try:

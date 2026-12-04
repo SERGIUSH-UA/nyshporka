@@ -623,3 +623,39 @@ def test_family_notes_with_a_living_member_stay_off_even_the_private_site(
                                  notes="вінчались на вулиці Ринок, 5"))
     docs = B.build(space, public=False, html=False).out / "docs"
     assert "вулиці Ринок" not in _text(docs)
+
+
+def _living_couple(space: Path) -> None:
+    """I9004 (1975) і I9005 (1973) живі, шлюб 13.06.1998 у PL9001 (#50)."""
+    _w(space, "persons", _p("I9004", "Оксана", "Тестова", "F", born="1975", private=True,
+                            parent_family="F9002", spouse_families=["F9003"]))
+    _w(space, "persons", _p("I9005", "Андрій", "Тестовий", "M", born="1973", private=True,
+                            spouse_families=["F9003"]))
+    _w(space, "families", Family(id="F9003", husband="I9005", wife="I9004", facts=[
+        Fact(type="marriage", date=GedDate(value="1998-06-13"), status="confirmed",
+             citations=_cite(), place_id="PL9001")]))
+
+
+def test_the_private_build_keeps_the_living_to_a_decade(space: Path) -> None:
+    """🔴 Приватна збірка: роки живих не точніше за десятиліття ніде — ні на
+    сторінках, ні в `assets/*` (#50)."""
+    _living_couple(space)
+    docs = B.build(space, public=False, html=False).out / "docs"
+    leaks = sorted(f"{f.relative_to(docs)}: {y}" for f in docs.rglob("*")
+                   if f.suffix in (".md", ".json", ".geojson")
+                   for y in ("1975", "1973", "1998") if y in f.read_text(encoding="utf-8"))
+    assert not leaks, "\n".join(leaks)
+    assert not list(docs.rglob("*.full.json"))
+    # Десятиліття лишається: приватна версія живих показує, а не стирає.
+    assert "1990-х" in (docs / "families" / "F9003.md").read_text(encoding="utf-8")
+    assert "1990-х" in (docs / "persons" / "I9005.md").read_text(encoding="utf-8")
+    assert "1970-х" in (docs / "families" / "index.md").read_text(encoding="utf-8")
+    assert "1970-х" in (docs / "places" / "PL9001.md").read_text(encoding="utf-8")
+
+
+def test_stale_full_json_is_removed_from_the_private_build(space: Path) -> None:
+    """Повна графа зі старої збірки не лишається в docs (#50)."""
+    out = B.build(space, public=False, html=False).out / "docs" / "assets"
+    (out / "tree.full.json").write_text("{}", encoding="utf-8")
+    B.build(space, public=False, html=False)
+    assert not (out / "tree.full.json").exists()

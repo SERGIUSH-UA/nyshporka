@@ -10,7 +10,7 @@ Canonical зберігає **повні** факти живих осіб. Це �
 
 from __future__ import annotations
 
-from nyshporka.models import Fact, Person
+from nyshporka.models import Fact, Family, Person
 
 
 def redact_person(p: Person) -> Person:
@@ -24,6 +24,19 @@ def redact_person(p: Person) -> Person:
             "notes": "_Особисті дані приховані для захисту приватності._",
         }
     )
+
+
+def redact_family(f: Family, closed: set[str] | frozenset[str]) -> Family:
+    """Родина, де хоч один член живий (`closed`), — з датами подій до десятиліття.
+
+    🔴 Точна дата шлюбу живих — те саме, що їхній рік народження: її видно на
+    сторінці родини, в «Житті» кожного з подружжя й у покажчиках. Члени — ті самі,
+    що в `tree.json` (подружжя й діти, гіпотетичні теж)."""
+    members = {x for x in (f.husband, f.wife, f.hypothetical_husband, f.hypothetical_wife,
+                           *f.children, *f.hypothetical_children) if x}
+    if not members & set(closed):
+        return f
+    return f.model_copy(update={"facts": [_redact_fact(x) for x in f.facts]})
 
 
 def strip_notes(facts: list[Fact]) -> list[Fact]:
