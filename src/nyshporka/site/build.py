@@ -31,7 +31,8 @@ from typing import Any
 from nyshporka.site import config as CFG
 from nyshporka.site import i18n as I18N
 from nyshporka.site import public as PUB
-from nyshporka.site.render import TEMPLATES, environment
+from nyshporka.site.privacy import STRICT, PrivateView, redact_person
+from nyshporka.site.render import TEMPLATES, environment, using_view
 from nyshporka.site.render import build as render_build
 
 ASSETS = Path(__file__).resolve().parent / "data" / "assets"
@@ -134,7 +135,8 @@ def install_assets(docs: Path, lang: str = I18N.DEFAULT) -> None:
 
 def write_pages(docs: Path, cfg: CFG.SiteConfig, rendered: Any, shown: list[Any],
                 places: list[Any], *, public: bool, templates_dirs: list[Path] | None = None,
-                pages: tuple[str, ...] = PAGES, lang: str = I18N.DEFAULT) -> dict[str, int]:
+                pages: tuple[str, ...] = PAGES, lang: str = I18N.DEFAULT,
+                view: PrivateView = STRICT) -> dict[str, int]:
     """Оглядові сторінки (головна, дерево, граф, мапа) і `assets/stats.json`.
 
     `rendered` — звіт `render.build`, `shown` — опубліковані особи. Повертає
@@ -151,7 +153,8 @@ def write_pages(docs: Path, cfg: CFG.SiteConfig, rendered: Any, shown: list[Any]
     (docs / "assets").mkdir(parents=True, exist_ok=True)
     (docs / "assets" / "stats.json").write_text(
         json.dumps({**counts, "year_min": y_min, "year_max": y_max}), encoding="utf-8")
-    env = environment(templates_dirs or [], lang)
+    with using_view(view):
+        env = environment(templates_dirs or [], lang)
     ctx = {
         "title": cfg.title, "description": cfg.description, "public": public,
         "counts": counts, "built": date.today().isoformat(),
@@ -212,6 +215,17 @@ def build(root: Path, *, public: bool = False, out: Path | None = None,
     title_guard = PUB.NameGuard({}, stems)
     templates_dirs = [root / cfg.templates] if cfg.templates else []
     shown = [p for p in persons if p.id not in hidden]
+    # Приватна збірка: кого вважати живим і що про нього показувати (`private:`).
+    view = STRICT if public else cfg.private
+    living: set[str] = set()
+    if not public:
+        living = {p.id for p in persons if p.private}
+        if view.who == "thresholds":
+            living |= PUB.hidden_ids(persons, cfg, PUB.lived_from(root), families)
+    # Оглядові сторінки рахують роки з тих самих редагованих карток, що й рендер.
+    shown_view = [redact_person(p.model_copy(update={"private": True})
+                                if p.id in living and not p.private else p, view)
+                  for p in shown]
 
     # 2. Кожна мова — окрема збірка тієї самої структури: основна в корені
     # `html`, решта в `html/<мова>`. Перемикач у шапці веде на ту саму сторінку.
@@ -228,9 +242,11 @@ def build(root: Path, *, public: bool = False, out: Path | None = None,
             hidden=hidden, drop_source_types=set(cfg.drop_source_types) if public else set(),
             source_filter=(lambda s: title_guard.hits(s.title)) if public else None,
             public=public, lang=lang,
-            private_filter=_private_source if public else None)
-        counts = write_pages(ldocs, cfg, rendered, shown, list(canon.places.values()),
-                             public=public, templates_dirs=templates_dirs, lang=lang)
+            private_filter=_private_source if public else None,
+            living=living, view=view)
+        counts = write_pages(ldocs, cfg, rendered, shown_view, list(canon.places.values()),
+                             public=public, templates_dirs=templates_dirs, lang=lang,
+                             view=view)
         if i == 0:
             rep.hidden = len(hidden)
             rep.withheld_sources = len(rendered.withheld_sources)

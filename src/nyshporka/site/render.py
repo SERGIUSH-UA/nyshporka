@@ -14,7 +14,8 @@ import contextvars
 import json
 import re
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -27,7 +28,14 @@ from nyshporka.site import i18n as I18N
 from nyshporka.site.config import GENERATIONS, SOURCE_TYPES, SiteConfig
 from nyshporka.site.filters import hypothesis_status
 from nyshporka.site.filters import register as register_filters
-from nyshporka.site.privacy import redact_family, redact_person, strip_notes
+from nyshporka.site.privacy import (
+    STRICT,
+    PrivateView,
+    family_members,
+    redact_family,
+    redact_person,
+    strip_notes,
+)
 from nyshporka.storage.files import (
     read_entity,
     read_family,
@@ -53,6 +61,23 @@ _LATIN_TO_CYR = {
 #: допоміжних функцій (роки, «приватна особа», стани гіпотез) беруть ту саму
 #: мову, що й шаблони, без параметра в кожній із них.
 _LANG: contextvars.ContextVar[str] = contextvars.ContextVar("site_lang", default=I18N.DEFAULT)
+
+
+#: Що приватна збірка показує про живих (`site.yml` → `private:`). Відкрита
+#: збірка завжди редагує за `STRICT`: живих там немає, а спільні з приватною
+#: частини (нотатки родин) мусять лишатись строгими.
+_VIEW: contextvars.ContextVar[PrivateView] = contextvars.ContextVar("site_private_view",
+                                                                    default=STRICT)
+
+
+@contextmanager
+def using_view(view: PrivateView) -> Iterator[None]:
+    """Правила живих на час збірки: рендер, сторінки й шаблони беруть їх звідси."""
+    token = _VIEW.set(view)
+    try:
+        yield
+    finally:
+        _VIEW.reset(token)
 
 
 def _t(key: str, **kw: Any) -> str:
@@ -99,6 +124,9 @@ def environment(templates_dirs: list[Path], lang: str | None = None) -> Environm
         keep_trailing_newline=True,
     )
     register_filters(env, lang or _LANG.get())
+    # Позначка живого й примітка головної кажуть «до десятиліття, без фото й
+    # нотаток» лише тоді, коли так і є; інакше — нейтрально (#49, R6).
+    env.globals["private_default"] = _VIEW.get().default
     return env
 
 
@@ -136,14 +164,23 @@ def build(
     gallery: str = "refs",
     lang: str = I18N.DEFAULT,
     private_filter: Callable[[Source], bool] | None = None,
+    living: set[str] | frozenset[str] | None = None,
+    view: PrivateView | None = None,
 ) -> RenderReport:
-    """Сторінки канону мовою `lang` (оболонка; дані канону — як є)."""
+    """Сторінки канону мовою `lang` (оболонка; дані канону — як є).
+
+    `living` — кого приватна збірка вважає живим (типово — `private: true`);
+    `view` — що вона про них показує (типово — `cfg.private`)."""
+    is_public = bool(hidden) if public is None else public
+    v = STRICT if is_public else (view or (cfg.private if cfg else STRICT))
     token = _LANG.set(lang if lang in I18N.LANGS else I18N.DEFAULT)
     try:
-        return _build(project_root, docs_dir=docs_dir, cfg=cfg, templates_dirs=templates_dirs,
-                      hidden=hidden, drop_source_types=drop_source_types,
-                      source_filter=source_filter, public=public, gallery=gallery,
-                      private_filter=private_filter)
+        with using_view(v):
+            return _build(project_root, docs_dir=docs_dir, cfg=cfg,
+                          templates_dirs=templates_dirs, hidden=hidden,
+                          drop_source_types=drop_source_types, source_filter=source_filter,
+                          public=public, gallery=gallery, private_filter=private_filter,
+                          living=None if is_public else living)
     finally:
         _LANG.reset(token)
 
@@ -160,6 +197,7 @@ def _build(
     public: bool | None = None,
     gallery: str = "refs",
     private_filter: Callable[[Source], bool] | None = None,
+    living: set[str] | frozenset[str] | None = None,
 ) -> RenderReport:
     """`public` (або непорожній `hidden`) вмикає відкриту збірку (report/public.py): цих осіб на сайті немає
     зовсім — ні сторінки, ні рядка в індексах, ні імені у вузлі дерева, ні сканів.
@@ -173,10 +211,17 @@ def _build(
     env = environment(templates_dirs or [])
     citing: dict[str, set[str]] = {}
 
+    view = _VIEW.get()
     persons_raw = sorted(
         (read_person(p) for p in (canonical / "persons").glob("*.md")),
         key=lambda x: x.id,
     )
+    # Живий за порогами (`who: thresholds`) — той самий живий, що й з прапорцем:
+    # усі перевірки `p.private` нижче, шаблони й позначка «Приватна особа» беруть
+    # його без окремої гілки. Канон не міняється.
+    living = frozenset(living or ()) | {p.id for p in persons_raw if p.private}
+    persons_raw = [p.model_copy(update={"private": True}) if p.id in living and not p.private
+                   else p for p in persons_raw]
     families = sorted(
         (read_family(p) for p in (canonical / "families").glob("*.md")),
         key=lambda x: x.id,
@@ -284,19 +329,21 @@ def _build(
     # 5» — адреса живої людини, як і нотатки її власної картки
     # (`privacy.redact_person`). Тут, а не в шаблоні, бо ті самі факти йдуть і в
     # «Життя» кожного з подружжя.
-    closed = {p.id for p in persons_raw if p.private} | hidden
-    families = [_withhold_family_notes(f, closed, hidden if public else frozenset())
+    closed = set(living) | hidden
+    families = [_withhold_family_notes(f, set(hidden) if view.notes else closed,
+                                       hidden if public else frozenset())
                 for f in families]
     # 🔴 Далі всім виходам — лише редаговане: родини з живими з датами до
     # десятиліття, особи через `redact_person`. Точна дата живого більше не має
     # звідки взятись ні покажчику, ні сторінці місця, ні шлюбу в картці (#50).
-    families = [redact_family(f, closed) for f in families]
+    families = [redact_family(f, closed, view) for f in families]
 
     # Persons.
-    persons = [redact_person(p) for p in shown]
+    persons = [redact_person(p, view) for p in shown]
     families_by_id = {f.id: f for f in families}
-    raw_by_id = {p.id: p for p in persons_raw}
-    card = _card_factory(raw_by_id, hidden)
+    # Картки родичів — з редагованих: рік у картці живого не точніший за його сторінку.
+    viewed_by_id = {p.id: redact_person(p, view) for p in persons_raw}
+    card = _card_factory(viewed_by_id, hidden)
     person_tpl = env.get_template("person.md.j2")
     for p in persons:
         if public and _touches_hidden(p, families_by_id, hidden):
@@ -305,7 +352,7 @@ def _build(
                      hidden if public else set())
         used = _used_sources_for(life, sources_by_id, published_sources)
         relations = _person_relations(p, families_by_id, person_names)
-        media_lines = [_media_line(m) for m in p.media] if not p.private else []
+        media_lines = [_media_line(m) for m in p.media] if view.media or not p.private else []
         out = docs_dir / "persons" / f"{p.id}.md"
         out.write_text(
             person_tpl.render(
@@ -410,7 +457,7 @@ def _build(
         )
 
     # Families index — cards + jump-bar за літерою husband (або wife якщо husband порожній).
-    persons_by_id = {p.id: redact_person(p) for p in persons_raw}
+    persons_by_id = viewed_by_id
 
     def _pers(pid: str | None) -> Person | None:
         return persons_by_id.get(pid) if pid else None
@@ -448,8 +495,8 @@ def _build(
         pivot_private = any(
             _birth_year(x) == pivot_year and bool(getattr(_pers(x), "private", False))
             for x in (f.husband, f.wife, f.hypothetical_husband, f.hypothetical_wife))
-        pivot_label = (_t("decade", y=pivot_year) if pivot_year and pivot_private
-                       else pivot_year)
+        pivot_label = (_t("decade", y=pivot_year)
+                       if pivot_year and pivot_private and view.dates == "decade" else pivot_year)
         index_fams.append({
             "id": f.id,
             "husband_name": _shown_name(f.husband),
@@ -563,7 +610,7 @@ def _build(
     cov_status_labels = {st["id"]: st["label"] for st in _COVERAGE_STATUSES}
     cov_rt_labels = {rt["id"]: rt["label"] for rt in _COVERAGE_RECORD_TYPES}
 
-    referenced_by_source = _sources_referenced(sources, shown, person_names)
+    referenced_by_source = _sources_referenced(sources, persons, person_names)
     source_tpl = env.get_template("source.md.j2")
     for s in sources:
         if public and citing.get(s.id, set()) & hidden:
@@ -650,14 +697,14 @@ def _build(
         # 🔴 Рік події живого — до десятиліття, як на його сторінці: reindex
         # округлює `lived_*`, а `fact_year` ні (#50). Тут, а не лише в reindex,
         # бо похідний файл може бути старішим за пакет.
-        _decade_geojson(gj, {p.id for p in persons_raw if p.private})
+        _living_geojson(gj, set(living), view)
         (assets_dir / "places.geojson").write_text(
             json.dumps(gj, ensure_ascii=False), encoding="utf-8"
         )
 
     # Родини з живим чи прихованим: їхні події не йдуть у дерево й граф, навіть
     # коли подія висить на тому з подружжя, хто не живий (#50).
-    closed_fams = {f.id: _family_members(f) for f in families if _family_members(f) & closed}
+    closed_fams = {f.id: family_members(f) for f in families if family_members(f) & closed}
     # Безпечна копія graph.json: приватні особи без імен і точних років.
     # 🔴 Повних `*.full.json` у docs немає: жоден скрипт сайту їх не читав, а
     # в приватній збірці вони несли точні роки живих (#50). Старі — геть.
@@ -667,7 +714,8 @@ def _build(
     if graph_src.exists():
         assets_dir.mkdir(parents=True, exist_ok=True)
         raw_graph = json.loads(graph_src.read_text(encoding="utf-8"))
-        safe = _redact_graph(raw_graph, hidden, public=public, closed_families=closed_fams)
+        safe = _redact_graph(raw_graph, hidden, public=public, closed_families=closed_fams,
+                             living=living, view=view)
         (assets_dir / "graph.json").write_text(
             json.dumps(safe, ensure_ascii=False), encoding="utf-8"
         )
@@ -677,9 +725,10 @@ def _build(
     if tree_src.exists():
         assets_dir.mkdir(parents=True, exist_ok=True)
         raw_tree = json.loads(tree_src.read_text(encoding="utf-8"))
-        _site_photos(raw_tree, project_root, assets_dir, public)
+        _site_photos(raw_tree, project_root, assets_dir, public,
+                     set() if view.media else set(living))
         safe_tree = _redact_tree_graph(raw_tree, hidden, public=public,
-                                       closed_families=closed_fams)
+                                       closed_families=closed_fams, living=living, view=view)
         (assets_dir / "tree.json").write_text(
             json.dumps(safe_tree, ensure_ascii=False), encoding="utf-8"
         )
@@ -794,15 +843,28 @@ def _year_text(date: Any) -> str:
     return str(date.value[:4])
 
 
-def _decade_geojson(gj: dict[str, Any], private: set[str]) -> None:
-    """Роки подій приватних осіб у точках мапи — до десятиліття, без кінця діапазону."""
+def _living_geojson(gj: dict[str, Any], living: set[str], view: PrivateView) -> None:
+    """Живі в точках мапи — за правилами `view`: рік події й життя, місце, тип факту.
+
+    Без місць (`places: false`) чи з неперелеченим типом факту запису живого в
+    точці немає зовсім: сама точка — це місце його події."""
     for feat in gj.get("features", []):
-        for x in (feat.get("properties") or {}).get("persons") or []:
-            if not isinstance(x, dict) or not (x.get("private") or x.get("id") in private):
-                continue
-            y = x.get("fact_year")
-            x["fact_year"] = y // 10 * 10 if isinstance(y, int) else None
-            x["fact_year_end"] = None
+        props = feat.get("properties") or {}
+        rows = props.get("persons")
+        if not isinstance(rows, list):
+            continue
+        kept = []
+        for x in rows:
+            if isinstance(x, dict) and (x.get("private") or x.get("id") in living):
+                if not view.places or not view.fact_allowed(x.get("fact_type")):
+                    continue
+                x["fact_year"] = view.year(x.get("fact_year"))
+                x["fact_year_end"] = view.year(x.get("fact_year_end")) if view.exact_years else None
+                for k in ("lived_from", "lived_to"):
+                    if k in x:
+                        x[k] = view.year(x[k])
+            kept.append(x)
+        props["persons"] = kept
 
 
 def _first_year(p: Person, fact_type: str) -> str | None:
@@ -1134,9 +1196,10 @@ def _person_relations(
 
 
 def _years_label(p: Person) -> str:
-    """«1802–1871», «н. 1802», «† 1871»; приватному — десятиліття народження."""
+    """«1802–1871», «н. 1802», «† 1871»; живому — за правилами `private:`
+    (типово десятиліття народження, `dates: none` — нічого)."""
     b, d = _first_year(p, "birth") or _first_year(p, "baptism"), _first_year(p, "death")
-    if p.private:
+    if p.private and not _VIEW.get().exact_years:
         return _t("years.decade", y=int(b) // 10 * 10) if b else ""
     if b and d:
         return f"{b}–{d}"
@@ -1353,7 +1416,7 @@ def _render_hypotheses(env: Environment, docs_dir: Path, hypotheses: list[Hypoth
 
 
 def _site_photos(raw_tree: dict[str, Any], project_root: Path, assets_dir: Path,
-                 public: bool) -> None:
+                 public: bool, drop: set[str] | None = None) -> None:
     """Фото вузлів дерева, придатні для сайту.
 
     Відкрита версія — без фото взагалі: родинні знімки й так не публікуються, а
@@ -1364,7 +1427,10 @@ def _site_photos(raw_tree: dict[str, Any], project_root: Path, assets_dir: Path,
         keep: str | None = None
         # Приватному дерево фото не покаже (`_anon`), тож і файла поруч бути
         # не мусить: консоль віддала б його за прямою адресою.
-        if url and not public and not n.get("private"):
+        # `drop` — чиїх фото не показувати (живі без `media: true`); без нього —
+        # усіх приватних, як завжди.
+        no_photo = n.get("private") if drop is None else n.get("id") in drop
+        if url and not public and not no_photo:
             if url.startswith(("http://", "https://")):
                 keep = url
             else:
@@ -1436,34 +1502,60 @@ def _anon(n: dict[str, Any], hidden: set[str] | frozenset[str]) -> dict[str, Any
     return out
 
 
-def _decade_view(n: dict[str, Any]) -> dict[str, Any]:
-    """Приватний у приватній збірці: ім'я, стать, зв'язки, роки до десятиліття.
+def _living_view(n: dict[str, Any], view: PrivateView = STRICT) -> dict[str, Any]:
+    """Живий у приватній збірці: ім'я, стать, зв'язки, роки за правилами `view`
+    (типово до десятиліття).
 
     Білий перелік, як і в `_anon`: нове поле вузла саме не потрапить на сайт.
-    Без фото й без кількості фактів."""
+    Без кількості фактів; фото — лише з `media: true`."""
     out = {k: v for k, v in n.items() if k in _NODE_KEEP | {"name", "sex", "initials"}}
-    out.update({"photo_url": None, "has_photo": False, "photo_stale_risk": False,
-                "fact_count": 0, "birth": n.get("birth_decade"), "death": n.get("death_decade"),
-                "birth_decade": n.get("birth_decade"), "death_decade": n.get("death_decade")})
+    keep_photo = view.media and bool(n.get("has_photo"))
+    no_dates = view.dates == "none"
+    out.update({"photo_url": n.get("photo_url") if keep_photo else None,
+                "has_photo": keep_photo, "photo_stale_risk": False, "fact_count": 0,
+                # Підпис вузла: «1970s» з reindex для десятиліття, точний рік — для full/year.
+                "birth": _node_year(n, "birth", view), "death": _node_year(n, "death", view),
+                "birth_decade": None if no_dates else n.get("birth_decade"),
+                "death_decade": None if no_dates else n.get("death_decade")})
+    if no_dates:
+        # Епоха мапи — теж рік, лише грубіший.
+        out["era_index"] = None
     return out
 
 
-def _redact_node(n: dict[str, Any], hidden: set[str] | frozenset[str], public: bool) -> dict[str, Any]:
-    """Прихований — завжди анонім; приватний — анонім у відкритій збірці, а в
-    приватній видимий з десятиліттями (контракт приватної версії)."""
+_decade_view = _living_view
+
+
+def _node_year(n: dict[str, Any], key: str, view: PrivateView) -> Any:
+    if view.dates == "none":
+        return None
+    return n.get(f"{key}_decade") if view.dates == "decade" else n.get(key)
+
+
+def _redact_node(n: dict[str, Any], hidden: set[str] | frozenset[str], public: bool,
+                 living: set[str] | frozenset[str] = frozenset(),
+                 view: PrivateView = STRICT) -> dict[str, Any]:
+    """Прихований — завжди анонім; живий — анонім у відкритій збірці, а в
+    приватній видимий за правилами `view` (контракт приватної версії)."""
     if n.get("id") in hidden or (public and n.get("private")):
         return _anon(n, hidden)
-    return _decade_view(n) if n.get("private") else n
+    if n.get("private") or n.get("id") in living:
+        return _living_view(n, STRICT if public else view)
+    return n
 
 
 def _closed_event(e: Any, private: set[str],
-                  closed_families: dict[str, set[str]]) -> bool:
+                  closed_families: dict[str, set[str]], view: PrivateView = STRICT) -> bool:
     """Подія живого чи прихованого — або шлюб родини, де такий є.
 
     Подія шлюбу висить на чоловікові (`husband or wife`), тож за `person_id` її
     не впізнати, коли живою є дружина. Старий похідний файл без `family_id` —
     шлюб кожного з подружжя закритої родини: грубо, але точна дата не втече."""
     if not isinstance(e, dict):
+        return False
+    if view.exact_years and view.fact_allowed(e.get("fact_type")):
+        # Приватна збірка з точними роками живих (`dates: full|year`) подію
+        # показує: рік у ній не точніший за сторінку.
         return False
     if e.get("person_id") in private:
         return True
@@ -1475,34 +1567,53 @@ def _closed_event(e: Any, private: set[str],
     return any(e.get("person_id") in m for m in closed_families.values())
 
 
+def closed_families_with(closed_families: dict[str, set[str]] | None,
+                         who: set[str] | frozenset[str]) -> dict[str, set[str]]:
+    """Ті з закритих родин, де є хтось із `who`."""
+    return {fid: m for fid, m in (closed_families or {}).items() if m & set(who)}
+
+
 def _redact_graph(raw: dict[str, Any], hidden: set[str] | frozenset[str] = frozenset(),
                   public: bool = True,
-                  closed_families: dict[str, set[str]] | None = None) -> dict[str, Any]:
+                  closed_families: dict[str, set[str]] | None = None,
+                  living: set[str] | frozenset[str] = frozenset(),
+                  view: PrivateView = STRICT) -> dict[str, Any]:
     """graph.json для сайту: у відкритій збірці приватні й приховані — вузли без
-    імені й років; у приватній — лише приховані (приватні з десятиліттями)."""
-    private = {n["id"] for n in raw.get("nodes", []) if n.get("private")} | set(hidden)
-    nodes = [_redact_node(n, hidden, public) for n in raw.get("nodes", [])]
+    імені й років; у приватній — лише приховані (живі за правилами `view`)."""
+    view = STRICT if public else view
+    private = ({n["id"] for n in raw.get("nodes", []) if n.get("private")} | set(hidden)
+               | set(living))
+    nodes = [_redact_node(n, hidden, public, living, view) for n in raw.get("nodes", [])]
+    # Прихованого не показує жоден `view`: його подія відкидається завжди.
     events = [e for e in raw.get("events", [])
-              if not _closed_event(e, private, closed_families or {})]
+              if not _closed_event(e, set(hidden), closed_families_with(closed_families, hidden))
+              and not _closed_event(e, private, closed_families or {}, view)]
     return {"nodes": nodes, "links": raw.get("links", []), "events": events}
 
 
 def _redact_tree_graph(raw: dict[str, Any], hidden: set[str] | frozenset[str] = frozenset(),
                        public: bool = True,
-                       closed_families: dict[str, set[str]] | None = None) -> dict[str, Any]:
+                       closed_families: dict[str, set[str]] | None = None,
+                       living: set[str] | frozenset[str] = frozenset(),
+                       view: PrivateView = STRICT) -> dict[str, Any]:
     """tree.json для сайту: приватні й приховані — вузли без імені й років,
     родини з ними — без року шлюбу, їхні події — геть. Топологія лишається,
     інакше дерево розривається."""
-    private = {n["id"] for n in raw.get("nodes", []) if n.get("private")} | set(hidden)
-    nodes = [_redact_node(n, hidden, public) for n in raw.get("nodes", [])]
+    view = STRICT if public else view
+    private = ({n["id"] for n in raw.get("nodes", []) if n.get("private")} | set(hidden)
+               | set(living))
+    nodes = [_redact_node(n, hidden, public, living, view) for n in raw.get("nodes", [])]
+    show_year = view.exact_years and view.fact_allowed("marriage")
     families = []
     for f in raw.get("families", []):
         members = {f.get(k) for k in ("husband_id", "wife_id", "hypothetical_husband_id",
                                       "hypothetical_wife_id")}
         members |= set(f.get("children_ids") or []) | set(f.get("hypothetical_children_ids") or [])
-        families.append({**f, "marriage_year": None} if members & private else f)
+        families.append({**f, "marriage_year": None}
+                        if members & set(hidden) or (members & private and not show_year) else f)
     events = [e for e in raw.get("events", [])
-              if not _closed_event(e, private, closed_families or {})]
+              if not _closed_event(e, set(hidden), closed_families_with(closed_families, hidden))
+              and not _closed_event(e, private, closed_families or {}, view)]
     meta = dict(raw.get("meta") or {})
     meta["redacted"] = True
     return {"meta": meta, "generations": raw.get("generations", {"min": 0, "max": 0}),

@@ -61,7 +61,7 @@ hide:
 {% if public %}
 <p class="nysh-note">{{ t("home.public") }}</p>
 {% else %}
-<p class="nysh-note nysh-note--warn">{{ t("home.private") }}</p>
+<p class="nysh-note nysh-note--warn">{{ t("home.private" if private_default else "home.private.custom") }}</p>
 {% endif %}
 <p class="nysh-meta">{{ t("home.built", d=built) }}</p>
 </section>

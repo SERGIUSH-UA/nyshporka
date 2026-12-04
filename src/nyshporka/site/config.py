@@ -20,7 +20,17 @@ eras:                     # фільтр мапи за роками подій
 languages: [uk, en, pl]   # мови сайту з перемикачем; без поля — усі сім, основна — language
 nav_after:                # власні сторінки з data/site/overlay/
   - {title: Історії, path: stories/index.md}
+private:                  # що ПРИВАТНА версія показує про живих; без розділу — як нижче
+  who: flag               # flag — лише `private: true`; thresholds — ще й за born_after/died_after
+  dates: decade           # full | year | decade | none (none — і з дерева, і з покажчиків)
+  places: true            # місця подій: народження, проживання, шлюбу
+  notes: false            # нотатки картки й `note` фактів; адреси (`RESI` → «Адреса: …») — з ними
+  media: false            # фото й медіа
+  facts: all              # all або перелік типів: [birth, marriage, occupation]
 ```
+
+Відкрита версія (`--public`) розділу `private:` не читає: живих там немає зовсім.
+Позначка «Приватна особа» на сторінці живого лишається за будь-яких налаштувань.
 """
 from __future__ import annotations
 
@@ -29,6 +39,9 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from nyshporka.site.privacy import STRICT, PrivateView
+from nyshporka.site.privacy import parse as parse_private
 
 CONFIG = Path("data") / "site" / "site.yml"
 OVERLAY = Path("data") / "site" / "overlay"
@@ -96,6 +109,8 @@ class SiteConfig:
     #: Тека власних шаблонів (відносно простору), що перекривають пакетні за
     #: іменем файлу. Порожньо — лише шаблони пакета.
     templates: str = ""
+    #: Що приватна версія показує про живих (`private:`); типово — як завжди.
+    private: PrivateView = STRICT
 
     def place_group(self, admin: list[str] | None) -> PlaceGroup:
         """Перша група, чий підрядок є в адмінподілі; інакше «Інше»."""
@@ -123,8 +138,12 @@ def load(root: Path) -> SiteConfig:
     if not isinstance(data, dict):
         raise ConfigError(f"{CONFIG.as_posix()}: очікувався словник полів")
     groups = [PlaceGroup(**g) for g in data.pop("place_groups", None) or []]
+    try:
+        private = parse_private(data.pop("private", None))
+    except ValueError as exc:
+        raise ConfigError(f"{CONFIG.as_posix()}: {exc}") from exc
     known = set(SiteConfig.__dataclass_fields__)
     unknown = sorted(set(data) - known)
     if unknown:
         raise ConfigError(f"{CONFIG.as_posix()}: невідомі поля {unknown}; є {sorted(known)}")
-    return SiteConfig(place_groups=groups, **data)
+    return SiteConfig(place_groups=groups, private=private, **data)
