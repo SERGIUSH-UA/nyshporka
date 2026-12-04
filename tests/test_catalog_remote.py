@@ -153,3 +153,42 @@ def test_nysh_update_honours_no_catalog(monkeypatch: pytest.MonkeyPatch) -> None
     assert called == []
     cli._catalog_step(check=True, skip=False)
     assert called == [1]
+
+
+def test_new_cut_of_a_pack_replaces_the_old_one(tmp_path: Path, catalog: Path) -> None:
+    """Новий зріз пака заміняє старий, а не лягає поруч.
+
+    Запит відкриває всі паки домену, тож `metrics-zkmk-2026.12` поруч зі
+    `metrics-zkmk-2026.10` подвоював би кожну знахідку метрик. Інший пак того
+    самого домену (`opys-…-f224` поруч з `opys-…-f315`) — окремий довідник і лишається.
+    """
+    from nyshporka.catalog import remote as R
+    from nyshporka.catalog import store as S
+
+    catalog.mkdir(parents=True)
+    _pack(catalog / "courtbooks-test-2026.09.sqlite", "courtbooks", "courtbooks-test-2026.09")
+    _pack(catalog / "courtbooks-other-2026.09.sqlite", "courtbooks", "courtbooks-other-2026.09")
+    _pack(catalog / "churches-test-2026.08.sqlite", "churches", "churches-test-2026.08")
+    src = tmp_path / "new"
+    src.mkdir()
+    _pack(src / "courtbooks-test-2026.10.sqlite", "courtbooks", "courtbooks-test-2026.10")
+    R.install_from(src)
+    assert sorted(p.name for p in catalog.glob("*.sqlite")) == [
+        "churches-test-2026.08.sqlite", "courtbooks-other-2026.09.sqlite",
+        "courtbooks-test-2026.10.sqlite"]
+    assert [p.pack_id for p in S.installed("courtbooks")] == [
+        "courtbooks-other-2026.09", "courtbooks-test-2026.10"]
+
+
+def test_an_old_cut_left_beside_the_new_one_is_not_read(catalog: Path) -> None:
+    """Версія до 0.49.14 клала новий зріз поруч зі старим: читається лише новіший."""
+    from nyshporka.catalog import store as S
+
+    catalog.mkdir(parents=True)
+    _pack(catalog / "metrics-zkmk-2026.10.sqlite", "metrics", "metrics-zkmk-2026.10")
+    _pack(catalog / "metrics-zkmk-2026.12.sqlite", "metrics", "metrics-zkmk-2026.12")
+    _pack(catalog / "courtbooks-a.sqlite", "courtbooks", "courtbooks-a")
+    _pack(catalog / "courtbooks-b.sqlite", "courtbooks", "courtbooks-b")
+    S.invalidate()
+    assert [p.pack_id for p in S.installed("metrics")] == ["metrics-zkmk-2026.12"]
+    assert [p.pack_id for p in S.installed("courtbooks")] == ["courtbooks-a", "courtbooks-b"]

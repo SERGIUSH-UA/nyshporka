@@ -137,6 +137,36 @@ def download(rel: CatalogRelease, dest: Path, *, timeout: float = 120.0,
     return out
 
 
+def _drop_older_cuts(dst: Path, new: Path) -> list[Path]:
+    """Прибрати з каталогу інші зрізи того самого пака, що й щойно поставлений.
+
+    🔴 Запит до домену відкриває КОЖЕН пак домену (`store.open_packs`), тож
+    `metrics-zkmk-2026.12` поруч із `metrics-zkmk-2026.10` подвоював видачу
+    метрик: досі новий зріз пака лягав поряд зі старим під іншим ім'ям. Чіпаємо
+    лише той самий пак (домен і `pack_id` без зрізу): сусідні паки домену
+    (`opys-cdiak-f224` і `opys-dahmo-f315`) — різні довідники, і вони лишаються.
+    Файл, який тримає відкритим інший процес, лишається до наступного разу.
+    """
+    meta = store._read_meta(new)
+    pid, dom = str(meta.get("pack_id") or ""), str(meta.get("domain") or "")
+    family = store.family(pid)
+    if not (pid and dom and family != pid):
+        return []
+    gone: list[Path] = []
+    for p in dst.glob("*.sqlite"):
+        if p == new:
+            continue
+        m = store._read_meta(p)
+        other = str(m.get("pack_id") or "")
+        if m.get("domain") == dom and other != pid and store.family(other) == family:
+            try:
+                p.unlink()
+                gone.append(p)
+            except OSError:
+                continue
+    return gone
+
+
 def install_from(src: Path, *, domain: str = "", origin: str = "") -> list[Path]:
     """Покласти паки з теки, `.zip` чи `.sqlite` у каталог. → поставлені файли.
 
@@ -163,6 +193,7 @@ def install_from(src: Path, *, domain: str = "", origin: str = "") -> list[Path]
             shutil.copy2(f, tmp)
             tmp.replace(target)
             done.append(target)
+            _drop_older_cuts(dst, target)
     finally:
         if tmpdir is not None:
             tmpdir.cleanup()

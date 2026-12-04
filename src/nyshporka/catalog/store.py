@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -178,7 +179,35 @@ def installed(domain: str = "") -> list[InstalledPack]:
                 taken=meta.get("taken", ""), rows=int(meta.get("rows") or 0),
                 size=size, note=meta.get("note", ""), problem=problem))
         _DISCO = (stamp, packs)
-    return [p for p in packs if not domain or p.domain == domain]
+    return [p for p in _newest_cuts(packs) if not domain or p.domain == domain]
+
+
+#: Зріз у кінці `pack_id`: `metrics-zkmk-2026.10` → пак `metrics-zkmk`, зріз `2026.10`.
+CUT = re.compile(r"-\d{4}\.\d{2}[a-z]?$")
+
+
+def family(pack_id: str) -> str:
+    """Пак без зрізу: `metrics-zkmk-2026.12` → `metrics-zkmk`."""
+    return CUT.sub("", pack_id)
+
+
+def _newest_cuts(packs: list[InstalledPack]) -> list[InstalledPack]:
+    """З кількох зрізів одного пака — лише найновіший.
+
+    🔴 Запит відкриває кожен пак домену, тож старий зріз поруч із новим
+    подвоював видачу. Новий зріз його прибирає при встановленні, але версія
+    пакета до 0.49.14 клала новий поруч, і такий файл лишився б назавжди.
+    Зіпсований зріз не витісняє цілого: інакше «зіпсовано» ховало б робочий пак.
+    """
+    best: dict[tuple[str, str], InstalledPack] = {}
+    for p in packs:
+        if p.problem or family(p.pack_id) == p.pack_id:
+            continue
+        k = (p.domain, family(p.pack_id))
+        if k not in best or p.pack_id > best[k].pack_id:
+            best[k] = p
+    return [p for p in packs if p.problem or family(p.pack_id) == p.pack_id
+            or best.get((p.domain, family(p.pack_id))) is p]
 
 
 #: З якого пака стоять каталоги — ім'я зрізу (`nyshporka-catalog-<дата>.zip`).
