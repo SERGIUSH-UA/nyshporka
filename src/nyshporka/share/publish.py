@@ -1177,7 +1177,9 @@ def _ponad_steliu(files: int, *, nbytes: int = 0) -> str:
 MIN_KADRIV_NA_ARKUSH = 0.75
 #: Номер справи з хвостом частини: «д. 502-2» каталогу FamilySearch лягав у
 #: ключ як справа `502_2`.
-_CHASTYNA_FS = re.compile(r"^(\d+[a-z]?)_(\d+)$")
+#: Справа зі зв'язкою теж буває частиною (ГААО ф.687 оп.1а: «53 св. 56» на двох
+#: плівках): `53sv56_2` у ключі, `53св56_2` у шифрі.
+_CHASTYNA_FS = re.compile(r"^(\d+[a-zа-яієїґ]?(?:sv\d+|св\d+)?)_(\d+)$")
 
 
 def chastyna_spravy(key: str, shifra: str, kadriv: int) -> str:

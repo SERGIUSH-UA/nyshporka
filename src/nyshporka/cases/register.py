@@ -61,8 +61,14 @@ _SHIFRA_RE = re.compile(
     rf"(?P<repo>{_REPO_LITERY}+(?:-{_REPO_LITERY}+)*)\.?\s+)?"
     rf"(?:{L.FOND_LABEL})?(?P<fond>{L.FOND_TOKEN})\s*[-–/\s]\s*"
     rf"(?:{L.OPYS_LABEL})?(?P<opys>{L.OPYS_TOKEN}|_)\s*[-–/\s]\s*"
-    rf"(?:{L.SPR_LABEL})?(?P<spr>[\w@]+)",
+    # Зв'язка з пробілами («687-1а-8 св. 38») — частина номера справи: без неї
+    # пошук брав «8» і мовчки зливав різні книги зв'язок (відгук порталу №37).
+    # Лише коли за нею кінець чи розділовий знак: «…-12 св. 40 мучеників» — назва.
+    rf"(?:{L.SPR_LABEL})?(?P<spr>{L.SPR_ZV_LOOSE}(?=\s*(?:$|[,;.()—–-]))|[\w@]+)",
     re.IGNORECASE)
+
+#: «св. 38» одразу після номера справи — можлива зв'язка (див. `casekey.SPR_TOKEN`).
+_ZV_AFTER_RE = re.compile(r"^\s*,?\s*(?:св|sv)\.?\s*\d+", re.IGNORECASE)
 
 #: Людські назви архівів → код репозиторію.
 #:
@@ -204,6 +210,13 @@ def parse_shifra(text: str, *, repo_hint: str = "") -> Shifra:
             f"після номера справи йде слово: «{m.group('spr')}». Відокремте шифру "
             f"від назви пробілом (напр. «… 261 Справа про …»). Літерний індекс "
             f"справи — одна літера: «ДАХмО 230-1-2а».")
+    if not casekey.split_zv(casekey.norm_part(m.group("spr")))[1] and _ZV_AFTER_RE.match(raw[m.end():]):
+        # «687-1а-8 св. 38 Ревизские…»: зв'язка це чи назва («св. 40 мучеників»),
+        # з рядка не видно, а вгадана справа «8» злила б книги різних зв'язок.
+        raise RegisterError(
+            f"після номера справи «{m.group('spr')}» стоїть «св.» з числом, а далі текст. "
+            f"Якщо це зв'язка, напишіть її злито: «{m.group('spr')}св<номер>» "
+            f"(«ГААО 687-1а-8св38»); якщо назва — відокремте шифру від назви.")
     word = (m.group("repo") or "").strip()
     repo = _repo_of_word(word) or _repo_of_word(repo_hint)
     if not repo:
@@ -211,8 +224,13 @@ def parse_shifra(text: str, *, repo_hint: str = "") -> Shifra:
     # 🔴 Фонд зводиться до канону ТІЄЮ САМОЮ функцією, що й у бібліотеці:
     # «Р-6129» кирилицею і «R-6129» латинкою — один фонд. Інакше та сама справа
     # заходила б у облік двома ключами залежно від того, яким письмом її набрали.
+    spr = str(m.group("spr")).lstrip("0") or "0"
+    if casekey.split_zv(casekey.norm_part(spr))[1]:
+        # Зв'язку — злито й кирилицею («8св38»): шифра їде в паспорт, а розбір
+        # прози (`library._SHIFRA_RE`) із «8 св. 38» узяв би справу «8».
+        spr = casekey.show_part(casekey.norm_part(spr))
     return Shifra(repo=repo, fond=str(L._norm_fond(m.group("fond"))),
-                  opys=m.group("opys"), spr=str(m.group("spr")).lstrip("0") or "0")
+                  opys=m.group("opys"), spr=spr)
 
 
 def read_sidecar(case_dir: Path) -> dict[str, Any]:

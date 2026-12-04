@@ -37,7 +37,9 @@ __all__ = [
     "OPYS_TOKEN",
     "SPR_LABEL",
     "SPR_TOKEN",
+    "SPR_ZV_LOOSE",
     "UNKNOWN",
+    "ZV_MARK",
     "CaseKey",
     "LegacyKeysError",
     "compatible",
@@ -56,6 +58,7 @@ __all__ = [
     "show_letter",
     "show_part",
     "show_shifra",
+    "split_zv",
     "stem",
 ]
 
@@ -78,7 +81,20 @@ OPYS_TOKEN = rf"(?:\d+[{LETTERS}]{{0,3}}|{UNKNOWN})"   # 1 · 24 · 4б · 5до
 #: Справа - ОДНА літера, і лише коли за нею не йде ще літера: у прозі шифра
 #: нічим не замикається («227-1-261Справа про…»), і літера-початок слова дала б
 #: фантомну справу `261С`. Злите слово літерою не стає: справа — `261`.
-SPR_TOKEN = rf"\d+(?:[{LETTERS}](?![{LETTERS}]))?"   # 8433 · 2а
+#:
+#: 🔴 ЗВ'ЯЗКА («связка», «св.») — одиниця зберігання, всередині якої номери справ
+#: починаються наново: у ГААО ф.687 оп.1а «8 св. 38» і «8 св. 29» — різні книги
+#: (відгук порталу №37, 04.12.2026). Без неї в ключі такі справи злипались під
+#: одну шифру, а сервер Супряги «38св48» не розбирав зовсім. Зв'язка — суфікс
+#: номера справи: у ключі `8sv38`, у показі `8св38`, частина FS — `8sv38_2`.
+#: У цеглині — лише ЗЛИТА форма (`38св48`, `38sv48`): розбори прози цю цеглину
+#: беруть без якорів, і «…-261 св. Миколая» зв'язкою ставати не мусить. Форми з
+#: пробілами («8 св. 38», «св. 38 д. 8») приймають лише розбори цілого рядка.
+ZV_MARK = "sv"
+SPR_TOKEN = (rf"\d+(?:[{LETTERS}](?![{LETTERS}])|[{LETTERS}](?=(?:св|sv)\d))?"
+             r"(?:(?:св|sv)\d+)?")   # 8433 · 2а · 38св48 · 8асв38
+#: Зв'язка з пробілами й крапкою — лише для заякорених розборів (див. вище).
+SPR_ZV_LOOSE = rf"\d+[{LETTERS}]?\s*,?\s*(?:св|sv)\.?\s*\d+"   # 8 св. 38 · 8, св.38
 
 #: Позначки полів перед номером: «ф.315 оп.1 спр.8433», «Ф. 211 Оп. 3 Д. 140»,
 #: румунське «inv.». Ті самі для всіх розборів — інакше `nysh case` приймав
@@ -154,12 +170,27 @@ def norm_part(s: object) -> str | None:
     if s is None or s == "":
         return None
     out = str(s).strip().lower().lstrip("0") or "0"
+    # Зв'язка: «38св48», «8 св. 38», «8а, св. 038» → `38sv48`, `8sv38`, `8asv38`.
+    z = _ZV_RE.match(out)
+    if z:
+        return f"{norm_part(z.group(1))}{ZV_MARK}{z.group(2).lstrip('0') or '0'}{z.group(3) or ''}"
     m = _TAIL_RE.match(out)
     if m:
         folded = _fold_letters(m.group(2))
         if folded:
             out = m.group(1) + folded
     return out
+
+
+#: Справа зі зв'язкою, уже в нижньому регістрі: номер (з літерою) і номер зв'язки.
+_ZV_RE = re.compile(r"^(\d+[^\W\d_]?)\s*,?\s*(?:св|sv)\.?\s*(\d+)(_\d+)?$")
+
+
+def split_zv(spr: object) -> tuple[str, str]:
+    """Справа ключа → (номер справи, номер зв'язки або ``""``): `8sv38` → (`8`, `38`)."""
+    s = str(spr or "").strip().lower()
+    z = _ZV_RE.match(s)
+    return (z.group(1), z.group(2)) if z else (s, "")
 
 
 _GLUED_RE = re.compile(rf"^\d+[{LETTERS}]{{2,}}$", re.IGNORECASE)
@@ -182,6 +213,9 @@ def show_part(s: object) -> str:
     (`GP35`, `@збірка`) лишається, як є, лише в нижньому регістрі.
     """
     low = str(s or "").strip().lower()
+    z = _ZV_RE.match(low)
+    if z:   # `8sv38` → `8св38`, `8asv38` → `8асв38`, `53sv56_2` → `53св56_2`
+        return f"{show_part(z.group(1))}св{z.group(2)}{z.group(3) or ''}"
     m = re.match(r"^(\d+)([a-z]+)$", low)
     return m.group(1) + m.group(2).translate(_UNFOLD_TR) if m else low
 
@@ -189,7 +223,7 @@ def show_part(s: object) -> str:
 #: Латинський префікс фонду в ключі → кириличний, як його пише архів
 #: (обернене до `_FOND_PREFIX_TO_LAT`; латинська `C` лишається собою).
 _FOND_PREFIX_SHOW = {"R": "Р", "P": "П", "F": "Ф", "S": "С"}
-_SHOW_NUM_RE = re.compile(r"^\d+[a-z]+$", re.IGNORECASE)
+_SHOW_NUM_RE = re.compile(r"^\d+[a-z]*(?:sv\d+(?:_\d+)?)?$", re.IGNORECASE)
 _CYR_RE = re.compile(r"[А-ЯҐЄІЇа-яґєії]")
 
 

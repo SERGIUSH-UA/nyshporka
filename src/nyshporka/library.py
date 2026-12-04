@@ -41,6 +41,7 @@ from nyshporka.core.casekey import OPYS_LABEL as OPYS_LABEL
 from nyshporka.core.casekey import OPYS_TOKEN as OPYS_TOKEN
 from nyshporka.core.casekey import SPR_LABEL as SPR_LABEL
 from nyshporka.core.casekey import SPR_TOKEN as SPR_TOKEN
+from nyshporka.core.casekey import SPR_ZV_LOOSE as SPR_ZV_LOOSE
 from nyshporka.core.workspace import workspace
 from nyshporka.models import Source
 from nyshporka.storage.files import read_source
@@ -287,7 +288,9 @@ _ADDR_RE = re.compile(
     rf"^(?:(?P<repo>[A-Za-zА-Яа-яЄІЇҐєіїґ'’]{{2,}})\.?\s*[-–/\s,]\s*)?"
     rf"(?:{FOND_LABEL})?(?P<fond>{FOND_TOKEN})"
     rf"{_addr_sep(OPYS_LABEL)}(?P<opys>{OPYS_TOKEN})"
-    rf"{_addr_sep(SPR_LABEL)}(?P<spr>{SPR_TOKEN})$", re.IGNORECASE)
+    # Зв'язка в архівному порядку — між описом і справою: «оп.1а св.38 д.8».
+    rf"(?:(?:\s*[,;]\s*|\s+)(?:св|sv)\.?\s*(?P<zv>\d+))?"
+    rf"{_addr_sep(SPR_LABEL)}(?P<spr>{SPR_ZV_LOOSE}|{SPR_TOKEN})$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -339,6 +342,8 @@ def parse_address(value: str) -> Address | None:
     fond = _norm_fond(m.group("fond"))
     opys = _norm_spr(m.group("opys"))
     spr = _norm_spr(m.group("spr"))
+    if m.group("zv") and spr and not _ck.split_zv(spr)[1]:
+        spr = _norm_spr(f"{spr}св{m.group('zv')}")
     if not (fond and opys and spr):
         return None
     word = m.group("repo") or ""
