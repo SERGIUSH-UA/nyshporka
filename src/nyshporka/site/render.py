@@ -655,6 +655,9 @@ def _build(
             json.dumps(gj, ensure_ascii=False), encoding="utf-8"
         )
 
+    # Родини з живим чи прихованим: їхні події не йдуть у дерево й граф, навіть
+    # коли подія висить на тому з подружжя, хто не живий (#50).
+    closed_fams = {f.id: _family_members(f) for f in families if _family_members(f) & closed}
     # Безпечна копія graph.json: приватні особи без імен і точних років.
     # 🔴 Повних `*.full.json` у docs немає: жоден скрипт сайту їх не читав, а
     # в приватній збірці вони несли точні роки живих (#50). Старі — геть.
@@ -664,7 +667,7 @@ def _build(
     if graph_src.exists():
         assets_dir.mkdir(parents=True, exist_ok=True)
         raw_graph = json.loads(graph_src.read_text(encoding="utf-8"))
-        safe = _redact_graph(raw_graph, hidden, public=public)
+        safe = _redact_graph(raw_graph, hidden, public=public, closed_families=closed_fams)
         (assets_dir / "graph.json").write_text(
             json.dumps(safe, ensure_ascii=False), encoding="utf-8"
         )
@@ -675,7 +678,8 @@ def _build(
         assets_dir.mkdir(parents=True, exist_ok=True)
         raw_tree = json.loads(tree_src.read_text(encoding="utf-8"))
         _site_photos(raw_tree, project_root, assets_dir, public)
-        safe_tree = _redact_tree_graph(raw_tree, hidden, public=public)
+        safe_tree = _redact_tree_graph(raw_tree, hidden, public=public,
+                                       closed_families=closed_fams)
         (assets_dir / "tree.json").write_text(
             json.dumps(safe_tree, ensure_ascii=False), encoding="utf-8"
         )
@@ -1452,19 +1456,40 @@ def _redact_node(n: dict[str, Any], hidden: set[str] | frozenset[str], public: b
     return _decade_view(n) if n.get("private") else n
 
 
+def _closed_event(e: Any, private: set[str],
+                  closed_families: dict[str, set[str]]) -> bool:
+    """Подія живого чи прихованого — або шлюб родини, де такий є.
+
+    Подія шлюбу висить на чоловікові (`husband or wife`), тож за `person_id` її
+    не впізнати, коли живою є дружина. Старий похідний файл без `family_id` —
+    шлюб кожного з подружжя закритої родини: грубо, але точна дата не втече."""
+    if not isinstance(e, dict):
+        return False
+    if e.get("person_id") in private:
+        return True
+    if e.get("fact_type") != "marriage":
+        return False
+    fid = e.get("family_id")
+    if fid is not None:
+        return fid in closed_families
+    return any(e.get("person_id") in m for m in closed_families.values())
+
+
 def _redact_graph(raw: dict[str, Any], hidden: set[str] | frozenset[str] = frozenset(),
-                  public: bool = True) -> dict[str, Any]:
+                  public: bool = True,
+                  closed_families: dict[str, set[str]] | None = None) -> dict[str, Any]:
     """graph.json для сайту: у відкритій збірці приватні й приховані — вузли без
     імені й років; у приватній — лише приховані (приватні з десятиліттями)."""
     private = {n["id"] for n in raw.get("nodes", []) if n.get("private")} | set(hidden)
     nodes = [_redact_node(n, hidden, public) for n in raw.get("nodes", [])]
     events = [e for e in raw.get("events", [])
-              if not (isinstance(e, dict) and e.get("person_id") in private)]
+              if not _closed_event(e, private, closed_families or {})]
     return {"nodes": nodes, "links": raw.get("links", []), "events": events}
 
 
 def _redact_tree_graph(raw: dict[str, Any], hidden: set[str] | frozenset[str] = frozenset(),
-                       public: bool = True) -> dict[str, Any]:
+                       public: bool = True,
+                       closed_families: dict[str, set[str]] | None = None) -> dict[str, Any]:
     """tree.json для сайту: приватні й приховані — вузли без імені й років,
     родини з ними — без року шлюбу, їхні події — геть. Топологія лишається,
     інакше дерево розривається."""
@@ -1476,7 +1501,8 @@ def _redact_tree_graph(raw: dict[str, Any], hidden: set[str] | frozenset[str] = 
                                       "hypothetical_wife_id")}
         members |= set(f.get("children_ids") or []) | set(f.get("hypothetical_children_ids") or [])
         families.append({**f, "marriage_year": None} if members & private else f)
-    events = [e for e in raw.get("events", []) if e.get("person_id") not in private]
+    events = [e for e in raw.get("events", [])
+              if not _closed_event(e, private, closed_families or {})]
     meta = dict(raw.get("meta") or {})
     meta["redacted"] = True
     return {"meta": meta, "generations": raw.get("generations", {"min": 0, "max": 0}),

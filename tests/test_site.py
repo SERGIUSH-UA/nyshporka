@@ -625,32 +625,56 @@ def test_family_notes_with_a_living_member_stay_off_even_the_private_site(
     assert "вулиці Ринок" not in _text(docs)
 
 
-def _living_couple(space: Path) -> None:
-    """I9004 (1975) і I9005 (1973) живі, шлюб 13.06.1998 у PL9001 (#50)."""
+
+def _living_couple(space: Path, *, mixed: bool = False) -> None:
+    """Шлюб 13.06.1998 у PL9001 (#50). Дружина I9004 (1975) жива; чоловік I9005 —
+    живий (1973) або, у змішаній родині, без прапорця (1940), а шлюб тоді
+    гіпотеза: така подія висить на чоловікові, не на живій дружині."""
     _w(space, "persons", _p("I9004", "Оксана", "Тестова", "F", born="1975", private=True,
                             parent_family="F9002", spouse_families=["F9003"]))
-    _w(space, "persons", _p("I9005", "Андрій", "Тестовий", "M", born="1973", private=True,
+    _w(space, "persons", _p("I9005", "Андрій", "Тестовий", "M",
+                            born="1940" if mixed else "1973", private=not mixed,
                             spouse_families=["F9003"]))
     _w(space, "families", Family(id="F9003", husband="I9005", wife="I9004", facts=[
-        Fact(type="marriage", date=GedDate(value="1998-06-13"), status="confirmed",
+        Fact(type="marriage", date=GedDate(value="1998-06-13"),
+             status="hypothesis" if mixed else "confirmed",
              citations=_cite(), place_id="PL9001")]))
 
 
-def test_the_private_build_keeps_the_living_to_a_decade(space: Path) -> None:
+def _years_in(root: Path, years: tuple[str, ...], suffixes: tuple[str, ...]) -> list[str]:
+    return sorted(f"{f.relative_to(root)}: {y}" for f in root.rglob("*") if f.suffix in suffixes
+                  for y in years if y in f.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("mixed", [False, True], ids=["both-living", "one-living"])
+def test_the_private_build_keeps_the_living_to_a_decade(space: Path, mixed: bool) -> None:
     """🔴 Приватна збірка: роки живих не точніше за десятиліття ніде — ні на
     сторінках, ні в `assets/*` (#50)."""
-    _living_couple(space)
+    _living_couple(space, mixed=mixed)
     docs = B.build(space, public=False, html=False).out / "docs"
-    leaks = sorted(f"{f.relative_to(docs)}: {y}" for f in docs.rglob("*")
-                   if f.suffix in (".md", ".json", ".geojson")
-                   for y in ("1975", "1973", "1998") if y in f.read_text(encoding="utf-8"))
+    years = ("1975", "1998") if mixed else ("1975", "1973", "1998")
+    leaks = _years_in(docs, years, (".md", ".json", ".geojson"))
     assert not leaks, "\n".join(leaks)
     assert not list(docs.rglob("*.full.json"))
     # Десятиліття лишається: приватна версія живих показує, а не стирає.
     assert "1990-х" in (docs / "families" / "F9003.md").read_text(encoding="utf-8")
     assert "1990-х" in (docs / "persons" / "I9005.md").read_text(encoding="utf-8")
-    assert "1970-х" in (docs / "families" / "index.md").read_text(encoding="utf-8")
     assert "1970-х" in (docs / "places" / "PL9001.md").read_text(encoding="utf-8")
+    if not mixed:
+        assert "1970-х" in (docs / "families" / "index.md").read_text(encoding="utf-8")
+
+
+def test_the_private_html_keeps_the_living_to_a_decade(space: Path) -> None:
+    """Те саме по готовому `html`: MkDocs індексує текст сторінок у
+    `search_index.json` (#50)."""
+    (space / CFG.CONFIG).parent.mkdir(parents=True, exist_ok=True)
+    (space / CFG.CONFIG).write_text("languages: [uk]\n", encoding="utf-8")
+    _living_couple(space, mixed=True)
+    html = B.build(space, public=False, html=True).out / "html"
+    assert (html / "search" / "search_index.json").is_file()
+    leaks = _years_in(html, ("1975", "1998"), (".html", ".json", ".geojson"))
+    assert not leaks, "\n".join(leaks)
+    assert not list(html.rglob("*.full.json"))
 
 
 def test_stale_full_json_is_removed_from_the_private_build(space: Path) -> None:

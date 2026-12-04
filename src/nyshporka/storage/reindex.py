@@ -731,6 +731,8 @@ def _build_events(persons: list[Person], families: list[Family]) -> list[dict[st
                     "year": int(year),
                     "label": f"Шлюб (гіпотеза) — {fam.id}",
                     "person_id": fam.husband or fam.wife,
+                    # Подія родини, а не особи: сайт ховає її за складом родини.
+                    "family_id": fam.id,
                     "fact_type": "marriage",
                     "status": f.status,
                 }
