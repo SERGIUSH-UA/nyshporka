@@ -375,7 +375,9 @@ def _build(
                      hidden if public else set())
         used = _used_sources_for(life, sources_by_id, published_sources)
         relations = _person_relations(p, families_by_id, person_names)
-        media_lines = [_media_line(m) for m in p.media] if view.media or not p.private else []
+        media_lines = ([_media_line(m) for m in p.media
+                        if not public or not _file_less(m)]
+                       if view.media or not p.private else [])
         out = docs_dir / "persons" / f"{p.id}.md"
         out.write_text(
             person_tpl.render(
@@ -1077,6 +1079,12 @@ def _public_citation_docs(project_root: Path, docs_dir: Path,
 
 _MEDIA_LOCAL = {"photo": "локальне фото", "document": "документ у сторі доказів",
                 "other": "локальний файл"}
+
+
+def _file_less(m: MediaRef) -> bool:
+    """Медіа з дерева без файлу (#47): є лише ID у програмі родоводу. Відкритий сайт
+    його не показує — зовнішніх ID назовні не даємо (#44), а без ID рядок порожній."""
+    return not (m.url or m.path or m.sha256)
 
 
 def _media_line(m: MediaRef) -> str:

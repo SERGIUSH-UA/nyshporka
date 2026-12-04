@@ -181,3 +181,12 @@ def test_check_warns_on_empty_and_duplicate_media(gspace: Path) -> None:
         MediaRef(external_id="ANC:X", caption="вдруге")]}))
     codes = [i.code for i in C.check(gspace).issues if i.where == maria.id]
     assert codes.count("media_empty") == 1 and codes.count("media_duplicate") == 1
+
+
+def test_the_public_site_does_not_show_media_without_a_file(gspace: Path) -> None:
+    _import(gspace)
+    html = B.build(gspace, public=True, html=True).out / "html"
+    text = "\n".join(f.read_text(encoding="utf-8") for f in html.rglob("*")
+                     if f.is_file() and f.suffix in (".html", ".json"))
+    assert "1234-ABCD" not in text and "PORT-1" not in text
+    assert "https://example.org/ivan.jpg" in text
