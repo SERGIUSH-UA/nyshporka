@@ -32,6 +32,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ValidationError
 
 from nyshporka.models import Family, GedDate, Hypothesis, Person, Place, Source
+from nyshporka.models import kin as K
 from nyshporka.models.fact import AFTER_DEATH
 from nyshporka.models.hypothesis import MAX_HITS
 from nyshporka.storage.files import read_entity
@@ -82,7 +83,8 @@ _FACT_UK = {"birth": "народження", "death": "смерті", "marriage"
             "confirmation": "конфірмації", "probate": "спадкової справи", "will": "заповіту",
             "cremation": "кремації", "engagement": "заручин", "graduation": "випуску",
             "retirement": "виходу на пенсію", "description": "зовнішності",
-            "title": "титулу", "other": "іншого виду"}
+            "title": "титулу", "adoption": "усиновлення",
+            "guardianship": "опіки", "other": "іншого виду"}
 
 #: Подія, що не буває раніше за іншу: (раніша, пізніша, речення для людини).
 #: 🔴 Лише WARN. Дати сюди найчастіше приходять із чужих дерев, а людина могла
@@ -308,6 +310,7 @@ def check(root: Path, *, hash_evidence: bool = False) -> Report:
     canon = load(root, report)
     report.canon = canon
     _links(canon, report)
+    _kin(canon, report)
     _chronology(canon, report)
     _refs(canon, report)
     _citations(canon, report)
@@ -419,7 +422,7 @@ def _links(c: Canon, r: Report) -> None:
         for cid in f.children:
             if cid not in P:
                 r.add("ERROR", "missing_ref", fid, f"children → немає {cid}")
-            elif P[cid].parent_family != fid:
+            elif P[cid].parent_family != fid and fid not in P[cid].other_parent_families:
                 r.add("WARN", "one_sided", fid,
                       f"children містить {cid}, але в нього parent_family = "
                       f"{P[cid].parent_family}",
@@ -443,13 +446,89 @@ def _links(c: Canon, r: Report) -> None:
         for cid in f.hypothetical_children:
             if cid not in P:
                 r.add("ERROR", "missing_ref", fid, f"hypothetical_children → немає {cid}")
-            elif fid not in (P[cid].hypothetical_parent_family, P[cid].parent_family):
+            elif fid not in (P[cid].hypothetical_parent_family, P[cid].parent_family,
+                             *P[cid].other_parent_families):
                 r.add("WARN", "one_sided", fid,
                       f"hypothetical_children містить {cid}, але його "
                       f"(hypothetical_)parent_family вказує деінде",
                       say=f"Гіпотетична дитина родини {fid}, а в картці дитини "
                           f"батьківська родина інша",
                       who=cid)
+
+
+#: Нерідний зв'язок — для `kin_primary`: `unknown` нерідним не вважаємо.
+_NONBIRTH_KNOWN = frozenset({"adopted", "step", "foster", "guardian", "sealing", "other"})
+#: Факт, що каже про нерідний зв'язок, і тип зв'язку, що мав би бути поруч (R9).
+_KIN_FACTS = {"adoption": "adopted", "guardianship": "guardian"}
+
+
+def _kin(c: Canon, r: Report) -> None:
+    """Нерідні батьки (#43): кілька батьківських родин і тип зв'язку дитини з
+    кожним із батьків. Тип читаємо лише через `models.kin`."""
+    P, F = c.persons, c.families
+    for pid, p in P.items():
+        for fid in p.other_parent_families:
+            if fid not in F:
+                r.add("ERROR", "missing_ref", pid, f"other_parent_families → немає {fid}")
+                continue
+            fam = F[fid]
+            if fid == p.parent_family:
+                r.add("ERROR", "kin_conflict", pid,
+                      f"{fid} і в parent_family, і в other_parent_families",
+                      say=f"Родина {fid} записана і рідною, і нерідною")
+            if pid not in fam.children and pid not in fam.hypothetical_children:
+                r.add("WARN", "one_sided", pid,
+                      f"other_parent_families містить {fid}, але в {fid}.children її немає",
+                      say=f"Батьківська родина {fid} не має цієї особи серед дітей")
+            elif pid not in fam.child_relations:
+                r.add("WARN", "kin_unknown", fid,
+                      f"{pid} в other_parent_families, а в child_relations типу немає",
+                      say="Дитину записано в другій батьківській родині, а тип зв'язку "
+                          "(мачуха, опікун, прийомні) — ні",
+                      who=pid)
+        if p.other_parent_families and not p.parent_family:
+            r.add("WARN", "kin_no_primary", pid,
+                  "є other_parent_families, а parent_family немає",
+                  say="Нерідні батьки записані, а рідна (основна) родина — ні")
+        if p.parent_family in F:
+            rel = K.relation(F[p.parent_family], pid, p)
+            if rel.father in _NONBIRTH_KNOWN and rel.mother in _NONBIRTH_KNOWN:
+                r.add("WARN", "kin_primary", pid,
+                      f"parent_family {p.parent_family} нерідна з обох боків "
+                      f"({rel.father}/{rel.mother})",
+                      say=f"Основною батьківською стоїть нерідна родина {p.parent_family}")
+        families = [F[f] for f in K.parent_families(p) if f in F]
+        kinds = {K.of_side(K.relation(f, pid, p), side) for f in families
+                 for side in ("father", "mother")}
+        facts = {f.type for f in p.facts}
+        for fact, kind in _KIN_FACTS.items():
+            if fact in facts and kind not in kinds:
+                r.add("INFO", "kin_fact", pid,
+                      f"факт {fact}, а родини з {kind} у child_relations немає",
+                      say=f"Є факт {_FACT_UK[fact]}, а батьківської родини з цим типом "
+                          f"зв'язку немає")
+            elif kind in kinds and fact not in facts:
+                r.add("INFO", "kin_fact", pid,
+                      f"зв'язок {kind} без факту {fact}",
+                      say=f"Зв'язок «{kind}» записано, а факту {_FACT_UK[fact]} з датою "
+                          f"й цитатою немає")
+    for fid, f in F.items():
+        kids = {*f.children, *f.hypothetical_children}
+        for cid, rel in f.child_relations.items():
+            if cid not in kids:
+                r.add("ERROR", "kin_conflict", fid,
+                      f"child_relations має {cid}, якого немає в children",
+                      say=f"Тип зв'язку записано для {cid}, а серед дітей родини його немає")
+                continue
+            for side, kind, other, partner in (("father", rel.father, rel.mother, f.wife),
+                                               ("mother", rel.mother, rel.father, f.husband)):
+                # Вітчим — чоловік рідної матері: без неї в родині «step» ні до кого.
+                if kind == "step" and not (partner and other == "birth"):
+                    r.add("WARN", "kin_step", fid,
+                          f"{cid}: {side} step, а рідного з другого боку немає",
+                          say=("Вітчим" if side == "father" else "Мачуха")
+                              + " без рідного батька чи матері в тій самій родині",
+                          who=cid)
 
 
 def _chronology(c: Canon, r: Report) -> None:
@@ -520,7 +599,9 @@ def _chronology(c: Canon, r: Report) -> None:
                 continue
             for role, who, top in (("батько", f.husband, MAX_FATHER_AGE),
                                    ("мати", f.wife, MAX_MOTHER_AGE)):
-                if not who:
+                # Вік і смерть до народження міряються лише рідним: мачуха могла
+                # народитись після пасинка, опікун — померти до народження онука.
+                if not who or K.parent_relation(f, cid, who, c.persons.get(cid)) != "birth":
                     continue
                 b, d = births.get(who), deaths.get(who)
                 if b:

@@ -63,6 +63,9 @@ def test_filled_new_fields_are_written_and_read_back(tmp_path: Path) -> None:
 #: немає в картці, і її читає старіша версія пакета. Розширювати цей перелік —
 #: свідомо міняти формат картки для всіх канонів.
 ALWAYS_WRITTEN = {
+    # Нова модель #43: живе лише всередині `Family.child_relations`, яке саме
+    # в OMIT_IF_DEFAULT, тож старі картки її не мають.
+    "ChildRelation": {"father", "mother"},
     "Citation": {"accessed", "confidence", "note", "page", "quote", "source_id"},
     "CoverageSpan": {"note", "parish", "place_ids", "record_types", "region", "settlements",
                      "status", "year_from", "year_to"},

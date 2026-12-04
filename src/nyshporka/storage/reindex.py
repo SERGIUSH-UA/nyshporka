@@ -21,12 +21,14 @@ from nyshporka.models import (
     Citation,
     Fact,
     Family,
+    ParentRelation,
     Person,
     Place,
     RegionRegistry,
     Source,
     load_regions,
 )
+from nyshporka.models import kin as K
 from nyshporka.storage.files import read_family, read_person, read_place, read_source
 
 # `build_tree_graph` живе в окремому модулі (нова multi-pane візуалізація).
@@ -182,6 +184,14 @@ class ReindexReport:
     coverage_path: Path | None = None
 
 
+def _lineage(project_root: Path) -> frozenset[ParentRelation]:
+    """Родовідна лінія з `lineage:` у `data/site/site.yml` (#43); без файлу —
+    лише рідні. Зламаний файл зупиняє індекс з назвою поля, як і збірку сайту."""
+    from nyshporka.site import config as site_config
+
+    return frozenset(site_config.load(project_root).lineage)
+
+
 def reindex(project_root: Path) -> ReindexReport:
     canonical = project_root / "data" / "canonical"
     derived = project_root / "data" / "derived"
@@ -235,7 +245,8 @@ def reindex(project_root: Path) -> ReindexReport:
 
     tree_path = derived / "tree.json"
     tree_path.write_text(
-        json.dumps(build_tree_graph(persons, families), ensure_ascii=False, indent=2),
+        json.dumps(build_tree_graph(persons, families, _lineage(project_root)),
+                   ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
 
@@ -764,7 +775,7 @@ _DATED_LIFE_FACTS = {
     "occupation", "education", "residence", "religion",
     "baptism", "burial", "military", "emigration", "nationality",
     "immigration", "naturalization", "census", "confirmation", "will",
-    "cremation", "engagement", "graduation", "retirement",
+    "cremation", "engagement", "graduation", "retirement", "adoption", "guardianship",
 }
 _PARENT_AGE_MIN = 15
 _PARENT_AGE_MAX = 50
@@ -854,11 +865,14 @@ def _compute_own_lived(p: Person) -> dict[str, Any]:
 
 
 def _build_family_graph_index(
-    families: list[Family],
+    families: list[Family], persons: list[Person] | None = None,
 ) -> tuple[dict[str, set[str]], dict[str, set[str]], dict[str, set[str]]]:
     """parents_of[child_id] = {parent_ids}, children_of[parent_id] = {child_ids},
     spouses_of[person_id] = {spouse_ids}.
-    Включає гіпотетичні зв'язки — для оцінки lived достатньо м'якого зв'язку."""
+    Включає гіпотетичні зв'язки — для оцінки lived достатньо м'якого зв'язку.
+    Батько й дитина — лише рідні (#43): вік мачухи чи опікуна про рік народження
+    дитини не каже нічого."""
+    by_id = {p.id: p for p in persons or []}
     parents_of: dict[str, set[str]] = {}
     children_of: dict[str, set[str]] = {}
     spouses_of: dict[str, set[str]] = {}
@@ -880,9 +894,12 @@ def _build_family_graph_index(
             if c not in fam.children:
                 child_ids.append(c)
         for c in child_ids:
-            parents_of.setdefault(c, set()).update(parent_ids)
-        for par in parent_ids:
-            children_of.setdefault(par, set()).update(child_ids)
+            rel = K.relation(fam, c, by_id.get(c))
+            for par in parent_ids:
+                side = K.side_of(fam, par)
+                if side and K.of_side(rel, side) == "birth":
+                    parents_of.setdefault(c, set()).add(par)
+                    children_of.setdefault(par, set()).add(c)
         # spouse-зв'язки (для оцінки дат через подружжя):
         for a in parent_ids:
             for b in parent_ids:
@@ -897,7 +914,7 @@ def _compute_lived_all(
     """Повна карта person_id → {from, to, certainty, method}.
     Pass 1: власні факти. Pass 2+: поширення через generation gap і spouse."""
     lived: dict[str, dict[str, Any]] = {p.id: _compute_own_lived(p) for p in persons}
-    parents_of, children_of, spouses_of = _build_family_graph_index(families)
+    parents_of, children_of, spouses_of = _build_family_graph_index(families, persons)
     by_id = {p.id: p for p in persons}
 
     # Кілька проходів для зведення фіксованої точки. У реальній базі вистачає 2-3.
@@ -963,6 +980,7 @@ def _compute_lived_all(
 
 def _build_graph(persons: list[Person], families: list[Family]) -> dict[str, Any]:
     branch_of = _connected_components(persons, families)
+    persons_by_id = {p.id: p for p in persons}
     lived_map = _compute_lived_all(persons, families)
 
     nodes = []
@@ -1015,6 +1033,11 @@ def _build_graph(persons: list[Person], families: list[Family]) -> dict[str, Any
                 attrs = dict(parent_attrs)
                 if is_hyp:
                     attrs["status"] = "hypothesis"
+                # Тип нерідного зв'язку (#43) — лише на такому ребрі: граф без
+                # нових полів лишається тим самим.
+                rel = K.parent_relation(fam, child, parent_id, persons_by_id.get(child))
+                if rel != "birth":
+                    attrs["relation"] = rel
                 links.append(
                     {
                         "source": parent_id,

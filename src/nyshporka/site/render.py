@@ -23,7 +23,7 @@ from typing import Any
 from jinja2 import BytecodeCache, ChoiceLoader, Environment, FileSystemLoader, StrictUndefined
 from jinja2.bccache import Bucket
 
-from nyshporka.models import Fact, Family, Hypothesis, MediaRef, Person, Place, Source
+from nyshporka.models import Fact, Family, Hypothesis, MediaRef, Person, Place, Source, kin
 from nyshporka.site import i18n as I18N
 from nyshporka.site import public as PUB
 from nyshporka.site.config import GENERATIONS, SOURCE_TYPES, SiteConfig
@@ -383,7 +383,7 @@ def _build(
             person_tpl.render(
                 person=p,
                 me=card(p.id),
-                kin=_kin(p, families_by_id, card),
+                kin=_kin(p, families_by_id, card, viewed_by_id),
                 life=life,
                 life_crops=_fact_crops(
                     life, project_root, docs_dir,
@@ -1265,8 +1265,13 @@ def _card_factory(raw_by_id: dict[str, Person],
     return card
 
 
+#: Нерідні зв'язки, що мають підпис за статтю (вітчим/мачуха, пасинок/падчерка).
+_GENDERED_REL = frozenset({"step", "adopted", "foster", "guardian"})
+
+
 def _kin(person: Person, families_by_id: dict[str, Family],
-         card: Callable[..., dict[str, Any]]) -> dict[str, Any]:
+         card: Callable[..., dict[str, Any]],
+         raw_by_id: dict[str, Person]) -> dict[str, Any]:
     """Родина особи картками: батьки, брати й сестри, кожен шлюб із дітьми.
 
     Підтверджене й гіпотетичне — окремо: гіпотетичний батько не стає поруч із
@@ -1276,15 +1281,34 @@ def _kin(person: Person, families_by_id: dict[str, Family],
         m = re.search(r"\d{4}", c["years"])
         return (int(m.group(0)) if m else 9999, c["name"])
 
+    def labelled(c: dict[str, Any], fam: Family, child: str, parent: str,
+                 as_parent: bool) -> dict[str, Any]:
+        """Картка з підписом нерідного зв'язку (#43): «мачуха», «пасинок»."""
+        kid = raw_by_id.get(child)
+        rel = kin.parent_relation(fam, child, parent, kid)
+        if rel == "birth":
+            return c
+        side = kin.side_of(fam, parent)
+        if as_parent:
+            key = (f"rel.{rel}.{'M' if side == 'father' else 'F'}"
+                   if rel in _GENDERED_REL else f"rel.{rel}")
+        else:
+            sex = kid.sex if kid else "U"
+            key = (f"kid.{rel}.{sex}" if rel in _GENDERED_REL and sex in ("M", "F")
+                   else "kid.other")
+        return {**c, "rel": _t(key)}
+
     def parents_of(fid: str | None, hyp_only: bool) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         fam = families_by_id.get(fid) if fid else None
         if not fam:
             return [], []
         if hyp_only:
-            parents = [card(x, True) for x in (fam.husband, fam.wife,
-                                               fam.hypothetical_husband, fam.hypothetical_wife) if x]
+            parents = [labelled(card(x, True), fam, person.id, x, True)
+                       for x in (fam.husband, fam.wife,
+                                 fam.hypothetical_husband, fam.hypothetical_wife) if x]
         else:
-            parents = [card(x) for x in (fam.husband, fam.wife) if x]
+            parents = [labelled(card(x), fam, person.id, x, True)
+                       for x in (fam.husband, fam.wife) if x]
         kids = [*fam.children, *(c for c in fam.hypothetical_children if c not in fam.children)]
         siblings = [card(c, hyp_only or (c in fam.hypothetical_children and c not in fam.children))
                     for c in kids if c != person.id]
@@ -1302,8 +1326,9 @@ def _kin(person: Person, families_by_id: dict[str, Family],
                 partner = next((x for x in (fam.hypothetical_husband, fam.hypothetical_wife)
                                 if x and x != person.id), None)
                 partner_hyp = partner is not None
-            children = [card(c, hyp) for c in fam.children]
-            children += [card(c, True) for c in fam.hypothetical_children if c not in fam.children]
+            children = [labelled(card(c, hyp), fam, c, person.id, False) for c in fam.children]
+            children += [labelled(card(c, True), fam, c, person.id, False)
+                         for c in fam.hypothetical_children if c not in fam.children]
             marriage = next((f for f in fam.facts if f.type == "marriage"), None)
             out.append({
                 "id": fid,
@@ -1314,6 +1339,11 @@ def _kin(person: Person, families_by_id: dict[str, Family],
         return out
 
     parents, siblings = parents_of(person.parent_family, False)
+    # Інші батьківські родини (#43): мачуха, вітчим, опікуни — поруч із рідними,
+    # кожен із підписом. Брати й сестри звідти — наступним етапом (зведені).
+    for fid in person.other_parent_families:
+        parents += [p for p in parents_of(fid, False)[0]
+                    if all(p["id"] != q["id"] or not p["id"] for q in parents)]
     hyp_parents, hyp_siblings = ([], []) if person.hypothetical_parent_family == person.parent_family \
         else parents_of(person.hypothetical_parent_family, True)
     return {

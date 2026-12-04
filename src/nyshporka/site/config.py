@@ -34,12 +34,14 @@ private:                  # що ПРИВАТНА версія показує п
 """
 from __future__ import annotations
 
+import typing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from nyshporka.models import ParentRelation
 from nyshporka.site.privacy import STRICT, PrivateView
 from nyshporka.site.privacy import parse as parse_private
 
@@ -112,6 +114,10 @@ class SiteConfig:
     templates: str = ""
     #: Що приватна версія показує про живих (`private:`); типово — як завжди.
     private: PrivateView = STRICT
+    #: Які зв'язки дитини з батьками ведуть родовідну лінію: покоління, лічильники
+    #: предків і нащадків у дереві (#43). Типово — лише рідні; додати `adopted`,
+    #: щоб усиновлені були в лінії. Читає його й `nysh canon index`.
+    lineage: list[ParentRelation] = field(default_factory=lambda: ["birth"])
 
     def place_group(self, admin: list[str] | None) -> PlaceGroup:
         """Перша група, чий підрядок є в адмінподілі; інакше «Інше»."""
@@ -143,6 +149,12 @@ def load(root: Path) -> SiteConfig:
         private = parse_private(data.pop("private", None))
     except ValueError as exc:
         raise ConfigError(f"{CONFIG.as_posix()}: {exc}") from exc
+    lineage = data.get("lineage", ["birth"])
+    kinds = set(typing.get_args(ParentRelation))
+    if (not isinstance(lineage, list) or "birth" not in lineage
+            or not set(lineage) <= kinds):
+        raise ConfigError(f"{CONFIG.as_posix()}: lineage — перелік із {sorted(kinds)}, "
+                          f"де є birth; зараз {lineage!r}")
     known = set(SiteConfig.__dataclass_fields__)
     unknown = sorted(set(data) - known)
     if unknown:

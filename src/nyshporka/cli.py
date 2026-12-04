@@ -3843,6 +3843,17 @@ def canon_import_cmd(
     if d.get("tree_sources") or d.get("tree_citations"):
         console.print(f"джерела дерева: карток {d['tree_sources']} · цитат фактів "
                       f"{d['tree_citations']} · переліком у картках {d['tree_refs_listed']}")
+    if rels := d.get("child_relations"):
+        console.print("нерідні зв'язки дітей: " + ", ".join(f"{k} {n}" for k, n in rels.items())
+                      + f" · осіб з кількома батьківськими родинами {d['other_parent_families']}")
+    for k, say in (("nonbirth_primary", "осіб без рідної батьківської родини (основною стала "
+                                        "нерідна)"),
+                   ("relation_conflicts", "суперечностей PEDI і _FREL/_MREL (узято _FREL/_MREL)")):
+        if d.get(k):
+            console.print(f"[yellow]{say}: {d[k]}[/]")
+    if unknown := d.get("relation_values_unknown"):
+        console.print("[yellow]незнайомі типи зв'язку (стали other): "
+                      + ", ".join(f"{k} {n}" for k, n in unknown.items()) + "[/]")
     if media := d.get("media"):
         console.print("медіа в картках осіб: " + ", ".join(f"{k} {n}" for k, n in media.items())
                       + f" · без файлу {d['media_without_file']}")

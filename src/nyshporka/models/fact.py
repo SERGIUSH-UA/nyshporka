@@ -35,6 +35,10 @@ FactType = Literal[
     "retirement",
     "description",
     "title",
+    # Нерідні батьки (#43): рішення про усиновлення чи опіку — фактом з датою й
+    # цитатою, а не лише позначкою на зв'язку в `Family.child_relations`.
+    "adoption",
+    "guardianship",
     "other",
 ]
 

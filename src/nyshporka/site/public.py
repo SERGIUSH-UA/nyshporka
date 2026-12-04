@@ -26,7 +26,7 @@ from math import inf
 from pathlib import Path
 
 from nyshporka.canon.check import Span, span_of
-from nyshporka.models import Family, Person
+from nyshporka.models import Family, Person, kin
 from nyshporka.models.fact import AFTER_DEATH
 from nyshporka.site.config import SiteConfig
 
@@ -214,11 +214,14 @@ def hidden_ids(persons: list[Person], cfg: SiteConfig,
             out.add(p.id)
 
     def near_living(p: Person) -> bool:
-        fam = fams.get(p.parent_family) if p.parent_family else None
-        for par in (fam.husband, fam.wife) if fam else ():
-            if par and (par in out or _since(born(by_id[par]), cfg.born_after - 20)
-                        if par in by_id else False):
-                return True
+        # Нерідні батьки теж (#43): живий вітчим чи опікун робить пасинка
+        # «близьким до живих» так само, як рідний батько.
+        for fid in kin.parent_families(p):
+            fam = fams.get(fid)
+            for par in (fam.husband, fam.wife) if fam else ():
+                if par and (par in out or _since(born(by_id[par]), cfg.born_after - 20)
+                            if par in by_id else False):
+                    return True
         for sf in p.spouse_families:
             fm = fams.get(sf)
             for sp in (fm.husband, fm.wife) if fm else ():

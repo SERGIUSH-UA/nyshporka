@@ -250,6 +250,8 @@ body { background: var(--nysh-bg); }
 .md-typeset .nysh-pc.is-muted, .md-typeset .nysh-pc.is-nocoords .nysh-pc__years { opacity: 0.75; }
 .md-typeset .nysh-pc__name { font-weight: 600; font-size: 0.8rem; }
 .md-typeset .nysh-pc__years { font-size: 0.7rem; color: var(--nysh-muted); }
+/* Нерідний зв'язок (#43): «мачуха», «пасинок» — під іменем, курсивом. */
+.md-typeset .nysh-pc__rel { font-size: 0.7rem; font-style: italic; color: var(--nysh-muted); }
 .md-typeset .nysh-kin--hyp .nysh-pc { border-style: dashed; }
 .md-typeset .nysh-pc[hidden] { display: none; }
 

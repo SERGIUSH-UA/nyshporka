@@ -52,6 +52,8 @@ from nyshporka.models import (
 )
 from nyshporka.models.common import LangCode
 from nyshporka.models.fact import AFTER_DEATH, FactStatus, FactType
+from nyshporka.models.family import ChildRelation, ParentRelation
+from nyshporka.models.kin import BIRTH, UNKNOWN, is_nonbirth
 from nyshporka.storage.files import write_entity
 from nyshporka.utils.text import md_text
 
@@ -84,6 +86,7 @@ _TYPED: dict[str, FactType] = {
     "EMIG": "emigration", "IMMI": "immigration", "NATU": "naturalization",
     "CENS": "census", "RESI": "residence", "CONF": "confirmation",
     "PROB": "probate", "WILL": "will", "GRAD": "graduation", "RETI": "retirement",
+    "ADOP": "adoption",
     "OCCU": "occupation", "_EMPLOY": "occupation", "EDUC": "education",
     "_DEG": "education", "RELI": "religion", "NATI": "nationality",
     "DSCR": "description", "TITL": "title", "_MILT": "military",
@@ -99,7 +102,7 @@ _TYPED: dict[str, FactType] = {
 _OTHER: dict[str, str] = {
     "EVEN": "Event", "FACT": "Fact", "NO": "Did not happen",
     "FCOM": "First communion", "BARM": "Bar mitzvah", "BASM": "Bat mitzvah",
-    "BLES": "Blessing", "ADOP": "Adoption", "ORDN": "Ordination",
+    "BLES": "Blessing", "ORDN": "Ordination",
     "PROP": "Property", "CAST": "Caste", "NCHI": "Number of children",
     "NMR": "Number of marriages", "_MDCL": "Medical", "_FUN": "Funeral", "_WLNK": "Web link",
     "_ELEC": "Elected office", "_EXCM": "Excommunication",
@@ -261,6 +264,15 @@ class ImportReport:
     #: них без файлу — лише ID у програмі родоводу.
     media: Counter[str] = field(default_factory=Counter)
     media_without_file: int = 0
+    #: Нерідні зв'язки дитини з батьком чи матір'ю за типом (#43), особи з кількома
+    #: батьківськими родинами, особи без рідної родини (основною стала нерідна),
+    #: суперечності `PEDI` і `_FREL`/`_MREL` (узято `_FREL`/`_MREL`), невідомі
+    #: значення типів (стали `other`).
+    child_relations: Counter[str] = field(default_factory=Counter)
+    other_parent_families: int = 0
+    nonbirth_primary: int = 0
+    relation_conflicts: int = 0
+    relation_values_unknown: Counter[str] = field(default_factory=Counter)
 
     @property
     def sensitive_skipped(self) -> int:
@@ -283,7 +295,12 @@ class ImportReport:
                 "tree_sources": self.tree_sources, "tree_citations": self.tree_citations,
                 "tree_refs_listed": self.tree_refs_listed,
                 "media": dict(sorted(self.media.items())),
-                "media_without_file": self.media_without_file}
+                "media_without_file": self.media_without_file,
+                "child_relations": dict(sorted(self.child_relations.items())),
+                "other_parent_families": self.other_parent_families,
+                "nonbirth_primary": self.nonbirth_primary,
+                "relation_conflicts": self.relation_conflicts,
+                "relation_values_unknown": dict(self.relation_values_unknown)}
 
 
 @dataclass
@@ -320,6 +337,10 @@ class _Ctx:
     source_titles: dict[str, str] = field(default_factory=dict)
     #: Медіа подій і цитат особи, яку зараз будує `_person`; `None` — родина.
     media_sink: list[tuple[str, MediaRef]] | None = None
+    #: (xref дитини, xref родини) → тип зв'язку з файлу (#43) і пари, де родина —
+    #: не основна батьківська для дитини.
+    links: dict[tuple[str, str], ChildRelation] = field(default_factory=dict)
+    other_links: set[tuple[str, str]] = field(default_factory=set)
 
     def count(self, tag: str, bucket: Literal["typed", "other", "card"]) -> TagCount:
         c = self.rep.tags.setdefault(tag, TagCount())
@@ -470,6 +491,7 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
     for r in sour_records:
         if r.xref_id:
             ctx.tree_sources[str(r.xref_id)] = _tree_source(r, ctx)
+    ctx.links = _child_links(indi, fams, ctx)
     persons = [_person(r, k, ctx) for r, k in zip(indi, pkeys, strict=True)]
     families = [_family(r, k, ctx) for r, k in zip(fams, fkeys, strict=True)]
 
@@ -714,7 +736,9 @@ def _record_facts(record: Any, ctx: _Ctx) -> tuple[list[Fact], list[Any]]:
         elif _is_sensitive(sub):
             sensitive.append(sub)
         elif tag in _TYPED:
-            facts.append(_fact(_TYPED[tag], None, sub, ctx))
+            # `ADOP.FAMC` — до якої родини всиновлено: тип зв'язку, не поле факту.
+            facts.append(_fact(_TYPED[tag], None, sub, ctx,
+                               consumed=frozenset({"FAMC"}) if tag == "ADOP" else frozenset()))
             ctx.count(tag, "typed")
         elif tag in _OTHER:
             facts.append(_fact("other", _OTHER[tag], sub, ctx))
@@ -810,10 +834,10 @@ def _record_notes(record: Any, ctx: _Ctx) -> str:
     return body
 
 
-def _count_card(record: Any, ctx: _Ctx, famc: Any = None) -> None:
+def _count_card(record: Any, ctx: _Ctx, famcs: tuple[Any, ...] = ()) -> None:
     """Частини картки — у звіт; те, що з них не вмістилось, — пропуском з причиною.
 
-    `famc` — підзапис FAMC, що став батьківською родиною; решта FAMC — пропуск.
+    `famcs` — підзаписи FAMC, що стали батьківськими родинами; решта FAMC — пропуск.
     """
     family = record.tag == "FAM"
     own = _CARD_FAMILY if family else _CARD_PERSON
@@ -826,7 +850,7 @@ def _count_card(record: Any, ctx: _Ctx, famc: Any = None) -> None:
             ctx.skip(s.tag, "у картки родини немає медіа: фото — до картки особи")
         elif s.tag == "RESN" and not _restricted(record):
             ctx.skip(s.tag, "обмеження без confidential/privacy: канон його не тримає")
-        elif s.tag == "FAMC" and s is not famc:
+        elif s.tag == "FAMC" and not any(s is f for f in famcs):
             ctx.skip(s.tag, _famc_skip_reason(s.value, ctx))
         elif s.tag == "OBJE" and not ctx.opts.import_media and _media(s) is None:
             ctx.skip(s.tag, "медіа без FILE або посилання на запис OBJE: імпорт з --no-media")
@@ -847,7 +871,7 @@ def _famc_skip_reason(xref: Any, ctx: _Ctx) -> str:
         return "@VOID@: явне «нічого», а не родина"
     if xref not in ctx.family_map:
         return "посилання на родину, якої у файлі немає"
-    return "друга батьківська родина: канон тримає одну (#43)"
+    return "та сама батьківська родина вдруге"
 
 
 def _is_sensitive(sub: Any) -> bool:
@@ -1082,6 +1106,125 @@ def _ref(xref: Any, table: dict[str, str], ctx: _Ctx) -> str | None:
     return table[xref]
 
 
+#: `PEDI` (GEDCOM 5.5.1 і 7) → тип зв'язку з обома батьками.
+_PEDI: dict[str, ParentRelation] = {
+    "birth": "birth", "adopted": "adopted", "foster": "foster", "sealing": "sealing",
+    "other": "other", "unknown": "unknown"}
+#: Ancestry `_FREL`/`_MREL` і фраза `PEDI OTHER` → тип зв'язку з одним із батьків.
+_REL_WORDS: dict[str, ParentRelation] = {
+    "natural": "birth", "birth": "birth", "biological": "birth", "adopted": "adopted",
+    "step": "step", "foster": "foster", "guardian": "guardian", "sealed": "sealing",
+    "sealing": "sealing", "unknown": "unknown", "private": "unknown", "related": "other",
+    "other": "other"}
+
+
+def _rel_word(value: str | None, ctx: _Ctx, table: dict[str, ParentRelation]
+              ) -> ParentRelation | None:
+    """Значення типу зв'язку з файлу; незнайоме — `other` і рядок у звіті."""
+    word = (value or "").strip().casefold()
+    if not word:
+        return None
+    if word in table:
+        return table[word]
+    ctx.rep.relation_values_unknown[word] += 1
+    return "other"
+
+
+def _pedi(famc: Any, ctx: _Ctx) -> ParentRelation | None:
+    pedi = next((s for s in famc.sub_records if s.tag == "PEDI"), None)
+    if pedi is None:
+        return None
+    kind = _rel_word(pedi.value if isinstance(pedi.value, str) else None, ctx, _PEDI)
+    if kind == "other":
+        # GEDCOM 7: `PEDI OTHER` + `PHRASE step` — фраза точніша за `other`.
+        phrase = (_text(pedi, "PHRASE") or "").strip().casefold()
+        kind = _REL_WORDS.get(phrase, "other")
+    return kind
+
+
+def _frel(sub: Any, ctx: _Ctx) -> ChildRelation | None:
+    """`_FREL`/`_MREL` під `CHIL` родини чи `FAMC` особи (Ancestry, FTM)."""
+    father = _rel_word(_text(sub, "_FREL"), ctx, _REL_WORDS)
+    mother = _rel_word(_text(sub, "_MREL"), ctx, _REL_WORDS)
+    if father is None and mother is None:
+        return None
+    return ChildRelation(father=father or "birth", mother=mother or "birth")
+
+
+def _child_links(indi: list[Any], fams: list[Any], ctx: _Ctx
+                 ) -> dict[tuple[str, str], ChildRelation]:
+    """(xref дитини, xref родини) → тип зв'язку (#43).
+
+    Джерела: `INDI.FAMC.PEDI` (обидва батьки разом), `_FREL`/`_MREL` під
+    `FAM.CHIL` чи `INDI.FAMC` (окремо для батька й матері) і `INDI.ADOP.FAMC.ADOP`
+    (`HUSB`/`WIFE`/`BOTH` — хто всиновив). Розійшлись `PEDI` і `_FREL`/`_MREL` —
+    беремо другі, бо вони окремі для кожного з батьків, і рахуємо суперечність."""
+    pedi: dict[tuple[str, str], ChildRelation] = {}
+    split: dict[tuple[str, str], ChildRelation] = {}
+    adopted: dict[tuple[str, str], str] = {}
+    for r in indi:
+        if not r.xref_id:
+            continue
+        cx = str(r.xref_id)
+        for s in r.sub_records:
+            if s.tag == "FAMC" and isinstance(s.value, str):
+                if (kind := _pedi(s, ctx)) is not None:
+                    pedi[(cx, s.value)] = ChildRelation(father=kind, mother=kind)
+                if (rel := _frel(s, ctx)) is not None:
+                    split[(cx, s.value)] = rel
+            elif s.tag == "ADOP":
+                for f in s.sub_records:
+                    if f.tag == "FAMC" and isinstance(f.value, str):
+                        adopted[(cx, f.value)] = (_text(f, "ADOP") or "BOTH").strip().upper()
+    for r in fams:
+        if not r.xref_id:
+            continue
+        for s in r.sub_records:
+            if (s.tag == "CHIL" and isinstance(s.value, str)
+                    and (rel := _frel(s, ctx)) is not None):
+                split[(s.value, str(r.xref_id))] = rel
+    out: dict[tuple[str, str], ChildRelation] = {}
+    for link in {*pedi, *split, *adopted}:
+        rel = split.get(link) or pedi.get(link) or BIRTH
+        if link in split and link in pedi and split[link] != pedi[link]:
+            ctx.rep.relation_conflicts += 1
+        if (who := adopted.get(link)) is not None:
+            rel = ChildRelation(
+                father="adopted" if who in ("HUSB", "BOTH") and rel.father == "birth"
+                else rel.father,
+                mother="adopted" if who in ("WIFE", "BOTH") and rel.mother == "birth"
+                else rel.mother)
+        out[link] = rel
+    return out
+
+
+def _parent_families(record: Any, key: str, ctx: _Ctx
+                     ) -> tuple[tuple[Any, ...], str | None, list[str]]:
+    """Усі FAMC особи → (використані підзаписи, рідна родина, інші).
+
+    Основна — перша рідна з обох боків; немає такої — перша з одним рідним
+    боком; немає й такої — перша за порядком (звіт: `nonbirth_primary`).
+    `@VOID@` чи бите посилання першим не ховають справжніх батьків у другій."""
+    seen: dict[str, tuple[Any, str, ChildRelation]] = {}
+    for s in record.sub_records:
+        if s.tag == "FAMC" and (fid := _ref(s.value, ctx.family_map, ctx)) and fid not in seen:
+            seen[fid] = (s, str(s.value), ctx.links.get((key, str(s.value)), BIRTH))
+    if not seen:
+        return (), None, []
+    rows = list(seen.items())
+    primary = (next((fid for fid, (_, _, rel) in rows if not is_nonbirth(rel)), None)
+               or next((fid for fid, (_, _, rel) in rows
+                        if "birth" in (rel.father, rel.mother)), None))
+    if primary is None:
+        primary = rows[0][0]
+        ctx.rep.nonbirth_primary += 1
+    others = [fid for fid, _ in rows if fid != primary]
+    for fid in others:
+        ctx.other_links.add((key, seen[fid][1]))
+    ctx.rep.other_parent_families += bool(others)
+    return tuple(s for s, _, _ in seen.values()), primary, others
+
+
 def _person(record: Any, key: str, ctx: _Ctx) -> Person:
     ctx.media_sink = []
     facts, sensitive = _record_facts(record, ctx)
@@ -1101,12 +1244,8 @@ def _person(record: Any, key: str, ctx: _Ctx) -> Person:
             fid = _ref(sub.value, ctx.family_map, ctx)
             if fid:
                 spouse_families.append(fid)
-    # Батьківська родина — перша FAMC, що веде до родини файлу: `@VOID@` чи
-    # бите посилання першим не ховають справжніх батьків у другій FAMC.
-    parents = [(s, _ref(s.value, ctx.family_map, ctx))
-               for s in record.sub_records if s.tag == "FAMC"]
-    famc, parent_family = next(((s, fid) for s, fid in parents if fid), (None, None))
-    _count_card(record, ctx, famc)
+    famcs, parent_family, other_parents = _parent_families(record, key, ctx)
+    _count_card(record, ctx, famcs)
     media = _unique_media([*found, *ctx.media_sink], ctx)
     ctx.media_sink = None
     pid = ctx.person_map[key]
@@ -1122,6 +1261,7 @@ def _person(record: Any, key: str, ctx: _Ctx) -> Person:
         sex=sex if sex in ("M", "F") else "U",
         private=private,
         parent_family=parent_family,
+        other_parent_families=other_parents,
         spouse_families=spouse_families,
         aliases=_aliases(record, key, ctx),
         facts=facts,
@@ -1132,8 +1272,23 @@ def _person(record: Any, key: str, ctx: _Ctx) -> Person:
 
 def _family(record: Any, key: str, ctx: _Ctx) -> Family:
     facts, sensitive = _record_facts(record, ctx)
-    children = [c for c in (_ref(s.value, ctx.person_map, ctx)
-                            for s in record.sub_records if s.tag == "CHIL") if c]
+    children: list[str] = []
+    child_relations: dict[str, ChildRelation] = {}
+    for s in record.sub_records:
+        if s.tag != "CHIL" or not (cid := _ref(s.value, ctx.person_map, ctx)):
+            continue
+        children.append(cid)
+        link = (str(s.value), key)
+        rel = ctx.links.get(link, BIRTH)
+        if link in ctx.other_links and not is_nonbirth(rel):
+            # Друга батьківська родина без типу у файлі: рідною її не назвати —
+            # тоді дитина мала б дві рідні родини.
+            rel = UNKNOWN
+        if is_nonbirth(rel):
+            child_relations[cid] = rel
+            ctx.rep.child_relations.update(
+                f"{side}: {kind}" for side, kind in (("батько", rel.father),
+                                                     ("мати", rel.mother)) if kind != "birth")
     husband = _ref(_sub(record, "HUSB"), ctx.person_map, ctx)
     wife = _ref(_sub(record, "WIFE"), ctx.person_map, ctx)
     _count_card(record, ctx)
@@ -1147,6 +1302,7 @@ def _family(record: Any, key: str, ctx: _Ctx) -> Family:
         husband=husband,
         wife=wife,
         children=children,
+        child_relations=child_relations,
         facts=facts,
         aliases=_aliases(record, key, ctx),
         notes=_record_notes(record, ctx),

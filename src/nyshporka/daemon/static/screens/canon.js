@@ -62,8 +62,10 @@ const ISSUE_KIND = {
   manifest_missing_foreign: 'proof', manifest_hash_foreign: 'proof',
   hypothetical_unlinked: 'hyp', disputed_unlinked: 'hyp', wikilink: 'ref', sex: 'sex',
   schema: 'file', unreadable: 'file', file_name: 'file', regions: 'file',
+  tree_only: 'proof', media_empty: 'proof', media_duplicate: 'proof',
 };
-const issueKind = (code) => ISSUE_KIND[code] || (String(code).startsWith('hyp_') ? 'hyp' : 'other');
+const issueKind = (code) => ISSUE_KIND[code]
+  || (String(code).startsWith('hyp_') ? 'hyp' : String(code).startsWith('kin_') ? 'family' : 'other');
 
 /** Перші знахідки, які показує картка; решта — числом «і ще N». */
 const SHOW_ISSUES = 5;

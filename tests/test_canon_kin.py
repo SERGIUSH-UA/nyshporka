@@ -1,0 +1,348 @@
+"""👪 Нерідні батьки (#43): мачуха, вітчим, опікуни, прийомні, усиновлювачі.
+
+Тип зв'язку — у `Family.child_relations`, інші батьківські родини — у
+`Person.other_parent_families`; читає їх лише `models.kin`. Родовідна лінія
+(покоління, предки) за замовчуванням іде лише рідними. ID вигадані."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from nyshporka.canon import check as C
+from nyshporka.core import workspace as W
+from nyshporka.ids import family_id, person_id
+from nyshporka.models import ChildRelation, Family, NameVariant, Person
+from nyshporka.models import kin as K
+from nyshporka.site import config as CFG
+from nyshporka.site import public as PUB
+from nyshporka.storage.files import read_family, read_person, write_entity
+from nyshporka.storage.tree_graph import build_tree_graph
+
+#: I4 — син: рідна родина F1 (у файлі другою), батько з мачухою F2 (першою),
+#: опікуни F3. Мачуха I3 молодша за пасинка — рідній матері це була б помилка.
+#: I7 — усиновлений опікунами (PEDI + подія ADOP), рідної родини не знаємо.
+GED = """0 HEAD
+1 SOUR Ancestry.com Family Trees
+1 GEDC
+2 VERS 5.5.1
+1 CHAR UTF-8
+0 @I1@ INDI
+1 NAME Петро /Коваль/
+1 SEX M
+1 BIRT
+2 DATE 1795
+1 DEAT
+2 DATE 1860
+1 FAMS @F1@
+1 FAMS @F2@
+0 @I2@ INDI
+1 NAME Ганна /Коваль/
+1 SEX F
+1 BIRT
+2 DATE 1798
+1 DEAT
+2 DATE 1830
+1 FAMS @F1@
+0 @I3@ INDI
+1 NAME Марія /Коваль/
+1 SEX F
+1 BIRT
+2 DATE 1825
+1 DEAT
+2 DATE 1890
+1 FAMS @F2@
+0 @I4@ INDI
+1 NAME Іван /Коваль/
+1 SEX M
+1 BIRT
+2 DATE 1820
+1 DEAT
+2 DATE 1880
+1 FAMC @F2@
+1 FAMC @F1@
+1 FAMC @F3@
+0 @I5@ INDI
+1 NAME Остап /Опікун/
+1 SEX M
+1 DEAT Y
+1 FAMS @F3@
+0 @I6@ INDI
+1 NAME Олена /Опікун/
+1 SEX F
+1 DEAT Y
+1 FAMS @F3@
+0 @I7@ INDI
+1 NAME Степан /Опікун/
+1 SEX M
+1 BIRT
+2 DATE 1850
+1 DEAT
+2 DATE 1900
+1 FAMC @F3@
+2 PEDI adopted
+1 ADOP
+2 DATE 1855
+2 FAMC @F3@
+3 ADOP BOTH
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 CHIL @I4@
+0 @F2@ FAM
+1 HUSB @I1@
+1 WIFE @I3@
+1 MARR
+2 DATE 1845
+1 CHIL @I4@
+2 _FREL Natural
+2 _MREL Step
+0 @F3@ FAM
+1 HUSB @I5@
+1 WIFE @I6@
+1 CHIL @I4@
+2 _FREL Guardian
+2 _MREL Guardian
+1 CHIL @I7@
+0 TRLR
+"""
+
+
+@pytest.fixture
+def gspace(tmp_path: Path) -> Path:
+    pytest.importorskip("ged4py")
+    (tmp_path / W.MARKER).write_text('[workspace]\nschema = 1\nname = "t"\n', encoding="utf-8")
+    W.use(W.Workspace(root=tmp_path, name="t", origin="test"))
+    return tmp_path
+
+
+def _import(root: Path, text: str = GED):  # type: ignore[no-untyped-def]
+    from nyshporka.canon import gedcom as G
+
+    path = root / "incoming" / "tree.ged"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return G.import_file(root, path, G.Options())
+
+
+def _person(root: Path, n: int) -> Person:
+    return read_person(root / "data" / "canonical" / "persons" / f"{person_id(n)}.md")
+
+
+def _family(root: Path, n: int) -> Family:
+    return read_family(root / "data" / "canonical" / "families" / f"{family_id(n)}.md")
+
+
+def test_import_keeps_every_parent_family_with_the_birth_one_as_primary(gspace: Path) -> None:
+    rep = _import(gspace)
+    son = _person(gspace, 4)
+    assert son.parent_family == family_id(1), "рідна основною, хоч у файлі вона друга"
+    assert son.other_parent_families == [family_id(2), family_id(3)]
+    assert _family(gspace, 2).child_relations == {
+        person_id(4): ChildRelation(father="birth", mother="step")}
+    assert _family(gspace, 3).child_relations == {
+        person_id(4): ChildRelation(father="guardian", mother="guardian"),
+        person_id(7): ChildRelation(father="adopted", mother="adopted")}
+    assert _family(gspace, 1).child_relations == {}
+    assert rep.child_relations == {"мати: step": 1, "батько: guardian": 1, "мати: guardian": 1,
+                                   "батько: adopted": 1, "мати: adopted": 1}
+    assert rep.other_parent_families == 1
+    assert rep.nonbirth_primary == 1, "усиновлений без рідної родини"
+    assert "FAMC" not in rep.tags or not rep.tags["FAMC"].skipped
+
+
+def test_adop_becomes_an_adoption_fact(gspace: Path) -> None:
+    _import(gspace)
+    adopted = _person(gspace, 7)
+    assert [f.type for f in adopted.facts if f.type == "adoption"] == ["adoption"]
+    assert adopted.parent_family == family_id(3) and adopted.other_parent_families == []
+
+
+def test_adop_by_one_spouse_marks_only_that_side(gspace: Path) -> None:
+    text = GED.replace("2 PEDI adopted\n", "").replace("3 ADOP BOTH", "3 ADOP HUSB")
+    _import(gspace, text)
+    assert _family(gspace, 3).child_relations[person_id(7)] == ChildRelation(
+        father="adopted", mother="birth")
+
+
+def test_a_second_family_without_a_type_is_unknown_not_birth(gspace: Path) -> None:
+    text = GED.replace("2 _FREL Guardian\n2 _MREL Guardian\n", "")
+    _import(gspace, text)
+    assert _family(gspace, 3).child_relations[person_id(4)] == K.UNKNOWN
+
+
+def test_pedi_and_frel_disagree_the_split_one_wins(gspace: Path) -> None:
+    text = GED.replace("1 FAMC @F3@\n0 @I5@", "1 FAMC @F3@\n2 PEDI foster\n0 @I5@")
+    rep = _import(gspace, text)
+    assert rep.relation_conflicts == 1
+    assert _family(gspace, 3).child_relations[person_id(4)].father == "guardian"
+
+
+def test_gedcom7_pedi_other_with_a_phrase(gspace: Path) -> None:
+    text = GED.replace("2 VERS 5.5.1\n1 CHAR UTF-8", "2 VERS 7.0").replace(
+        "2 PEDI adopted\n", "2 PEDI OTHER\n3 PHRASE Step\n").replace("1 ADOP\n2 DATE 1855\n"
+                                                                     "2 FAMC @F3@\n3 ADOP BOTH\n",
+                                                                     "")
+    _import(gspace, text)
+    assert _family(gspace, 3).child_relations[person_id(7)] == ChildRelation(
+        father="step", mother="step")
+
+
+def test_the_imported_canon_checks_clean_of_one_sided_and_stepmother_age(gspace: Path) -> None:
+    _import(gspace)
+    report = C.check(gspace)
+    assert report.ok, [i.text for i in report.issues if i.severity == "ERROR"]
+    codes = [(i.code, i.where) for i in report.issues]
+    assert not [c for c in codes if c[0] == "one_sided"]
+    assert not [i for i in report.issues if i.code == "chronology" and person_id(3) in i.text
+                and person_id(4) in i.text], "мачуху не міряють віком рідної матері"
+    assert ("kin_primary", person_id(7)) in codes
+    assert ("kin_fact", person_id(4)) in codes, "опіка без факту — довідка"
+    assert ("kin_fact", person_id(7)) not in codes, "усиновлення з фактом — тихо"
+
+
+def _p(pid: str, sex: str = "M", pf: str | None = None, other: list[str] | None = None,
+       born: int | None = None) -> Person:
+    from nyshporka.models import Fact, GedDate
+
+    facts = [Fact(type="birth", date=GedDate(value=str(born), precision="year"))] if born else []
+    return Person(id=pid, names=[NameVariant(form=f"Тест {pid}", primary=True)], sex=sex,
+                  parent_family=pf, other_parent_families=other or [], facts=facts)
+
+
+def _write(root: Path, persons: list[Person], fams: list[Family]) -> None:
+    (root / W.MARKER).write_text('[workspace]\nschema = 1\nname = "t"\n', encoding="utf-8")
+    for p in persons:
+        write_entity(root / "data" / "canonical" / "persons" / f"{p.id}.md", p)
+    for f in fams:
+        write_entity(root / "data" / "canonical" / "families" / f"{f.id}.md", f)
+
+
+def _codes(root: Path) -> list[tuple[str, str, str]]:
+    W.use(W.Workspace(root=root, name="t", origin="test"))
+    return [(i.severity, i.code, i.where) for i in C.check(root).issues]
+
+
+def test_check_errors_on_contradictions(tmp_path: Path) -> None:
+    child = _p("I9003", pf="F9001", other=["F9001"])
+    fam = Family(id="F9001", husband="I9001", children=["I9003"],
+                 child_relations={"I9009": ChildRelation(mother="step")})
+    _write(tmp_path, [_p("I9001"), child], [fam])
+    codes = _codes(tmp_path)
+    assert ("ERROR", "kin_conflict", "I9003") in codes, "і рідна, і нерідна"
+    assert ("ERROR", "kin_conflict", "F9001") in codes, "тип для дитини, якої немає"
+
+
+def test_check_warns_on_doubtful_shapes(tmp_path: Path) -> None:
+    orphan = _p("I9004", other=["F9002"])
+    stepson = _p("I9005", pf="F9003", other=["F9002"])
+    lonely = Family(id="F9002", husband="I9001", children=["I9004", "I9005"],
+                    child_relations={"I9005": ChildRelation(father="step")})
+    birth = Family(id="F9003", children=["I9005"])
+    husband = _p("I9001").model_copy(update={"spouse_families": ["F9002"]})
+    _write(tmp_path, [husband, orphan, stepson], [lonely, birth])
+    codes = _codes(tmp_path)
+    assert ("WARN", "kin_no_primary", "I9004") in codes
+    assert ("WARN", "kin_unknown", "F9002") in codes, "друга родина без типу"
+    assert ("WARN", "kin_step", "F9002") in codes, "вітчим без рідної матері поруч"
+    assert not [c for c in codes if c[1] == "one_sided"]
+
+
+def _family_tree() -> tuple[list[Person], list[Family]]:
+    persons = [_p("I9001", born=1790), _p("I9002", "F", born=1795), _p("I9003", "F", born=1800),
+               _p("I9004", pf="F9001", other=["F9002"], born=1820), _p("I9005", born=1845,
+                                                                       pf="F9003")]
+    fams = [Family(id="F9001", husband="I9001", wife="I9002", children=["I9004"]),
+            Family(id="F9002", husband="I9001", wife="I9003", children=["I9004"],
+                   child_relations={"I9004": ChildRelation(mother="step")}),
+            Family(id="F9003", husband="I9004", children=["I9005"])]
+    return persons, fams
+
+
+def test_lineage_goes_through_birth_parents_only_by_default() -> None:
+    persons, fams = _family_tree()
+    tree = build_tree_graph(persons, fams)
+    n = {x["id"]: x for x in tree["nodes"]}
+    assert n["I9004"]["ancestor_count"] == 2, "батько й рідна мати, без мачухи"
+    assert n["I9005"]["ancestor_count"] == 3
+    assert n["I9003"]["descendant_count"] == 0
+    assert n["I9002"]["descendant_count"] == 2
+    assert n["I9004"]["generation"] == 1
+    assert sorted(n["I9004"]["parent_ids"]) == ["I9001", "I9002", "I9003"], "показ — усі"
+    assert n["I9004"]["parent_family_id"] == "F9001"
+    assert n["I9004"]["other_parent_family_ids"] == ["F9002"]
+    assert "other_parent_family_ids" not in n["I9005"]
+    rels = {(x["source"], x["target"], x["family_id"]): x.get("relation")
+            for x in tree["links"] if x["type"] == "parent"}
+    assert rels[("I9003", "I9004", "F9002")] == "step"
+    assert rels[("I9001", "I9004", "F9002")] is None
+
+
+def test_lineage_setting_widens_the_line() -> None:
+    persons, fams = _family_tree()
+    n = {x["id"]: x for x in build_tree_graph(persons, fams, frozenset({"birth", "step"}))["nodes"]}
+    assert n["I9004"]["ancestor_count"] == 3
+
+
+def test_lifespan_is_not_inferred_through_a_step_parent() -> None:
+    from nyshporka.storage.reindex import _build_family_graph_index
+
+    persons, fams = _family_tree()
+    parents, children, _ = _build_family_graph_index(fams, persons)
+    assert parents["I9004"] == {"I9001", "I9002"}
+    assert "I9003" not in children
+
+
+def test_a_living_step_parent_hides_the_undated_stepchild_and_back() -> None:
+    cfg = CFG.SiteConfig()
+    step = _p("I9011", born=1990)
+    child = _p("I9012", pf="F9011", other=["F9012"])
+    fams = [Family(id="F9011", children=["I9012"]),
+            Family(id="F9012", husband="I9011", children=["I9012"],
+                   child_relations={"I9012": ChildRelation(father="step")})]
+    # Оцінка життя 1830 сама показала б дитину: ховає її лише живий вітчим.
+    estimate = {"I9012": 1830}
+    assert "I9012" not in PUB.hidden_ids([child], cfg, estimate, fams[:1])
+    assert "I9012" in PUB.hidden_ids([step, child], cfg, estimate, fams)
+    young = _p("I9022", born=1995, pf="F9021", other=["F9022"])
+    stepfather = _p("I9021")
+    fams2 = [Family(id="F9021", children=["I9022"]),
+             Family(id="F9022", husband="I9021", children=["I9022"],
+                    child_relations={"I9022": ChildRelation(father="step")})]
+    assert "I9021" in PUB.hidden_ids([young, stepfather], cfg, None, fams2)
+
+
+def test_lineage_in_site_config_is_read_by_the_index(gspace: Path) -> None:
+    from nyshporka.storage.reindex import reindex
+
+    _import(gspace)
+    reindex(gspace)
+    tree = gspace / "data" / "derived" / "tree.json"
+
+    def count() -> int:
+        nodes = json.loads(tree.read_text(encoding="utf-8"))["nodes"]
+        return next(n["ancestor_count"] for n in nodes if n["id"] == person_id(4))
+
+    assert count() == 2
+    (gspace / "data" / "site").mkdir(parents=True, exist_ok=True)
+    (gspace / CFG.CONFIG).write_text("lineage: [birth, step, guardian]\n", encoding="utf-8")
+    reindex(gspace)
+    assert count() == 5
+    (gspace / CFG.CONFIG).write_text("lineage: [step]\n", encoding="utf-8")
+    with pytest.raises(CFG.ConfigError, match="lineage"):
+        CFG.load(gspace)
+
+
+def test_the_site_labels_step_parents_and_stepchildren(gspace: Path) -> None:
+    from nyshporka.site import build as B
+
+    _import(gspace)
+    docs = B.build(gspace, public=False, html=False).out / "docs" / "persons"
+    son = (docs / f"{person_id(4)}.md").read_text(encoding="utf-8")
+    assert "мачуха" in son and "опікун" in son and "опікунка" in son
+    assert "Марія Коваль" in son, "мачуха — серед батьків"
+    stepmother = (docs / f"{person_id(3)}.md").read_text(encoding="utf-8")
+    assert "пасинок" in stepmother
+    father = (docs / f"{person_id(1)}.md").read_text(encoding="utf-8")
+    assert "пасинок" not in father, "рідному батькові син — не пасинок"

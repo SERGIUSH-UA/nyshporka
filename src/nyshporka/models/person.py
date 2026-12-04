@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from nyshporka.models.common import MediaRef, NameVariant
 from nyshporka.models.fact import Fact
@@ -25,6 +25,7 @@ class Person(BaseModel):
     """Канонічна модель особи. SoT у data/canonical/persons/{id}.md."""
 
     model_config = ConfigDict(extra="forbid")
+    OMIT_IF_DEFAULT: ClassVar[frozenset[str]] = frozenset({"other_parent_families"})
 
     id: str
     names: list[NameVariant]
@@ -32,6 +33,11 @@ class Person(BaseModel):
     private: bool = False
     facts: list[Fact] = []
     parent_family: str | None = None
+    other_parent_families: list[str] = Field(
+        default_factory=list,
+        description="Інші батьківські родини: мачуха чи вітчим, опікуни, прийомні, "
+                    "усиновлювачі. `parent_family` — рідна (основна); тип зв'язку — у "
+                    "`child_relations` родини (#43).")
     spouse_families: list[str] = []
     # Гіпотетичні (не верифіковані джерелом) родинні зв'язки. Семантика:
     # parent_family + spouse_families = підтверджені метричним записом/документом.

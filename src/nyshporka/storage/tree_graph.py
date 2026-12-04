@@ -10,7 +10,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from nyshporka.models import Family, Person
+from nyshporka.models import Family, ParentRelation, Person
+from nyshporka.models import kin as K
 from nyshporka.storage.reindex import (
     _build_events,
     _compute_lived_all,
@@ -26,8 +27,13 @@ from nyshporka.storage.reindex import (
 )
 
 
-def build_tree_graph(persons: list[Person], families: list[Family]) -> dict[str, Any]:
-    """Зібрати `tree.json` з усіма полями для multi-pane UI."""
+def build_tree_graph(persons: list[Person], families: list[Family],
+                     lineage: frozenset[ParentRelation] = K.LINEAGE_DEFAULT) -> dict[str, Any]:
+    """Зібрати `tree.json` з усіма полями для multi-pane UI.
+
+    `lineage` — які зв'язки дитини з батьками ведуть родовідну лінію: покоління й
+    лічильники предків і нащадків рахуються лише ними (#43). Батьки й діти вузла
+    (`parent_ids`, `child_ids`) і ребра — усі, з типом на нерідному ребрі."""
     branch_of = _connected_components(persons, families)
     lived_map = _compute_lived_all(persons, families)
 
@@ -36,10 +42,11 @@ def build_tree_graph(persons: list[Person], families: list[Family]) -> dict[str,
     (parents_of, children_of, spouses_of, siblings_of, parent_family_of,
      spouse_families_of) = _build_relation_index(persons, families)
 
-    generations = _compute_generations(persons, parents_of)
+    line_parents, line_children = _lineage_index(persons, families, lineage)
+    generations = _compute_generations(persons, line_parents)
     eras = _compute_eras(persons, lived_map)
-    ancestor_counts = _compute_relation_counts(persons, parents_of)
-    descendant_counts = _compute_relation_counts(persons, children_of)
+    ancestor_counts = _compute_relation_counts(persons, line_parents)
+    descendant_counts = _compute_relation_counts(persons, line_children)
 
     nodes: list[dict[str, Any]] = []
     for p in persons:
@@ -80,6 +87,10 @@ def build_tree_graph(persons: list[Person], families: list[Family]) -> dict[str,
                 "is_root": not parents_of.get(p.id),
                 "ancestor_count": ancestor_counts.get(p.id, 0),
                 "descendant_count": descendant_counts.get(p.id, 0),
+                # Нерідні батьківські родини — лише в того, в кого вони є: дерево
+                # без них лишається байт у байт тим самим.
+                **({"other_parent_family_ids": list(p.other_parent_families)}
+                   if p.other_parent_families else {}),
             }
         )
 
@@ -172,6 +183,31 @@ def _build_relation_index(
                     spouses_of[w].add(h)
 
     return parents_of, children_of, spouses_of, siblings_of, parent_family_of, spouse_families_of
+
+
+def _lineage_index(persons: list[Person], families: list[Family],
+                   lineage: frozenset[ParentRelation]
+                   ) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """Батьки й діти лише за зв'язками родовідної лінії (#43): мачуха не стає
+    предком, пасинок — нащадком. Гіпотетичні зв'язки — як у `_build_relation_index`."""
+    by_id = {p.id: p for p in persons}
+    parents_of: dict[str, set[str]] = {p.id: set() for p in persons}
+    children_of: dict[str, set[str]] = {p.id: set() for p in persons}
+    for fam in families:
+        husbands = [x for x in dict.fromkeys((fam.husband, fam.hypothetical_husband))
+                    if x and x in by_id]
+        wives = [x for x in dict.fromkeys((fam.wife, fam.hypothetical_wife))
+                 if x and x in by_id]
+        kids = [c for c in dict.fromkeys((*fam.children, *fam.hypothetical_children))
+                if c in by_id]
+        for cid in kids:
+            rel = K.relation(fam, cid, by_id[cid])
+            for par in husbands + [w for w in wives if w not in husbands]:
+                side = K.side_of(fam, par)
+                if side and K.of_side(rel, side) in lineage:
+                    parents_of[cid].add(par)
+                    children_of[par].add(cid)
+    return parents_of, children_of
 
 
 def _compute_generations(
@@ -318,6 +354,8 @@ def _build_links(families: list[Family], by_id: dict[str, Person]) -> list[dict[
                 attrs = dict(parent_attrs)
                 if is_hyp:
                     attrs["status"] = "hypothesis"
+                if (rel := K.parent_relation(fam, child, parent_id, by_id[child])) != "birth":
+                    attrs["relation"] = rel
                 links.append(
                     {
                         "source": parent_id,

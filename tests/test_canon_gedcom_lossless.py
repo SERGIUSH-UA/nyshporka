@@ -763,7 +763,8 @@ def test_a_residence_payload_is_an_address_in_the_note(space: Path) -> None:
 
 def test_a_tag_with_a_type_keeps_its_own_label(space: Path) -> None:
     """`ADOP` + `TYPE Legal` давало просто «Legal» — і в каноні не лишалось,
-    що це було всиновлення, бо всі такі факти мають тип `other`."""
+    що це було всиновлення, бо всі такі факти мають тип `other`. З #43
+    усиновлення — свій тип `adoption`, а мітка `other` лишається іншим тегам."""
     _seed(space, _HEAD + """0 @I1@ INDI
 1 NAME Іван /Тестовий/
 1 DEAT Y
@@ -775,7 +776,7 @@ def test_a_tag_with_a_type_keeps_its_own_label(space: Path) -> None:
 0 TRLR
 """)
     ivan = _read(space, 1)
-    assert _one(ivan, "other", "Adoption").value == "Adoption (Legal)"
+    assert _one(ivan, "adoption").value == "Legal"
     assert _one(ivan, "other", "_ABC").value == "_ABC (Дивне): щось"
 
 

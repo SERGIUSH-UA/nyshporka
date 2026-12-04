@@ -3,9 +3,9 @@
 {% macro pcard(c, base="../persons/") -%}
 {% set cls = ".nysh-pc .nysh-pc--" ~ (c.sex | lower) ~ (" .is-hyp" if c.hyp else "") ~ (" .is-private" if c.private else "") -%}
 {% if c.id -%}
-[<span class="nysh-pc__name">{{ c.name }}</span><span class="nysh-pc__years">{{ c.years or t("years.unknown") }}</span>]({{ base }}{{ c.id }}.md){ {{ cls }} }
+[<span class="nysh-pc__name">{{ c.name }}</span>{% if c.get("rel") %}<span class="nysh-pc__rel">{{ c.rel }}</span>{% endif %}<span class="nysh-pc__years">{{ c.years or t("years.unknown") }}</span>]({{ base }}{{ c.id }}.md){ {{ cls }} }
 {%- else -%}
-<span class="nysh-pc nysh-pc--u is-private"><span class="nysh-pc__name">{{ c.name }}</span></span>
+<span class="nysh-pc nysh-pc--u is-private"><span class="nysh-pc__name">{{ c.name }}</span>{% if c.get("rel") %}<span class="nysh-pc__rel">{{ c.rel }}</span>{% endif %}</span>
 {%- endif %}
 {%- endmacro %}
 
