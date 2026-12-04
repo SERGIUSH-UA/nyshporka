@@ -807,6 +807,9 @@ def _record_facts(record: Any, ctx: _Ctx) -> tuple[list[Fact], list[Any]]:
             ctx.skip(tag, "подію закрито в дереві (RESN)")
         elif _is_sensitive(sub):
             sensitive.append(sub)
+        elif record.tag == "INDI" and _aka(sub):
+            # Інше ім'я (`FACT` + `TYPE AKA`, `_AKA`) — варіант у `names`, не факт.
+            ctx.count(tag, "card")
         elif tag in _TYPED:
             # `ADOP.FAMC` — до якої родини всиновлено: тип зв'язку, не поле факту.
             facts.append(_fact(_TYPED[tag], None, sub, ctx,
@@ -1381,15 +1384,31 @@ def _family(record: Any, key: str, ctx: _Ctx) -> Family:
     )
 
 
+#: `TYPE` факту, що несе інше ім'я особи (Ancestry: `1 FACT … / 2 TYPE AKA`).
+_AKA_TYPES = frozenset({"aka", "a.k.a.", "also known as"})
+
+
+def _aka(sub: Any) -> str | None:
+    """Інше ім'я з `FACT`/`EVEN` з `TYPE AKA` чи з `_AKA` (FTM, Legacy)."""
+    if sub.tag == "_AKA" or (sub.tag in ("FACT", "EVEN")
+                             and (_text(sub, "TYPE") or "").strip().casefold() in _AKA_TYPES):
+        value = _plain(sub.value).strip() if isinstance(sub.value, str) else ""
+        return value or None
+    return None
+
+
 def _names(record: Any) -> list[NameVariant]:
     names: list[NameVariant] = []
     for sub in record.sub_records:
-        if sub.tag != "NAME":
-            continue
-        given, surname = _split_name(sub)
-        form = " ".join(p for p in (given, surname) if p) or "—"
-        names.append(NameVariant(form=form, lang=_guess_lang(form), primary=not names,
-                                 given=given, surname=surname))
+        if sub.tag == "NAME":
+            given, surname = _split_name(sub)
+            form = " ".join(p for p in (given, surname) if p) or "—"
+            names.append(NameVariant(form=form, lang=_guess_lang(form), primary=not names,
+                                     given=given, surname=surname))
+        elif (form := _aka(sub)) and not _restricted(sub) and not _is_sensitive(sub):
+            # Ancestry так пише інші варіанти імені (#43, R15): досі вони ставали
+            # фактом «Fact (AKA)» і пошук за ними картки не знаходив.
+            names.append(NameVariant(form=form, lang=_guess_lang(form), primary=not names))
     return names or [NameVariant(form="—", primary=True)]
 
 
