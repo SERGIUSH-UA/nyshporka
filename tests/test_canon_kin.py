@@ -346,3 +346,26 @@ def test_the_site_labels_step_parents_and_stepchildren(gspace: Path) -> None:
     assert "пасинок" in stepmother
     father = (docs / f"{person_id(1)}.md").read_text(encoding="utf-8")
     assert "пасинок" not in father, "рідному батькові син — не пасинок"
+
+
+@pytest.mark.parametrize("kind", ["adoption", "guardianship"])
+def test_a_childhood_event_does_not_age_an_undated_child_onto_the_public_site(kind: str) -> None:
+    """Усиновлення 1930 року — дитина 1920-х: відступ «доросла роль» (−15) показав
+    би її як народжену до 1915-го. Факт іншого типу того ж року — показує."""
+    from nyshporka.models import Fact, GedDate
+
+    cfg = CFG.SiteConfig()
+    when = GedDate(value="1930", precision="year")
+    child = _p("I9031").model_copy(update={"facts": [Fact(type=kind, date=when)]})
+    adult = _p("I9032").model_copy(update={"facts": [Fact(type="occupation", date=when)]})
+    hidden = PUB.hidden_ids([child, adult], cfg, None, [])
+    assert "I9031" in hidden and "I9032" not in hidden
+
+
+def test_a_childhood_event_does_not_feed_the_adult_lifespan_estimate() -> None:
+    from nyshporka.models import Fact, GedDate
+    from nyshporka.storage.reindex import _compute_own_lived
+
+    p = _p("I9033").model_copy(update={"facts": [
+        Fact(type="adoption", date=GedDate(value="1930", precision="year"))]})
+    assert _compute_own_lived(p)["from"] != 1910

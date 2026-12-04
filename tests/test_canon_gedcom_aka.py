@@ -20,7 +20,7 @@ GED = """0 HEAD
 1 DEAT Y
 1 FACT Иван Ковалев
 2 TYPE AKA
-1 _AKA John Koval
+1 _AKA John /Koval/
 1 FACT Коваль-старший
 2 TYPE Прізвисько
 0 TRLR

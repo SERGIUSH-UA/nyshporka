@@ -941,8 +941,9 @@ def _orphans(c: Canon, r: Report) -> None:
         linked.update(x for x in (f.husband, f.wife, f.hypothetical_husband,
                                   f.hypothetical_wife) if x)
     for pid, p in c.persons.items():
-        if (p.parent_family or p.spouse_families or p.hypothetical_parent_family
-                or p.hypothetical_spouse_families or pid in linked):
+        if (p.parent_family or p.other_parent_families or p.spouse_families
+                or p.hypothetical_parent_family or p.hypothetical_spouse_families
+                or pid in linked):
             continue
         r.add("INFO", "orphan", pid, f"{p.primary_name}: жодного зв'язку, навіть гіпотетичного",
               say="Жодного родинного зв'язку, навіть гіпотетичного")

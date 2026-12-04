@@ -775,7 +775,7 @@ _DATED_LIFE_FACTS = {
     "occupation", "education", "residence", "religion",
     "baptism", "burial", "military", "emigration", "nationality",
     "immigration", "naturalization", "census", "confirmation", "will",
-    "cremation", "engagement", "graduation", "retirement", "adoption", "guardianship",
+    "cremation", "engagement", "graduation", "retirement",
 }
 _PARENT_AGE_MIN = 15
 _PARENT_AGE_MAX = 50

@@ -481,10 +481,11 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
                        else "GED")
     pkeys = [_key(r, i) for i, r in enumerate(indi)]
     fkeys = [_key(r, i) for i, r in enumerate(fams)]
+    coord_stats: Counter[str] = Counter()
     ctx = _Ctx(
         person_map={k: person_id(i + 1) for i, k in enumerate(pkeys)},
         family_map={k: family_id(i + 1) for i, k in enumerate(fkeys)},
-        places=_collect_places([*indi, *fams], coord_stats := Counter()),
+        places=_collect_places([*indi, *fams], coord_stats),
         citation=Citation(source_id=source.id, confidence="indirect", accessed=date.today(),
                           note=f"Перенесено з GEDCOM ({ged_path.name})."),
         opts=opts,
@@ -1392,7 +1393,8 @@ def _aka(sub: Any) -> str | None:
     """Інше ім'я з `FACT`/`EVEN` з `TYPE AKA` чи з `_AKA` (FTM, Legacy)."""
     if sub.tag == "_AKA" or (sub.tag in ("FACT", "EVEN")
                              and (_text(sub, "TYPE") or "").strip().casefold() in _AKA_TYPES):
-        value = _plain(sub.value).strip() if isinstance(sub.value, str) else ""
+        # `_AKA John /Koval/` — прізвище в скісних, як у NAME: риски не частина імені.
+        value = " ".join(_plain(sub.value).replace("/", " ").split())             if isinstance(sub.value, str) else ""
         return value or None
     return None
 
@@ -1405,10 +1407,10 @@ def _names(record: Any) -> list[NameVariant]:
             form = " ".join(p for p in (given, surname) if p) or "—"
             names.append(NameVariant(form=form, lang=_guess_lang(form), primary=not names,
                                      given=given, surname=surname))
-        elif (form := _aka(sub)) and not _restricted(sub) and not _is_sensitive(sub):
+        elif (aka := _aka(sub)) and not _restricted(sub) and not _is_sensitive(sub):
             # Ancestry так пише інші варіанти імені (#43, R15): досі вони ставали
             # фактом «Fact (AKA)» і пошук за ними картки не знаходив.
-            names.append(NameVariant(form=form, lang=_guess_lang(form), primary=not names))
+            names.append(NameVariant(form=aka, lang=_guess_lang(aka), primary=not names))
     return names or [NameVariant(form="—", primary=True)]
 
 

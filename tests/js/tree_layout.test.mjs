@@ -99,3 +99,18 @@ test('позначки «є ще»: предки й нащадки за крає
 test('корінь — по батьківській лінії', () => {
   assert.equal(rootOf(fixture(), 'I9007'), 'I9001');
 });
+
+test('рідна родина вузла — батьки в дереві, хоч родина з мачухою має менший ID (#43)', () => {
+  const nodes = [
+    n('I9101', '1800', { child_ids: ['I9104'] }),
+    n('I9102', '1802', { sex: 'F', child_ids: ['I9104'] }),
+    n('I9103', '1825', { sex: 'F', child_ids: ['I9104'] }),
+    n('I9104', '1820', { parent_family_id: 'F9102', other_parent_family_ids: ['F9101'] }),
+  ];
+  const families = [
+    { id: 'F9101', husband_id: 'I9101', wife_id: 'I9103', children_ids: ['I9104'] },
+    { id: 'F9102', husband_id: 'I9101', wife_id: 'I9102', children_ids: ['I9104'] },
+  ];
+  const ix = indexData({ nodes, families });
+  assert.equal(ix.childFam.get('I9104').fam.id, 'F9102');
+});

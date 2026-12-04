@@ -36,7 +36,12 @@ export function indexData(data) {
   for (const f of data.families || []) {
     fams.set(f.id, f);
     for (const c of f.children_ids || []) {
-      if (!childFam.has(c) || childFam.get(c).hyp) childFam.set(c, { fam: f, hyp: false });
+      // Рідна родина вузла (`parent_family_id`) перемагає будь-яку іншу: дитина
+      // буває й у родині з мачухою чи опікунами (#43), і та не має ставати батьками
+      // в дереві лише тому, що її ID менший.
+      const own = nodes.get(c)?.parent_family_id === f.id;
+      const prev = childFam.get(c);
+      if (!prev || prev.hyp || (own && !prev.own)) childFam.set(c, { fam: f, hyp: false, own });
     }
     for (const c of f.hypothetical_children_ids || []) {
       if (!childFam.has(c)) childFam.set(c, { fam: f, hyp: true });

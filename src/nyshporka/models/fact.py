@@ -48,6 +48,12 @@ FactType = Literal[
 #: покаже того, кого check не попередив, або навпаки.
 AFTER_DEATH: tuple[FactType, ...] = ("burial", "cremation", "probate")
 
+#: Події дитинства (#43): рік такої події — майже рік народження, а не доросле
+#: життя. Ні оцінка років (`reindex`), ні відкритий сайт (`public.hidden_ids`) не
+#: можуть відступати від нього на «дорослу роль»: усиновлену 1930 року дитину
+#: показали б як народжену до 1915-го.
+CHILDHOOD: tuple[FactType, ...] = ("adoption", "guardianship")
+
 FactStatus = Literal["confirmed", "hypothesis", "disputed"]
 
 

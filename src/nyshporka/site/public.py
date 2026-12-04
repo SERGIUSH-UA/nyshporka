@@ -27,7 +27,7 @@ from pathlib import Path
 
 from nyshporka.canon.check import Span, span_of
 from nyshporka.models import Family, Person, kin
-from nyshporka.models.fact import AFTER_DEATH
+from nyshporka.models.fact import AFTER_DEATH, CHILDHOOD
 from nyshporka.site.config import SiteConfig
 
 #: «Приватна», а не «жива»: прихованим буває й той, про кого нічого не відомо.
@@ -245,8 +245,11 @@ def hidden_ids(persons: list[Person], cfg: SiteConfig,
         if p.id in out:
             continue
         # Найпізніший рік кожного факту: особа вже жила тоді; «після» цього не каже.
-        years = [s.hi for f in p.facts if (s := span_of(f.date)) and s.hi is not None]
-        if years and min(years) - 15 < cfg.born_after:
+        # Доросла роль — мінус 15 років; подія дитинства (усиновлення, опіка) —
+        # без відступу: дитину ховаємо так, ніби вона народилась того року.
+        years = [s.hi - (0 if f.type in CHILDHOOD else 15) for f in p.facts
+                 if (s := span_of(f.date)) and s.hi is not None]
+        if years and min(years) < cfg.born_after:
             continue
         est = lived_from.get(p.id)
         if est is None or est >= cfg.born_after:

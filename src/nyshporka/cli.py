@@ -3847,7 +3847,7 @@ def canon_import_cmd(
         console.print(f"місць з координатами (PLAC.MAP): {d.get('places_with_coords', 0)} "
                       f"з {d['places']}")
     for k, say in (("coords_invalid", "координат не розібрано"),
-                   ("coords_conflicts", "місць з різними точками в різних подіях (узято першу)")):
+                   ("coords_conflicts", "розбіжних точок тієї самої назви в подіях (узято першу)")):
         if d.get(k):
             console.print(f"[yellow]{say}: {d[k]}[/]")
     if rels := d.get("child_relations"):
