@@ -1088,3 +1088,20 @@ def test_update_is_not_started_from_a_network_device(ws: Workspace) -> None:
     lan.post("/api/access", json={"key": ACCESS})
     r = lan.post("/api/op/update.apply", json={"dry_run": True}, headers={TOKEN_HEADER: TOKEN})
     assert r.status_code == 403 and "комп'ютера" in r.json()["error"]
+
+
+def test_fastapi_own_telemetry_is_off() -> None:
+    """FastAPI 0.16x вмикає власну телеметрію, щойно стоїть `opentelemetry-api`; з 1.46
+    кожен запит падав `TypeError` у `get_logger`. Ми її не збираємо — вимкнено, де вона є."""
+    import inspect
+
+    from fastapi import FastAPI
+
+    from nyshporka.daemon.app import _no_telemetry
+
+    if "telemetry" in inspect.signature(FastAPI.__init__).parameters:
+        assert _no_telemetry() == {"telemetry": {"tracing": False, "metrics": False, "logs": False}}
+        app = FastAPI(**_no_telemetry())
+        assert not any(app._telemetry[k] for k in ("tracing", "metrics", "logs"))
+    else:
+        assert _no_telemetry() == {}

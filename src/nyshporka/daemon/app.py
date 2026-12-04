@@ -488,6 +488,27 @@ def _warm_up(space: Workspace) -> None:
     threading.Thread(target=run, name="nysh-warm-up", daemon=True).start()
 
 
+def _no_telemetry() -> dict[str, Any]:
+    """Вимкнути власну телеметрію FastAPI там, де вона є (`FastAPI(telemetry=…)`).
+
+    🔴 FastAPI 0.16x вмикає її за замовчуванням, щойно стоїть `opentelemetry-api`
+    (його тягне `anthropic`), і з `opentelemetry-api` 1.46 кожен запит падав
+    `TypeError: get_logger() takes 1 positional argument` — консоль не відкривалась
+    у кожного, хто ставив чи оновлював пакет (`uv tool` бере найновіші залежності,
+    а не лок). Ми телеметрії не збираємо, тож вимикаємо всю, а не лише журнали.
+    Старіший FastAPI цього параметра не знає — тоді нічого не передаємо.
+    """
+    import inspect
+
+    from fastapi import FastAPI
+
+    try:
+        known = "telemetry" in inspect.signature(FastAPI.__init__).parameters
+    except (TypeError, ValueError):
+        known = False
+    return {"telemetry": {"tracing": False, "metrics": False, "logs": False}} if known else {}
+
+
 def create_app(ws: Workspace | None = None, *, token: str = "",
                host: str | None = None, access_key: str = "",
                tls: bool = False) -> FastAPI:
@@ -558,7 +579,7 @@ def create_app(ws: Workspace | None = None, *, token: str = "",
     bus.load()
     set_bus(bus)
 
-    app = FastAPI(title="Нишпорка", docs_url=None, redoc_url=None)
+    app = FastAPI(title="Нишпорка", docs_url=None, redoc_url=None, **_no_telemetry())
     # Демон один на Майстерню: проєкт приходить у кожному запиті, а `space` —
     # лише проєкт запуску, типовий для запиту без проєкту. Шар — першим, тобто
     # найглибшим: ворота допуску й перевірка імені стоять перед ним.
