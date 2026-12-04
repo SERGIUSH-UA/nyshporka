@@ -4,6 +4,8 @@
 `assets/*.json`), а не лише по `docs`: MkDocs індексує текст сторінок, і рік, що
 вилетів зі сторінки, вилітає й у пошук.
 """
+# Фікстура `space` береться з test_site: ruff бачить у кожному параметрі перевизначення.
+# ruff: noqa: F811
 
 from __future__ import annotations
 
