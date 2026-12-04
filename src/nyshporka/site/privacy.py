@@ -134,7 +134,9 @@ def redact_person(p: Person, view: PrivateView = STRICT) -> Person:
     """Повернути копію Person з редагованими полями для приватних осіб."""
     if not p.private:
         return p
-    update: dict[str, Any] = {"facts": view.facts_of(p.facts)}
+    # Зовнішні ID (`aliases`: ID людини в Ancestry, FamilySearch) — не для сайту
+    # живих за жодних налаштувань.
+    update: dict[str, Any] = {"facts": view.facts_of(p.facts), "aliases": []}
     if not view.media:
         update["media"] = []
     if not view.notes:

@@ -216,11 +216,12 @@ def _refs(canon: Any, *blobs: Any) -> dict[str, str]:
 
 
 def _haystack(kind: str, ent: Any, title: str) -> str:
-    extra: list[str] = []
+    # Зовнішні ID (`aliases`: xref, UID чужої програми) — і в осіб, і в родин.
+    extra: list[str] = list(getattr(ent, "aliases", None) or [])
     if kind == "persons":
-        extra = [n.form for n in ent.names] + list(ent.aliases)
+        extra += [n.form for n in ent.names]
     elif kind == "places":
-        extra = list(ent.name_variants.values())
+        extra += list(ent.name_variants.values())
     return " ".join([ent.id, title, *extra]).casefold()
 
 
@@ -373,7 +374,11 @@ class ImportArgs(BaseModel):
     source_id: str = Field(default="S_GEDCOM", description="ID картки джерела для цього файлу")
     source_title: str = Field(default="", description="назва джерела; порожньо — з імені файлу")
     authority: str = Field(default="", description="звідки експорт: MyHeritage, Geni, …")
-    alias_prefix: str = Field(default="GED", description="префікс для RIN записів чужої програми")
+    alias_prefix: str = Field(default="", description="префікс ID записів чужої програми; "
+                                                       "порожньо — з HEAD.SOUR (ANC, MH, FS, GED…)")
+    save_source_id: bool = Field(default=True,
+                                 description="ID записів (xref, _UID, EXID, REFN…) — в aliases; "
+                                             "false — лише RIN")
     private_born_after: int = Field(default=1946,
                                     description="без смерті й народжені від цього року — живі")
     trust_tree: bool = Field(default=False,
@@ -398,7 +403,8 @@ def canon_import(a: ImportArgs) -> Envelope:
     from nyshporka.canon import gedcom as G
 
     opts = G.Options(source_id=a.source_id, source_title=a.source_title,
-                     authority=a.authority, alias_prefix=a.alias_prefix,
+                     authority=a.authority, alias_prefix=a.alias_prefix or None,
+                     save_source_id=a.save_source_id,
                      private_born_after=a.private_born_after, trust_tree=a.trust_tree,
                      include_identifiers=a.include_identifiers)
     try:
@@ -416,6 +422,10 @@ def canon_import(a: ImportArgs) -> Envelope:
                  f"{rep.sensitive_skipped} ідентифікаторів і контактів (SSN, IDNO, EMAIL…) "
                  f"не перенесено" + ("" if a.include_identifiers
                                      else " — перенести для неживих: --include-identifiers"))
+    if a.save_source_id and not set(rep.source_ids) - {"xref"}:
+        env.warn("no_stable_ids",
+                 "у файлі немає ID записів, крім xref (ні _UID, ні RIN, ні EXID): xref "
+                 "стабільний не в кожній програмі — в інших це лише номер у файлі")
     if unknown := sorted(t for t, c in rep.tags.items() if c.unknown):
         env.warn("unknown_tags",
                  f"невідомі теги перенесено як other з тегом за мітку: {', '.join(unknown)}")

@@ -65,6 +65,16 @@ CREATE TABLE families (
     notes TEXT NOT NULL DEFAULT ''
 );
 
+-- Зовнішні ID карток (`aliases`: xref, UID, RIN чужої програми) — пошук картки
+-- за ID з програми родоводу без читання файлів.
+CREATE TABLE aliases (
+    card_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    alias TEXT NOT NULL,
+    PRIMARY KEY (card_id, alias)
+);
+CREATE INDEX idx_aliases_alias ON aliases(alias);
+
 CREATE TABLE family_children (
     family_id TEXT NOT NULL REFERENCES families(id),
     person_id TEXT NOT NULL REFERENCES persons(id),
@@ -414,6 +424,9 @@ def _write_sqlite(
                 p.notes,
             ),
         )
+        for alias in dict.fromkeys(p.aliases):
+            cur.execute("INSERT INTO aliases (card_id, kind, alias) VALUES (?,?,?)",
+                        (p.id, "person", alias))
         for n in p.names:
             cur.execute(
                 "INSERT INTO name_variants (person_id, form, lang, is_primary, given, surname) "
@@ -441,6 +454,9 @@ def _write_sqlite(
                 f.notes,
             ),
         )
+        for alias in dict.fromkeys(f.aliases):
+            cur.execute("INSERT INTO aliases (card_id, kind, alias) VALUES (?,?,?)",
+                        (f.id, "family", alias))
         for child in f.children:
             cur.execute(
                 "INSERT INTO family_children (family_id, person_id, hypothetical) "

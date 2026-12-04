@@ -32,7 +32,7 @@ import re
 import shutil
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -132,12 +132,17 @@ _ID_TYPE = re.compile(
     r"телефон[уи]?|address(es)?|адрес[аиуі]?)\b", re.IGNORECASE)
 _SENSITIVE_NO_FLAG = "чутливе: потрібен --include-identifiers"
 _SENSITIVE_PRIVATE = "чутливе: особа жива (private)"
+#: ID запису в чужій програмі — у `aliases` картки (`Options.save_source_id`).
+_ID_TAGS = ("_UID", "UID", "REFN", "AFN", "RFN", "EXID", "_FSFTID")
+#: Програма з `HEAD.SOUR` → префікс `aliases`: ID з двох дерев в одній картці
+#: не сплутаються. Підрядок без регістру; невідома програма — `GED`.
+_PROGRAM_PREFIX = (("ancestry", "ANC"), ("myheritage", "MH"), ("familysearch", "FS"),
+                   ("gramps", "GRAMPS"))
 #: Те, що свідомо не переноситься, — з причиною для звіту.
 _SKIPPED: dict[str, str] = {
     "SOUR": "цитата дерева: цитатою всіх фактів є сам файл GEDCOM",
     **dict.fromkeys(("CHAN", "CREA", "_UPD"), "службове: коли запис правили в програмі"),
-    **dict.fromkeys(("_UID", "UID", "REFN", "AFN", "RFN", "EXID", "_FSFTID"),
-                    "ID запису в чужій програмі (#44)"),
+    **dict.fromkeys(_ID_TAGS, "ID запису в чужій програмі: імпорт з --no-source-id"),
     "SUBM": "службове: хто надіслав файл",
     **dict.fromkeys(("ANCI", "DESI"), "службове: інтереси дослідника"),
     "ASSO": "зв'язок поза родиною (хрещені, свідки): у моделі канону його немає",
@@ -175,9 +180,14 @@ class Options:
     source_id: str = "S_GEDCOM"
     source_title: str = ""
     authority: str = ""
-    #: Префікс для ідентифікаторів записів у чужій програмі (`RIN`) — щоб
-    #: зв'язок «ця картка = той запис» пережив імпорт.
-    alias_prefix: str = "GED"
+    #: Префікс для ідентифікаторів записів у чужій програмі (xref, `RIN`,
+    #: `REFN`) — щоб зв'язок «ця картка = той запис» пережив імпорт. Порожньо —
+    #: з програми в `HEAD.SOUR` (`program_prefix`), а з `save_source_id=False` — `GED`.
+    alias_prefix: str | None = None
+    #: Зберігати ID записів (xref, `_UID`/`UID`, `EXID`, `REFN`, `AFN`, `RFN`,
+    #: `_FSFTID`) в `aliases`: даних це не псує, а втрачене при засіві потім не
+    #: відновити — повторного імпорту в непорожній канон немає. `False` — лише `RIN`.
+    save_source_id: bool = True
     #: Хто без дати смерті й народжений не раніше цього року, вважається живим.
     private_born_after: int = 1946
     #: Вірити дереву: факти з датою чи місцем — `confirmed`, а не `hypothesis`.
@@ -227,6 +237,10 @@ class ImportReport:
     broken_refs: list[str] = field(default_factory=list)
     #: Дати, яких розбирач не зрозумів: їхній текст лежить у `note` факту.
     dates_as_text: int = 0
+    #: Префікс `aliases`, яким імпорт підписав ID записів (`--alias-prefix` чи з `HEAD.SOUR`).
+    alias_prefix: str = ""
+    #: Скільки ID якого виду лягло в `aliases` (xref, RIN, UID, EXID, REFN, AFN, RFN).
+    source_ids: Counter[str] = field(default_factory=Counter)
 
     @property
     def sensitive_skipped(self) -> int:
@@ -243,7 +257,9 @@ class ImportReport:
                 "records_skipped": dict(sorted(self.records_skipped.items())),
                 "broken_refs": list(self.broken_refs),
                 "dates_as_text": self.dates_as_text,
-                "sensitive_skipped": self.sensitive_skipped}
+                "sensitive_skipped": self.sensitive_skipped,
+                "alias_prefix": self.alias_prefix,
+                "source_ids": dict(sorted(self.source_ids.items()))}
 
 
 @dataclass
@@ -364,6 +380,7 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
                      for r in [*g.records0("NOTE"), *g.records0("SNOTE")]
                      if r.xref_id and isinstance(r.value, str)}
             marks = _marks(g.records0("_MTTAG"))
+            program = _head_program(g.header)
             # Теги — з індексу ged4py: `records0()` без тегу розбирав би весь
             # файл удруге (заміряно: пробний імпорт 5 тис. осіб — 8 с проти 5,4 с).
             records_skipped = Counter(tag for _, tag in g.index0 if tag not in _LEVEL0_KEPT)
@@ -382,6 +399,9 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
         notes="Засіяно командою `nysh canon import`. Дерево з іншої програми — "
               "переказ джерел, а не джерело: факти звідси чекають звірки.",
     )
+    if not opts.alias_prefix:
+        opts = replace(opts, alias_prefix=program_prefix(program) if opts.save_source_id
+                       else "GED")
     pkeys = [_key(r, i) for i, r in enumerate(indi)]
     fkeys = [_key(r, i) for i, r in enumerate(fams)]
     ctx = _Ctx(
@@ -407,6 +427,7 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
     rep.copied_to = dest.relative_to(root).as_posix()
     rep.records_skipped = records_skipped
     rep.broken_refs = list(dict.fromkeys(rep.broken_refs))
+    rep.alias_prefix = opts.alias_prefix or ""
     if dry_run:
         return rep
 
@@ -613,6 +634,12 @@ def _record_facts(record: Any, ctx: _Ctx) -> tuple[list[Fact], list[Any]]:
         elif tag in _OTHER:
             facts.append(_fact("other", _OTHER[tag], sub, ctx))
             ctx.count(tag, "other")
+        elif tag in _ID_TAGS and ctx.opts.save_source_id:
+            # Сам ID лягає в `aliases` (`_aliases`); порожній — нічого не несе.
+            if _source_id(sub, ctx.opts.alias_prefix or "GED"):
+                ctx.count(tag, "card")
+            else:
+                ctx.skip(tag, "ID без значення")
         elif tag in _SKIPPED:
             ctx.skip(tag, _SKIPPED[tag])
         elif tag == "_DCAUSE":
@@ -770,9 +797,65 @@ def _restricted(record: Any) -> bool:
     return resn is not None and any(w in resn.lower() for w in ("confidential", "privacy"))
 
 
-def _aliases(record: Any, ctx: _Ctx) -> list[str]:
+def program_prefix(program: str) -> str:
+    """Префікс `aliases` для програми з `HEAD.SOUR` (назва чи її `NAME`)."""
+    low = program.casefold()
+    return next((pre for word, pre in _PROGRAM_PREFIX if word in low), "GED")
+
+
+def _head_program(header: Any) -> str:
+    """`HEAD.SOUR` і його `NAME` одним рядком — для `program_prefix`."""
+    sour = header.sub_tag("SOUR") if header is not None else None
+    if sour is None:
+        return ""
+    return " ".join(v for v in (sour.value, _text(sour, "NAME")) if isinstance(v, str))
+
+
+def _prefixed(prefix: str, value: str) -> str:
+    """`MH:I1` лишається `MH:I1`, а не `MH:MH:I1`: MyHeritage сам пише префікс у RIN."""
+    return value if value.startswith(f"{prefix}:") else f"{prefix}:{value}"
+
+
+def _source_id(sub: Any, prefix: str) -> str | None:
+    """Один ID запису в чужій програмі — у вигляді для `aliases`, або None."""
+    value = sub.value.strip() if isinstance(sub.value, str) else ""
+    if not value:
+        return None
+    if sub.tag in ("_UID", "UID"):
+        return f"UID:{value}"
+    if sub.tag == "EXID":
+        kind = _text(sub, "TYPE")
+        return f"EXID:{kind}:{value}" if kind else f"EXID:{value}"
+    if sub.tag == "_FSFTID":
+        return f"EXID:https://www.familysearch.org/:{value}"
+    if sub.tag == "REFN":
+        return f"{prefix}:REFN:{value}"
+    return f"{sub.tag}:{value}"  # AFN, RFN
+
+
+#: Вид ID для звіту імпорту.
+_ID_KIND = {"_UID": "UID", "UID": "UID", "_FSFTID": "EXID"}
+
+
+def _aliases(record: Any, key: str, ctx: _Ctx) -> list[str]:
+    """ID запису: xref, `RIN` і (з `save_source_id`) решта `_ID_TAGS`, без повторів."""
+    prefix = ctx.opts.alias_prefix or "GED"
+    found: list[tuple[str, str]] = []
+    if ctx.opts.save_source_id and not key.startswith("#"):
+        found.append(("xref", _prefixed(prefix, key.strip("@"))))
     rin = _sub(record, "RIN")
-    return [f"{ctx.opts.alias_prefix}:{rin}"] if isinstance(rin, str) and rin else []
+    if isinstance(rin, str) and rin.strip():
+        found.append(("RIN", _prefixed(prefix, rin.strip())))
+    if ctx.opts.save_source_id:
+        for sub in record.sub_records:
+            if sub.tag in _ID_TAGS and (alias := _source_id(sub, prefix)):
+                found.append((_ID_KIND.get(sub.tag, sub.tag), alias))
+    out: list[str] = []
+    for kind, alias in found:
+        if alias not in out:
+            out.append(alias)
+            ctx.rep.source_ids[kind] += 1
+    return out
 
 
 def _ref(xref: Any, table: dict[str, str], ctx: _Ctx) -> str | None:
@@ -818,7 +901,7 @@ def _person(record: Any, key: str, ctx: _Ctx) -> Person:
         private=private,
         parent_family=parent_family,
         spouse_families=spouse_families,
-        aliases=_aliases(record, ctx),
+        aliases=_aliases(record, key, ctx),
         facts=facts,
         media=media,
         notes=_record_notes(record, ctx),
@@ -843,7 +926,7 @@ def _family(record: Any, key: str, ctx: _Ctx) -> Family:
         wife=wife,
         children=children,
         facts=facts,
-        aliases=_aliases(record, ctx),
+        aliases=_aliases(record, key, ctx),
         notes=_record_notes(record, ctx),
     )
 

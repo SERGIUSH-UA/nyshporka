@@ -116,6 +116,11 @@ aliases: []
 * **Джерело** (`sources/`): `type` (`archive|book|periodical|website|oral|…`),
   `title`, `repository_ref` (архів, фонд, опис, справа), `url`. ID — читабельний
   slug, наприклад `S_<АРХІВ>_<ФОНД>_<СПРАВА>`.
+* **`aliases`** — ID цієї картки в інших системах, `<префікс>:<ID>`:
+  `ANC:I123…` (xref Ancestry), `UID:…`, `EXID:<тип>:…`, `PamyatNaroda:…`. Пише
+  засів із GEDCOM, читають пошук карток (`nysh op canon.cards --args '{"q": "…"}'`)
+  і база роду (таблиця `aliases`). Варіанти імені — не сюди, а в `names`.
+  Відкритий сайт `aliases` не друкує, приватний — лише неживих.
 * **Живі й недавні** — `private: true`. Приватна версія сайту типово показує їх
   лише десятиліттями (що саме — розділ `private:` у `data/site/site.yml`),
   відкрита не показує зовсім. `check` попереджає (`maybe_living`)
@@ -130,7 +135,10 @@ aliases: []
 ✅ Звіт `nysh canon import` (і з `--dry-run`) каже про кожен тег `INDI`/`FAM`:
 фактом, `other`, у картку чи пропущено з причиною. Пропущене назви людині, перш
 ніж казати «дерево перенесено». `NOTE` запису йде в тіло картки під «З GEDCOM»,
-`RESN confidential` ставить `private: true`. 🛑 Ідентифікатори й контакти
+`RESN confidential` ставить `private: true`. ID записів (xref, `_UID`/`UID`,
+`EXID`, `REFN`, `RIN`, `AFN`, `RFN`, `_FSFTID`) лягають в `aliases` з префіксом
+програми з `HEAD.SOUR` (`ANC`, `MH`, `FS`, `GRAMPS`, інакше `GED`; свій —
+`--alias-prefix`); `--no-source-id` лишає самий `RIN`, як раніше. 🛑 Ідентифікатори й контакти
 (`SSN`, `IDNO`, `EMAIL`, `PHON`…) пропускаються; `--include-identifiers` — лише
 з прямої згоди людини: з канону вони йдуть на сайт.
 

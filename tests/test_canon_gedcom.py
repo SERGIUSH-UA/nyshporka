@@ -95,7 +95,7 @@ def test_import_seeds_a_canon_that_passes_the_check(space: Path, ged: Path) -> N
     assert (rep.persons, rep.families, rep.places) == (4, 1, 1)
     canonical = space / "data" / "canonical"
     ivan = read_person(canonical / "persons" / f"{person_id(1)}.md")
-    assert ivan.aliases == ["T:101"]
+    assert ivan.aliases == ["T:I1", "T:101"], "xref і RIN (#44)"
     assert ivan.facts[0].date is not None and ivan.facts[0].date.qualifier == "about"
     assert all(f.status == "hypothesis" for f in ivan.facts), "дереву без --trust-tree не віримо"
     maria = read_person(canonical / "persons" / f"{person_id(2)}.md")

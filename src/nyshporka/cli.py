@@ -3797,8 +3797,12 @@ def canon_import_cmd(
     source_id: str = typer.Option("S_GEDCOM", "--source-id", help="ID картки джерела"),
     title: str = typer.Option("", "--title", help="назва джерела"),
     authority: str = typer.Option("", "--authority", help="MyHeritage, Geni, …"),
-    alias_prefix: str = typer.Option("GED", "--alias-prefix",
-                                     help="префікс ідентифікаторів чужої програми"),
+    alias_prefix: str = typer.Option("", "--alias-prefix",
+                                     help="префікс ID чужої програми; без нього — з HEAD.SOUR "
+                                          "(ANC, MH, FS, GRAMPS, інакше GED)"),
+    no_source_id: bool = typer.Option(
+        False, "--no-source-id",
+        help="не зберігати ID записів (xref, _UID, EXID, REFN…) в aliases — лише RIN"),
     private_born_after: int = typer.Option(1946, "--private-born-after",
                                            help="без смерті й народжені від цього року — живі"),
     trust_tree: bool = typer.Option(False, "--trust-tree",
@@ -3820,6 +3824,7 @@ def canon_import_cmd(
     env = O.call("canon.import", {
         "file": file, "source_id": source_id, "source_title": title,
         "authority": authority, "alias_prefix": alias_prefix,
+        "save_source_id": not no_source_id,
         "private_born_after": private_born_after, "trust_tree": trust_tree,
         "include_identifiers": include_identifiers, "dry_run": dry_run})
     if _answer(env, as_json):
@@ -3829,6 +3834,9 @@ def canon_import_cmd(
                   f"{d['families']} · місць {d['places']} · живих {d['private']}"
                   f" · файл → {d['copied_to']}")
     _print_gedcom_tags(d)
+    if ids := d.get("source_ids"):
+        console.print(f"ID записів в aliases (префікс {_untrusted(d['alias_prefix'])}): "
+                      + ", ".join(f"{k} {n}" for k, n in ids.items()))
     _notes(env)
 
 

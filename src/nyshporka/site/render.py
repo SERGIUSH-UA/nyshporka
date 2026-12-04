@@ -230,6 +230,11 @@ def _build(
         living |= PUB.hidden_ids(persons_raw, cfg, PUB.lived_from(project_root), families)
     persons_raw = [p.model_copy(update={"private": True}) if p.id in living and not p.private
                    else p for p in persons_raw]
+    if public:
+        # Зовнішні ID (`aliases`: xref, UID чужої програми) — зв'язок із деревом
+        # дослідника, а не для публікації (#44).
+        persons_raw = [p.model_copy(update={"aliases": []}) for p in persons_raw]
+        families = [f.model_copy(update={"aliases": []}) for f in families]
     places = sorted(
         (read_place(p) for p in (canonical / "places").glob("*.md")),
         key=lambda x: x.id,
