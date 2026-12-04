@@ -67,7 +67,7 @@ def _omit_new_defaults(obj: Any, data: Any) -> None:
     картки від початку, пишуться як і раніше: старі канони не змінюються.
     """
     if isinstance(obj, BaseModel) and isinstance(data, dict):
-        omit = getattr(type(obj), "OMIT_IF_DEFAULT", frozenset())
+        omit: frozenset[str] = getattr(type(obj), "OMIT_IF_DEFAULT", frozenset())
         for name, field in type(obj).model_fields.items():
             if name not in data:
                 continue

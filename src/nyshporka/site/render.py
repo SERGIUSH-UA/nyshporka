@@ -831,7 +831,8 @@ def _citing_ids(persons: list[Person], families: list[Family]) -> dict[str, set[
     імені, статі й самої особи (#46). Без цього джерело, яке згадує лише живий,
     лишалось би на сайті з назвою, а назва часто несе рік."""
     out: dict[str, set[str]] = {}
-    for card in [*persons, *families]:
+    cards: list[Person | Family] = [*persons, *families]
+    for card in cards:
         for f in card.facts:
             for c in f.citations:
                 out.setdefault(c.source_id, set()).add(card.id)
@@ -1084,6 +1085,9 @@ def _media_line(m: MediaRef) -> str:
         parts.append(f"{m.caption} — ")
     if m.url:
         parts.append(f"[оригінал]({m.url})")
+    elif not m.path and not m.sha256 and m.external_id:
+        # Медіа з дерева без файлу (#47): є лише в програмі родоводу.
+        parts.append(f"лише в програмі родоводу `{m.external_id}`")
     else:
         parts.append(_MEDIA_LOCAL.get(m.type, "локальний файл"))
     if m.sha256:

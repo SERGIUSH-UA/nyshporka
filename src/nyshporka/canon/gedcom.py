@@ -37,7 +37,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Final, Literal
 
-from nyshporka.canon.check import span_of
+from nyshporka.canon.check import _FACT_UK, span_of
 from nyshporka.ids import family_id, person_id, place_id
 from nyshporka.models import (
     Citation,
@@ -196,6 +196,9 @@ class Options:
     #: Переносити джерела дерева (записи `SOUR`, `REPO` і посилання на них):
     #: картки `tree_source` і цитати фактів поруч із цитатою на сам файл.
     import_sources: bool = False
+    #: Переносити медіа (`OBJE`): записи `0 @O…@ OBJE` і посилання на них з особи,
+    #: події й цитати — у `media[]` особи, метаданими, без файлів.
+    import_media: bool = True
     #: Хто без дати смерті й народжений не раніше цього року, вважається живим.
     private_born_after: int = 1946
     #: Вірити дереву: факти з датою чи місцем — `confirmed`, а не `hypothesis`.
@@ -254,6 +257,10 @@ class ImportReport:
     tree_sources: int = 0
     tree_citations: int = 0
     tree_refs_listed: int = 0
+    #: Медіа в картках осіб за місцем посилання (особа, подія, джерело) і скільки з
+    #: них без файлу — лише ID у програмі родоводу.
+    media: Counter[str] = field(default_factory=Counter)
+    media_without_file: int = 0
 
     @property
     def sensitive_skipped(self) -> int:
@@ -274,7 +281,9 @@ class ImportReport:
                 "alias_prefix": self.alias_prefix,
                 "source_ids": dict(sorted(self.source_ids.items())),
                 "tree_sources": self.tree_sources, "tree_citations": self.tree_citations,
-                "tree_refs_listed": self.tree_refs_listed}
+                "tree_refs_listed": self.tree_refs_listed,
+                "media": dict(sorted(self.media.items())),
+                "media_without_file": self.media_without_file}
 
 
 @dataclass
@@ -304,6 +313,13 @@ class _Ctx:
     repos_used: set[str] = field(default_factory=set)
     #: Файл дерева — для приміток карток джерел.
     ged_name: str = ""
+    #: Записи `0 @O…@ OBJE` за xref і ті, на які послались.
+    media_records: dict[str, Any] = field(default_factory=dict)
+    media_used: set[str] = field(default_factory=set)
+    #: Назви джерел за xref — підпис медіа цитати («джерело: …»).
+    source_titles: dict[str, str] = field(default_factory=dict)
+    #: Медіа подій і цитат особи, яку зараз будує `_person`; `None` — родина.
+    media_sink: list[tuple[str, MediaRef]] | None = None
 
     def count(self, tag: str, bucket: Literal["typed", "other", "card"]) -> TagCount:
         c = self.rep.tags.setdefault(tag, TagCount())
@@ -406,6 +422,11 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
             marks = _marks(g.records0("_MTTAG"))
             program = _head_program(g.header)
             sour_records = list(g.records0("SOUR")) if opts.import_sources else []
+            media_records = ({str(r.xref_id): r for r in g.records0("OBJE") if r.xref_id}
+                             if opts.import_media else {})
+            source_titles = ({str(r.xref_id): _text(r, "TITL") or _text(r, "AUTH") or ""
+                              for r in g.records0("SOUR") if r.xref_id}
+                             if opts.import_media else {})
             repos = ({str(r.xref_id): _repo_name(r) for r in g.records0("REPO")
                       if r.xref_id} if opts.import_sources else {})
             # Теги — з індексу ged4py: `records0()` без тегу розбирав би весь
@@ -443,6 +464,8 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
         closed=_closed_spouses(fams),
         repos=repos,
         ged_name=ged_path.name,
+        media_records=media_records,
+        source_titles=source_titles,
     )
     for r in sour_records:
         if r.xref_id:
@@ -456,6 +479,11 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
             records_skipped["REPO"] = unused_repos
         else:
             records_skipped.pop("REPO", None)
+    if opts.import_media:
+        if unused_media := len(set(media_records) - ctx.media_used):
+            records_skipped["OBJE"] = unused_media
+        else:
+            records_skipped.pop("OBJE", None)
     if unused := len(set(notes) - ctx.notes_used):
         records_skipped["NOTE"] = unused
     rep = ctx.rep
@@ -645,13 +673,21 @@ def _fact(kind: FactType, label: str | None, sub: Any, ctx: _Ctx,
             note.append(f"Адреса: {addr}")
         elif s.tag in ("NOTE", "SNOTE") and (text := _note_text(s.value, ctx)):
             note.append(text)
+        elif s.tag == "OBJE" and ctx.media_sink is not None and ctx.opts.import_media:
+            if (ref := _media_ref(s, ctx, f"подія: {_FACT_UK.get(kind, label or kind)}")):
+                ctx.media_sink.append(("подія", ref))
+            else:
+                ctx.rep.subtags_skipped["OBJE"] += 1
         elif s.tag == "SOUR" and ctx.opts.import_sources:
+            _citation_media(s, ctx)
             if (cite := _tree_citation(s, ctx)) is not None:
                 cites.append(cite)
                 ctx.rep.tree_citations += 1
             else:
                 ctx.rep.subtags_skipped["SOUR"] += 1
         elif s.tag not in _FACT_SUBTAGS and s.tag not in consumed:
+            if s.tag == "SOUR":
+                _citation_media(s, ctx)
             ctx.rep.subtags_skipped[s.tag] += 1
     has_data = when or where or (kind in _ATTRIBUTES and (body or subtype))
     return Fact(type=kind, date=when, place_id=where, value=_plain(value) if value else None,
@@ -792,8 +828,10 @@ def _count_card(record: Any, ctx: _Ctx, famc: Any = None) -> None:
             ctx.skip(s.tag, "обмеження без confidential/privacy: канон його не тримає")
         elif s.tag == "FAMC" and s is not famc:
             ctx.skip(s.tag, _famc_skip_reason(s.value, ctx))
-        elif s.tag == "OBJE" and _media(s) is None:
-            ctx.skip(s.tag, "медіа без FILE або посилання на запис OBJE")
+        elif s.tag == "OBJE" and not ctx.opts.import_media and _media(s) is None:
+            ctx.skip(s.tag, "медіа без FILE або посилання на запис OBJE: імпорт з --no-media")
+        elif s.tag == "OBJE" and ctx.opts.import_media and _media_ref(s, ctx, None) is None:
+            ctx.skip(s.tag, "медіа без FILE і без ID або посилання на запис, якого у файлі немає")
         elif (s.tag in ("NOTE", "SNOTE") and isinstance(s.value, str)
               and _POINTER.match(s.value) and s.value != _VOID and s.value not in ctx.notes):
             ctx.skip(s.tag, "посилання на нотатку, якої у файлі немає")
@@ -1045,14 +1083,20 @@ def _ref(xref: Any, table: dict[str, str], ctx: _Ctx) -> str | None:
 
 
 def _person(record: Any, key: str, ctx: _Ctx) -> Person:
+    ctx.media_sink = []
     facts, sensitive = _record_facts(record, ctx)
-    media: list[MediaRef] = []
+    found: list[tuple[str, MediaRef]] = []
     spouse_families: list[str] = []
     for sub in record.sub_records:
         if sub.tag == "OBJE":
-            ref = _media(sub)
+            ref = _media_ref(sub, ctx, None) if ctx.opts.import_media else _media(sub)
             if ref is not None:
-                media.append(ref)
+                found.append(("особа", ref))
+                if ctx.opts.import_media:
+                    ctx.rep.subtags_skipped.update(
+                        s.tag for s in sub.sub_records if s.tag == "_CROP")
+        elif sub.tag == "SOUR" and ctx.opts.import_media:
+            _citation_media(sub, ctx)
         elif sub.tag == "FAMS":
             fid = _ref(sub.value, ctx.family_map, ctx)
             if fid:
@@ -1063,6 +1107,8 @@ def _person(record: Any, key: str, ctx: _Ctx) -> Person:
                for s in record.sub_records if s.tag == "FAMC"]
     famc, parent_family = next(((s, fid) for s, fid in parents if fid), (None, None))
     _count_card(record, ctx, famc)
+    media = _unique_media([*found, *ctx.media_sink], ctx)
+    ctx.media_sink = None
     pid = ctx.person_map[key]
     private = (_is_private(facts, ctx.opts.private_born_after) or _restricted(record)
                or key in ctx.closed)
@@ -1147,6 +1193,98 @@ def _marks(records: Iterable[Any]) -> dict[str, str]:
         if r.xref_id and text:
             out[str(r.xref_id)] = text
     return out
+
+
+#: `_MTYPE` Ancestry (чи `FORM.TYPE`) → тип медіа канону.
+_MTYPE_PHOTO = frozenset({"portrait", "headstone", "photo", "image", "picture"})
+_MTYPE_OTHER = frozenset({"story", "other"})
+_FORMAT_PHOTO = frozenset({"jpg", "jpeg", "png", "gif", "tif", "tiff", "bmp", "webp"})
+
+
+def _media_type(mtype: str | None, fmt: str | None) -> Literal["photo", "document", "other"]:
+    m = (mtype or "").strip().casefold()
+    if m in _MTYPE_PHOTO:
+        return "photo"
+    if m in _MTYPE_OTHER:
+        return "other"
+    if m:
+        return "document"  # *certificate, document, newspaperarticle, census…
+    if (fmt or "").strip().casefold().lstrip(".") in _FORMAT_PHOTO or not fmt:
+        return "photo"
+    return "document"
+
+
+def _media_ref(sub: Any, ctx: _Ctx, origin: str | None) -> MediaRef | None:
+    """`OBJE` (вбудований чи посилання на запис `0 @O…@ OBJE`) → `MediaRef`.
+
+    Файлу в експорті може не бути (Ancestry): тоді медіа — це `external_id`
+    (`_OID` чи xref запису) і підпис із `TITL`, `_DSCR`, `DATE`, `PLAC`. Адресу
+    в програмі родоводу не складаємо: вигадана адреса гірша за жодну."""
+    record, xref = sub, None
+    if isinstance(sub.value, str) and _POINTER.match(sub.value):
+        if sub.value == _VOID:
+            return None
+        if sub.value not in ctx.media_records:
+            ctx.broken(sub.value)
+            return None
+        record, xref = ctx.media_records[sub.value], sub.value
+        ctx.media_used.add(sub.value)
+    file = next((s for s in record.sub_records if s.tag == "FILE"), None)
+    url = file.value.strip() if file is not None and isinstance(file.value, str) else ""
+    form = next((s for s in [*(file.sub_records if file is not None else []),
+                             *record.sub_records] if s.tag == "FORM"), None)
+    fmt = form.value.strip() if form is not None and isinstance(form.value, str) else ""
+    mtype = (_text(form, "_MTYPE") or _text(form, "TYPE")) if form is not None else None
+    title = (_text(file, "TITL") if file is not None else None) or _text(record, "TITL")
+    dscr = _text(record, "_DSCR")
+    when = _sub(record, "DATE")
+    oid = _text(record, "_OID")
+    prefix = ctx.opts.alias_prefix or "GED"
+    ext = (_prefixed(prefix, oid.strip()) if oid else
+           _prefixed(prefix, xref.strip("@")) if xref else None)
+    if not url and not ext:
+        return None
+    head = " — ".join(_plain(t) for t in (title, dscr) if t)
+    bits = [b for b in (head, _plain(str(when)) if when is not None else "",
+                        _plain(_text(record, "PLAC") or "")) if b]
+    caption = " · ".join(bits)
+    if origin and caption:
+        caption = f"{caption} ({origin})"
+    return MediaRef(url=url or None, caption=caption or (origin if xref else None),
+                    type=_media_type(mtype, fmt), external_id=ext, format=fmt or None,
+                    primary=(_text(sub, "_PRIM") or "").strip().upper().startswith("Y"))
+
+
+def _citation_media(sour: Any, ctx: _Ctx) -> None:
+    """Скан під посиланням на джерело — у медіа особи з підписом «джерело: …»."""
+    if ctx.media_sink is None or not ctx.opts.import_media:
+        return
+    value = sour.value if isinstance(sour.value, str) else ""
+    title = ctx.source_titles.get(value) or ("" if _POINTER.match(value) else value.strip())
+    for s in sour.sub_records:
+        if s.tag == "OBJE":
+            ref = _media_ref(s, ctx, f"джерело: {_plain(title)}" if title else "джерело")
+            if ref is not None:
+                ctx.media_sink.append(("джерело", ref))
+            else:
+                ctx.rep.subtags_skipped["OBJE"] += 1
+
+
+def _unique_media(found: list[tuple[str, MediaRef]], ctx: _Ctx) -> list[MediaRef]:
+    """Одне медіа, на яке особа посилається з кількох місць, — один рядок
+    (за `external_id`); перше посилання дає підпис, `primary` — будь-яке."""
+    out: dict[Any, MediaRef] = {}
+    for where, ref in found:
+        key = ref.external_id or (ref.url, ref.caption)
+        if key in out:
+            if ref.primary and not out[key].primary:
+                out[key] = out[key].model_copy(update={"primary": True})
+            continue
+        out[key] = ref
+        if ctx.opts.import_media:
+            ctx.rep.media[where] += 1
+            ctx.rep.media_without_file += not (ref.url or ref.path)
+    return list(out.values())
 
 
 def _media(sub: Any) -> MediaRef | None:

@@ -311,11 +311,32 @@ def check(root: Path, *, hash_evidence: bool = False) -> Report:
     _chronology(canon, report)
     _refs(canon, report)
     _citations(canon, report)
+    _media(canon, report)
     _hypotheses(canon, report)
     _evidence(canon, report, hash_evidence)
     _regions(canon, report)
     _orphans(canon, report)
     return report
+
+
+def _media(c: Canon, r: Report) -> None:
+    """Медіа без жодного посилання — порожній рядок; те саме медіа двічі в картці
+    (за `external_id`) — двійник. Медіа без файлу, але з `external_id` — норма
+    дерева з програми родоводу (#47)."""
+    owners: list[tuple[str, Person | Place]] = [*c.persons.items(), *c.places.items()]
+    for eid, card in owners:
+        seen: set[str] = set()
+        for m in card.media:
+            if not (m.path or m.sha256 or m.url or m.external_id):
+                r.add("WARN", "media_empty", eid,
+                      f"медіа «{m.caption or '—'}» без шляху, sha256, url і external_id",
+                      say="Медіа ні на що не посилається")
+            if m.external_id:
+                if m.external_id in seen:
+                    r.add("WARN", "media_duplicate", eid,
+                          f"медіа {m.external_id} у картці двічі",
+                          say=f"Те саме медіа {m.external_id} записано двічі")
+                seen.add(m.external_id)
 
 
 def _regions(c: Canon, r: Report) -> None:
