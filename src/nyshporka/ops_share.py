@@ -1709,6 +1709,54 @@ def share_kartky(a: ShareKartkyArgs) -> Envelope:
     return env
 
 
+class ShareFiltrArgs(BaseModel):
+    fayl: str = Field(default="", description="файл вивантаження Дзеркала "
+                      "(`vyklyk-rezultat --param view=groups --vse --do`; view=books теж)")
+    do: str = Field(default="", description="куди записати впорядкований файл; типово — "
+                    "поруч, з `.filtr` перед розширенням")
+    prizvyshche: str = Field(default="", description="прізвище запиту; типово — з шапки файла")
+    napysannia: list[str] = Field(default_factory=list,
+                                  description="написання прізвища для запиту моделі (до шести)")
+    potoky: int = Field(default=2, ge=1, le=64, description="потоків процесора")
+    vahy: bool = Field(default=False, description="лише завантажити ваги фільтра (~470 МБ)")
+
+
+@op("share.filtr", summary="Фільтр мотлоху Дзеркала: бал кожній групі вивантаження, файл за балом",
+    args=ShareFiltrArgs, mutates=False, section=SECTION, private=True,
+    skill="share-case",
+    when="розібрати велику видачу Дзеркала: вгору групи, де слово стоїть як прізвище, вниз мотлох")
+def share_filtr(a: ShareFiltrArgs) -> Envelope:
+    """Модель лише впорядковує: групи не викидаються, порога немає (`share.filtr`)."""
+    from nyshporka.share import filtr as F
+
+    st = F.stan()
+    if not st["extra"]:
+        return fail("фільтру потрібен extra `filtr` (onnxruntime, tokenizers): "
+                    "nysh update --extra filtr, або pip install onnxruntime tokenizers")
+    if a.vahy or not st["vahy"]:
+        try:
+            F.zavantazhyty()
+        except (RuntimeError, OSError) as exc:
+            return fail(f"ваги фільтра не завантажено: {exc}")
+        if a.vahy:
+            return ok({"vahy": F.stan()})
+    if not a.fayl:
+        return fail("назвіть файл вивантаження: nysh share filtr <файл.jsonl>")
+    src = Path(a.fayl).expanduser()
+    kudy = Path(a.do).expanduser() if a.do else src.with_name(f"{src.stem}.filtr{src.suffix}")
+    if kudy.resolve() == src.resolve():
+        return fail("--do збігається з вхідним файлом: вивантаження не переписується")
+    try:
+        got = F.rozibraty(src, kudy, prizvyshche=a.prizvyshche, napysannia=a.napysannia,
+                          potoky=a.potoky)
+    except (OSError, ValueError, RuntimeError) as exc:
+        return fail(f"фільтр не відпрацював: {exc}")
+    env = ok(got)
+    env.warn("eksperymentalno", "бал — черговість перегляду, не вердикт: низький бал означає "
+             "«дивитись останнім», а не «не наше»; поріг міряли на одному прізвищі")
+    return env
+
+
 #: Позначка людини → що йде на сервер. `shum` — на скані не це слово (рушій помилився; допомагає
 #: всім, хто шукає те саме), `skhovaty` — слово справжнє, але не те, що шукає людина (лише її
 #: список), `znyaty` — зняти позначку. «Не той Іван» — `skhovaty`, не `shum`.

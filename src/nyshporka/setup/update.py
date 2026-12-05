@@ -487,6 +487,20 @@ def has_fast() -> bool:
     return True
 
 
+def has_filtr() -> bool:
+    """Чи стоїть фільтр Дзеркала (extra `filtr`: `onnxruntime`, `tokenizers`).
+
+    Як `fast`: людина ставить його свідомо, і `--force` не мусить його змити."""
+    from importlib.metadata import PackageNotFoundError, distribution
+
+    try:
+        distribution("onnxruntime")
+        distribution("tokenizers")
+    except PackageNotFoundError:
+        return False
+    return True
+
+
 def tool_env() -> bool:
     """Чи запущено з середовища інструмента uv (`uv tool install`, `.exe`, скрипти).
 
@@ -535,14 +549,15 @@ def command(preset: str = "", add: tuple[str, ...] = ()) -> list[str]:
     (`<простір>/data/spotter/models`), ні паки довідників (`user_data_dir`).
     Але пакети, дописані туди руками через `uv tool install --with`, воно
     змиває — їх доведеться назвати знову. Набори поза пресетом, які вже стоять
-    (`rent`, `fast`), команда називає сама; `add` дописує ще не поставлені.
+    (`rent`, `fast`, `filtr`), команда називає сама; `add` дописує ще не поставлені.
     """
     from nyshporka.core.sections import install_target
 
     info = install_info()
     got = preset or preset_now(info.get("preset", ""))
     spec = install_target(got)
-    kept = [x for x, on in (("rent", has_rent()), ("fast", has_fast())) if on]
+    kept = [x for x, on in (("rent", has_rent()), ("fast", has_fast()),
+                                 ("filtr", has_filtr())) if on]
     for x in dict.fromkeys([*kept, *add]):
         if x not in spec.partition("[")[2].rstrip("]").split(","):
             spec = (spec[:-1] + f",{x}]") if spec.endswith("]") else spec + f"[{x}]"

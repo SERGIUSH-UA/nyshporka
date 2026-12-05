@@ -1449,6 +1449,44 @@ def kartky_cmd(
     _notes(env)
 
 
+@app.command("filtr")
+@route("share filtr", skill="share-case",
+       when="розібрати велику видачу Дзеркала: вгору групи, де слово стоїть як прізвище, вниз мотлох")
+def filtr_cmd(
+    fayl: str = typer.Argument("", help="файл вивантаження (vyklyk-rezultat --param view=groups --vse --do)"),
+    do: str = typer.Option("", "--do", help="куди записати впорядкований файл (типово <файл>.filtr.jsonl)"),
+    prizvyshche: str = typer.Option("", "--prizvyshche", help="прізвище запиту; типово — з шапки файла"),
+    napysannia: list[str] = typer.Option([], "--napysannia", help="написання прізвища (можна кілька, до шести)"),
+    potoky: int = typer.Option(2, "--potoky", help="потоків процесора"),
+    vahy: bool = typer.Option(False, "--vahy", help="лише завантажити ваги фільтра (~470 МБ)"),
+    as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
+) -> None:
+    """Бал кожній групі видачі Дзеркала — «прізвище тут чи ні» — і файл, упорядкований за балом.
+    Нічого не прибирає: внизу найімовірніший мотлох, дивитись його останнім."""
+    from nyshporka import ops as O
+
+    env = O.call("share.filtr", {"fayl": fayl, "do": do, "prizvyshche": prizvyshche,
+                                 "napysannia": napysannia, "potoky": potoky, "vahy": vahy})
+    if _answer(env, as_json):
+        return
+    d = env.data or {}
+    if d.get("vahy"):
+        console.print(f"ваги фільтра на місці: {_e(d['vahy'].get('teka'))}", highlight=False)
+        return
+    console.print(f"оцінено {_e(d.get('otsineno'))} ({_e(d.get('vyd'))}) за {_e(d.get('sekund'))} с "
+                  f"→ {_e(d.get('fayl'))}", highlight=False)
+    if d.get("porozhnikh_vikon"):
+        console.print(f"[warn]без рядка прикладу: {_e(d['porozhnikh_vikon'])} — не оцінено, "
+                      f"вони в кінці файла[/warn]", highlight=False)
+    for pidpys, kl in (("найвищі", "naivyshchi"), ("найнижчі", "naynyzhchi")):
+        console.print(f"\n[bold]{pidpys}[/bold]", highlight=False)
+        for g in d.get(kl) or []:
+            console.print(f"  #{_e(g.get('group_id'))} {_e(g.get('bal'))} "
+                          f"[bold]{_e(g.get('word'))}[/bold] [dim]{_e(g.get('line'))}[/dim]",
+                          highlight=False)
+    _notes(env)
+
+
 @app.command("vyklyk-dia")
 @route("share vyklyk-dia", skill="share-case",
        when="слово людини про рядки результату (шум, сховати), кінець розбору чи закрити виклик")

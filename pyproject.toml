@@ -113,6 +113,9 @@ ocr = ["paddleocr>=3.5"]
 # ⚡ Швидкий передфільтр пошуку по стору тексту (`search.fastidx`, `nysh text
 # index --fast`): індекс Tantivy поверх стору. Без нього все працює свіпом.
 fast = ["tantivy>=0.26.2"]
+# 🪞 Фільтр мотлоху Дзеркала (`nysh share filtr`): переранжувальник «прізвище тут чи ні»
+# на процесорі, ONNX без torch. Ваги (~470 МБ) — окремим паком при першому виклику.
+filtr = ["onnxruntime>=1.20", "tokenizers>=0.20", "numpy>=1.26"]
 # 🛡 Проходження Cloudflare, який відсікає клієнта по ВІДБИТКУ TLS, а не по
 # заголовках. Заміряно на `babynyar.org` 09.09.2026: `httpx` із повним набором
 # браузерних заголовків дістає 403 на кожну адресу, включно з відкритим API.
@@ -340,7 +343,8 @@ disable_error_code = ["attr-defined", "arg-type", "assignment", "unused-ignore",
 # Пакети без анотацій, на які ми не впливаємо.
 [[tool.mypy.overrides]]
 module = ["frontmatter.*", "unidecode.*", "yaml.*", "pypdfium2.*", "fitz.*", "ged4py.*", "mkdocs.*", "material.*",
-          "mkdocs_roamlinks_plugin.*"]
+          "mkdocs_roamlinks_plugin.*",
+          "onnxruntime.*", "tokenizers.*"]  # extra `filtr`: стоїть не в кожного
 ignore_missing_imports = true
 
 # 🔴 Світ СЕРЕДОВИЩА РУШІЇВ. Ці модулі не «забули поставити» — їх тут не буде

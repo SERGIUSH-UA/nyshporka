@@ -21,6 +21,7 @@ def _no_rent_plugin(monkeypatch):
     """Плагін оренди й швидкий індекс у середовищі розробки стоять; тести набору їх не бачать."""
     monkeypatch.setattr(U, "has_rent", lambda: False)
     monkeypatch.setattr(U, "has_fast", lambda: False)
+    monkeypatch.setattr(U, "has_filtr", lambda: False)
 
 
 def test_a_newer_release_is_recognised_as_newer():
@@ -410,6 +411,15 @@ def test_the_fast_index_survives_an_update_and_is_added_by_name(monkeypatch):
     assert U.command("researcher", add=("fast",))[-1] == want, "без повтору"
     monkeypatch.setattr(U, "has_rent", lambda: True)
     assert U.command("lab")[-1] == "nyshporka[app,archives,htr,site,train,rent,fast]"
+
+
+def test_the_mirror_filter_survives_an_update(monkeypatch):
+    """Фільтр Дзеркала (extra `filtr`) ставлять свідомо — `--force` його не змиває."""
+    monkeypatch.setattr(U, "has_htr", lambda: True)
+    monkeypatch.setattr(U, "tool_env", lambda: True)
+    assert "filtr" not in U.command("researcher")[-1]
+    monkeypatch.setattr(U, "has_filtr", lambda: True)
+    assert U.command("researcher")[-1].endswith(",filtr]")
 
 
 def test_serve_without_a_workspace_says_how_to_start(monkeypatch):
