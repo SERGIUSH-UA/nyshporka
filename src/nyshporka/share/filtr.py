@@ -115,9 +115,10 @@ class Filtr:
             import onnxruntime as ort
             from tokenizers import Tokenizer
         except ImportError as exc:
-            raise RuntimeError("фільтру потрібен extra `filtr`: "
-                               "uv tool install 'nyshporka[app,archives,filtr]' (або pip install "
-                               "onnxruntime tokenizers)") from exc
+            from nyshporka.setup import update as U
+
+            raise RuntimeError("фільтру потрібен extra `filtr` (onnxruntime, tokenizers). Поставити: "
+                               + U.how_to_update(add=("filtr",))) from exc
         from nyshporka.setup import packs
 
         if not all(packs.verify(p) for p in PAKY):

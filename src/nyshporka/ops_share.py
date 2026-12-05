@@ -1731,8 +1731,10 @@ def share_filtr(a: ShareFiltrArgs) -> Envelope:
 
     st = F.stan()
     if not st["extra"]:
-        return fail("фільтру потрібен extra `filtr` (onnxruntime, tokenizers): "
-                    "nysh update --extra filtr, або pip install onnxruntime tokenizers")
+        from nyshporka.setup import update as U
+
+        return fail("фільтру потрібен extra `filtr` (onnxruntime, tokenizers). Поставити: "
+                    + U.how_to_update(add=("filtr",)))
     if a.vahy or not st["vahy"]:
         try:
             F.zavantazhyty()
