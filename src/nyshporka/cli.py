@@ -2574,7 +2574,7 @@ def cases_owners_cmd(
         help="для --sync: не пропускати котушки з читачем за шифрою проміжку без декларації"),
     with_same: bool = typer.Option(
         False, "--with-same-key",
-        help="для --sync: знімати й там, де справу вже живо читано в іншій теці"),
+        help="для --sync: знімати й там, де під тим самим ключем є живе читання в іншій теці"),
     exclude_reel: list[str] = typer.Option(
         [], "--exclude-reel",
         help="для --sync: котушка (DGS), якої не чіпати; можна повторювати"),
@@ -2623,7 +2623,7 @@ def cases_owners_cmd(
         if d.get("held_gap") or d.get("held_same_key"):
             console.print(f"  [warn]утримано (дубль після зняття): котушок за шифрою проміжку "
                           f"{len(d.get('held_gap') or [])} ({d.get('held_gap_frames', 0)} кадрів), "
-                          f"прогонів зі справою деінде {len(d.get('held_same_key') or [])} "
+                          f"прогонів під ключем, живим в іншій теці {len(d.get('held_same_key') or [])} "
                           f"({d.get('held_same_key_frames', 0)} кадрів) — перелік нижче[/warn]")
     else:
         c = d.get("classes") or {}

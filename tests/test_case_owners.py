@@ -1206,7 +1206,10 @@ def test_sync_ne_voskreshuie_shmatok_spravy_chytanoi_deinde(space: Path, prapor:
         assert [(h["run"], h["key"], h["frames"], h["readers"]) for h in held] == [
             ("127-1012-1071_a", "CDIAK/127/1012/1071", 3, ["127-1012-1071"])]
         assert env.data["held_same_key_frames"] == 3 and env.data["superseded_stripped"] == 0
-        assert any(w.code == "held_same_key" for w in env.warnings)
+        assert [w.text for w in env.warnings if w.code == "held_same_key"] == [
+            f"{part} (127-1012-1071_a): 3 кадрів — під тим самим ключем CDIAK/127/1012/1071 є "
+            "живе читання в іншій теці (127-1012-1071): та сама справа з іншої зйомки або "
+            "інші сторінки під тим самим номером — звірити; пропущено (--with-same-key — обхід)"]
         assert env.data["held"] == [{"run": "127-1012-1071_a", "reason": "held_same_key",
                                      "key": "CDIAK/127/1012/1071", "readers": ["127-1012-1071"]}]
     assert O.call("cases.owners", args).ok

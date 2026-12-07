@@ -3839,8 +3839,8 @@ class CasesOwnersArgs(BaseModel):
         default=False, description="для --sync: не пропускати котушки, де шифра проміжку веде до "
                                    "читання справи деінде без декларації coverage (дубль)")
     with_same_key: bool = Field(
-        default=False, description="для --sync: знімати superseded і з тек, чию справу вже живо "
-                                   "читано в іншій теці не на цій котушці (дубль під ключем)")
+        default=False, description="для --sync: знімати superseded і з тек, під чиїм ключем є "
+                                   "живе читання в іншій теці не на цій котушці")
     exclude_reels: list[str] = Field(
         default_factory=list, description="для --sync: котушки (DGS, MF чи тека), яких не "
                                           "чіпати зовсім, поки не вирішено їхні дані")
@@ -3887,8 +3887,10 @@ def cases_owners(a: CasesOwnersArgs) -> Envelope:
                                      f"декларації coverage (--with-gap-readers — обхід)")
             for h in got["held_same_key"][:10]:
                 env.warn("held_same_key", f"{h['dir']} ({h['run']}): {h['frames']} кадрів — "
-                                          f"справу {h['key']} уже читано в "
-                                          f"{', '.join(h['readers'][:3])}; пропущено "
+                                          f"під тим самим ключем {h['key']} є живе читання "
+                                          f"в іншій теці ({', '.join(h['readers'][:3])}): "
+                                          f"та сама справа з іншої зйомки або інші сторінки "
+                                          f"під тим самим номером — звірити; пропущено "
                                           f"(--with-same-key — обхід)")
             more = max(0, len(got["held_gap"]) - 10) + max(0, len(got["held_same_key"]) - 10)
             if more:
