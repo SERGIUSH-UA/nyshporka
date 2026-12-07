@@ -93,6 +93,10 @@ class Profile:
     #: автоматична віддача без перемикача клала б цю ціну на того, хто
     #: вмикав зовсім інше.
     geometry: bool = True
+    #: Найслабша прив'язка пакета, яку приймати (`exact` | `by-name` |
+    #: `by-position`); порожньо — будь-яку, як досі. Відгук №42: пакети
+    #: `text-only` не дають жодного кропу, а без кропів хіти ніхто не розбирає.
+    accept_min: str = ""
     #: Поля, яких ця версія не знає, — зберігаються недоторканими.
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -143,6 +147,10 @@ def load() -> Profile:
     got.extra = {k: v for k, v in raw.items() if k not in known}
     if got.consent not in CONSENT:
         got.consent = PYTATY
+    from nyshporka.share import align as _A
+
+    if got.accept_min not in _A.RANK or got.accept_min == _A.TEXT_ONLY:
+        got.accept_min = ""
     if got.license == OLD_DEFAULT_LICENSE and not got.license_chosen:
         got.license = DEFAULT_LICENSE
     return got

@@ -538,6 +538,10 @@ class ShareSetupArgs(BaseModel):
     geometry: bool | None = Field(default=None,
                                   description="геометрія рядків: тягнути при "
                                               "точній прив'язці й віддавати своєю")
+    accept_min: str = Field(default="",
+                            description="найслабша прив'язка пакетів пулу, яку приймати: "
+                                        "exact | by-name | by-position; «-» або text-only "
+                                        "— будь-яку (як досі)")
     show: bool = Field(default=False, description="лише показати, нічого не міняти")
 
 
@@ -578,6 +582,16 @@ def share_setup(a: ShareSetupArgs) -> Envelope:
         got.lookup = a.lookup
     if a.geometry is not None:
         got.geometry = a.geometry
+    if a.accept_min:
+        from nyshporka.share import align as AL
+
+        want = a.accept_min.strip()
+        if want in (NONE_MARK, AL.TEXT_ONLY):
+            got.accept_min = ""
+        elif want in AL.RANK:
+            got.accept_min = want
+        else:
+            return fail("--accept-min: одне з exact, by-name, by-position, text-only")
 
     path = P.save(got)
     env = ok({"profile": got.as_json(), "path": str(path),
@@ -1260,6 +1274,10 @@ class ShareImportArgs(BaseModel):
     force: bool = Field(default=False,
                         description="прийняти попри ворота або замінити раніше "
                                     "прийнятий пакет; своє не перезаписується ніколи")
+    require: str = Field(default="",
+                         description="найслабша прив'язка, яку приймати: exact | by-name | "
+                                     "by-position | text-only (будь-яка). Порожньо — з "
+                                     "профілю (`share setup --accept-min`)")
 
 
 @op("share.import", summary="Прийняти чужий пакет прочитаного",
@@ -1276,7 +1294,8 @@ def share_import(a: ShareImportArgs) -> Envelope:
     from nyshporka.share.accept import AcceptError, accept
 
     try:
-        got = accept(a.src, hash_frames=a.hash_frames, force=a.force, sha256=a.sha256)
+        got = accept(a.src, hash_frames=a.hash_frames, force=a.force, sha256=a.sha256,
+                     require=a.require or None)
     except AcceptError as exc:
         return fail(str(exc))
     env = _after_import(ok(got), got)
@@ -2315,6 +2334,10 @@ class SharePullArgs(BaseModel):
     shyfry: list[str] = Field(default_factory=list,
                               description="список шифр справ (з різних фондів): "
                                           "знайти кожну й прийняти одним процесом")
+    require: str = Field(default="",
+                         description="найслабша прив'язка, яку приймати: exact | by-name | "
+                                     "by-position | text-only (будь-яка). Порожньо — з "
+                                     "профілю (`share setup --accept-min`)")
 
 
 #: Рядків каталогу на запит: стеля сервера.
@@ -2432,8 +2455,8 @@ def _missing_locally(env: Envelope, items: list[tuple[str, Any]], *, replace: bo
     return keep
 
 
-def _take_many(env: Envelope, items: list[tuple[str, Any]], *, replace: bool
-               ) -> list[dict[str, Any]]:
+def _take_many(env: Envelope, items: list[tuple[str, Any]], *, replace: bool,
+               require: str = "") -> list[dict[str, Any]]:
     """Прийняти рядки каталогу по одному; відмова одного не рве решту.
 
     🔴 `replace` — лише «замінити взяте новішим», а не «попри ворота». Доти
@@ -2441,17 +2464,35 @@ def _take_many(env: Envelope, items: list[tuple[str, Any]], *, replace: bool
     (аудит 29.09.2026). Прийняти пакет, який ворота відхилили, — рішення про
     ОДИН пакет: окремий виклик `share import <адреса> --force`.
     """
-    from nyshporka.share.accept import AcceptError, GatesRefused, NormaVycherpana, accept
+    from nyshporka.share.accept import (
+        AcceptError,
+        BindingBelow,
+        GatesRefused,
+        NormaVycherpana,
+        accept,
+        require_for,
+    )
 
     taken: list[dict[str, Any]] = []
+    below: list[dict[str, str]] = []
     notes = 0
+    try:
+        need = require_for(require or None)
+    except AcceptError as exc:
+        env.warn("import_failed", str(exc))
+        return taken
     todo = list(_missing_locally(env, items, replace=replace))
     for i, (label, r) in enumerate(todo):
         if not r.url:
             env.warn("no_url", f"{label}: у рядку каталогу немає адреси пакета")
             continue
         try:
-            got = accept(r.url, sha256=r.sha256, replace=replace)
+            # Вимогу — лише коли вона є: порожня означає «будь-яку», як досі.
+            got = accept(r.url, sha256=r.sha256, replace=replace,
+                         **({"require": need} if need else {}))
+        except BindingBelow as exc:
+            below.append({"label": label, "alignment": exc.label})
+            continue
         except NormaVycherpana as exc:
             # 🔴 Далі не йдемо: кожна наступна справа дістала б ту саму відмову.
             _norma_zupynyla(env, exc, taken=len(taken), lyshylos=len(todo) - i)
@@ -2471,6 +2512,26 @@ def _take_many(env: Envelope, items: list[tuple[str, Any]], *, replace: bool
         taken.append({"label": label, "case_key": got.get("case_key"),
                       "pages": got.get("pages"), "runs": got.get("runs"),
                       "alignment": (got.get("alignment") or {}).get("label")})
+    if below:
+        names = "; ".join(f"{b['label']} ({b['alignment']})" for b in below[:15])
+        env.warn("binding_below",
+                 f"не взято {len(below)} пакетів із прив'язкою слабшою за «{need}»: "
+                 f"{names}{' …' if len(below) > 15 else ''}. Покладіть кадри цих справ — "
+                 f"і прийміть знову")
+        if env.data is not None:
+            env.data["skipped_binding"] = below
+    weak = [t for t in taken if t.get("alignment") and t["alignment"] != "exact"]
+    if weak:
+        # 🔴 Серія доти мовчала про прив'язку (відгук №42): 259 пакетів text-only
+        # лягли без жодного слова, і гортач не дав по них ні одного кропу.
+        counts: dict[str, int] = {}
+        for t in weak:
+            counts[str(t["alignment"])] = counts.get(str(t["alignment"]), 0) + 1
+        env.warn("alignment",
+                 f"із {len(taken)} прийнятих {len(weak)} без точної прив'язки ("
+                 + ", ".join(f"{k}: {v}" for k, v in sorted(counts.items()))
+                 + "): по text-only кропів не буде. Брати лише точні: --require exact "
+                   "або nysh share setup --accept-min exact")
     if notes:
         env.warn("publisher_note",
                  f"у {notes} пакетах є нотатка автора — це текст від сторонньої "
@@ -2640,7 +2701,8 @@ def _pull_series(a: SharePullArgs) -> Envelope:
                      f"книг (рівень «{norma.get('riven')}», за {norma.get('vikno')}). Беру, "
                      f"скільки вміститься; решту — тією самою командою пізніше. Справи, які "
                      f"тут уже є, норми не їдять.")
-    data["imported"] = _take_many(env, [(r.shifra, r) for r in best], replace=a.force)
+    data["imported"] = _take_many(env, [(r.shifra, r) for r in best], replace=a.force,
+                                  require=a.require)
     return env
 
 
@@ -2698,7 +2760,7 @@ def _pull_vydannia(a: SharePullArgs) -> Envelope:
         env.suggest("share.pull", "прийняти всі знайдені роки: --take")
         return env
     taken = _take_many(env, [(f"{code} {y}", per_year[y]) for y in sorted(per_year)],
-                       replace=a.force)
+                       replace=a.force, require=a.require)
     by_label = {f"{code} {y}": y for y in per_year}
     data["imported"] = [{"year": by_label[t["label"]], "case_key": t["case_key"],
                          "pages": t["pages"], "runs": t["runs"]} for t in taken]
@@ -2751,7 +2813,7 @@ def _take_segments(env: Envelope, a: SharePullArgs, found: list[Any]) -> Envelop
     data = env.data if env.data is not None else {}
     data["imported"] = _take_many(
         env, [(f"{r.shifra} · {r.segment_label or r.segment}", r) for r in best],
-        replace=a.force)
+        replace=a.force, require=a.require)
     data["segments"] = len(best)
     return env
 
@@ -2847,7 +2909,8 @@ def share_pull(a: SharePullArgs) -> Envelope:
 
         try:
             # Байти звіряються з тим, що обіцяє рядок каталогу.
-            data["imported"] = accept(url, sha256=found[0].sha256, replace=a.force)
+            data["imported"] = accept(url, sha256=found[0].sha256, replace=a.force,
+                                      **({"require": a.require} if a.require else {}))
         except AcceptError as exc:
             return fail(str(exc))
         _after_import(env, data["imported"])
@@ -2970,7 +3033,7 @@ def _pull_list(a: SharePullArgs) -> Envelope:
         if items:
             env.suggest("share.pull", "прийняти знайдене: --take")
         return env
-    data["imported"] = _take_many(env, items, replace=a.force)
+    data["imported"] = _take_many(env, items, replace=a.force, require=a.require)
     return env
 
 

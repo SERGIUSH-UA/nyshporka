@@ -171,3 +171,44 @@ def test_publishers_note_travels_but_stays_data(space: Path, tmp_path: Path) -> 
     seen = accept.look(str(pack)).as_json()
     assert seen["note"].startswith("читала Дяком")
     assert seen["publisher"]["handle"] == "oksana"
+
+
+def test_require_exact_refuses_text_only_before_unpacking(space: Path, tmp_path: Path) -> None:
+    """Відгук №42: `--require exact` не бере пакет без кадрів — і не лишає слідів."""
+    pack = a_bundle(space, tmp_path / "pack.nyshtext")
+    with pytest.raises(accept.BindingBelow) as got:
+        accept.accept(str(pack), require="exact")
+    assert got.value.label == "text-only" and got.value.require == "exact"
+    assert not (space / "reports" / "htr" / "spr-8433").exists()
+    assert journal.read(journal.IMPORTED) == []
+    # `--force` вимоги людини не знімає
+    with pytest.raises(accept.BindingBelow):
+        accept.accept(str(pack), require="exact", force=True)
+
+
+def test_profile_accept_min_is_the_default_and_text_only_overrides(
+        space: Path, tmp_path: Path) -> None:
+    from nyshporka.share import profile as PR
+
+    p = PR.load()
+    p.accept_min = "by-name"
+    PR.save(p)
+    assert PR.load().accept_min == "by-name"
+    pack = a_bundle(space, tmp_path / "pack.nyshtext")
+    with pytest.raises(accept.BindingBelow):
+        accept.accept(str(pack))
+    assert accept.accept(str(pack), require="text-only")["runs"] == ["spr-8433"]
+
+
+def test_unknown_require_is_an_error(space: Path, tmp_path: Path) -> None:
+    pack = a_bundle(space, tmp_path / "pack.nyshtext")
+    with pytest.raises(accept.AcceptError, match="--require"):
+        accept.accept(str(pack), require="maybe")
+
+
+def test_alignment_rank_order() -> None:
+    from nyshporka.share import align as AL
+
+    assert AL.meets("exact", "by-name") and AL.meets("by-name", "by-name")
+    assert not AL.meets("by-position", "by-name") and not AL.meets("text-only", "exact")
+    assert AL.meets("text-only", "")

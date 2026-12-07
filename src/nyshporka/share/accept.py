@@ -52,6 +52,30 @@ class NormaVycherpana(AcceptError):
         self.norma = norma or {}
 
 
+class BindingBelow(AcceptError):
+    """Прив'язка пакета слабша за вимогу (`--require`, профіль `accept_min`).
+
+    Окремий клас: серія такий пакет не рахує збоєм, а кладе в перелік
+    «покладіть кадри — і прийміть знову» (відгук №42).
+    """
+
+    def __init__(self, message: str, *, label: str, require: str) -> None:
+        super().__init__(message)
+        self.label = label
+        self.require = require
+
+
+def require_for(require: str | None) -> str:
+    """Чинна вимога прив'язки: названа явно, інакше з профілю (`accept_min`)."""
+    if require is not None:
+        if require and require not in align.RANK:
+            raise AcceptError(f"--require: одне з {', '.join(sorted(align.RANK))}")
+        return "" if require == align.TEXT_ONLY else require
+    from nyshporka.share import profile as PR
+
+    return PR.load().accept_min
+
+
 class GatesRefused(AcceptError):
     """Ворота не пропустили пакет. Окремий клас, бо й порада окрема: це не
     «оновіть узяте», а рішення людини прийняти попри ворота.
@@ -691,7 +715,7 @@ def _swap_in(stage: Path, staged: list[Path], htr_root: Path,
 
 def accept(src: str, *, hash_frames: bool = False, force: bool = False,
            replace: bool = False, keep_bundle: bool = True,
-           sha256: str = "") -> dict[str, Any]:
+           sha256: str = "", require: str | None = None) -> dict[str, Any]:
     """Покласти пакет до себе. Повертає, що саме лягло і як воно прив'язалось.
 
     Два різні дозволи, і змішувати їх не можна (аудит 29.09.2026):
@@ -703,18 +727,29 @@ def accept(src: str, *, hash_frames: bool = False, force: bool = False,
     «оновити взяті роки» тихо приймало й пакети, яких ворота не пропустили,
     тобто той самий хибний знаменник оптом, від якого ворота стоять.
     """
+    need = require_for(require)
     seen = look(src, hash_frames=hash_frames, sha256=sha256)
     try:
         return _accept_seen(seen, src, force=force, replace=replace or force,
-                            keep_bundle=keep_bundle)
+                            keep_bundle=keep_bundle, require=need)
     finally:
         discard(seen)
 
 
 def _accept_seen(seen: Look, src: str, *, force: bool, replace: bool,
-                 keep_bundle: bool) -> dict[str, Any]:
+                 keep_bundle: bool, require: str = "") -> dict[str, Any]:
     from nyshporka.core.workspace import workspace
 
+    label = seen.alignment.label
+    if not align.meets(label, require):
+        # 🔴 До розпакування: пакет, який людина просила не брати, не лишає
+        # по собі ні прогону, ні рядка в журналі. `--force` цього не знімає —
+        # це вимога самої людини, а не ворота.
+        raise BindingBelow(
+            f"прив'язка пакета «{label}» ({align.LABEL_TEXT.get(label, label)}) слабша "
+            f"за вимогу «{require}»: кропів із нього не буде. Покладіть кадри справи "
+            f"— і прийміть знову; або без вимоги: --require text-only",
+            label=label, require=require)
     inv = seen.inventory or bundle.Inventory()
     if inv.problems:
         # Вади пакета (шляхи, спецфайли, стелі) не знімаються `--force`:

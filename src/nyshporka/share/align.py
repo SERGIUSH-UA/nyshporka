@@ -40,6 +40,17 @@ BY_NAME = "by-name"
 BY_POSITION = "by-position"
 TEXT_ONLY = "text-only"
 
+#: Порядок міток від найслабшої: `--require` пропускає мітку не нижчу за названу.
+RANK = {TEXT_ONLY: 0, BY_POSITION: 1, BY_NAME: 2, EXACT: 3}
+
+
+def meets(label: str, require: str) -> bool:
+    """Чи мітка прив'язки не нижча за вимогу. Порожня вимога — будь-яка."""
+    if not require:
+        return True
+    return RANK.get(label, -1) >= RANK[require]
+
+
 #: Людські пояснення мітки — щоб їх не переписували в кожному місці показу.
 LABEL_TEXT = {
     EXACT: "кадри ті самі (звірено хешем)",
