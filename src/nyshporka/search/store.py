@@ -2688,13 +2688,15 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
         fast_rows = 0
         fast_error = ""
         cancelled = False
+        todo_pages = 0
         if todo and _fast_wanted(fast):
             from nyshporka.search import fastidx as FX
 
             # Запит до індексу — 12–50 с незалежно від області; свіп малої
             # області дешевший. Індекс береться, коли область велика, коли
             # відповідь для цих стемів уже порахована, або коли його просили явно.
-            if fast or FX.known(stems) or _pages_of_runs(conn, todo) >= FAST_MIN_PAGES:
+            todo_pages = _pages_of_runs(conn, todo)
+            if fast or FX.known(stems) or todo_pages >= FAST_MIN_PAGES:
                 fast_runs = FX.covered(conn, todo)
         if fast_runs:
             try:
@@ -2708,12 +2710,21 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
             except Exception as exc:  # індекс лише прискорює
                 # Зіпсований чи зайнятий індекс не валить пошук: ті самі прогони
                 # іде прочесати точний шлях, триграми (рецензія 20.10.2026).
+                # 🔴 Але не мовчки й не сам. Індекс узяли, бо область велика, а
+                # свіп великої області — це десятки хвилин (07.12.2026: 767 справ,
+                # 30 хв, а людина чекала хвилини й не знала чому). Тож без
+                # дозволу на повільний шлях пошук повертається з причиною й
+                # виходом, а свіпом іде лише тоді, коли людина сказала «так».
                 fast_error = f"{type(exc).__name__}: {exc}"
+                if not slow_allowed():
+                    raise SlowRefused.from_fast(
+                        exc, pages=todo_pages or _pages_of_runs(conn, fast_runs),
+                        runs=len(fast_runs)) from exc
                 from nyshporka.search import fastidx as FX
 
                 why = ("заширокий для швидкого індексу" if isinstance(exc, FX.TooBroad)
                        else "швидкий індекс недоступний")
-                print(f"⚠ {why} ({exc}) — шукаю свіпом", file=sys.stderr)
+                print(f"⚠ {why} ({exc}) — шукаю свіпом, як просили", file=sys.stderr)
                 fast_runs = []
             else:
                 for lst in got_fast.values():
@@ -2782,10 +2793,102 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
 
 #: Змінна оточення: `0` — не брати передфільтр Tantivy, навіть якщо індекс є.
 FAST_ENV = "NYSH_FAST"
+
+#: Дозвіл на повільний шлях: свіп великої області, коли швидкий індекс відмовив.
+_SLOW_OK: ContextVar[bool] = ContextVar("nysh_slow_ok", default=False)
+
+
+def slow_allowed() -> bool:
+    """Чи дозволено в цьому запиті йти свіпом там, де відмовив швидкий індекс."""
+    return _SLOW_OK.get()
+
+
+@contextlib.contextmanager
+def allow_slow(on: bool = True) -> Iterator[None]:
+    """Дозволити (чи ні) повільний свіп у межах блока — `--sweep` команди пошуку."""
+    tok = _SLOW_OK.set(bool(on))
+    try:
+        yield
+    finally:
+        _SLOW_OK.reset(tok)
+
+
+def _gb(b: int) -> str:
+    return f"{b / 2**30:.1f} ГБ"
+
+
+class SlowRefused(Exception):
+    """Швидкий індекс відмовив на великій області, а свіпу ніхто не дозволяв.
+
+    🔴 Навмисно НЕ `RuntimeError`: `htr_store.search` ловить `RuntimeError` стору
+    й мовчки переходить на gzip-індекс — відмова мусить дійти до людини.
+    """
+
+    def __init__(self, text: str, *, reason: str, pages: int, runs: int,
+                 total: int = 0, limit: int = 0, need_bytes: int = 0,
+                 free_bytes: int | None = None) -> None:
+        super().__init__(text)
+        self.reason = reason
+        self.pages = pages
+        self.runs = runs
+        self.total = total
+        self.limit = limit
+        self.need_bytes = need_bytes
+        self.free_bytes = free_bytes
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"reason": self.reason, "pages": self.pages, "runs": self.runs,
+                "rows": self.total, "limit": self.limit, "need_bytes": self.need_bytes,
+                "free_bytes": self.free_bytes, "text": str(self)}
+
+    @classmethod
+    def from_fast(cls, exc: BaseException, *, pages: int, runs: int) -> SlowRefused:
+        from nyshporka.search import fastidx as FX
+
+        area = f"{runs} прогонів, {pages:_} сторінок".replace("_", " ")
+        slow = ("Свіпом без індексу ця область іде довго (замір 07.12.2026: 493 тис. "
+                "сторінок — 30 хв). Іти свіпом — `--sweep`.")
+        if isinstance(exc, FX.TooBroad) and exc.by_memory:
+            free = _gb(exc.free_bytes) if exc.free_bytes is not None else "?"
+            text = (f"швидкому індексу бракує пам'яті: запит бере {exc.total:_} рядків "
+                    f"індексу, а вільної пам'яті ({free}) вистачає на {exc.limit or 0:_}. "
+                    f"Звільніть пам'ять до ~{_gb(exc.need_bytes)} вільної (закрийте важкі "
+                    f"процеси) і повторіть — тоді індекс знайде за хвилини. Область: {area}. "
+                    + slow).replace("_", " ")
+            return cls(text, reason="memory", pages=pages, runs=runs, total=exc.total,
+                       limit=exc.limit or 0, need_bytes=exc.need_bytes,
+                       free_bytes=exc.free_bytes)
+        if isinstance(exc, FX.TooBroad):
+            text = (f"запит заширокий для швидкого індексу на будь-якій машині: бере "
+                    f"{exc.total:_} рядків, стеля {FX.MAX_HITS:_}. Звузьте область "
+                    f"(--case, --year, --archive) або написання. Область: {area}. "
+                    + slow).replace("_", " ")
+            return cls(text, reason="too_broad", pages=pages, runs=runs, total=exc.total,
+                       limit=exc.limit or 0)
+        text = (f"швидкий індекс недоступний ({type(exc).__name__}: {exc}). "
+                f"Перевірте `nysh text state` / `nysh text index --fast`. Область: {area}. "
+                + slow)
+        return cls(text, reason="unavailable", pages=pages, runs=runs)
+
+
 #: Від скількох сторінок в області передфільтр Tantivy дешевший за свіп: свіп
 #: корпусу (3 млн стор.) — ~4,6 хв трьома воркерами, запит до індексу — 12–50 с
 #: плюс дооцінка рядків (заміри 20.10.2026).
 FAST_MIN_PAGES = 200_000
+
+
+def runs_indexed_since(day: str) -> list[str]:
+    """Імена прогонів, що лягли в стор (`indexed_at`) від дня `day` включно.
+
+    ⚠ Перечитаний чи переіндексований старий прогін теж «ліг» від цього дня:
+    для пошуку роду це правильно — його текст змінився.
+    """
+    conn = connect(readonly=True)
+    try:
+        return [str(r[0]) for r in conn.execute(
+            "select run from runs where indexed_at >= ? order by run", (day,))]
+    finally:
+        conn.close()
 
 
 def _pages_of_runs(conn: sqlite3.Connection, run_ids: list[int]) -> int:

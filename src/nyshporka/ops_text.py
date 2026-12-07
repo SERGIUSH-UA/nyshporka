@@ -797,9 +797,19 @@ class TextCoverageArgs(BaseModel):
     when="що не дивились: кадри → прочитано → прошукано → оком")
 def text_coverage(a: TextCoverageArgs) -> Envelope:
     from nyshporka.search import textops as T
+    from nyshporka.search import trace as TRACE
 
     res = T.coverage(a.case, unsearched=a.unsearched, limit=a.limit)
     env = ok(res)
+    if TRACE._own_path() is None:
+        # 🔴 Слід пошуку — властивість роду й лежить у проєкті. З кореня Майстерні
+        # колонка «шукано» порожня в КОЖНОЇ справи, і `--unsearched` віддавав
+        # усі 17 тис. справ як не шукані (07.12.2026: 657 шуканих справ ANRM 211
+        # виглядали непрочесаними). Порожнеча тут — не відповідь.
+        env.warn("no_project_trace",
+                 "проєкт не відкрито: «шукано» рахується в проєкті роду, тож тут воно "
+                 "порожнє в кожної справи й не означає «не шукали». Дай `--project <ім'я>` "
+                 "або відкрий проєкт (`nysh project open`)", level=ALERT)
     if res.get("why"):
         env.warn("no_registry", str(res["why"]))
         env.suggest("cases.build", "зібрати реєстр справ")
@@ -828,6 +838,10 @@ def text_whatis(a: TextWhatisArgs) -> Envelope:
 
 
 # ── етап 3: find — усі канали разом, зі знаменником і журналом ───────────────
+#: `--limit 0` — «усе»: число, більше за будь-яку видачу.
+UNCAPPED = 10**9
+
+
 class TextFindArgs(BaseModel):
     q: str = Field(description="прізвище або слово")
     case: CaseScope = Field(default="",
@@ -842,7 +856,10 @@ class TextFindArgs(BaseModel):
                          description="архів кодом чи міткою («ДАХмО», «DAHMO»). Порожньо — "
                                      "усі архіви")
     thresh: int = Field(default=78, ge=50, le=100)
-    limit: int = Field(default=40, ge=1, le=5000)
+    # 0 — усе, без стелі: великий захід (тиждень прочитаного, фонд) інакше
+    # губив хвіст за 5000 (07.12.2026: 7508 хітів прізвища на 55 справ).
+    limit: int = Field(default=40, ge=0, le=5000,
+                       description="скільки показати; 0 — усе, без стелі")
     context: int = Field(default=1, ge=0, le=6)
     family: str = Field(default="",
                         description="чий рід: ім'я профілю з `config/research_profile.yaml`. "
@@ -852,6 +869,14 @@ class TextFindArgs(BaseModel):
         description="слова-ознаки каналу запису (`--with`): ім'я («Юрко») чи прізвище "
                     "поруч із прізвищем запиту. Запис, де зійшлись прізвище й ці слова, "
                     "стає першим, а канал вмикається й без `kin` та канону. Потребує справи")
+    since: str = Field(default="",
+                       description="лише прочитане з цієї дати («2026-11-30»): справи, "
+                                   "чиї прогони лягли в стор від неї. Разом із --case — "
+                                   "перетин")
+    sweep: bool = Field(default=False,
+                        description="дозволити повільний свіп, коли швидкий індекс "
+                                    "відмовив на великій області. Без нього пошук "
+                                    "повертається з причиною й виходом")
 
 
 def _mark_in_canon(res: dict[str, Any]) -> None:
@@ -923,12 +948,22 @@ def text_find(a: TextFindArgs) -> Envelope:
     є запит.
     """
     from nyshporka.search import narrow as NR
+    from nyshporka.search import store as ST
     from nyshporka.search import textops as T
 
+    limit = a.limit or UNCAPPED
     try:
         nar = NR.parse(a.year, a.archive)
-        res = T.find(a.q, a.case, thresh=a.thresh, limit=a.limit, context=a.context,
-                     family=a.family, with_terms=a.with_terms, narrow=nar, run=a.run)
+        scope: str | list[str] = a.case
+        if a.since:
+            scope = T.read_since(a.since, a.case)
+        with ST.allow_slow(a.sweep):
+            res = T.find(a.q, scope, thresh=a.thresh, limit=limit, context=a.context,
+                         family=a.family, with_terms=a.with_terms, narrow=nar, run=a.run)
+    except ST.SlowRefused as exc:
+        env = fail(str(exc))
+        env.data = {"slow_refused": exc.as_dict()}
+        return env
     except ValueError as exc:
         return fail(str(exc))
     if res.get("error"):
@@ -994,6 +1029,16 @@ def text_find(a: TextFindArgs) -> Envelope:
         a.limit, cap=5000)
     if cut:
         env.warn("shown_truncated", cut)
+    if led.get("empty_parts"):
+        miss = list(led["empty_parts"])
+        env.warn("case_no_runs",
+                 f"названі справи без жодного прогону в переліку — у пошук і знаменник не "
+                 f"увійшли ({len(miss)}): " + ", ".join(miss[:10])
+                 + (" …" if len(miss) > 10 else ""), level=ALERT)
+    if a.since:
+        env.warn("since_scope",
+                 f"область — прочитане від {a.since}: справ {len(scope) if isinstance(scope, list) else 1}",
+                 level=AGENT)
     if a.with_terms:
         if not rec or not rec.get("ran"):
             env.warn("with_not_applied",

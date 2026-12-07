@@ -2411,7 +2411,12 @@ class SearchArgs(BaseModel):
     context: int = Field(default=1, ge=0, le=3,
                          description="рядків сусідства до кожного хіта "
                                      "(0 — лише сам рядок)")
-    limit: int = Field(default=100, ge=1, le=500)
+    limit: int = Field(default=100, ge=0, le=500,
+                       description="скільки показати; 0 — усе, без стелі")
+    sweep: bool = Field(default=False,
+                        description="дозволити повільний свіп, коли швидкий індекс "
+                                    "відмовив на великій області. Без нього пошук "
+                                    "повертається з причиною й виходом")
     # 🗺 Вісь, а не булеве. Питання «хто з цього села трапляється в ЧУЖИХ
     # книгах» не є підмножиною прізвищевого: село стоїть в іншому полі й
     # приходить іншою формулою («мѣстечка Мястковки крестьянинъ»), тож хіт
@@ -2655,15 +2660,21 @@ def _search_run(a: SearchArgs) -> Envelope:
                     "село шукається звичайним запитом його назвою")
     if a.where == "decode":
         from nyshporka import htr_store
+        from nyshporka.search import store as ST
 
         try:
-            res = htr_store.search(a.q, name=a.case or None, thresh=a.thresh,
-                                   limit=a.limit, context=a.context,
-                                   given=a.given, folk=a.folk, rank=a.rank,
-                                   profile=a.profile, anchors=a.anchors,
-                                   family=a.family,
-                                   record=a.record or bool(a.with_terms),
-                                   with_terms=a.with_terms, narrow=nar)
+            with ST.allow_slow(a.sweep):
+                res = htr_store.search(a.q, name=a.case or None, thresh=a.thresh,
+                                       limit=a.limit or 10**9, context=a.context,
+                                       given=a.given, folk=a.folk, rank=a.rank,
+                                       profile=a.profile, anchors=a.anchors,
+                                       family=a.family,
+                                       record=a.record or bool(a.with_terms),
+                                       with_terms=a.with_terms, narrow=nar)
+        except ST.SlowRefused as exc:
+            env = fail(str(exc))
+            env.data = {"slow_refused": exc.as_dict()}
+            return env
         except ValueError as exc:
             # Область пошуку не впізнано. Відмова тут нормативна (перелік
             # прийнятних форм), і вона краща за мовчазний пошук по всьому
@@ -2833,13 +2844,13 @@ def _search_run(a: SearchArgs) -> Envelope:
             return got is not False
     if a.where == "pages":
         res = query.grep_surnames(a.q, thresh=a.thresh, case_key=case_key,
-                                  places=by_place, limit=a.limit,
+                                  places=by_place, limit=a.limit or 10**9,
                                   given=a.given, folk=a.folk, rank_hits=a.rank,
                                   profile=a.profile, keep=keep)
     else:
         res = query.grep_records(a.q, thresh=a.thresh, case_key=case_key,
                                  role=a.role or None, rtype=a.rtype or None,
-                                 place=by_place, limit=a.limit,
+                                 place=by_place, limit=a.limit or 10**9,
                                  given=a.given, folk=a.folk, rank_hits=a.rank,
                                  profile=a.profile, keep=keep)
     # 🔴 Знаменник тут такий самий обов'язковий, як у пошуку по декоду, — і

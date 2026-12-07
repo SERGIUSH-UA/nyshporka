@@ -1946,7 +1946,11 @@ def search_cmd(
     context: int = typer.Option(1, "--context",
                                 help="рядків сусідства (0 — лише сам рядок)"),
     thresh: int = typer.Option(80, "--thresh", help="поріг схожості 50-100"),
-    limit: int = typer.Option(40, "--limit", help="скільки показати"),
+    limit: int = typer.Option(40, "--limit", help="скільки показати; 0 — усе, без стелі"),
+    sweep: bool = typer.Option(
+        False, "--sweep",
+        help="дозволити повільний свіп, коли швидкий індекс відмовив на великій "
+             "області; без нього — відмова з причиною"),
     given: bool = typer.Option(
         True, "--given/--no-given",
         help="розкривати гніздо написань імені (Явдоха=Євдокія, Осип=Іосиф)"),
@@ -2002,7 +2006,7 @@ def search_cmd(
                                 "anchors": anchors, "record": record,
                                 "family": family, "with_terms": list(with_terms),
                                 "selfcheck": selfcheck, "year": year,
-                                "archive": archive})
+                                "archive": archive, "sweep": sweep})
     if _answer(env, as_json):
         return
     hits = env.data.get("hits") or []

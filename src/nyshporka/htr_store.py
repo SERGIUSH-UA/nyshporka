@@ -1350,6 +1350,32 @@ def runs_for_scope(scope: str | Sequence[str]) -> dict[str, Any]:
     return {"rows": mine, "kind": "case", "key": ref.key, "shifra": ref.shifra}
 
 
+def _trace_cases(scope: dict[str, Any], raw_hits: list[dict[str, Any]], *,
+                 q: str, thresh: int) -> None:
+    """Слід каналу прізвища в кожну справу переліку: хіти, сторінки й голоси — свої."""
+    from nyshporka.search import trace as TRACE
+
+    want = set(str(k) for k in scope.get("keys") or [])
+    by_case: dict[str, list[dict[str, Any]]] = {}
+    case_of: dict[str, str] = {}
+    for r in scope["rows"]:
+        k = str(r.get("case_canon") or "").strip()
+        if k in want:
+            by_case.setdefault(k, []).append(r)
+            case_of[str(r.get("name"))] = k
+    hits: dict[str, int] = {}
+    for h in raw_hits:
+        hk = case_of.get(str(h.get("name")))
+        if hk:
+            hits[hk] = hits.get(hk, 0) + 1
+    with TRACE.batch():
+        for k, rows in by_case.items():
+            TRACE.note(k, q=q, thresh=thresh, hits=hits.get(k, 0),
+                       pages=unique_pages(rows),
+                       models=[m for r in rows for m in (r.get("engine_ids") or [])],
+                       channels=["surname"])
+
+
 def _union_scope(wants: list[str]) -> dict[str, Any]:
     """Об'єднання кількох областей. Нерозпізнана — відмова з її ж текстом:
     мовчки пропустити одну з названих справ означало б нуль про неї без
@@ -1369,8 +1395,13 @@ def _union_scope(wants: list[str]) -> dict[str, Any]:
         parts.append({"scope": w, "kind": one["kind"], "key": one.get("key") or "",
                       "shifra": one.get("shifra") or "",
                       "runs": [r.get("name") for r in one["rows"]]})
+    # 🔴 Названа справа без жодного прогону в переліку — не тиха дірка: її
+    # нуль був би «шукали, немає» про текст, якого пошук не бачив (07.12.2026:
+    # шифри цілих плівок ANRM 211 розпізнавались справою з нулем прогонів).
+    empty = [p["scope"] for p in parts if not p["runs"]]
     return {"rows": list(rows.values()), "kind": "cases", "key": "",
-            "shifra": "; ".join(wants), "keys": sorted(keys), "parts": parts}
+            "shifra": "; ".join(wants), "keys": sorted(keys), "parts": parts,
+            "empty_parts": empty}
 
 
 def _canon_case_key(value: str) -> str:
@@ -2491,6 +2522,13 @@ def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
                        pages=unique_pages(rows), models=models,
                        channels=["surname"] + (["anchor"] if anchors else [])
                        + (["record"] if record else []))
+    elif scope.get("kind") == "cases" and scope.get("keys") and not got.get("cancelled"):
+        # 🧾 Перелік справ (повторений `--case`, відбір за роком чи архівом)
+        # прочесано каналом прізвища ЦІЛКОМ — кожна названа справа. Без сліду
+        # наступна сесія бачила їх «не шуканими» й шукала знову (07.12.2026:
+        # 767 справ тижня, `coverage` після проходу показував старі дати).
+        # Корпус (`kind="all"`) слід не пише: він не називав жодної справи.
+        _trace_cases(scope, raw_hits, q=q, thresh=thresh)
     # ⚓ Другий канал іде ОКРЕМИМ списком, а не домішується до першого. Прізвищний
     # нуль мусить лишитись прізвищним нулем: «не знайшлось прізвища, зате поруч
     # стоять наші імена» — це дві різні відповіді, і зливати їх означає втратити

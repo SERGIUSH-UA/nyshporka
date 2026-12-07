@@ -633,7 +633,7 @@ def find_cmd(
                                   "справа без року лишається"),
     archive: str = typer.Option("", "--archive", help="архів: «ДАХмО» чи «DAHMO»"),
     thresh: int = typer.Option(78, "--thresh", help="поріг схожості 50-100"),
-    limit: int = typer.Option(40, "--limit", help="скільки показати"),
+    limit: int = typer.Option(40, "--limit", help="скільки показати; 0 — усе, без стелі"),
     context: int = typer.Option(1, "--context", help="рядків сусідства"),
     family: str = typer.Option("", "--family",
                                help="чий рід: ім'я профілю (`nysh profile`); порожньо — "
@@ -643,15 +643,25 @@ def find_cmd(
                                               "прізвище поруч із прізвищем запиту; можна "
                                               "кілька разів. Запис, де зійшлись прізвище й "
                                               "ці слова, іде окремим блоком 🏠; потребує --case"),
+    since: str = typer.Option("", "--since",
+                              help="лише прочитане з дати «2026-11-30» (прогони, що лягли "
+                                   "в стор від неї); з --case — перетин"),
+    sweep: bool = typer.Option(False, "--sweep",
+                               help="дозволити повільний свіп, коли швидкий індекс відмовив "
+                                    "на великій області; без нього — відмова з причиною"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
-    """Знайти рід усіма каналами разом. Нуль друкується лише з журналом заходу."""
+    """Знайти рід усіма каналами разом. Нуль друкується лише з журналом заходу.
+
+    Перелік понад 60 справ (повторений --case, серія, --since) шукається одним
+    проходом каналом прізвища — журнал каже, які канали не ганялись."""
     from nyshporka import ops as O
 
     env = O.call("text.find", {"q": q, "case": _scope(case), "thresh": thresh, "limit": limit,
                                "context": context, "family": family,
                                "with_terms": list(with_terms), "run": run,
-                               "year": year, "archive": archive})
+                               "year": year, "archive": archive, "since": since,
+                               "sweep": sweep})
     if _answer(env, as_json):
         return
     d = env.data
