@@ -1907,3 +1907,443 @@ def test_print_owners_audyt_inshoi_epokhy(capsys: pytest.CaptureFixture[str]) ->
     assert "іншу епоху" not in out
     assert "дублів (кадр, родина) 7, тексту без живого читання 3" in out
 
+
+# ── крок Б: таблиця `align`, частина під ключем справи, читач, якого можна ховати ──
+K448 = "ANRM/134/2/448"
+
+
+def _txt(space: Path, run: str, stem: str, words: int) -> None:
+    (space / "reports/htr" / run / f"{stem}.txt").write_text(
+        " ".join(["слово"] * words) + "\n", encoding="utf-8")
+
+
+def _krok_b(space: Path, *, reader_model: str = "pysar_cyr_v19.pt", part: bool = True,
+            film_words: int = 10, reader_words: int = 10, align: dict[str, str] | None = None,
+            diak_reader: str = "", diak_part: str = "") -> Path:
+    """Плівка 005783051 на 4 кадри (Писар v31); частина 448 к.1–4 під ключем
+    справи — копія тексту плівки; читач із пулу `anrm_134_2_448` (без теки) —
+    сторінки `frame_0001…0005`, кадр к.n ↔ `frame_000{n+1}`."""
+    film = frames(space, "anrm_134/film-005783051", 4)
+    _side(film, dgs="005783051", shifra="ANRM 134-2-film005783051",
+          split_into=[K448] if part else ["ANRM/134/2/447"])
+    _run(space, "f51", film, _names(4))
+    if diak_part:
+        _run(space, "f51-diak", film, _names(4), model=f"pysar_cyr_v31.pt+{diak_part}")
+    if part:
+        p = frames(space, "anrm_134/op2-spr-448_f005783051", 0)
+        _side(p, shifra="ANRM 134-2-448", dgs="005783051",
+              split_from={"dir": "data/raw/anrm_134/film-005783051",
+                          "first": "0001.jpg", "last": "0004.jpg"})
+        _run(space, "p448", p, _names(4), key=K448)
+        for n in range(1, 5):
+            _txt(space, "p448", f"{n:04d}", film_words)
+        if diak_part:
+            _run(space, "p448-diak", p, _names(4), key=K448,
+                 model=f"pysar_cyr_v31.pt+{diak_part}")
+    pages = [f"frame_{i:04d}.jpg" for i in range(1, 6)]
+    for name, model in (("anrm_134_2_448", reader_model),
+                        *((("anrm_134_2_448-diak", f"x+{diak_reader}"),) if diak_reader else ())):
+        out = space / "reports/htr" / name
+        out.mkdir(parents=True)
+        for pg in pages:
+            _txt(space, name, Path(pg).stem, reader_words)
+        (out / "_htr_meta.json").write_text(json.dumps({
+            "case_key": K448, "model": model, "done": True, "updated": "2026-10-01",
+            "pages": {pg: {"lines": 1} for pg in pages}}), encoding="utf-8")
+    table = align if align is not None else {str(n): f"frame_{n + 1:04d}" for n in range(1, 5)}
+    decl = space / "d.json"
+    decl.write_text(json.dumps({"coverage": [{
+        "dgs": "005783051", "from": 1, "to": 4, "key": K448, "reader": "anrm_134_2_448",
+        "align": table, "why": "текст збігся"}]}), encoding="utf-8")
+    OW.declare(decl)
+    _fresh()
+    return film
+
+
+def test_krok_b_novisha_chastyna_khovaie_chytacha(space: Path) -> None:
+    _krok_b(space)
+    # плівку ховає частина (заява); читача — частина під ключем справи на к.1–4
+    assert OW.hidden("f51") == {"0001", "0002", "0003", "0004"}
+    assert OW.hidden("anrm_134_2_448") == {"frame_0002", "frame_0003", "frame_0004",
+                                           "frame_0005"}
+    assert OW.hidden("p448") == frozenset()
+    # сторінка читача поза таблицею — жива
+    assert OW.live_pages("anrm_134_2_448") == {"frame_0001"}
+    assert OW.stamp_suffix("anrm_134_2_448").startswith("|o:")
+
+
+ALL_P = {"0001", "0002", "0003", "0004"}
+ALL_R = {"frame_0002", "frame_0003", "frame_0004", "frame_0005"}
+
+
+@pytest.mark.parametrize(("reader_model", "film_words", "reader_words", "hid_r", "hid_p"), [
+    ("pysar_cyr_v19.pt", 10, 10, ALL_R, set()),      # плівка новіша, не бідніша
+    ("pysar_cyr_v19.pt", 9, 10, ALL_R, set()),       # 0,9 ≥ поріг 0,85
+    ("pysar_cyr_v19.pt", 8, 10, set(), ALL_P),       # 0,8 — бідніша: читач лишається
+    ("pysar_cyr_v31.pt", 10, 10, set(), ALL_P),      # рівні версії — читач, частина схована
+    ("pysar_cyr_v31.pt", 10, 8, set(), set()),       # рівні, читач бідніший — обидва
+    ("pysar_cyr_v32.pt", 10, 10, set(), ALL_P),      # читач новіший
+    ("pysar_cyr_v19.pt", 10, 0, ALL_R, set()),       # порожній читач — нічого не губиться
+    ("pysar_cyr_v40.pt", 10, 0, set(), set()),       # новіший, але порожній — обидва
+    ("pysar_cyr.pt", 10, 10, set(), set()),          # версію не розібрано
+    ("pysar_x18_v1.pt", 10, 10, set(), set()),       # інша лінія тієї самої родини
+    ("skryba_pp_v3", 10, 10, set(), set()),          # інша родина — недоторкана
+])
+def test_krok_b_pravylo_storinky(space: Path, reader_model: str, film_words: int,
+                                 reader_words: int, hid_r: set[str], hid_p: set[str]) -> None:
+    """П. 3 кроку Б: сторінку читача ховає лише частина під ключем справи тієї
+    самої лінії, новішої версії й не бідніша (`NOT_POORER`); інакше, коли
+    читач лишається й не бідніший, ховається частина — під ключем одне читання."""
+    _krok_b(space, reader_model=reader_model, film_words=film_words, reader_words=reader_words)
+    assert OW.hidden("anrm_134_2_448") == hid_r
+    assert OW.hidden("p448") == hid_p
+    assert OW.hidden("f51") == ALL_P            # плівку ховає заява частини, як завжди
+
+
+def test_krok_b_bez_chastyny_zhyvut_oboie(space: Path) -> None:
+    """Частини під ключем справи ще немає: запис з `align` плівку НЕ ховає
+    (на відміну від `prefer`) і читача теж — живуть обидва (дубль, не втрата)."""
+    _krok_b(space, part=False)
+    assert OW.hidden("f51") == frozenset()
+    assert OW.hidden("anrm_134_2_448") == frozenset()
+
+
+def test_krok_b_chastyna_pid_inshym_kliuchem_ne_rakhuietsia(space: Path) -> None:
+    """Текст плівки під ЧУЖИМ ключем (частина 447) читача не ховає: умова
+    «під ключем справи»."""
+    _krok_b(space, part=False)
+    p = frames(space, "anrm_134/op2-spr-447", 0)
+    _side(p, shifra="ANRM 134-2-447", dgs="005783051",
+          split_from={"dir": "data/raw/anrm_134/film-005783051",
+                      "first": "0001.jpg", "last": "0004.jpg"})
+    _run(space, "p447", p, _names(4), key="ANRM/134/2/447")
+    _fresh()
+    assert OW.hidden("anrm_134_2_448") == frozenset()
+    assert OW.hidden("p447") is None
+
+
+def test_krok_b_zapys_skhovyshcha_storinok_ne_khovaietsia(space: Path) -> None:
+    """Сторінка читача з записом сховища сторінок (вердикт, нотатка) не
+    ховається — на цьому кадрі ховається частина; запис на сторінці частини
+    ховати не дає її саму."""
+    _krok_b(space)
+    pf = OW._pagestore_file(K448)
+    pf.parent.mkdir(parents=True, exist_ok=True)
+    pf.write_text(json.dumps({"key": K448, "pages": {"frame_0003.jpg": {"scan": "frame_0003.jpg"}},
+                              "records": [{"scans": ["0004.jpg"]}]}), encoding="utf-8")
+    _fresh()
+    # к.2 ↔ frame_0003 (запис): читач живий, частина к.2 схована
+    # к.3 ↔ frame_0004: частина 0003 новіша — читача сховано
+    # к.4: запис на сторінці частини 0004 — частина жива, читача frame_0005 сховано
+    assert OW.hidden("anrm_134_2_448") == {"frame_0002", "frame_0004", "frame_0005"}
+    assert OW.hidden("p448") == {"0002"}
+
+
+def test_krok_b_linii_okremo(space: Path) -> None:
+    """Дяк читача (v6) ховається Дяком частини (v16), Писар — Писарем."""
+    _krok_b(space, diak_reader="diak_v6", diak_part="diak_v16")
+    for st in ("0001", "0002", "0003", "0004"):
+        _txt(space, "p448-diak", st, 10)
+    _fresh()
+    assert OW.hidden("anrm_134_2_448-diak") == ALL_R
+    assert OW.hidden("anrm_134_2_448") == ALL_R
+    assert OW.hidden("p448-diak") == frozenset()
+
+
+def test_krok_b_nezistavlenyi_kadr_lyshaietsia_podviinym(space: Path) -> None:
+    _krok_b(space, align={"1": "frame_0002", "3": "frame_0004"})
+    assert OW.hidden("anrm_134_2_448") == {"frame_0002", "frame_0004"}
+    # кадри частини поза таблицею (к.2, к.4) — живі поруч із читачем: аудит їх лічить
+    assert OW.audit()["align"]["poza_tablytseiu"] == 2
+
+
+@pytest.mark.parametrize(("entry", "msg"), [
+    ({"align": {"1": "frame_0002", "2": "frame_0002"}}, "1:1"),
+    ({"align": {"9": "frame_0002"}}, "поза проміжком"),
+    ({"align": {"1": "frame_0002"}, "prefer": "reader"}, "prefer разом з align"),
+    ({"align": {"1": "frame_0002"}, "reader": ""}, "align без reader"),
+    ({"align": ["frame_0002"]}, "align мусить бути об'єктом"),
+])
+def test_krok_b_validate_align(space: Path, entry: dict[str, Any], msg: str) -> None:
+    rec = {"dgs": "005783051", "from": 1, "to": 4, "key": K448, "reader": "anrm_134_2_448",
+           "why": "текст", **entry}
+    assert any(msg in e for e in OW.validate_reels({"coverage": [rec]}))
+    decl = space / "d.json"
+    decl.write_text(json.dumps({"coverage": [rec]}), encoding="utf-8")
+    with pytest.raises(OW.OwnersError):
+        OW.declare(decl)
+
+
+def test_krok_b_1do1_cherez_dva_zapysy_odnogo_chytacha(space: Path) -> None:
+    """Дві котушки одного читача (211-19-13 на 005610495 і 005610496): та сама
+    сторінка читача в двох записах — відмова."""
+    base = {"key": K448, "reader": "anrm_134_2_448", "why": "текст", "from": 1, "to": 4}
+    errs = OW.validate_reels({"coverage": [
+        {**base, "dgs": "005783051", "align": {"1": "frame_0002"}},
+        {**base, "dgs": "005783052", "align": {"2": "frame_0002"}}]})
+    assert any("1:1" in e for e in errs)
+
+
+def test_krok_b_drop_run_chytacha_lyshe_z_dokazom(space: Path) -> None:
+    """П. 4: читача знімає `--drop-run` лише тоді, коли КОЖНУ його сторінку
+    сховала новіша не бідніша сторінка частини; частину — не знімає ніколи."""
+    _krok_b(space)
+    with pytest.raises(OW.OwnersError, match="живих сторінок 1"):
+        OW.drop_run("anrm_134_2_448", dry_run=True)
+    with pytest.raises(OW.OwnersError, match="не читання плівки"):
+        OW.drop_run("p448", dry_run=True)
+    # сторінку поза таблицею прибрано з читача — тепер усе доведено
+    run = space / "reports" / "htr" / "anrm_134_2_448"
+    os.remove(run / "frame_0001.txt")
+    meta = json.loads((run / "_htr_meta.json").read_text(encoding="utf-8"))
+    meta["pages"].pop("frame_0001.jpg")
+    (run / "_htr_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    _fresh()
+    got = OW.drop_run("anrm_134_2_448", dry_run=True)
+    assert got["reader"] and got["pages"] == 4
+    assert run.is_dir()
+    OW.drop_run("anrm_134_2_448")
+    assert not run.exists()
+
+
+def test_krok_b_drop_run_chytacha_rivna_versiia_vidmovliaie(space: Path) -> None:
+    _krok_b(space, reader_model="pysar_cyr_v31.pt")
+    with pytest.raises(OW.OwnersError, match="живих сторінок"):
+        OW.drop_run("anrm_134_2_448", dry_run=True)
+
+
+def test_krok_b_touched_i_stor(space: Path) -> None:
+    """Розкладка плівки торкає й читача (стор переписує його живими сторінками);
+    у сторі читач лежить лише сторінкою поза таблицею."""
+    from nyshporka.search import store as ST
+
+    film = _krok_b(space)
+    assert "anrm_134_2_448" in OW.touched_runs(film)
+    list(ST.ensure_all(["anrm_134_2_448", "p448", "f51"]))
+    got = OW._store_pages(["anrm_134_2_448", "p448", "f51"])
+    assert got["anrm_134_2_448"] == {"frame_0001"}
+    assert got["p448"] == ALL_P
+    assert got.get("f51", set()) == set()
+
+
+@pytest.mark.parametrize(("reader_model", "reader_words", "two", "verdict"), [
+    ("pysar_cyr_v19.pt", 10, 0, "chytach_skhovano"),
+    ("pysar_cyr_v31.pt", 10, 0, "chastyna_skhovano"),
+    ("pysar_cyr_v31.pt", 8, 4, "oba_zhyvi"),
+    ("pysar_cyr.pt", 10, 4, "versiia_nevidoma"),
+])
+def test_krok_b_audyt(space: Path, reader_model: str, reader_words: int, two: int,
+                      verdict: str) -> None:
+    """П. 5: аудит бачить читача на кадрі таблиці; кожен (кадр, родина) у
+    зіставленому проміжку — рівно одне живе читання, коли правило розвело;
+    інакше — `dva_plius` (дубль лічиться, не губиться)."""
+    from nyshporka.search import store as ST
+
+    _krok_b(space, reader_model=reader_model, reader_words=reader_words)
+    list(ST.ensure_all(["anrm_134_2_448", "p448", "f51"]))
+    d = OW.audit()
+    assert d["classes"][OW.A_TWO] == two
+    assert d["classes"][OW.A_ODYN] == 4 - two
+    assert d["classes"][OW.A_NONE] == 0
+    assert d["classes"][OW.A_CASES] == 0
+    assert d["align"]["frames"] == 4
+    assert d["align"][verdict] == 4
+    assert d["store_mismatch"] == 0
+
+
+def test_krok_b_audyt_bez_chastyny(space: Path) -> None:
+    """Таблиця є, частини під ключем ще немає: плівка й читач живі — дубль."""
+    _krok_b(space, part=False)
+    d = OW.audit()
+    assert d["classes"][OW.A_TWO] == 4
+    assert d["align"]["frames"] == 4
+    assert d["align"][OW.AL_READER] == 0
+
+
+def test_krok_b_kesh_bachyt_skhovyshche_storinok(space: Path) -> None:
+    """Запис сховища сторінок з'явився після обчислення — кеш сховного не
+    бреше: сторінка читача знову жива (залежність `file:`)."""
+    _krok_b(space)
+    assert "frame_0003" in OW.hidden("anrm_134_2_448")
+    pf = OW._pagestore_file(K448)
+    pf.parent.mkdir(parents=True, exist_ok=True)
+    pf.write_text(json.dumps({"key": K448, "pages": {"frame_0003.jpg": {}}}), encoding="utf-8")
+    OW.forget()
+    assert "frame_0003" not in OW.hidden("anrm_134_2_448")
+
+
+def test_krok_b_zapys_na_chastyni_pry_rivnii_versii(space: Path) -> None:
+    """Версії рівні (читач лишається), а на сторінці частини є запис сховища
+    сторінок — її не ховають: живуть обидві на цьому кадрі."""
+    _krok_b(space, reader_model="pysar_cyr_v31.pt")
+    pf = OW._pagestore_file(K448)
+    pf.parent.mkdir(parents=True, exist_ok=True)
+    pf.write_text(json.dumps({"key": K448, "notes": [{"page": "0002.jpg", "text": "звірено"}]}),
+                  encoding="utf-8")
+    _fresh()
+    assert OW.hidden("p448") == {"0001", "0003", "0004"}
+    assert OW.hidden("anrm_134_2_448") == frozenset()
+
+
+def test_krok_b_obydvi_porozhni_ne_khovaiutsia(space: Path) -> None:
+    """Читач новіший, обидві сторінки порожні — ховати нічого: живуть обидві."""
+    _krok_b(space, reader_model="pysar_cyr_v40.pt", film_words=0, reader_words=0)
+    assert OW.hidden("p448") == frozenset()
+    assert OW.hidden("anrm_134_2_448") == frozenset()
+
+
+def test_krok_b_1do1_zakhyst_povz_declare(space: Path) -> None:
+    """`reels.json` поправлено рукою повз `declare`: сторінку читача віддано
+    двом кадрам — обидва кадри з таблиці знято, нічого не ховається."""
+    _krok_b(space, align={"1": "frame_0002", "2": "frame_0003"})
+    path = OW.reels_path()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["coverage"][0]["align"] = {"1": "frame_0002", "2": "frame_0002", "3": "frame_0004"}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    _fresh()
+    assert OW.hidden("anrm_134_2_448") == {"frame_0004"}
+
+
+def test_krok_b_add_part_kladet_plivku_pid_kliuch(space: Path) -> None:
+    """П. 2: `split.add_part` кладе текст плівки к.1–4 під ключ справи (без
+    перерозкладки): частина ховає плівку, новіша частина — читача; нічого не
+    стерто; `undo` знімає частину й повертає як було."""
+    from nyshporka.cases import split as SPL
+
+    film = _krok_b(space, part=False)
+    for n in range(1, 5):
+        _txt(space, "f51", f"{n:04d}", 10)
+    _fresh()
+    pl = SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))
+    assert pl.parts[0].key == K448 and pl.parts[0].runs == {"f51": pl.parts[0].runs["f51"]}
+    got = SPL.add_part(film, ("448", "0001.jpg", "0004.jpg"), rebuild=False)
+    _fresh()
+    part_run = pl.parts[0].runs["f51"]
+    assert got["added"] == K448
+    assert OW.hidden("f51") == ALL_P
+    assert OW.hidden("anrm_134_2_448") == ALL_R
+    assert OW.hidden(part_run) == frozenset()
+    assert (space / "reports/htr/f51/0001.txt").is_file()            # плівку не стерто
+    side = json.loads((film / "_source.json").read_text(encoding="utf-8"))
+    assert K448 in side["split_into"]
+    with pytest.raises(SPL.SplitError, match="уже серед частин"):
+        SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))
+    SPL.undo(film, rebuild=False)
+    _fresh()
+    assert not (space / "reports/htr" / part_run).exists()
+    assert OW.hidden("anrm_134_2_448") == frozenset()
+    # позначка, що була до доданої частини, повернулась
+    assert json.loads((film / "_source.json").read_text(encoding="utf-8"))["split_into"] == [
+        "ANRM/134/2/447"]
+
+
+def test_krok_b_add_part_zainiata_kanonichna_teka(space: Path) -> None:
+    """Канонічна тека справи — тека читача з іншої зйомки (junction `anrm_211`):
+    частина лягає в `<тека>_f<dgs>`, прогін — під своїм іменем."""
+    from nyshporka.cases import split as SPL
+
+    film = _krok_b(space, part=False)
+    other = frames(space, "anrm_134/op2-spr-448", 0)
+    _side(other, shifra="ANRM 134-2-448")
+    (other / "0001.jpg").write_bytes(b"inshyi kadr")
+    _fresh()
+    pl = SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))
+    assert pl.parts[0].dir is not None and pl.parts[0].dir.name == "op2-spr-448_f005783051"
+    assert any(code == "dir_suffix" for code, _t in pl.warnings)
+
+
+def test_krok_b_add_part_chuzhyi_kadr_vidmova(space: Path) -> None:
+    """Кадри вже має читання ІНШОЇ справи — відмова (`refuse_overlap`)."""
+    from nyshporka.cases import split as SPL
+
+    film = _krok_b(space, part=False)
+    p = frames(space, "anrm_134/op2-spr-447", 0)
+    _side(p, shifra="ANRM 134-2-447", dgs="005783051",
+          split_from={"dir": "data/raw/anrm_134/film-005783051",
+                      "first": "0001.jpg", "last": "0002.jpg"})
+    _run(space, "p447", p, _names(2), key="ANRM/134/2/447")
+    _fresh()
+    with pytest.raises(SPL.SplitError):
+        SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))
+
+
+
+def test_krok_b_sync_vidpuskaie_tu_samu_spravu_z_align(space: Path) -> None:
+    """`held_same_key`: прогін теки під ключем, який живо читано деінде,
+    `--sync` утримує; таблиця `align` на цю пару (котушка, ключ) — звірку
+    зроблено, прогін не утримується."""
+    _krok_b(space)
+    idx = OW.index(fresh=True)
+    rs = OW.runs(idx)
+    assert OW._same_key_held(idx, rs, ["p448"]) == []
+    decl = space / "d.json"
+    data = json.loads(decl.read_text(encoding="utf-8"))
+    data["coverage"][0]["align"] = {}
+    OW.reels_path().write_text(json.dumps(data), encoding="utf-8")
+    _fresh()
+    idx = OW.index(fresh=True)
+    rs = OW.runs(idx)
+    got = OW._same_key_held(idx, rs, ["p448"])
+    assert [g["run"] for g in got] == ["p448"]
+    assert got[0]["readers"] == ["anrm_134_2_448"]
+
+
+def test_krok_b_znamennyk_i_paket(space: Path) -> None:
+    """П. 6: знаменник пошуку справи (`unique_pages` з `runs_for_scope`) не
+    падає від того, що читача частково замінила частина; пакет справи везе
+    кожен аркуш лише раз (сховані сторінки читача — ні), а читач, замінений
+    цілком, не їде."""
+    from nyshporka import htr_store as S
+    from nyshporka.share import publish as PUB
+
+    _krok_b(space)
+    S._RUNS_CACHE = None
+    got = S.runs_for_scope(K448)
+    rows = {r["name"]: r for r in got["rows"]}
+    assert rows["anrm_134_2_448"]["pages_done"] == 1          # жива — frame_0001
+    assert rows["anrm_134_2_448"]["pages_cover"] == 5         # + 4 замінені
+    assert S.unique_pages(got["rows"]) == 5                   # як до кроку Б: 5 стор. читача
+    dirs, _info = PUB.resolve_runs(K448)
+    by = {d.name: d for d in dirs}
+    assert {p.stem for p in by["anrm_134_2_448"].glob("*.txt")} == {"frame_0001"}
+    assert {p.stem for p in by["p448"].glob("*.txt")} == ALL_P
+    meta = json.loads((by["anrm_134_2_448"] / "_htr_meta.json").read_text(encoding="utf-8"))
+    assert set(meta["pages"]) == {"frame_0001.jpg"}
+    # оригінал читача не чіпали
+    assert len(list((space / "reports/htr/anrm_134_2_448").glob("*.txt"))) == 5
+
+
+def test_krok_b_paket_chytach_zaminenyi_tsilkom(space: Path) -> None:
+    from nyshporka.share import publish as PUB
+
+    _krok_b(space)
+    run = space / "reports" / "htr" / "anrm_134_2_448"
+    os.remove(run / "frame_0001.txt")
+    meta = json.loads((run / "_htr_meta.json").read_text(encoding="utf-8"))
+    meta["pages"].pop("frame_0001.jpg")
+    (run / "_htr_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    _fresh()
+    dirs, _info = PUB.resolve_runs(K448)
+    names = {d.name for d in dirs}
+    # повністю схований прогін уже в переліку справи не живе (`_mark_film`)
+    assert "anrm_134_2_448" not in names
+    assert "p448" in names
+
+
+def test_krok_b_whatis_i_manifest(space: Path) -> None:
+    """П. 6: картка справи (`text whatis`) бачить у сторі лише живі сторінки
+    кожного прогону під ключем; маніфест пакета рахує сторінки декоду без
+    схованих (читач 1 жива + частина 4 = Писар двох версій, максимум — 4)."""
+    from nyshporka.search import store as ST
+    from nyshporka.search import textops as TO
+    from nyshporka.share import publish as PUB
+
+    _krok_b(space)
+    list(ST.ensure_all(["anrm_134_2_448", "p448", "f51"]))
+    card = TO.whatis(K448)
+    runs = {r["run"]: r for r in card["runs"]}
+    assert runs["anrm_134_2_448"]["pages"] == 1
+    assert runs["p448"]["pages"] == 4
+    m, run_dirs, _frames, _details = PUB.build_manifest(K448)
+    assert {d.name for d in run_dirs} == {"anrm_134_2_448", "p448"}
+    assert m.decode["pages"] == 4

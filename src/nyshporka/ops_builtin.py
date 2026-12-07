@@ -3632,6 +3632,12 @@ class CasesSplitArgs(BaseModel):
         description="копіювати кадри, якщо жорстке посилання не створюється (інший "
                     "том): місце на диску подвоїться")
     undo: bool = Field(default=False, description="зняти розбивку цієї теки")
+    add_part: str = Field(
+        default="",
+        description="додати до плівки (розкладеної чи ні) ОДНУ частину «<справа>=<перший "
+                    "файл>..<останній файл>»: текст плівки цих кадрів — під ключ справи, "
+                    "яку читано деінде (крок Б обліку власників, `align` у reels.json); "
+                    "старі частини не чіпаються")
     rebuild: bool = Field(
         default=True,
         description="перебудувати каталог справ після розбивки чи її зняття; false — "
@@ -3662,6 +3668,19 @@ def cases_split(a: CasesSplitArgs) -> Envelope:
             # `--dry-run` важить і тут: проба зняття не знімає (04.11.2026 знімала)
             return ok(SPL.undo_plan(a.case_dir) if a.dry_run
                       else SPL.undo(a.case_dir, rebuild=a.rebuild))
+        if a.add_part:
+            spec = SPL.parse_part(a.add_part)
+            pl = SPL.add_plan(a.case_dir, spec)
+            if a.dry_run:
+                env = ok({**pl.as_json(workspace().hub), "dry_run": True, "add_part": True})
+                for code, text in pl.warnings:
+                    env.warn(code, text)
+                return env
+            got = SPL.add_part(a.case_dir, spec, copy=a.copy_frames, rebuild=a.rebuild)
+            env = ok(got)
+            for code, text in pl.warnings:
+                env.warn(code, text)
+            return env
         specs = ([SPL.parse_part(p) for p in a.parts] if a.parts
                  else SPL.load_map(a.map_file) if a.map_file else [])
         rest = SPL.rest_only(a.case_dir, specs, dry_run=a.dry_run)

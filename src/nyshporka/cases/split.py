@@ -584,6 +584,225 @@ def split(case_dir: str | Path, specs: list[tuple[str, str, str]], *,
             "journal": _rel(journal, root)}
 
 
+# ── додати частину (крок Б обліку власників) ─────────────────────────────────
+#: Позначка частини, доданої до вже розкладеної (чи не розкладеної) плівки.
+ADDED = "added"
+
+
+def add_plan(case_dir: str | Path, spec: tuple[str, str, str]) -> Plan:
+    """Що зробить `add_part`: ОДНА частина плівки під ключем справи. Нічого не пише.
+
+    Навіщо: читання плівки (новіша модель) кадрів справи, яку читано деінде
+    (пул, інша зйомка), лежить під ключем плівки — пошук бачить його не під
+    шифрою справи, а декларація `coverage` до кроку Б мусила його ховати.
+    Частина кладе цей текст під ключ справи, нічого не стираючи, а котра
+    сторінка жива на кадрі — читач чи частина, — вирішує облік власників
+    (`align` у `reels.json`).
+
+    🔴 Тека частини — канонічна (`case_dir_for`), а коли там уже лежить інше
+    (читач тієї самої справи з іншої зйомки: `data/raw/anrm_211/op19-spr-13`) —
+    з хвостом котушки `_f<dgs>`, як `127-1012-1351_f005681794`. Відмова, коли
+    й ця зайнята чужим, коли кадри вже має читання ІНШОЇ справи
+    (`refuse_overlap`) і коли ім'я прогону частини зайняте не цією розбивкою."""
+    from nyshporka import htr_store as S
+    from nyshporka import library as L
+    from nyshporka.cases import take
+    from nyshporka.cases.chain import sidecar_of
+    from nyshporka.cases.register import case_path
+    from nyshporka.cloud.verify import own_voice_dirs
+    from nyshporka.core.workspace import workspace
+    from nyshporka.htr.runname import run_name
+    from nyshporka.share import align
+
+    what, first, last = spec
+    if what in ("", "?", LEFTOVER):
+        raise SplitError(f"частина «{what}»: назвіть справу — шифра чи номер у тому самому описі")
+    d = case_path(case_dir)
+    if not d.is_dir():
+        raise SplitError(f"теки немає: {d}")
+    frames_dir = align._frames_dir(d)
+    local = [x.name for x in align.frames_sorted(frames_dir)] if frames_dir else []
+    remote = _remote_manifest(d, local)
+    if remote is not None:
+        frames_dir = d
+        names = sorted(str(f["name"]) for f in remote["frames"])
+    elif frames_dir is None:
+        raise SplitError(f"у теці {d} немає кадрів")
+    else:
+        names = local
+    pos = {n: i for i, n in enumerate(names)}
+    for name in (first, last):
+        if name not in pos:
+            raise SplitError(f"частина «{what}»: файла «{name}» у теці немає")
+    a, b = pos[first], pos[last]
+    if a > b:
+        raise SplitError(f"частина «{what}»: «{first}» стоїть після «{last}»")
+    _, meta = sidecar_of(d)
+    sh = _shifra_of(what, _base_shifra(meta))
+    p = Part(spr=sh.spr, first=first, last=last, names=names[a:b + 1], pos=(a + 1, b + 1),
+             shifra=sh.as_text(), key=str(L._mk_key(sh.repo, sh.fond, sh.spr, sh.opys) or ""))
+    if p.key in [str(k) for k in meta.get("split_into") or []]:
+        raise SplitError(f"справа {p.key} уже серед частин цієї теки (split_into) — "
+                         f"другу частину того самого ключа не додаю")
+    pl = Plan(case_dir=d, frames_dir=frames_dir, names=names, parts=[p],
+              old_key=_old_key(d, meta), runs=[], remote=remote)
+    canon = take.case_dir_for(sh.repo, sh.fond, sh.spr, "", sh.opys or "")
+    dgs = str(meta.get("dgs") or "").strip()
+    cands = [canon] + ([canon.with_name(f"{canon.name}_f{dgs}")] if dgs else [])
+    for c in cands:
+        p.dir = c
+        if c.resolve() in (d.resolve(), frames_dir.resolve()):
+            continue
+        if not c.is_dir() or _ours(p, pl):
+            break
+    else:
+        raise SplitError(f"тека частини «{p.spr}» зайнята: {canon}"
+                         + (f" і {cands[-1].name}" if len(cands) > 1 else "")
+                         + " — звільніть теку або назвіть іншу шифру")
+    if p.dir != canon:
+        pl.warnings.append(("dir_suffix", f"канонічна тека {canon.name} зайнята (читач тієї "
+                                          f"самої справи?) — частина ляже в {p.dir.name}"))
+    from nyshporka.cases import owners as OW
+
+    try:
+        same = OW.refuse_overlap(d, p.names, exclude=[p.dir],
+                                 key_of={n: p.key for n in p.names})
+    except OW.OwnersError as exc:
+        raise SplitError(str(exc)) from None
+    pl.warnings += [("same_case_reading", w) for w in same]
+    by_dir = S.runs_by_case_dir(all_runs=True)
+    mains = {str(r.get("name") or "") for key in _dir_keys(frames_dir, d)
+             for r in by_dir.get(key) or []} - {""}
+    allruns = set(mains)
+    for name in sorted(mains):
+        allruns |= {v.name for v in own_voice_dirs(S.htr_root() / name)}
+    pl.runs = sorted(allruns)
+    bases = sorted(n for n in allruns
+                   if not any(n != o and n.startswith(o + "-") for o in allruns))
+    new_base = run_name(p.dir, p.key)
+    for i, base_run in enumerate(bases):
+        target = new_base if i == 0 else f"{new_base}-{base_run}"
+        for run in sorted(allruns):
+            if run == base_run:
+                p.runs[run] = target
+            elif run.startswith(base_run + "-"):
+                p.runs[run] = target + run[len(base_run):]
+    if not p.runs:
+        raise SplitError(f"у теки {d.name} немає прогонів — частині нема чого нести під ключ "
+                         f"справи")
+    _describe_from_registry(p)
+    for old, new in p.runs.items():
+        rdir = workspace().htr_reports / new
+        if rdir.is_dir() and _read_json(rdir / "_htr_meta.json").get(
+                "split_from", {}).get("run") != old:
+            raise SplitError(f"прогін «{new}» уже існує й не походить із цієї розбивки — "
+                             f"частина «{p.spr}» лягла б поверх чужого тексту")
+    _count_notes(pl)
+    if p.notes:
+        pl.warnings.append(("notes_stay", f"{p.notes} сторінок частини мають записи сховища "
+                                          f"сторінок під ключем теки ({pl.old_key}) — вони "
+                                          f"лишаються там (додана частина їх не переносить)"))
+    return pl
+
+
+def add_part(case_dir: str | Path, spec: tuple[str, str, str], *, copy: bool = False,
+             rebuild: bool = True) -> dict[str, Any]:
+    """Додати до теки плівки ОДНУ частину під ключем справи (`add_plan`).
+
+    Плівка буває вже розкладена (`_split.json`, `done`), знята склейками
+    (`rest_only`) чи не розкладена зовсім: старі частини не чіпаються.
+    Журнал теки дістає нову частину з позначкою `added`, а `split_into` —
+    її ключ (злиттям); `undo` знімає і її (і повертає `split_into`, який був до
+    журналу, якщо журнал завела саме додана частина). Нотатки сховища сторінок
+    не переносяться."""
+    from nyshporka.core.workspace import workspace
+
+    root = workspace().hub
+    here = _case_of(case_dir)
+    journal = here / JOURNAL
+    old = _read_journal(journal)
+    if old and old.get("state") not in ("done", "adding"):
+        raise SplitError("у теці лежить незавершена розбивка — спершу доробити її чи зняти "
+                         "(--undo)")
+    resume = old.get("state") == "adding"
+    pl = add_plan(case_dir, spec) if not resume else None
+    if resume:
+        was = (old.get("parts") or [{}])[-1]
+        if (str(was.get("first")), str(was.get("last"))) != (spec[1], spec[2]):
+            raise SplitError("у теці лежить незавершене додавання ІНШОЇ частини — дороблю лише "
+                             "ту саму або --undo")
+        pl = _resume_plan(here, was, spec)
+    assert pl is not None
+    p = pl.parts[0]
+    side = here / "_source.json"
+    before = _read_json(side).get("split_into")
+    entry = {**p.as_json(root), ADDED: _now()}
+    if resume:
+        data = old
+    elif old:
+        data = {**old, "parts": [*(old.get("parts") or []), entry],
+                "runs": sorted(set(old.get("runs") or []) | set(pl.runs))}
+    else:
+        data = {"at": _now(), "copy": copy, "parts": [entry], "runs": pl.runs,
+                "old_key": pl.old_key, "made_passport": not side.is_file(),
+                "split_into_before": before}
+    data["state"] = "adding"
+    _write_json(journal, data)
+    from nyshporka.cases import owners as OW
+
+    _frames(pl, p, copy=copy)
+    _passport(pl, p, root)
+    OW.touch("cases split --add-part: частина", folders=[p.dir] if p.dir else [])
+    _fs_meta(pl, p)
+    _seg_cache(pl, p)
+    for run in pl.runs:
+        if run in p.runs:
+            _split_run(pl, p, run, root)
+    meta = _read_json(side)
+    meta["split_into"] = list(dict.fromkeys([*(meta.get("split_into") or []), p.key]))
+    meta.setdefault("split_at", _now())
+    _write_json(side, meta)
+    OW.touch("cases split --add-part", folders=[pl.case_dir])
+    index = _reindex(pl, rebuild=rebuild)
+    done = json.loads(journal.read_text(encoding="utf-8"))
+    done.update(state="done", done_at=_now())
+    _write_json(journal, done)
+    return {**pl.as_json(root), "added": p.key, "dir": _rel(p.dir, root) if p.dir else "",
+            "index": index, "journal": _rel(journal, root)}
+
+
+def _case_of(case_dir: str | Path) -> Path:
+    from nyshporka.cases.register import case_path
+
+    return case_path(case_dir)
+
+
+def _resume_plan(here: Path, was: dict[str, Any], spec: tuple[str, str, str]) -> Plan:
+    """План доробки після обриву: тека й прогони — з журналу (що обіцяно)."""
+    from nyshporka.core.workspace import workspace
+    from nyshporka.share import align
+
+    root = workspace().hub
+    frames_dir = align._frames_dir(here)
+    local = [x.name for x in align.frames_sorted(frames_dir)] if frames_dir else []
+    remote = _remote_manifest(here, local)
+    if remote is not None:
+        frames_dir = here
+        names = sorted(str(f["name"]) for f in remote["frames"])
+    else:
+        assert frames_dir is not None
+        names = local
+    a, b = names.index(spec[1]), names.index(spec[2])
+    p = Part(spr=str(was.get("spr") or ""), first=spec[1], last=spec[2], names=names[a:b + 1],
+             pos=(a + 1, b + 1), shifra=str(was.get("shifra") or ""),
+             key=str(was.get("key") or ""), dir=root / str(was.get("dir") or ""),
+             runs={str(k): str(v) for k, v in (was.get("runs") or {}).items()})
+    j = _read_json(here / JOURNAL)
+    return Plan(case_dir=here, frames_dir=frames_dir, names=names, parts=[p],
+                old_key=str(j.get("old_key") or ""), runs=[str(r) for r in j.get("runs") or []],
+                remote=remote)
+
+
 def _spans(parts: list[dict[str, Any]]) -> list[tuple[str, str]]:
     return [(str(p.get("first")), str(p.get("last"))) for p in parts]
 
@@ -1032,6 +1251,10 @@ def undo(case_dir: str | Path, *, rebuild: bool = True) -> dict[str, Any]:
     meta = _read_json(passport)
     meta.pop("split_into", None)
     meta.pop("split_at", None)
+    # журнал завела додана частина (`add_part`) на вже знятій склейками чи
+    # позначеній теці — повернути позначку, яка була до неї
+    if journal.get("split_into_before"):
+        meta["split_into"] = journal["split_into_before"]
     if journal.get("made_passport") and not {k for k in meta if k != "unidentified"}:
         passport.unlink(missing_ok=True)
     elif passport.is_file():

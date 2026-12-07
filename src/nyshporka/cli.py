@@ -2676,6 +2676,10 @@ def cases_split_cmd(
     copy: bool = typer.Option(False, "--copy",
                               help="копіювати кадри, якщо жорстке посилання не створюється"),
     undo: bool = typer.Option(False, "--undo", help="зняти розбивку цієї теки"),
+    add_part: str = typer.Option(
+        "", "--add-part",
+        help="додати ОДНУ частину «<справа>=<перший>..<останній>» до плівки (розкладеної чи "
+             "ні): текст плівки цих кадрів — під ключ справи, читаної деінде (align)"),
     no_rebuild: bool = typer.Option(
         False, "--no-rebuild",
         help="не перебудовувати каталог справ (пачка тек: один nysh cases build у кінці)"),
@@ -2693,7 +2697,7 @@ def cases_split_cmd(
 
     env = O.call("cases.split", {"case_dir": case_dir, "parts": part, "map_file": map_file,
                                  "dry_run": dry, "copy_frames": copy, "undo": undo,
-                                 "rebuild": not no_rebuild})
+                                 "add_part": add_part, "rebuild": not no_rebuild})
     if answer(env, as_json):
         return
     d = env.data or {}
