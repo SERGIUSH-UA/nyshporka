@@ -14,6 +14,12 @@ CI перевіряється саме те, що піде в тег. Лише s
 * у CHANGELOG немає розділу `## [<версія>]`, або в `[Unreleased]` / `[Невипущене]`
   лишились записи (їх забули перенести);
 * у `docs/whats-new.md` немає розділу версії;
+* на порталі (`nyshporka-online/app/data/onovlennia/`) немає сторінки з `versiia:` цієї
+  версії — її читає лише консоль людини (екран «Оновлення», `/v1/releases`), і без
+  неї людина бачить «приміток ще немає». Чернетка (`chernetka: true`) годиться: вона
+  людям не видна, поки власник не опублікує. Перевіряється лише там, де поруч лежить
+  checkout порталу (`../nyshporka-online` чи `NYSHPORKA_ONLINE_DIR`), тобто в хуку
+  `pre-push`, а не в CI; обійти — `NYSHPORKA_SKIP_PORTAL_NOTE=1`;
 * міграція агента новіша за реліз — вона не спрацює, бо `pending` показує
   лише міграції не новіші за пакет (так файл `0.24.md` мовчав би в 0.23.3);
 * після попереднього тега дописано в міграцію ВЖЕ ВИПУЩЕНОЇ версії — простір,
@@ -29,6 +35,7 @@ CI перевіряється саме те, що піде в тег. Лише s
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -131,6 +138,27 @@ def rewording_only(old: str, new: str) -> list[tuple[str, str]]:
     return [(x, y) for x, y in zip(a, b, strict=True) if x != y]
 
 
+# ── примітка на порталі ─────────────────────────────────────────────────────
+def portal_dir() -> Path | None:
+    """Checkout порталу, якщо він є на цій машині; у CI його немає — тоді `None`."""
+    env = os.environ.get("NYSHPORKA_ONLINE_DIR")
+    d = Path(env) if env else ROOT.parent / "nyshporka-online"
+    return d if (d / "app" / "data" / "onovlennia").is_dir() else None
+
+
+def has_portal_note(version: str, portal: Path) -> bool:
+    """Чи є сторінка оновлення з `versiia: "<версія>"` (чернетка теж рахується)."""
+    pat = re.compile(rf"^versiia:\s*[\"']?{re.escape(version)}[\"']?\s*$", re.M)
+    for f in (portal / "app" / "data" / "onovlennia").glob("*.md"):
+        if f.name.startswith("_"):
+            continue
+        # Шапка — перші рядки файла; тіло з «versiia:» не рахується.
+        head = "\n".join(f.read_text(encoding="utf-8").splitlines()[:30])
+        if pat.search(head):
+            return True
+    return False
+
+
 # ── перевірка ────────────────────────────────────────────────────────────────
 @dataclass
 class Report:
@@ -139,7 +167,8 @@ class Report:
     info: list[str] = field(default_factory=list)
 
 
-def check(version: str, ref: str = "HEAD", prev: str | None = None) -> Report:
+def check(version: str, ref: str = "HEAD", prev: str | None = None,
+          portal: Path | None = None) -> Report:
     version = version.removeprefix("v")
     want = version_key(version)
     rep = Report()
@@ -162,6 +191,20 @@ def check(version: str, ref: str = "HEAD", prev: str | None = None) -> Report:
     if not section(version, read(ref, WHATS_NEW)):
         rep.errors.append(f"у {WHATS_NEW} немає розділу «## {version} — <дата>»: "
                           f"що змінилось простою мовою")
+
+    portal = portal_dir() if portal is None else portal
+    if os.environ.get("NYSHPORKA_SKIP_PORTAL_NOTE"):
+        rep.warnings.append("примітку на порталі не перевірено (NYSHPORKA_SKIP_PORTAL_NOTE)")
+    elif portal is None:
+        rep.warnings.append("checkout порталу поруч не знайдено — примітку для консолі "
+                            "(екран «Оновлення») не перевірено; вона мусить бути до релізу")
+    elif not has_portal_note(version, portal):
+        rep.errors.append(
+            f"на порталі немає сторінки оновлення з `versiia: \"{version}\"` "
+            f"({portal.name}/app/data/onovlennia/nyshporka-{version.replace('.', '-')}.md, "
+            f"зразок `_zrazok.md`; `chernetka: true` — людям не видно). Без неї консоль "
+            f"каже «приміток до цієї версії ще немає». Патч — коротка сторінка на кожну "
+            f"версію: консоль показує сторінки поштучно")
 
     migrations = {name: migration_version(read(ref, f"{MIGRATIONS}/{name}"))
                   for name in ls(ref, MIGRATIONS) if name.endswith(".md")}
