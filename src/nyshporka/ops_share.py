@@ -1343,6 +1343,18 @@ def _index_taken(env: Envelope, runs: list[str]) -> None:
 
 
 def _after_import(env: Envelope, got: dict[str, Any]) -> Envelope:
+    thin = got.get("thin_meta") or {}
+    if thin:
+        from nyshporka import htr_store as S
+
+        parts = []
+        for run, n in thin.items():
+            base = S.voice_base(run)
+            parts.append(f"{run}: у меті {n['meta']} з {n['txt']} сторінок"
+                         + (f" — імена кадрів решти беруться з {base}" if base
+                            else " — кадру до решти сторінок немає, кропів по них не буде"))
+        env.warn("thin_meta", "мета голосу неповна (так його віддали в пул): "
+                              + "; ".join(parts))
     label = (got.get("alignment") or {}).get("label")
     if label and label != "exact":
         env.warn("alignment",
@@ -2511,7 +2523,8 @@ def _take_many(env: Envelope, items: list[tuple[str, Any]], *, replace: bool,
         _geometry(env, got, r)
         taken.append({"label": label, "case_key": got.get("case_key"),
                       "pages": got.get("pages"), "runs": got.get("runs"),
-                      "alignment": (got.get("alignment") or {}).get("label")})
+                      "alignment": (got.get("alignment") or {}).get("label"),
+                      "thin_meta": got.get("thin_meta") or {}})
     if below:
         names = "; ".join(f"{b['label']} ({b['alignment']})" for b in below[:15])
         env.warn("binding_below",
@@ -2520,6 +2533,12 @@ def _take_many(env: Envelope, items: list[tuple[str, Any]], *, replace: bool,
                  f"і прийміть знову")
         if env.data is not None:
             env.data["skipped_binding"] = below
+    thin = [t["label"] for t in taken if t.get("thin_meta")]
+    if thin:
+        env.warn("thin_meta",
+                 f"у {len(thin)} прийнятих пакетах мета голосу неповна (так їх віддали): "
+                 f"{'; '.join(thin[:10])}{' …' if len(thin) > 10 else ''} — імена кадрів "
+                 f"таких сторінок беруться з базового прогону справи")
     weak = [t for t in taken if t.get("alignment") and t["alignment"] != "exact"]
     if weak:
         # 🔴 Серія доти мовчала про прив'язку (відгук №42): 259 пакетів text-only

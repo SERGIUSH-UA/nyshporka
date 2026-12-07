@@ -212,3 +212,22 @@ def test_alignment_rank_order() -> None:
     assert AL.meets("exact", "by-name") and AL.meets("by-name", "by-name")
     assert not AL.meets("by-position", "by-name") and not AL.meets("text-only", "exact")
     assert AL.meets("text-only", "")
+
+
+def test_thin_voice_meta_is_reported_at_accept(space: Path, tmp_path: Path) -> None:
+    """Відгук №38: голос, у меті якого менше сторінок, ніж тексту, — названо."""
+    src = space / "reports" / "htr"
+    run = make_run(src, "spr-8433", pages=3)
+    voice = make_run(src, "spr-8433-diak_v4", model="diak_cyr_v4.mlmodel", pages=3)
+    mp = voice / bundle.META_NAME
+    meta = json.loads(mp.read_text(encoding="utf-8"))
+    meta["pages"] = dict(list(meta["pages"].items())[:1])
+    mp.write_text(json.dumps(meta), encoding="utf-8")
+    m = manifest_for([bundle.voice_of(run), bundle.voice_of(voice)])
+    dest = tmp_path / "thin.nyshtext"
+    bundle.write(dest, m, [run, voice])
+    import shutil
+    shutil.rmtree(run)
+    shutil.rmtree(voice)
+    got = accept.accept(str(dest))
+    assert got["thin_meta"] == {"spr-8433-diak_v4": {"txt": 3, "meta": 1}}

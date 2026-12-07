@@ -1046,7 +1046,8 @@ def parse_pages(run: str, names: list[str]) -> list[ParsedPage]:
     key = f"{run}|{stamp_of(run)}"
     if _PARSE_META is None or _PARSE_META[0] != key:
         meta = S.load_meta(run) or {}
-        _PARSE_META = (key, meta, {Path(pg).stem: pg for pg in (meta.get("pages") or {})})
+        # Чого нема в меті голосу — ім'я кадру з базового прогону (відгук №38).
+        _PARSE_META = (key, meta, S.stem_pages(run, meta))
     _key, meta, stem2page = _PARSE_META
     pages: list[ParsedPage] = []
     for name in names:

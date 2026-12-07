@@ -1779,6 +1779,46 @@ def _image_size(path: Path) -> list[int] | None:
         return None
 
 
+def voice_base(name: str, meta: dict[str, Any] | None = None) -> str:
+    """Базовий прогін голосу (`спр.101-diak_v15` → `спр.101`) тієї самої справи; порожньо — немає.
+
+    Правило — як у рамок голосу (`search.store._geometry_for`): ім'я до
+    останнього дефісу, і лише коли справа та сама. Обрізання по дефісу саме
+    по собі з «met1863-904-25» давало іншу справу.
+    """
+    if "-" not in name:
+        return ""
+    base = name.rsplit("-", 1)[0]
+    if not base or _case_dir(base) is None:
+        return ""
+    meta = meta if meta is not None else (load_meta(name) or {})
+    other = load_meta(base) or {}
+    key = _canon_case_key(str(meta.get("case_key") or "").strip())
+    okey = _canon_case_key(str(other.get("case_key") or "").strip())
+    cd = str(meta.get("case_dir") or "").strip()
+    ocd = str(other.get("case_dir") or "").strip()
+    return base if (key and key == okey) or (cd and cd == ocd) else ""
+
+
+def stem_pages(name: str, meta: dict[str, Any] | None = None) -> dict[str, str]:
+    """Основа `.txt` → ім'я сторінки (кадру): з мети прогону, а чого там нема — з базового.
+
+    🔴 Мета голосу буває неповною: у пакеті ДАЧО 679-1-101 голос Дяка мав
+    1117 сторінок тексту і лише 183 записи в меті (відгук порталу №38,
+    05.12.2026). Сторінка без запису звалась основою чи «…_00299.txt», кадру
+    до неї не шукали, і гортач давав «кропу немає» на тексті, для якого і
+    кадр, і рамки є. Той самий кадр базовий прогін справи називає точно.
+    """
+    meta = meta if meta is not None else (load_meta(name) or {})
+    own = {Path(pg).stem: pg for pg in (meta.get("pages") or {})}
+    base = voice_base(name, meta)
+    if not base:
+        return own
+    got = {Path(pg).stem: pg for pg in ((load_meta(base) or {}).get("pages") or {})}
+    got.update(own)
+    return got
+
+
 def resolve_scan(name: str, page: str) -> tuple[Path, int] | None:
     """Оригінальний скан сторінки + кут повороту, яким користувався OCR."""
     got = resolve_scan_how(name, page)
@@ -1805,6 +1845,13 @@ def resolve_scan_how(name: str, page: str) -> tuple[Path, int, str] | None:
         return None
     info = (meta.get("pages") or {}).get(page)
     if info is None:
+        # Сторінка голосу без запису в його меті — кадр той самий, що в
+        # базового прогону справи (відгук №38): шукаємо там, під його іменем.
+        base = voice_base(name, meta)
+        if base:
+            stem = Path(page).stem
+            bpage = stem_pages(base).get(stem) or page
+            return resolve_scan_how(base, bpage)
         return None
     orient = int(info.get("orient") or 0)
     # junction-safe: див. `under_raw` — `.resolve()` тут відкидав увесь ф.196
@@ -2082,7 +2129,7 @@ def _case_index(name: str) -> list[Any]:
         _CACHE.move_to_end(name)
         return hit[1]
     meta = load_meta(name) or {}
-    stem2page = {Path(pg).stem: pg for pg in (meta.get("pages") or {})}
+    stem2page = stem_pages(name, meta)
     index = []
     for txt in txts:
         page = stem2page.get(txt.stem, txt.name)

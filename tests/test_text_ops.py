@@ -246,6 +246,32 @@ def test_sheet_renders_cards_with_crops_and_verdict_fields(case_space: Path) -> 
     assert 'value="hit" selected' not in html_doc
 
 
+
+def test_voice_page_missing_from_its_meta_takes_frame_from_base_run(
+        case_space: Path) -> None:
+    """Відгук №38: мета голосу неповна (пакет ДАЧО 679-1-101: 183 записи на 1117
+    сторінок). Сторінка без запису бере ім'я кадру й скан у базового прогону,
+    і гортач по голосу дає кроп, а не «кропу немає»."""
+    from nyshporka import htr_store as S
+    from nyshporka.search import store as ST
+    from nyshporka.search import textops as T
+
+    mp = case_space / "reports" / "htr" / "проба-diak_v4" / "_htr_meta.json"
+    meta = json.loads(mp.read_text(encoding="utf-8"))
+    meta["pages"] = {}
+    mp.write_text(json.dumps(meta), encoding="utf-8")
+    S._CACHE.clear()
+    S._RUNS_CACHE = None
+    assert S.voice_base("проба-diak_v4") == "проба"
+    assert S.stem_pages("проба-diak_v4")["0004"] == "0004.jpg"
+    got = S.resolve_scan_how("проба-diak_v4", "0004.jpg")
+    assert got is not None and got[0].name == "0004.jpg"
+    list(ST.ensure_all(["проба-diak_v4"], force=True))
+    res = T.sheet("Ковальскій", "", limit=10, crops=5, out=case_space / "v.html",
+                  run="проба-diak_v4")
+    assert not res.get("error"), res
+    assert res["cards"] >= 1 and res["crops"] >= 1
+
 def test_sheet_folds_a_page_already_in_the_page_store(case_space: Path) -> None:
     """Аркуш, уже занесений оком із цим прізвищем, іде в «уже відоме» згорнутим
     і без кропу; `triage=False` повертає старий вигляд — усі картки підряд."""

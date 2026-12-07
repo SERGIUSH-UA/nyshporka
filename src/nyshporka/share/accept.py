@@ -19,6 +19,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -843,6 +844,7 @@ def _accept_seen(seen: Look, src: str, *, force: bool, replace: bool,
             shutil.rmtree(stage, ignore_errors=True)
     stamped_key = len(dirs) if key else 0
     stamped_dir = len(dirs) if case_dir is not None else 0
+    thin = _thin_meta(dirs)
 
     proof = ""
     # Завантажене з адреси йде в доказ завжди: робоча тека чиститься, і
@@ -877,6 +879,9 @@ def _accept_seen(seen: Look, src: str, *, force: bool, replace: bool,
         # {ім'я в пакеті: ім'я тут}, і чий ключ те ім'я тримає.
         "runs_renamed": renamed,
         "runs_busy": busy,
+        # Голоси, у меті яких записано менше сторінок, ніж лягло тексту
+        # (відгук №38): ім'я кадру такі сторінки беруть у базового прогону.
+        "thin_meta": thin,
         "stamped_key": stamped_key,
         "stamped_case_dir": stamped_dir,
         "proof": proof,
@@ -1058,6 +1063,21 @@ def _reindex(dirs: list[Path]) -> list[str]:
         # геометрією. Заводити стор заради одного прогону — не наше рішення.
         return []
     return list(ST.ensure_all([d.name for d in dirs], force=True, optimize=False))
+
+
+def _thin_meta(dirs: list[Path]) -> dict[str, dict[str, int]]:
+    """Прогони пакета, де сторінок у меті менше, ніж `.txt`: {прогін: {txt, meta}}."""
+    out: dict[str, dict[str, int]] = {}
+    for d in dirs:
+        try:
+            meta = json.loads((d / bundle.META_NAME).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        txt = sum(1 for _ in d.glob("*.txt"))
+        have = len((meta.get("pages") or {}) if isinstance(meta, dict) else {})
+        if txt and have < txt:
+            out[d.name] = {"txt": txt, "meta": have}
+    return out
 
 
 def _rename_pages(run_dir: Path, names: dict[str, str]) -> dict[str, str]:
