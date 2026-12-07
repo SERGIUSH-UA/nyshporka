@@ -910,9 +910,16 @@ def _run_head(run: str) -> dict[str, Any] | None:
     d = D._run_dir(run)
     if d is None:
         return None
+    # 🔴 Прогін плівки лягає в стор лише живими сторінками (`cases.owners`):
+    # решту вже несуть прогони справ. Сховане й штамп — з того самого стану
+    # власників, тож свіжість (`|o:` у штампі) відповідає тому, що лягло.
+    from nyshporka.cases import owners as OW
+
+    hidden = OW.hidden(run) or frozenset()
     stamp = stamp_of(run)
     meta = S.load_meta(run) or {}
-    return {"run": run, "stamp": stamp, "txts": [t.name for t in sorted(d.glob("*.txt"))],
+    txts = [t.name for t in sorted(d.glob("*.txt")) if t.stem not in hidden]
+    return {"run": run, "stamp": stamp, "txts": txts,
             "case_key": (meta.get("case_key") or ""),
             "case_dir": meta.get("case_dir") or "", "model": meta.get("model") or "",
             "script": meta.get("script") or "",
@@ -982,6 +989,7 @@ def _settle_fresh(conn: sqlite3.Connection, run: str, stamp: str) -> bool:
     тоді поновлюються штамп і поля з неї, а текст лишається як був.
     """
     from nyshporka import htr_store as S
+    from nyshporka.cases.owners import o_part
     from nyshporka.search import decode as D
 
     row = conn.execute("select stamp, coalesce(rules,''), coalesce(indexed_at,''), "
@@ -990,7 +998,11 @@ def _settle_fresh(conn: sqlite3.Connection, run: str, stamp: str) -> bool:
         conn.rollback()
         return True
     d = D._run_dir(run)
+    # 🔴 «Змінилась лише мета» — лише коли частина власників штампа та сама:
+    # інакше перехід «усі сторінки → підмножина» лише перештампувався б, а
+    # забрані справами сторінки лишились би в сторі вдруге.
     if (row and stamp and d is not None and row[1] == rules_hash()
+            and o_part(str(row[0])) == o_part(stamp)
             and _text_unchanged(d, int(row[3]), str(row[2]))):
         meta = S.load_meta(run) or {}
         conn.execute(
@@ -1094,6 +1106,7 @@ def restamp_meta_only(runs: list[str], *, conn: sqlite3.Connection | None = None
     Запис — коротким замком (`BUSY_TIMEOUT`): стор тримає інша сесія — прогін лишається
     застарілим, і відповідь каже про нього тривогою, а не чекає.
     """
+    from nyshporka.cases.owners import o_part
     from nyshporka.search import decode as D
 
     if not runs or not exists():
@@ -1113,6 +1126,9 @@ def restamp_meta_only(runs: list[str], *, conn: sqlite3.Connection | None = None
             row = rows.get(r)
             s = st.get(r)
             if not row or not s or row[0] == s or row[3] != rules_now:
+                continue
+            if o_part(row[0]) != o_part(s):
+                # Змінились власники кадрів — це зміна тексту в сторі, не мети.
                 continue
             d = D._run_dir(r)
             if d is None or not _text_unchanged(d, row[2], row[1]):
@@ -1209,17 +1225,23 @@ class _ParseAhead:
         from nyshporka.core.workspace import workspace
 
         if not force:
+            from nyshporka.cases.owners import o_part
             from nyshporka.search import decode as D
 
             rules_now = rules_hash()
-            rows = {str(r[0]): (int(r[1] or 0), str(r[2] or "")) for r in conn.execute(
-                "select run, coalesce(pages,0), coalesce(indexed_at,'') from runs "
-                "where coalesce(rules,'')=?", (rules_now,))}
+            rows = {str(r[0]): (int(r[1] or 0), str(r[2] or ""), str(r[3] or ""))
+                    for r in conn.execute(
+                        "select run, coalesce(pages,0), coalesce(indexed_at,''), "
+                        "coalesce(stamp,'') from runs where coalesce(rules,'')=?",
+                        (rules_now,))}
 
             def meta_only(run: str) -> bool:
                 row = rows.get(run)
                 d = D._run_dir(run) if row else None
-                return bool(row and d is not None and _text_unchanged(d, row[0], row[1]))
+                # Власники змінились — розбирати наново, а не лише штампувати.
+                return bool(row and d is not None
+                            and o_part(row[2]) == o_part(stamp_of(run))
+                            and _text_unchanged(d, row[0], row[1]))
 
             self._meta_only = meta_only
         self._pool = ProcessPoolExecutor(
