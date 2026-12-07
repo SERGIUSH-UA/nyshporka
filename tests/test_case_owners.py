@@ -1063,6 +1063,52 @@ def test_audyt_riven_lyshe_storinky_z_tsiiei_kotushky(
     assert d["classes"]["dva_plius"] == (2 if riven else 0)
 
 
+@pytest.mark.parametrize(("model", "older"), [
+    ("pysar_cyr_v29.pt", 3),     # та сама лінія, справа старша — клас
+    ("pysar_cyr_v31.pt", 0),     # рівна версія
+    ("pysar_x18_v1.pt", 0),      # інша лінія — порядку немає
+    ("pysar_cyr.pt", 0),         # версію не розібрано
+])
+def test_audyt_sprava_starsha_za_plivku(space: Path, plivka: Path, model: str,
+                                        older: int) -> None:
+    """R4: справжня заява справи ховає плівку й тоді, коли справа читана
+    старшою версією тієї самої лінії (поведінку не міняємо); аудит лічить такі
+    сторінки плівки як `sprava_starsha` — лікування даними, не ядром."""
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=_names(3), model=model)
+    _fresh()
+    assert OW.hidden("film-005601612") == {"0001", "0002", "0003"}
+    d = OW.audit()
+    assert d["sprava_starsha"] == {"pages": older, "superseded": 0,
+                                   "film_runs": 1 if older else 0}
+
+
+def test_audyt_sprava_starsha_i_zastarilyi_prohin(space: Path, plivka: Path) -> None:
+    """Прогін плівки зі старою позначкою `superseded` теж лічиться (до `--sync`)."""
+    _part(space, plivka, "50", "0001.jpg", "0002.jpg", read=_names(2), model="pysar_cyr_v29.pt")
+    meta = space / "reports/htr/film-005601612/_htr_meta.json"
+    raw = json.loads(meta.read_text(encoding="utf-8"))
+    raw["superseded"] = True
+    meta.write_text(json.dumps(raw), encoding="utf-8")
+    _fresh()
+    d = OW.audit()
+    assert d["sprava_starsha"] == {"pages": 2, "superseded": 2, "film_runs": 1}
+
+
+def test_audyt_sprava_starsha_lyshe_storinky_z_tekstom(space: Path, plivka: Path) -> None:
+    """Лічаться лише сторінки плівки з непорожнім текстом; плівка без
+    розібраної версії порядку не має."""
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=_names(3), model="pysar_cyr_v29.pt")
+    (space / "reports/htr/film-005601612/0002.txt").write_text("", encoding="utf-8")
+    _fresh()
+    assert OW.audit()["sprava_starsha"]["pages"] == 2
+    meta = space / "reports/htr/film-005601612/_htr_meta.json"
+    raw = json.loads(meta.read_text(encoding="utf-8"))
+    raw["model"] = "pysar_cyr.pt"
+    meta.write_text(json.dumps(raw), encoding="utf-8")
+    _fresh()
+    assert OW.audit()["sprava_starsha"]["pages"] == 0
+
+
 def test_audyt_vlasnyi_tekst_bez_zhyvoho_ne_inshe(space: Path) -> None:
     """Текст плівки є, живого читання немає (застарілий `superseded`), шифра
     проміжку веде до справи без читання — це `zhodnoho_tekst_ye`, не

@@ -2030,6 +2030,17 @@ def _gap_keys(idx: Index, real: str, names: list[str]) -> dict[str, str]:
     return out
 
 
+def _case_older(r: _Reel, rs: Runs, no: Any, fam: str, voice: tuple[str, int | None]) -> bool:
+    """Чи кадр (родина) несуть лише прогони справи тієї самої лінії, що й плівка
+    (`voice`), і всі вони старшої версії — клас аудиту `sprava_starsha` (R4)."""
+    if voice[1] is None:
+        return False
+    got = [rs.by_name[c].voice for c, _s in r.case_runs.get(no, [])
+           if c in rs.by_name and fam in rs.by_name[c].families]
+    return bool(got) and all(g[0] == voice[0] and g[1] is not None and g[1] < voice[1]
+                             for g in got)
+
+
 #: DGS у назві сторінки прогону (`0010_005608571_0435.jpg` — склейка частин плівок)
 _DGS_IN_NAME = re.compile(r"(?<!\d)(\d{9})(?!\d)")
 #: походження читання справи за шифрою проміжку відносно котушки
@@ -2099,6 +2110,9 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
     cache: dict[str, _Reel] = {}
     counts = {k: 0 for k in (A_ODYN, A_NONE, A_TWO, A_CASES, A_OTHER, A_EMPTY, A_CARD)}
     riven = 0
+    older_pages = older_sup = 0
+    older_runs: set[str] = set()
+    texts: dict[str, set[str]] = {}
     riven_unknown = 0
     riven_other = 0
     odyn_case = 0
@@ -2140,6 +2154,12 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                     for v in info.families:
                         k = (rf[1], v)
                         has_text[k] = True
+                        if v in data.cover.get(rf[1], set()) and _case_older(
+                                data, rs, rf[1], v, info.voice) and stem_of(page) in (
+                                    texts.setdefault(run, {stem_of(p) for p in _text_pages(run)})):
+                            older_pages += 1
+                            older_sup += info.superseded
+                            older_runs.add(run)
                         if stem_of(page) not in hid:
                             live.setdefault(k, []).append((run, f, False))
                         elif not info.superseded and v not in data.cover.get(rf[1], set()) \
@@ -2266,6 +2286,11 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
     out = {
         "reels": len(reels), "film_runs": len(film_runs), "classes": counts,
         "riven_spravy": riven,
+        # Сторінки плівки з текстом, сховані справжньою заявою справи, чиє читання тієї
+        # самої лінії старіше за плівку (R4). Ядро їх не відкриває: лікування — даними
+        # (перечитати справу чи зняти розкладку), не правилом власника.
+        "sprava_starsha": {"pages": older_pages, "superseded": older_sup,
+                           "film_runs": len(older_runs)},
         "side": {"odyn_sprava": odyn_case, "skhovano_krashchym": hidden_better,
                  # з `riven_spravy`: читач без записаного походження (пул, `frame_NNNN`)
                  "riven_nevidomo": riven_unknown,
