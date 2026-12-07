@@ -417,7 +417,8 @@ def _print_address(addr: Any) -> None:
 def find(q: str = typer.Argument(..., help="село, прізвище, слово із заголовка "
                                            "або шифра справи"),
          source: str = typer.Option("", "--source", help=(
-             "лише це джерело; іменні бази (martyrolog, reabilitovani) — тільки так")),
+             "лише це джерело; іменні бази (martyrolog, reabilitovani, arolsen, agad-osoby, "
+             "sks-osoby) — тільки так")),
          text: bool = typer.Option(False, "--text",
                                    help="шукати текстом, навіть якщо запит "
                                         "схожий на шифру"),
@@ -487,6 +488,14 @@ def find(q: str = typer.Argument(..., help="село, прізвище, слов
         for z in cov.get("zeros") or []:
             console.print(f"[muted]  0 · {escape(z['source'])}: "
                           f"{escape(z['means'])}[/muted]")
+    # 🔴 Відмова джерела — не нуль, і поруч зі знахідками інших її теж видно:
+    # інакше «спитай польською назвою» від AGAD на кириличний запит зникало,
+    # і джерело випадало з віяла мовчки (07.12.2026). На порожній знаменник
+    # той самий перелік уже надруковано вище.
+    if cov.get("searched"):
+        for u in cov.get("unavailable") or []:
+            console.print(f"[muted]  не відповіло · {escape(u['source'])}: "
+                          f"{escape(u['why'])}[/muted]")
     # Не опитані навмисно — не нуль, а інше питання (іменна база осіб).
     for n in cov.get("not_asked") or []:
         console.print(f"[muted]  не питали · {escape(n['source'])}: "
