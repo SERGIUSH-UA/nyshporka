@@ -1105,6 +1105,50 @@ def test_sync_json_povnyi_perelik_vyvid_desiat(space: Path) -> None:
     assert text.count("ANRM/211/3/1") == 10 and "ще утримано 1" in text
 
 
+def test_sync_exclude_reel(space: Path) -> None:
+    """`--exclude-reel` (можна повторювати): котушку не чіпає зовсім — ні
+    зняття позначки, ні переписування; невідома котушка — відмова (рецензія 3,
+    п. 7; 005782902 до рішення D8)."""
+    from typer.testing import CliRunner
+
+    from nyshporka import ops as O
+    from nyshporka.cli import app
+
+    metas = {}
+    for dgs in ("005782902", "005782903", "005601700"):
+        film = frames(space, f"anrm_134/film-{dgs}", 2)
+        _side(film, dgs=dgs, split_into=[f"ANRM/134/2/{dgs[-3:]}"])
+        _run(space, f"film-{dgs}", film, _names(2))
+        metas[dgs] = _supersede(space, f"film-{dgs}")
+    # дзеркало MF тієї самої котушки 005782902: його прогін стоїть і на ній
+    mf = space / "data/raw/anrm_134/fsfilm_2328638"
+    mf.mkdir(parents=True)
+    for i in range(1, 3):
+        (mf / f"2328638_{i:04d}.jpg").write_bytes(b"x")
+    _side(mf, film="2328638")
+    _run(space, "mf-run", mf, [f"2328638_{i:04d}.jpg" for i in range(1, 3)])
+    metas["mf"] = _supersede(space, "mf-run")
+    decl = space / "decl.json"
+    decl.write_text(json.dumps({"mirrors": [
+        {"mf": "2328638", "dgs": "005782902", "offset": 0, "from": 1, "to": 9999,
+         "why": "OCR картки"}]}), encoding="utf-8")
+    OW.declare(decl)
+    _fresh()
+    env = O.call("cases.owners", {"sync": True, "all": True, "dry_run": True,
+                                  "exclude_reels": ["404040404"]})
+    assert not env.ok and "--exclude-reel «404040404»" in env.error
+    out = CliRunner().invoke(app, ["cases", "owners", "--sync", "--all", "--json",
+                                   "--exclude-reel", "005782902", "--exclude-reel", "DGS:005782903"])
+    assert out.exit_code == 0, out.output
+    d = json.loads(out.output)["data"]
+    assert d["excluded_reels"] == ["DGS:005782902", "DGS:005782903"]
+    assert d["stripped"] == ["film-005601700"] and d["film_runs"] == 1
+    assert d["reels"] == 2                       # 005601700 і MF 2328638
+    assert {k: "superseded" in json.loads(m.read_text(encoding="utf-8"))
+            for k, m in metas.items()} == {"005782902": True, "005782903": True,
+                                           "005601700": False, "mf": True}
+
+
 @pytest.mark.parametrize("z_pulom", [False, True])
 def test_sync_ne_trymaie_chytach_z_inshoho_rolyka(space: Path, z_pulom: bool) -> None:
     """Читач за шифрою проміжку, чия тека стоїть лише на ІНШІЙ котушці

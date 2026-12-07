@@ -3841,6 +3841,9 @@ class CasesOwnersArgs(BaseModel):
     with_same_key: bool = Field(
         default=False, description="для --sync: знімати superseded і з тек, чию справу вже живо "
                                    "читано в іншій теці не на цій котушці (дубль під ключем)")
+    exclude_reels: list[str] = Field(
+        default_factory=list, description="для --sync: котушки (DGS, MF чи тека), яких не "
+                                          "чіпати зовсім, поки не вирішено їхні дані")
     dry_run: bool = Field(default=False, description="лише показати, що буде зроблено")
 
     def only_shows(self) -> bool:
@@ -3875,7 +3878,8 @@ def cases_owners(a: CasesOwnersArgs) -> Envelope:
             if not (a.all or a.reel or a.series):
                 return fail("назвіть, що переводити: --reel, --series або --all")
             got = OW.sync(reel=a.reel, series=a.series, dry_run=a.dry_run,
-                          with_gap_readers=a.with_gap_readers, with_same_key=a.with_same_key)
+                          with_gap_readers=a.with_gap_readers, with_same_key=a.with_same_key,
+                          exclude_reels=a.exclude_reels)
             env = ok(got)
             for g in got["held_gap"][:10]:
                 env.warn("held_gap", f"{g['reel']} → {g['key']}: {g['frames']} кадрів, читач "

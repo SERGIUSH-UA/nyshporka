@@ -2575,6 +2575,9 @@ def cases_owners_cmd(
     with_same: bool = typer.Option(
         False, "--with-same-key",
         help="для --sync: знімати й там, де справу вже живо читано в іншій теці"),
+    exclude_reel: list[str] = typer.Option(
+        [], "--exclude-reel",
+        help="для --sync: котушка (DGS), якої не чіпати; можна повторювати"),
     dry: bool = typer.Option(False, "--dry-run", help="лише показати, що буде зроблено"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
@@ -2591,7 +2594,7 @@ def cases_owners_cmd(
     env = O.call("cases.owners", {"audit": audit, "sync": sync, "all": all_, "reel": reel,
                                   "series": series, "drop_run": drop_run, "declare": declare,
                                   "with_gap_readers": with_gap, "with_same_key": with_same,
-                                  "dry_run": dry})
+                                  "exclude_reels": exclude_reel, "dry_run": dry})
     if answer(env, as_json):
         return
     d = env.data or {}
@@ -2610,6 +2613,8 @@ def cases_owners_cmd(
                          if d.get("store_rewrite") is not None else "")
                       + (f" · переписано: {d.get('indexed')}" if not d.get("dry_run") else "")
                       + tail)
+        if d.get("excluded_reels"):
+            console.print("  [muted]не чіпали: " + _e(", ".join(d["excluded_reels"])) + "[/muted]")
         if d.get("examples"):
             more = len(d.get("stripped") or []) - len(d["examples"])
             console.print("  [muted]приклади: " + _e(", ".join(d["examples"]))

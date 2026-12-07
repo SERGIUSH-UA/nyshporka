@@ -2507,7 +2507,8 @@ def _same_key_held(idx: Index, rs: Runs, cand: list[str]) -> list[dict[str, Any]
 
 
 def sync(*, reel: str = "", series: str = "", dry_run: bool = False,
-         with_gap_readers: bool = False, with_same_key: bool = False) -> dict[str, Any]:
+         with_gap_readers: bool = False, with_same_key: bool = False,
+         exclude_reels: Iterable[str] = ()) -> dict[str, Any]:
     """Перевести облік на власників: зняти застарілий `superseded` з прогонів
     плівок, торкнути епоху й переписати прогони плівок у стор цілими.
 
@@ -2517,17 +2518,27 @@ def sync(*, reel: str = "", series: str = "", dry_run: bool = False,
     - котушки, де шифра проміжку веде до читання справи деінде без декларації
       `coverage` (`held_gap`; обхід — `with_gap_readers`);
     - прогони тек, чию справу вже живо читано в іншій теці не на цій котушці
-      (`held_same_key`; обхід — `with_same_key`)."""
+      (`held_same_key`; обхід — `with_same_key`).
+    `exclude_reels` — котушки, яких не чіпати зовсім (поки не вирішено їхні
+    дані): прогін, що стоїть на такій котушці хоч одним кадром, лишається як є."""
     from nyshporka import htr_store as S
     from nyshporka.cloud.verify import META_NAME
 
     idx = index(fresh=True)
     rs = runs(idx)
     reels = set(_reels_of(idx, reel=reel, series=series))
+    excluded: set[str] = set()
+    for x in exclude_reels:
+        got = set(_reels_of(idx, reel=x))
+        if not got:
+            raise OwnersError(f"--exclude-reel «{x}»: такої котушки з читанням плівки немає")
+        excluded |= got
+    reels -= excluded
     film_l, parts_l = _hidable(idx, rs)
     # прогони плівок і зведених справ (частин, які забрала склейка) цих котушок
     film = sorted(n for n in set(film_l) | set(parts_l)
-                  if _run_reels(idx, rs.by_name[n].folder or "") & reels)
+                  if _run_reels(idx, rs.by_name[n].folder or "") & reels
+                  and not _run_reels(idx, rs.by_name[n].folder or "") & excluded)
     reels_of = {n: _run_reels(idx, rs.by_name[n].folder or "") for n in film}
     legacy = [n for n in film if rs.by_name[n].superseded]
     # Лише котушки, де `--sync` справді щось зніме: решта вже живі.
@@ -2546,6 +2557,7 @@ def sync(*, reel: str = "", series: str = "", dry_run: bool = False,
     # утримані прогони лишаються як є: ні зняття позначки, ні переписування
     film = [n for n in film if not (rs.by_name[n].superseded and n not in legacy)]
     out: dict[str, Any] = {"dry_run": dry_run, "reels": len(reels), "film_runs": len(film),
+                           "excluded_reels": sorted(excluded),
                            "superseded_stripped": len(legacy), "indexed": 0,
                            "examples": legacy[:10],
                            # повні переліки (`--json`): з чого знімається позначка й що
