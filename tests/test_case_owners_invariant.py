@@ -147,7 +147,8 @@ def _check(space: Path) -> None:
             in_gz[(*_frame(folder, page), fam)] += 1
     twice = {k: v for k, v in in_gz.items() if v > 1}
     assert not twice, f"gzip: двічі {sorted(twice)[:5]}"
-    assert set(in_gz) == want
+    assert set(in_gz) == want, (f"gzip: бракує {sorted(want - set(in_gz))[:5]}, "
+                                f"зайве {sorted(set(in_gz) - want)[:5]}")
 
 
 def _index() -> None:
@@ -374,8 +375,11 @@ def test_zastarilyi_superseded_do_sync(space: Path) -> None:
         meta["superseded"] = True
         mf.write_text(json.dumps(meta), encoding="utf-8")
     _index()
-    with pytest.raises(AssertionError):
-        _check(space)               # шматок «-» 0007–0008 поза пошуком — борг старого обліку
+    # шматок «-» 0007–0008 поза пошуком — борг старого обліку: саме ці кадри
+    # обох голосів бракує (не дубль, не інша вада інваріанту)
+    gone = [(F1_DGS, n, fam) for n in (7, 8) for fam in ("diak", "pysar")]
+    with pytest.raises(AssertionError, match=re.escape(f"gzip: бракує {gone}, зайве []")):
+        _check(space)
     env = O.call("cases.owners", {"sync": True, "all": True})
     assert env.ok, env.error
     _check(space)
