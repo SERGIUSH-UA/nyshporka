@@ -3552,6 +3552,18 @@ def cases_bind(a: BindArgs) -> Envelope:
     if not got.get("in_library", True):
         env.warn("not_in_library",
                  f"справи {got['key']} у бібліотеці немає — прив'язано на слово (--force)")
+    try:
+        from nyshporka.cases import owners as OW
+
+        film_run = a.run in OW.film_names()
+    except Exception:
+        film_run = False
+    if film_run:
+        env.warn("film_run",
+                 f"«{a.run}» — прогін плівки: з неї вже забирали справи, і його "
+                 f"сторінки, які читають справи, сховані. Прив'язка до ключа {got['key']} "
+                 f"не робить його справою — для справи розкладіть плівку "
+                 f"(nysh cases split)")
     if not a.why:
         env.warn("no_reason",
                  "підстава не записана — через півроку буде видно прив'язку, "

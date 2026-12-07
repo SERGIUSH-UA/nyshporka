@@ -1186,7 +1186,14 @@ def _runs_cache_read(lib: str = "") -> dict[str, dict[str, Any]]:
 RUNS_CACHE_TMP_MAX_AGE = 6 * 3600
 
 
+#: Рамка «лише читання» (`cases.owners.read_only`, аудит): кеш прогонів не
+#: пишеться, рядки лишаються в пам'яті процесу.
+CACHE_WRITE_OFF: ContextVar[bool] = ContextVar("htr_cache_write_off", default=False)
+
+
 def _runs_cache_write(entries: dict[str, dict[str, Any]], lib: str = "") -> None:
+    if CACHE_WRITE_OFF.get():
+        return
     p = _runs_cache_path()
     tmp = p.with_suffix(f".{os.getpid()}.tmp")
     try:

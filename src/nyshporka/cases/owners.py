@@ -48,7 +48,8 @@ import re
 import shutil
 import time
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -61,8 +62,28 @@ INDEX_NAME = "owners_index.json"
 LIVE_NAME = "owners_live.json"
 #: Декларації людини: дзеркала MF↔DGS і покриття рівня справи.
 REELS_NAME = "reels.json"
+#: Рамка «лише читання» (`read_only`): похідні власників і кеш прогонів не пишуться.
+_READ_ONLY: ContextVar[bool] = ContextVar("nysh_owners_read_only", default=False)
+
+
+@contextlib.contextmanager
+def read_only() -> Iterator[None]:
+    """Нічого не писати: ні індекс, ні кеш сховного, ні `runs_cache` (аудит).
+
+    Усе рахується в пам'яті процесу; на диску лишається як було."""
+    from nyshporka import htr_store as S
+
+    t1 = _READ_ONLY.set(True)
+    t2 = S.CACHE_WRITE_OFF.set(True)
+    try:
+        yield
+    finally:
+        S.CACHE_WRITE_OFF.reset(t2)
+        _READ_ONLY.reset(t1)
+
+
 #: Версія формату індексу: змінилась — індекс перебудовується.
-INDEX_VERSION = 3
+INDEX_VERSION = 4
 #: Версія кешу сховного: змінились правила — відповіді рахуються наново.
 LIVE_VERSION = 3
 #: Глибина обходу `data/raw`: `bess_early/anrm_88/film-…`, `anrm/f205_films/…`.
@@ -373,7 +394,7 @@ def declare(path: str | Path, *, dry_run: bool = False) -> dict[str, Any]:
             if d.get("remove"):
                 try:
                     want = _decl_id(kind, d)
-                except (TypeError, ValueError):
+                except (KeyError, TypeError, ValueError):
                     raise OwnersError(f"{kind}: запис на зняття неповний — {d!r}") from None
                 keep = [r for r in rows if _decl_id(kind, r) != want]
                 removed += len(rows) - len(keep)
@@ -488,7 +509,17 @@ def _folder_record(d: Path) -> dict[str, Any] | None:
         "split_into": [str(k) for k in meta.get("split_into") or []],
         "joined_into": str(meta.get("joined_into") or ""),
         "joined_parts": [p for p in meta.get("joined_parts") or [] if isinstance(p, dict)],
+        "repo": str(meta.get("repo") or ""),
     }
+    # Групи каталогу FS — лише для аудиту (шифра проміжку), у сховане не йдуть.
+    cat: list[dict[str, Any]] = []
+    for g in meta.get("catalog_groups") or []:
+        if isinstance(g, dict):
+            with contextlib.suppress(TypeError, ValueError):
+                cat.append({"ref": str(g.get("ref") or ""), "first": int(g.get("first") or 0),
+                            "last": int(g.get("last") or 0)})
+    if cat:
+        rec["catalog"] = cat
     sf = meta.get("split_from")
     if isinstance(sf, dict) and sf.get("dir"):
         rec["split_from"] = {"dir": str(sf["dir"]), "first": str(sf.get("first") or ""),
@@ -793,7 +824,7 @@ def index(*, fresh: bool = False) -> Index:
         data["off"], data["sig"] = size, s
         _index_save(path, data, atomic_write_text)
     else:
-        if not head:
+        if not head and not _READ_ONLY.get():
             with contextlib.suppress(OSError):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 head = _new_generation()
@@ -810,6 +841,8 @@ def index(*, fresh: bool = False) -> Index:
 
 
 def _index_save(path: Path, data: dict[str, Any], writer: Any) -> None:
+    if _READ_ONLY.get():
+        return
     with contextlib.suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True)
         writer(path, json.dumps(data, ensure_ascii=False) + "\n")
@@ -1366,6 +1399,8 @@ def _live_load() -> dict[str, Any]:
 def _live_save(data: dict[str, Any]) -> None:
     from nyshporka.utils.atomic import atomic_write_text
 
+    if _READ_ONLY.get():
+        return
     with contextlib.suppress(OSError):
         p = _derived() / LIVE_NAME
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -1770,7 +1805,7 @@ A_ODYN = "odyn"                       # одне живе читання
 A_NONE = "zhodnoho_tekst_ye"          # текст є, живого читання немає
 A_TWO = "dva_plius"                   # два й більше живих читань
 A_CASES = "sprava_sprava"             # дві справи на тих самих кадрах
-A_OTHER = "inshe_chytannia"           # читання плівки сховане: краще інше читання плівки
+A_OTHER = "inshe_chytannia"           # точного власника немає; шифра проміжку веде до справи без повного живого читання
 A_EMPTY = "nema_tekstu"               # кадр забрала справа без прогону, плівка не читала
 A_CARD = "kartka"                     # картка зйомки / крайовий «-» (D3)
 AUDIT_NAME = "owners_audit.json"
@@ -1824,6 +1859,56 @@ def _image_names(folder: str) -> list[str]:
         return []
 
 
+def _frame_names(folder: str) -> list[str]:
+    """Кадри теки: локальні зображення й маніфест хмари (`_r2_frames.json`).
+
+    Плівку, взяту «лише прогнати», тримають архіви R2, і локальних кадрів у
+    теці немає: без маніфесту її непрочитані кадри випадали б з `nema_tekstu`."""
+    names = set(_image_names(folder))
+    man = _read_json(Path(folder) / "_r2_frames.json")
+    for fr in man.get("frames") or []:
+        if isinstance(fr, dict) and fr.get("name"):
+            names.add(str(fr["name"]))
+    return sorted(names)
+
+
+_SPR_RE = re.compile(r"[0-9A-Za-zА-Яа-яІіЇїЄє]+-[0-9A-Za-zА-Яа-яІіЇїЄє]+-\d+[A-Za-zА-Яа-я]?")
+
+
+def _gap_keys(idx: Index, real: str, names: list[str]) -> dict[str, str]:
+    """Кадр теки плівки → ключ справи за шифрою проміжку: рядок карти карток
+    зйомки (`map`) чи група каталогу FS з рівно однією справою.
+
+    🔴 Лише для аудиту (класи `riven_spravy`, `inshe_chytannia`): шифра
+    проміжку — підказка, де ще може лежати читання, а не заява на кадри, і
+    сховане від неї не залежить."""
+    from nyshporka.cases import cardread as CR
+
+    rec = idx.folders.get(real) or {}
+    repo = str(rec.get("repo") or "") or str(rec.get("shifra") or "").split(" ")[0]
+    out: dict[str, str] = {}
+    if not repo:
+        return out
+    pos = {n: i for i, n in enumerate(names)}
+    for row in rec.get("map") or []:
+        spr = str(row.get("spr") or "")
+        a, b = pos.get(str(row.get("first") or "")), pos.get(str(row.get("last") or ""))
+        if a is None or b is None or b < a or not _SPR_RE.fullmatch(spr):
+            continue
+        key = _canon_key(f"{repo} {spr}")
+        for n in names[a:b + 1]:
+            out.setdefault(n, key)
+    for g in rec.get("catalog") or []:
+        refs = CR.parse_group_ref(str(g.get("ref") or ""))
+        a, b = int(g.get("first") or 0), int(g.get("last") or 0)
+        if len(refs) != 1 or a < 1 or b < a:
+            continue
+        key = _canon_key(f"{repo} {refs[0][0]}")
+        for n in names[a - 1:b]:
+            out.setdefault(n, key)
+    return out
+
+
 def _store_pages(runs_: Iterable[str]) -> dict[str, set[str]] | None:
     """Основи сторінок прогонів у сторі (лише читання, без блобів); `None` — стору немає."""
     from nyshporka.search import store as ST
@@ -1849,12 +1934,23 @@ def audit(*, reel: str = "", series: str = "", examples: int = 20) -> dict[str, 
     """Посторінковий звіт: хто читає кожен кадр котушок, де є читання плівки.
 
     Нічого не пише, крім `owners_audit.json` (підсумок для червоного рядка
-    `cases build`). Стор питається лише на читання, без блобів."""
+    `cases build`): ні індекс, ні кеш сховного, ні `runs_cache` (`read_only`).
+    Стор питається лише на читання, без блобів."""
+    with read_only():
+        return _audit(reel=reel, series=series, examples=examples)
+
+
+def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
+    from nyshporka import htr_store as S
+
     idx = index(fresh=True)
     rs = runs(idx)
     cache: dict[str, _Reel] = {}
     counts = {k: 0 for k in (A_ODYN, A_NONE, A_TWO, A_CASES, A_OTHER, A_EMPTY, A_CARD)}
     riven = 0
+    odyn_case = 0
+    hidden_better = 0
+    part_runs: set[str] = set()
     pairs: dict[tuple[str, ...], dict[str, Any]] = {}
     none_ex: list[dict[str, Any]] = []
     reels = _reels_of(idx, reel=reel, series=series)
@@ -1870,7 +1966,7 @@ def audit(*, reel: str = "", series: str = "", examples: int = 20) -> dict[str, 
                 hidden_of[run] = got[0]
                 film_runs.add(run)
         # живі читання (кадр, родина) → [(прогін, тека, справа?)]
-        live: dict[tuple[Any, str], list[tuple[str, str, bool]]] = {}
+        live: dict[tuple[Any, str], list[tuple[str, str, bool | None]]] = {}
         has_text: dict[tuple[Any, str], bool] = {}
         card_frames: set[Any] = set()
         for f in idx.by_reel.get(r, []):
@@ -1895,15 +1991,15 @@ def audit(*, reel: str = "", series: str = "", examples: int = 20) -> dict[str, 
                             live.setdefault(k, []).append((run, f, False))
                         elif not info.superseded and v not in (
                                 data.cover.get(rf[1], set()) | _decl_cover(data, rf[1])):
-                            # (застарілий superseded — не «інше читання»: це
-                            # текст без живого читання, `zhodnoho_tekst_ye`)
-                            counts[A_OTHER] += 1
+                            # сховане кращим читанням плівки (побічний лік)
+                            hidden_better += 1
         for no, case_runs in data.case_runs.items():
             for run, stem in case_runs:
                 info = rs.by_name[run]
                 if run not in hidden_of and is_joined_case(idx, info.folder):
                     got = _hidden_of(run, idx, rs, cache)
                     hidden_of[run] = got[0] if got is not None else frozenset()
+                    part_runs.add(run)
                 live_here = stem not in hidden_of.get(run, frozenset())
                 for v in info.families:
                     k = (no, v)
@@ -1911,11 +2007,43 @@ def audit(*, reel: str = "", series: str = "", examples: int = 20) -> dict[str, 
                     if live_here:
                         live.setdefault(k, []).append((run, info.folder or "", True))
         counts[A_CARD] += len(card_frames)
+        # Шифра проміжку (карта карток, каталог FS) → ключ → читання справи
+        # деінде (з пулу, інша зйомка): лише для кадрів без точного власника.
+        film_dirs = [f for f in idx.by_reel.get(r, [])
+                     if (idx.folders.get(f) or {}).get("kind") == KIND_FILM]
+        frames_of = {f: _frame_names(f) for f in film_dirs}
+        gap: dict[Any, str] = {}
+        for f in film_dirs:
+            for name, gk in _gap_keys(idx, f, frames_of[f]).items():
+                rf = to_reel(idx, f, name)
+                if rf[0] == r:
+                    gap.setdefault(rf[1], gk)
+        here = set(idx.by_reel.get(r, [])) | _reel_claimants(idx, r)
+        span: dict[str, int] = {}
+        for gkey in gap.values():
+            span[gkey] = span.get(gkey, 0) + 1
+        key_fam: dict[str, dict[str, str]] = {}
+        for gkey, n_frames in span.items():
+            fam: dict[str, str] = {}
+            for run in rs.by_key.get(gkey, []):
+                info = rs.by_name[run]
+                if info.superseded or info.folder in here or len(_pages(run)) < n_frames:
+                    continue       # неповне читання справи — не власник
+                for v in info.families:
+                    fam.setdefault(v, run)
+            key_fam[gkey] = fam
         for k in set(has_text) | set(live):
             if k[0] in card_frames:
                 continue
             readers = live.get(k, [])
-            case_dirs = {f for _run, f, is_case in readers if is_case}
+            if k[0] in gap and not any(c is True for _r, _f, c in readers):
+                got_run = key_fam[gap[k[0]]].get(k[1])
+                if got_run:
+                    readers = [*readers, (got_run, "", None)]
+                elif not readers:
+                    counts[A_OTHER] += 1
+                    continue
+            case_dirs = {f for _run, f, is_case in readers if is_case is True}
             if len(case_dirs) >= 2:
                 counts[A_CASES] += 1
                 key = (r, *sorted(case_dirs))
@@ -1924,7 +2052,7 @@ def audit(*, reel: str = "", series: str = "", examples: int = 20) -> dict[str, 
                     "pages": 0, "runs": {}})
                 ent["pages"] += 1
                 for run, _f, is_case in readers:
-                    if is_case:
+                    if is_case is True:
                         info = rs.by_name[run]
                         ent["runs"][run] = {"families": sorted(info.families),
                                             "updated": info.updated}
@@ -1932,8 +2060,10 @@ def audit(*, reel: str = "", series: str = "", examples: int = 20) -> dict[str, 
                 counts[A_TWO] += 1
             elif len(readers) == 1:
                 counts[A_ODYN] += 1
-                if readers[0][2]:
+                if readers[0][2] is None:
                     riven += 1
+                elif readers[0][2]:
+                    odyn_case += 1
             elif has_text.get(k):
                 counts[A_NONE] += 1
                 if len(none_ex) < examples:
@@ -1941,14 +2071,20 @@ def audit(*, reel: str = "", series: str = "", examples: int = 20) -> dict[str, 
         # кадри котушки, яких не читав ніхто (ні плівка, ні справа)
         read = {k[0] for k in has_text} | card_frames
         seen: set[Any] = set()
-        for f in idx.by_reel.get(r, []):
-            if (idx.folders.get(f) or {}).get("kind") != KIND_FILM:
-                continue
-            for name in _image_names(f):
+        for f in film_dirs:
+            for name in frames_of[f]:
                 rf = to_reel(idx, f, name)
                 if rf[0] == r and rf[1] not in read and rf[1] not in seen:
                     seen.add(rf[1])
-        counts[A_EMPTY] += len(seen)
+        for no in seen:
+            gfam = key_fam.get(gap[no]) if no in gap else None
+            if gfam:
+                counts[A_ODYN] += len(gfam)
+                riven += len(gfam)
+            elif no in gap:
+                counts[A_OTHER] += 1
+            else:
+                counts[A_EMPTY] += 1
     # стор: задумане проти покладеного
     mismatch: list[dict[str, Any]] = []
     stored = _store_pages(sorted(film_runs))
@@ -1960,16 +2096,20 @@ def audit(*, reel: str = "", series: str = "", examples: int = 20) -> dict[str, 
                 mismatch.append({"run": run, "live": len(want), "in_store": len(have),
                                  "extra": len(have - want), "missing": len(want - have)})
     missing_runs = journal_runs_missing(idx, rs)
+    orphans = journal_runs_orphaned(idx, rs, S.raw_rows())
     out = {
         "reels": len(reels), "film_runs": len(film_runs), "classes": counts,
         "riven_spravy": riven,
+        "side": {"odyn_sprava": odyn_case, "skhovano_krashchym": hidden_better},
+        "journal_runs_orphaned": orphans[:examples],
+        "journal_runs_orphaned_n": len(orphans),
         "sprava_sprava": sorted(pairs.values(), key=lambda e: -e["pages"])[:examples],
         "sprava_sprava_pairs": len(pairs),
         "zhodnoho_examples": none_ex,
         "store_mismatch": len(mismatch), "store_mismatch_examples": mismatch[:examples],
         "journal_runs_missing": missing_runs[:examples],
         "journal_runs_missing_n": len(missing_runs),
-        "legacy_superseded": sum(1 for n in film_runs if rs.by_name[n].superseded),
+        "legacy_superseded": sum(1 for n in film_runs | part_runs if rs.by_name[n].superseded),
         "store": stored is not None, "sig": idx.sig,
         "filter": {"reel": reel, "series": series},
     }
@@ -1982,6 +2122,35 @@ def audit(*, reel: str = "", series: str = "", examples: int = 20) -> dict[str, 
                                      "store_mismatch", "legacy_superseded")},
                 ensure_ascii=False) + "\n")
     return out
+
+
+def journal_runs_orphaned(idx: Index, rs: Runs, rows: list[dict[str, Any]]
+                          ) -> list[dict[str, str]]:
+    """Прогони, чия тека (`case_dir`) зникла з диска, а ключ є в журналах і
+    паспортах розкладки чи склейки: дубль після зняття й перечитування —
+    той самий ключ читається двічі, і один із прогонів ні до чого не прив'язаний."""
+    keys: set[str] = set()
+    for rec in idx.folders.values():
+        for p in (rec.get("split_journal") or {}).get("parts") or []:
+            keys.add(str(p.get("key") or ""))
+        keys.add(str((rec.get("join_journal") or {}).get("key") or ""))
+        keys |= {str(k) for k in rec.get("split_into") or []}
+        keys |= {str(p.get("key") or "") for p in rec.get("joined_parts") or []}
+    from nyshporka import htr_store as S
+
+    canon = {_canon_key(k) for k in keys if k}
+    base = S.case_base()
+    gone: set[str] = set()
+    for r in rows:
+        cd = str(r.get("case_dir") or "")
+        name = str(r.get("name") or "")
+        info = rs.by_name.get(name)
+        if not cd or info is None or info.folder is not None or info.key not in canon:
+            continue
+        p = Path(cd)
+        if not (p if p.is_absolute() else base / p).is_dir():   # тека справді зникла
+            gone.add(name)
+    return [{"run": n, "key": rs.by_name[n].key} for n in sorted(gone)]
 
 
 def journal_runs_missing(idx: Index, rs: Runs) -> list[dict[str, str]]:

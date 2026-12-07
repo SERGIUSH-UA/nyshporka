@@ -608,7 +608,8 @@ def test_audyt_klasy_i_sprava_sprava(space: Path, plivka: Path) -> None:
     # Писар: 0001 справа · 0002 дві справи · 0003 досилка · 0004–0006 плівка
     # Дяк: 0001–0006 лише плівка (справи Дяка не читали)
     assert c["sprava_sprava"] == 1 and d["sprava_sprava_pairs"] == 1
-    assert c["odyn"] == 5 + 6 and d["riven_spravy"] == 2
+    assert c["odyn"] == 5 + 6 and d["riven_spravy"] == 0
+    assert d["side"]["odyn_sprava"] == 2
     assert c["dva_plius"] == 0 and c["zhodnoho_tekst_ye"] == 0
     pair = d["sprava_sprava"][0]
     assert pair["pages"] == 1 and len(pair["dirs"]) == 2
@@ -821,3 +822,94 @@ def test_cases_build_bachyt_pasport_perepysanyi_poza_yadrom(space: Path, plivka:
     assert got["folders_changed_outside"] == 1
     assert OW.hidden("film-005601612") == {"0001", "0002"}   # кадр 0003 не прочитано справою
     assert OW.claims_on(plivka, ["0003.jpg"])["0003.jpg"]   # але заява вже бачить 0003
+
+
+def _pool_run(space: Path, name: str, key: str, n: int) -> None:
+    """Прогін, прийнятий із пулу: ключ є, теки кадрів (`case_dir`) немає."""
+    out = space / "reports" / "htr" / name
+    out.mkdir(parents=True)
+    for i in range(1, n + 1):
+        (out / f"{i:04d}.txt").write_text("x\n", encoding="utf-8")
+    (out / "_htr_meta.json").write_text(json.dumps({
+        "case_key": key, "model": "pysar_cyr_v31.pt", "done": True, "updated": "2026-12-01",
+        "pages": {f"{i:04d}.jpg": {"lines": 1} for i in range(1, n + 1)}}), encoding="utf-8")
+
+
+def test_audyt_shyfra_promizhku_i_kadry_v_r2(space: Path) -> None:
+    """Шифра проміжку з карти карток → ключ → читання справи з пулу
+    (`riven_spravy`); ключ без повного читання — `inshe_chytannia`; кадри лише
+    в маніфесті R2 — у `nema_tekstu`. Сховане від шифри проміжку не залежить."""
+    film = frames(space, "anrm_211/film-005601700", 6)
+    _side(film, dgs="005601700", shifra="ANRM 211-3-film005601700", repo="ANRM",
+          split_into=["ANRM/211/3/62"])     # котушка, з якої вже розкладали
+    (film / "_r2_frames.json").write_text(json.dumps({"frames": [
+        {"name": f"{i:04d}.jpg"} for i in range(1, 9)]}), encoding="utf-8")
+    (film / "_cards").mkdir()
+    (film / "_cards" / "map.json").write_text(json.dumps([
+        {"spr": "211-3-60", "first": "0001.jpg", "last": "0003.jpg"},
+        {"spr": "211-3-61", "first": "0004.jpg", "last": "0005.jpg"},
+        {"spr": "-", "first": "0006.jpg", "last": "0008.jpg"}]), encoding="utf-8")
+    _run(space, "film-005601700", film, ["0001.jpg", "0002.jpg"])
+    _pool_run(space, "anrm_211_3_60", "ANRM/211/3/60", 3)     # повне: 3 кадри проміжку
+    _pool_run(space, "anrm_211_3_61", "ANRM/211/3/61", 1)     # неповне: 1 з 2
+    _fresh()
+
+    d = OW.audit()
+    c = d["classes"]
+    # 0001–0002: плівка + справа з пулу → dva_plius; 0003: лише справа → odyn, riven
+    assert c["dva_plius"] == 2
+    assert c["odyn"] == 1 and d["riven_spravy"] == 1
+    # 0004–0005: шифра веде до неповного читання → inshe_chytannia
+    assert c["inshe_chytannia"] == 2
+    # 0006 (локальний) і 0007–0008 (лише R2) — нікому не належать і не читані
+    assert c["nema_tekstu"] == 3
+    assert OW.hidden("film-005601700") == frozenset()
+
+
+def test_audyt_nichoho_ne_pyshe(space: Path, plivka: Path) -> None:
+    """Аудит лише читає: ні індекс, ні кеш сховного, ні `runs_cache` (I3)."""
+    from nyshporka import htr_store as S
+
+    _part(space, plivka, "50", "0001.jpg", "0002.jpg", read=["0001.jpg"])
+    _fresh()
+    der = OW._derived()
+    for f in (der / OW.INDEX_NAME, der / OW.LIVE_NAME, S._runs_cache_path()):
+        f.unlink(missing_ok=True)
+    S._RUNS_CACHE = None
+    OW._INDEX = None
+    d = OW.audit()
+    assert d["film_runs"] == 2
+    assert not (der / OW.INDEX_NAME).exists()
+    assert not (der / OW.LIVE_NAME).exists()
+    assert not S._runs_cache_path().exists()
+
+
+def test_audyt_progin_bez_teky_z_kliuchem_zhurnalu(space: Path, plivka: Path) -> None:
+    """Прогін, чия тека зникла, а ключ є в журналі розкладки, — у звіті (D8)."""
+    gone = space / "data" / "raw" / "anrm_211" / "op3-spr-50-old"
+    _run(space, "op3-spr-50-old", gone, ["0001.jpg"], key="ANRM/211/3/50")
+    _fresh()
+    d = OW.audit()
+    assert d["journal_runs_orphaned_n"] == 1
+    assert d["journal_runs_orphaned"][0]["run"] == "op3-spr-50-old"
+
+
+def test_deklaratsiia_zniattia_bez_mezh_ne_padaie(space: Path) -> None:
+    """Зняття покриття без `from`/`to` — зрозуміла відмова, не KeyError (D4)."""
+    decl = space / "decl.json"
+    decl.write_text(json.dumps({"coverage": [{"dgs": "005601612", "remove": True}]}),
+                    encoding="utf-8")
+    with pytest.raises(OW.OwnersError, match="неповний"):
+        OW.declare(decl)
+
+
+def test_bind_na_progin_plivky_poperedzhaie(space: Path, plivka: Path) -> None:
+    """`cases bind` на прогін плівки — попередження: прив'язка не робить його справою (D7)."""
+    from nyshporka import ops as O
+
+    _part(space, plivka, "50", "0001.jpg", "0002.jpg", read=["0001.jpg"])
+    _fresh()
+    env = O.call("cases.bind", {"run": "film-005601612", "key": "ANRM/211/3/49",
+                                "why": "тест", "force": True})
+    assert env.ok, env.error
+    assert "film_run" in [w.code for w in env.warnings]
