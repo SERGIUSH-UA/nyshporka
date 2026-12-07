@@ -624,8 +624,10 @@ def near_cmd(
 def find_cmd(
     q: str = typer.Argument(..., help="прізвище або слово"),
     case: list[str] = typer.Option([], "--case",
-                                   help="справа, шифра або прогін; можна кілька разів або серію («RGIA 592-25»); "
-                                        "порожньо — усе"),
+                                   help="справа, шифра або прогін (тоді — уся його справа); можна "
+                                        "кілька разів або серію («RGIA 592-25»); порожньо — усе"),
+    run: str = typer.Option("", "--run",
+                            help="лише цей прогін (голос), без решти голосів справи"),
     year: str = typer.Option("", "--year",
                              help="рік «1858» або вікно «1795..1858» з опису справи; "
                                   "справа без року лишається"),
@@ -648,7 +650,7 @@ def find_cmd(
 
     env = O.call("text.find", {"q": q, "case": _scope(case), "thresh": thresh, "limit": limit,
                                "context": context, "family": family,
-                               "with_terms": list(with_terms),
+                               "with_terms": list(with_terms), "run": run,
                                "year": year, "archive": archive})
     if _answer(env, as_json):
         return
@@ -766,7 +768,10 @@ def find_cmd(
 @app.command("sheet")
 def sheet_cmd(
     q: str = typer.Argument(..., help="прізвище або слово"),
-    case: str = typer.Option(..., "--case", help="справа, шифра або прогін"),
+    case: str = typer.Option("", "--case",
+                             help="справа, шифра або прогін (тоді — уся його справа, всі голоси)"),
+    run: str = typer.Option("", "--run",
+                            help="лише цей прогін (голос), без решти голосів справи"),
     thresh: int = typer.Option(78, "--thresh", help="поріг схожості 50-100"),
     limit: int = typer.Option(60, "--limit", help="кандидатів у гортачі"),
     crops: int = typer.Option(40, "--crops", help="скільком верхнім дати кроп"),
@@ -784,7 +789,8 @@ def sheet_cmd(
     """
     from nyshporka import ops as O
 
-    env = O.call("text.sheet", {"q": q, "case": case, "thresh": thresh, "limit": limit,
+    env = O.call("text.sheet", {"q": q, "case": case, "run": run, "thresh": thresh,
+                                "limit": limit,
                                 "crops": crops, "out": out, "serve_port": serve_port,
                                 "triage": not no_triage})
     if _answer(env, as_json):

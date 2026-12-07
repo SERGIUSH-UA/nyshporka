@@ -832,7 +832,9 @@ class TextFindArgs(BaseModel):
     q: str = Field(description="прізвище або слово")
     case: CaseScope = Field(default="",
                             description="справа, шифра, серія («RGIA 592-25»), перелік "
-                                        "справ або прогін; порожньо — усе прочитане")
+                                        "справ або прогін (тоді — уся його справа, всі "
+                                        "голоси); порожньо — усе прочитане")
+    run: str = Field(default="", description="лише цей прогін (голос) — ім'я теки прогону; без решти голосів справи. Без нього прогін у --case означає всю його справу")
     year: str = Field(default="",
                       description="рік «1858» або вікно «1795..1858» з опису справи; справа "
                                   "без року лишається в пошуку. Порожньо — без обмеження")
@@ -926,7 +928,7 @@ def text_find(a: TextFindArgs) -> Envelope:
     try:
         nar = NR.parse(a.year, a.archive)
         res = T.find(a.q, a.case, thresh=a.thresh, limit=a.limit, context=a.context,
-                     family=a.family, with_terms=a.with_terms, narrow=nar)
+                     family=a.family, with_terms=a.with_terms, narrow=nar, run=a.run)
     except ValueError as exc:
         return fail(str(exc))
     if res.get("error"):
@@ -1205,7 +1207,10 @@ def _searchable(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # ── етап 4: гортач і вердикти ────────────────────────────────────────────────
 class TextSheetArgs(BaseModel):
     q: str = Field(description="прізвище або слово")
-    case: str = Field(description="справа, шифра або прогін")
+    case: str = Field(default="",
+                      description="справа, шифра або прогін (тоді — уся його справа, "
+                                  "всі голоси)")
+    run: str = Field(default="", description="лише цей прогін (голос) — ім'я теки прогону; без решти голосів справи. Без нього прогін у --case означає всю його справу")
     thresh: int = Field(default=78, ge=50, le=100)
     limit: int = Field(default=60, ge=1, le=2000, description="кандидатів у гортачі")
     crops: int = Field(default=40, ge=0, le=500, description="скільком верхнім дати кроп")
@@ -1224,9 +1229,12 @@ class TextSheetArgs(BaseModel):
 def text_sheet(a: TextSheetArgs) -> Envelope:
     from nyshporka.search import textops as T
 
+    if not a.case and not a.run:
+        return fail("гортач потребує області: --case <справа> або --run <прогін>")
     try:
         res = T.sheet(a.q, a.case, thresh=a.thresh, limit=a.limit, crops=a.crops,
-                      out=a.out or None, serve_port=a.serve_port, triage=a.triage)
+                      out=a.out or None, serve_port=a.serve_port, triage=a.triage,
+                      run=a.run)
     except ValueError as exc:
         return fail(str(exc))
     if res.get("error"):

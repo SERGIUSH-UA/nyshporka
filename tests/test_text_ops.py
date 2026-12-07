@@ -682,6 +682,36 @@ def test_find_on_a_run_name_searches_and_reports_the_whole_case(case_space: Path
     assert "selfcheck" in ids and "шифр" not in (ids["selfcheck"]["why"] or "")
 
 
+
+def test_find_with_run_searches_only_that_voice(case_space: Path) -> None:
+    """Відгук №40: `--run` — один голос, без побратимів; журнал це каже."""
+    from nyshporka.search import textops as T
+
+    got = T.find("Ковальскій", "", thresh=78, limit=10, run="проба-diak_v4")
+    assert not got.get("error"), got
+    assert got["ledger"]["runs"] == 1
+    assert got["ledger"]["only_run"] == "проба-diak_v4"
+    assert {h["name"] for h in got["hits"]} == {"проба-diak_v4"}
+    # той самий голос у межах своєї справи — теж
+    got = T.find("Ковальскій", "DAHMO/315/8433", limit=10, run="проба-diak_v4")
+    assert got["ledger"]["runs"] == 1
+
+
+def test_find_with_unknown_or_foreign_run_is_an_error(case_space: Path) -> None:
+    from nyshporka.search import textops as T
+
+    assert "немає" in T.find("Ковальскій", "", run="нема-такого")["error"]
+
+
+def test_sheet_with_run_builds_cards_of_one_voice(case_space: Path) -> None:
+    from nyshporka.search import textops as T
+
+    got = T.sheet("Ковальскій", "", limit=10, crops=0, out=case_space / "one.html",
+                  run="проба-diak_v4")
+    assert not got.get("error"), got
+    html = (case_space / "one.html").read_text(encoding="utf-8")
+    assert "проба-diak_v4" in html
+
 def test_sheet_shows_a_verdict_stored_under_the_page_store_key(case_space: Path) -> None:
     from nyshporka.pagestore import store as PS
     from nyshporka.pagestore.models import PageNote
