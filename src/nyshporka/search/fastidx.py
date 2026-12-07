@@ -665,11 +665,8 @@ def max_hits() -> int:
     8 ГБ процес упав би без виводу (відмова пам'яті в Rust не ловиться). Ширший
     за межу запит іде свіпом — повільніше, але без падіння.
     """
-    try:
-        import psutil
-
-        free = psutil.virtual_memory().available
-    except Exception:
+    free = free_memory()
+    if free is None:
         return MAX_HITS
     return min(MAX_HITS, int(free * HIT_MEM_SHARE / HIT_BYTES))
 
@@ -716,12 +713,39 @@ class TooBroad(RuntimeError):
         return int(self.total * HIT_BYTES / HIT_MEM_SHARE)
 
 
-def free_memory() -> int | None:
-    """Вільна пам'ять машини зараз, байти; None — коли її не видно."""
+def _own_mapped() -> int:
+    """Сторінки файлів, які ЦЕЙ процес тримає відображеними в пам'ять (Windows), байти.
+
+    🔴 Tantivy відкриває індекс через mmap: рахунок збігів (`_count_part`) торкається
+    постингів, і їхні сторінки лягають у робочий набір процесу. Windows не рахує їх
+    у `available`, хоч чисті сторінки файлу система забирає за першої потреби. Тож
+    перевірка після рахунку міряла пам'ять, яку зайняв сам індекс: 08.12.2026 запит
+    роду по корпусу (6,4 млн рядків) двічі відмовив «вільно 0,5 ГБ», коли до запуску
+    було 15 ГБ, а процес тримав 10,3 ГБ робочого набору при 0,9 ГБ приватної пам'яті.
+    На Linux `MemAvailable` уже враховує кеш файлів, тож там поправки немає.
+    """
     try:
         import psutil
 
-        return int(psutil.virtual_memory().available)
+        mi = psutil.Process().memory_info()
+        private = getattr(mi, "private", None)
+        if private is None:          # не Windows
+            return 0
+        return max(0, int(mi.wset) - int(private))
+    except Exception:
+        return 0
+
+
+def free_memory() -> int | None:
+    """Пам'ять, яку цей процес може взяти зараз, байти; None — коли її не видно.
+
+    Вільне машини плюс власні відображені сторінки індексу (`_own_mapped`): вони
+    віддаються системі без жодного запису на диск.
+    """
+    try:
+        import psutil
+
+        return int(psutil.virtual_memory().available) + _own_mapped()
     except Exception:
         return None
 

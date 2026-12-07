@@ -607,6 +607,30 @@ def test_a_fast_zero_is_confirmed_even_beside_cached_hits(space: Path,
     assert {h["name"] for h in res["hits"]} == {"проба", "чужий"}
 
 
+def test_own_mapped_index_pages_count_as_free(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Сторінки індексу, відображені самим процесом, — не нестача пам'яті (08.12.2026).
+
+    Windows: робочий набір 10 ГБ при 0,9 ГБ приватної — 9,1 ГБ це файли індексу,
+    і межа збігів рахується так, ніби їх немає в пам'яті.
+    """
+    from types import SimpleNamespace
+
+    import psutil
+
+    from nyshporka.search import fastidx as FX
+
+    gb = 1024 ** 3
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: SimpleNamespace(available=gb // 2))
+    monkeypatch.setattr(psutil, "Process", lambda *_a: SimpleNamespace(
+        memory_info=lambda: SimpleNamespace(wset=10 * gb, private=gb)))
+    assert FX.free_memory() == gb // 2 + 9 * gb
+    assert FX.max_hits() == min(FX.MAX_HITS, int((gb // 2 + 9 * gb) * FX.HIT_MEM_SHARE / FX.HIT_BYTES))
+    # Linux: у memory_info немає `private` — `available` уже враховує кеш файлів.
+    monkeypatch.setattr(psutil, "Process", lambda *_a: SimpleNamespace(
+        memory_info=lambda: SimpleNamespace(rss=10 * gb, vms=12 * gb)))
+    assert FX.free_memory() == gb // 2
+
+
 def test_free_memory_lowers_the_hit_limit(space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Слабка машина: межу збігів знижує вільна пам'ять, і запит іде свіпом — ті самі рядки."""
     from types import SimpleNamespace
@@ -620,6 +644,7 @@ def test_free_memory_lowers_the_hit_limit(space: Path, monkeypatch: pytest.Monke
     _build()
     stem = S._norm("Вербищинскій")
     slow = ST.sweep([stem], ["проба", "чужий"], fast=False)
+    monkeypatch.setattr(FX, "_own_mapped", lambda: 0)
     monkeypatch.setattr(psutil, "virtual_memory",
                         lambda: SimpleNamespace(available=10 ** 12))
     assert FX.max_hits() == FX.MAX_HITS                  # багато пам'яті — стеля
