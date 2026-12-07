@@ -2672,9 +2672,7 @@ def _search_run(a: SearchArgs) -> Envelope:
                                        record=a.record or bool(a.with_terms),
                                        with_terms=a.with_terms, narrow=nar)
         except ST.SlowRefused as exc:
-            env = fail(str(exc))
-            env.data = {"slow_refused": exc.as_dict()}
-            return env
+            return exc.envelope()
         except ValueError as exc:
             # Область пошуку не впізнано. Відмова тут нормативна (перелік
             # прийнятних форм), і вона краща за мовчазний пошук по всьому

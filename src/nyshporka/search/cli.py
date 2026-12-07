@@ -633,7 +633,8 @@ def find_cmd(
                                   "справа без року лишається"),
     archive: str = typer.Option("", "--archive", help="архів: «ДАХмО» чи «DAHMO»"),
     thresh: int = typer.Option(78, "--thresh", help="поріг схожості 50-100"),
-    limit: int = typer.Option(40, "--limit", help="скільки показати; 0 — усе, без стелі"),
+    limit: int = typer.Option(40, "--limit", help="скільки показати; 0 — усе, без стелі (кожен "
+                                                  "показаний хіт ~10 мс: 150 тис. — пів години)"),
     context: int = typer.Option(1, "--context", help="рядків сусідства"),
     family: str = typer.Option("", "--family",
                                help="чий рід: ім'я профілю (`nysh profile`); порожньо — "

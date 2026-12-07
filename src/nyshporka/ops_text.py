@@ -858,8 +858,12 @@ class TextFindArgs(BaseModel):
     thresh: int = Field(default=78, ge=50, le=100)
     # 0 — усе, без стелі: великий захід (тиждень прочитаного, фонд) інакше
     # губив хвіст за 5000 (07.12.2026: 7508 хітів прізвища на 55 справ).
+    # ⚠ Ціна — за ПОКАЗАНИЙ хіт: сторінка, контекст і пара голосів рахуються
+    # лише для показаних, ~10 мс кожен. Замір 07.12.2026: 154 тис. хітів на 767
+    # справах — 28 хв, із них свіп (кеш) — секунди.
     limit: int = Field(default=40, ge=0, le=5000,
-                       description="скільки показати; 0 — усе, без стелі")
+                       description="скільки показати; 0 — усе, без стелі. Кожен показаний "
+                                   "хіт ~10 мс (контекст, сторінка): 150 тис. — пів години")
     context: int = Field(default=1, ge=0, le=6)
     family: str = Field(default="",
                         description="чий рід: ім'я профілю з `config/research_profile.yaml`. "
@@ -961,9 +965,7 @@ def text_find(a: TextFindArgs) -> Envelope:
             res = T.find(a.q, scope, thresh=a.thresh, limit=limit, context=a.context,
                          family=a.family, with_terms=a.with_terms, narrow=nar, run=a.run)
     except ST.SlowRefused as exc:
-        env = fail(str(exc))
-        env.data = {"slow_refused": exc.as_dict()}
-        return env
+        return exc.envelope()
     except ValueError as exc:
         return fail(str(exc))
     if res.get("error"):

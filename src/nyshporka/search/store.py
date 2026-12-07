@@ -96,7 +96,10 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from nyshporka.core.envelope import Envelope
 
 FILE = "text_store.v4.sqlite"
 #: Файл стору до схеми 4. Чинний код його не читає; повна збірка
@@ -2835,6 +2838,14 @@ class SlowRefused(Exception):
         self.limit = limit
         self.need_bytes = need_bytes
         self.free_bytes = free_bytes
+
+    def envelope(self) -> Envelope:
+        """Відмова конвертом операції: текст причини й числа в `data.slow_refused`."""
+        from nyshporka.core.envelope import fail
+
+        env = fail(str(self))
+        env.data = {"slow_refused": self.as_dict()}
+        return env
 
     def as_dict(self) -> dict[str, Any]:
         return {"reason": self.reason, "pages": self.pages, "runs": self.runs,
