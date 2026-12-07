@@ -85,6 +85,10 @@ def index_cmd(
                                       help="прийняти чинний відбиток правил без перебудови"),
     fast: bool = typer.Option(False, "--fast",
                               help="зібрати або догнати швидкий індекс Tantivy (nyshporka[fast])"),
+    prune: bool = typer.Option(False, "--prune",
+                               help="прибрати рядки зниклих прогонів, навіть коли їх більшість"),
+    vacuum: bool = typer.Option(False, "--vacuum",
+                                help="стиснути файл стору після збірки (довго, місце зі стор)"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
     """Догнати стор по прогонах. Перша збірка корпусу — десятки хвилин, далі
@@ -92,12 +96,18 @@ def index_cmd(
     from nyshporka import ops as O
 
     env = O.call("text.index", {"case": _scope(case), "rebuild": rebuild,
-                                "accept_rules": accept_rules, "fast": fast})
+                                "accept_rules": accept_rules, "fast": fast,
+                                "prune": prune, "vacuum": vacuum})
     if _answer(env, as_json):
         return
     d = env.data
     console.print(f"пройдено прогонів {d['asked']}, у сторі свіжих {d['indexed']} із "
                   f"{d['runs']} · сторінок {d['pages']} · {_mb(d['bytes'])}")
+    if d.get("pruned_runs"):
+        console.print(f"🧹 прибрано зниклих прогонів: {d['pruned_runs']}")
+    if d.get("vacuum"):
+        v = d["vacuum"]
+        console.print(f"🗜 файл стору: {_mb(v['before'])} → {_mb(v['after'])}")
     fx = d.get("fast")
     if fx and not fx.get("busy") and not fx.get("error"):
         extra = f" (з них {fx['catchup']} — доганяння пропущених)" if fx.get("catchup") else ""

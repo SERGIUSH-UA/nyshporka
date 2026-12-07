@@ -198,6 +198,15 @@ class TextIndexArgs(BaseModel):
                                    "(nyshporka[fast]) і злити його сегменти; зі справою "
                                    "(`--case`) індекс і так доганяється точково, без "
                                    "злиття великих сегментів")
+    prune: bool = Field(default=False,
+                        description="прибрати рядки зниклих прогонів, навіть коли їх "
+                                    "більшість (запобіжник від незмонтованого диска); "
+                                    "без прапорця повна збірка прибирає їх сама, якщо "
+                                    "зникла менша частина")
+    vacuum: bool = Field(default=False,
+                         description="після збірки стиснути файл стору (VACUUM): "
+                                     "потрібне вільне місце розміром зі стор, пошук "
+                                     "чекає, поки йде")
 
 
 @op("text.index", summary="Зібрати текстовий стор — один раз довго, далі швидко",
@@ -235,17 +244,34 @@ def text_index(a: TextIndexArgs) -> Envelope:
     # Стор попередньої схеми чинний код не читає; повна збірка починає з того,
     # що прибирає його: на диску, де стор ледве вміщався, двом не стати.
     legacy_freed = 0 if a.case else ST.drop_legacy()
+    # Рядки прогонів, чиїх тек уже немає, — лише з повної збірки (відгук №39):
+    # точкова бачить одну справу й не знає, чи корінь цілий.
+    pruned: dict[str, Any] = {} if a.case else ST.prune_gone(allow_mass=a.prune)
     built = sum(1 for _ in ST.ensure_all(runs, force=a.rebuild, reset_rules=not a.case,
                                          optimize=False if a.case else None))
+    vac = ST.vacuum() if a.vacuum else None
     st = ST.stats(runs if a.case else None)
     if legacy_freed:
         st["legacy_freed_bytes"] = legacy_freed
+    if pruned.get("pruned"):
+        st["pruned_runs"] = pruned["pruned"]
+    if vac:
+        st["vacuum"] = vac
     # Справа названа й `--fast` не просили — догнати швидкий індекс лише для неї
     # (`fastidx.sync`, параметр `only`): повний догін і злиття — без справи.
     fast = _fast_sync(a.fast, runs if a.case and not a.fast else None)
     if isinstance(fast, Envelope):
         return fast
     env = ok({"built": built, "asked": len(runs), **st, "fast": fast})
+    if pruned.get("refused"):
+        env.warn("prune_refused",
+                 f"рядків зниклих прогонів НЕ прибрано: {pruned['refused']}; якщо так і "
+                 f"є — `nysh text index --prune`", level=ALERT)
+    elif pruned.get("pruned") and not a.vacuum:
+        env.warn("pruned",
+                 f"прибрано зі стору {pruned['pruned']} прогонів, чиїх тек уже немає; "
+                 f"місце у файлі стор візьме під нові рядки, зменшити сам файл — "
+                 f"`nysh text index --vacuum`")
     if fast and fast.get("busy"):
         env.warn("fast_busy", "швидкий індекс зараз доганяє інша сесія — цього разу "
                               "не доганявся; неохоплені прогони пошук бере свіпом, а "

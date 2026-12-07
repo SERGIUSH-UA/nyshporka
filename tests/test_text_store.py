@@ -989,3 +989,74 @@ def test_rename_run_perenosyt_proghin_u_stori(space: Path) -> None:
         conn.close()
     assert runs == {"dazpo-проба": rid}, "той самий рядок: сторінки й слід пошуку лишаються"
     assert ST.is_fresh("dazpo-проба")
+
+
+def test_full_index_prunes_rows_of_runs_whose_folder_is_gone(space: Path) -> None:
+    """Відгук №39: тека прогону зникла — повна збірка прибирає його рядки й індекс
+    декоду; сторінок у `stats` меншає, сусідній прогін лишається."""
+    import shutil
+
+    from nyshporka import htr_store as S
+    from nyshporka import ops as O
+    from nyshporka.search import decode as D
+    from nyshporka.search import store as ST
+
+    src = space / "reports" / "htr" / "проба"
+    shutil.copytree(src, src.parent / "проба2")
+    S._RUNS_CACHE = None
+    list(ST.ensure_all(["проба", "проба2"]))
+    D.build("проба2")
+    assert any(f.name.startswith("проба2.") for f in D.index_dir().iterdir())
+    assert ST.stats()["pages"] == 4
+    shutil.rmtree(src.parent / "проба2")
+    S._RUNS_CACHE = None
+    S._CASE_DIR_MEMO.clear()
+    assert ST.gone_runs() == ["проба2"]
+    env = O.call("text.index", {})
+    assert env.ok
+    assert env.data["pruned_runs"] == 1
+    assert env.data["pages"] == 2
+    assert ST.gone_runs() == []
+    assert not any(f.name.startswith("проба2.") for f in D.index_dir().iterdir())
+    assert any(w.code == "pruned" for w in env.warnings)
+
+
+def test_prune_refuses_mass_removal_without_flag(space: Path,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """Зникла більшість прогонів (не той корінь, диск не змонтовано) — нічого не
+    прибирається без `--prune`, лише тривога."""
+    import shutil
+
+    from nyshporka import htr_store as S
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all(["проба"]))
+    monkeypatch.setattr(ST, "PRUNE_SAFE_MIN", 0)
+    shutil.rmtree(space / "reports" / "htr" / "проба")
+    (space / "reports" / "htr").mkdir(exist_ok=True)
+    S._RUNS_CACHE = None
+    S._CASE_DIR_MEMO.clear()
+    got = ST.prune_gone()
+    assert got["refused"] and got["pruned"] == 0
+    assert ST.stats()["pages"] == 2
+    got = ST.prune_gone(allow_mass=True)
+    assert got["pruned"] == 1 and ST.stats()["pages"] == 0
+
+
+def test_prune_refuses_when_runs_root_is_missing(space: Path) -> None:
+    import shutil
+
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all(["проба"]))
+    shutil.rmtree(space / "reports" / "htr")
+    got = ST.prune_gone(allow_mass=True)
+    assert got["refused"] and got["pruned"] == 0
+
+
+def test_vacuum_shrinks_store_file_after_prune(space: Path) -> None:
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all(["проба"]))
+    v = ST.vacuum()
+    assert v["before"] > 0 and v["after"] > 0

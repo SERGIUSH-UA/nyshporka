@@ -708,6 +708,114 @@ def rename_runs(pairs: list[tuple[str, str]]) -> int:
     return n
 
 
+# Скільки зниклих прогонів повна збірка прибирає сама. Більше — лише з явного
+# `text index --prune`: зник корінь прогонів, диск не змонтовано, простір не той.
+PRUNE_SAFE_SHARE = 0.5
+PRUNE_SAFE_MIN = 50
+
+
+def gone_runs(conn: sqlite3.Connection | None = None) -> list[str]:
+    """Прогони, що лежать у сторі, а теки з `_htr_meta.json` на диску вже немає.
+
+    🔴 Критерій — САМА тека, а не живий перелік `list_cases()`: прогін плівки,
+    чиї сторінки забрали справи, у живому переліку відсутній, а тека його ціла,
+    і його рядки стору — не сміття (відгук порталу №39, 05.12.2026).
+    """
+    from nyshporka.search import decode as D
+
+    own = conn is None
+    c = connect(readonly=True) if own else conn
+    try:
+        names = [str(r) for (r,) in c.execute("select run from runs")]
+    finally:
+        if own:
+            c.close()
+    return [r for r in names if D._run_dir(r) is None]
+
+
+def prune_gone(*, allow_mass: bool = False) -> dict[str, Any]:
+    """Прибрати зі стору рядки прогонів, чиїх тек більше немає (відгук №39).
+
+    Пошук ці рядки й так не бачить (область будується від диска), але вони
+    займали місце, роздували «сторінок · рядків» у `text state` і вимикали
+    швидкі шляхи «вся область = весь стор». Разом прибирається й індекс
+    декоду (`decode_index/<прогін>.*`). Місце у файлі стору SQLite далі бере
+    під нові рядки; зменшити сам файл — `text index --vacuum`.
+
+    Запобіжник: коли кореня прогонів немає або зникла більша частина стору —
+    нічого не прибирається без `allow_mass`, лише `refused` у відповіді.
+    """
+    from nyshporka import htr_store as S
+    from nyshporka.search import decode as D
+
+    out: dict[str, Any] = {"gone": 0, "pruned": 0, "refused": "", "runs": []}
+    if not exists():
+        return out
+    if not S.htr_root().is_dir():
+        out["refused"] = f"теки прогонів немає: {S.htr_root()}"
+        return out
+    conn = connect(migrate=True)
+    try:
+        total = int(conn.execute("select count(*) from runs").fetchone()[0])
+        gone = gone_runs(conn)
+        out["gone"] = len(gone)
+        if not gone:
+            return out
+        if (not allow_mass and len(gone) > PRUNE_SAFE_MIN
+                and len(gone) > total * PRUNE_SAFE_SHARE):
+            out["refused"] = (f"зникли теки {len(gone)} з {total} прогонів стору — "
+                              f"це схоже на не той корінь чи незмонтований диск")
+            out["runs"] = gone[:20]
+            return out
+        _begin_write(conn, wait=INDEX_WAIT_SEC)
+        for run in gone:
+            for (run_id,) in conn.execute("select id from runs where run=?",
+                                          (run,)).fetchall():
+                _delete_run(conn, int(run_id))
+        conn.commit()
+        out["pruned"] = len(gone)
+        out["runs"] = gone[:20]
+    finally:
+        conn.close()
+    _drop_decode_indexes(set(gone), D.index_dir())
+    return out
+
+
+_DECODE_IDX_RE = re.compile(r"^(?P<run>.+)\.[0-9a-f]{12}\.v\d+\.idx\.gz$")
+
+
+def _drop_decode_indexes(runs: set[str], folder: Path) -> int:
+    """Прибрати файли індексу декоду цих прогонів. Скільки прибрано."""
+    if not runs or not folder.is_dir():
+        return 0
+    n = 0
+    for f in folder.iterdir():
+        m = _DECODE_IDX_RE.match(f.name)
+        if m and m["run"] in runs:
+            with contextlib.suppress(OSError):
+                f.unlink()
+                n += 1
+    return n
+
+
+def vacuum() -> dict[str, int]:
+    """Стиснути файл стору (`VACUUM`) — під замком на запис, на великому сторі довго.
+
+    🔴 Лише з явного прохання: потрібне вільне місце розміром зі стор, а
+    пошук і наглядачі хмари стоять, поки воно йде.
+    """
+    p = path()
+    before = p.stat().st_size if p.is_file() else 0
+    if not before:
+        return {"before": 0, "after": 0}
+    conn = connect(migrate=True)
+    try:
+        conn.execute("vacuum")
+    finally:
+        conn.close()
+    return {"before": before, "after": p.stat().st_size}
+
+
 def _locked_error(exc: sqlite3.OperationalError) -> bool:
     msg = str(exc).lower()
     return "locked" in msg or "busy" in msg
