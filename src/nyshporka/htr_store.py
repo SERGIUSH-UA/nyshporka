@@ -603,7 +603,8 @@ def _sec_median(meta: dict[str, Any]) -> float | None:
 #: перелік коштує 8.2 с — стільки читаються 1125 файлів мети плюс опис справи
 #: на кожен. Екран прогонів на таких паузах перестає бути переліком і стає
 #: очікуванням, а гортати його доводиться постійно.
-_RUNS_CACHE: tuple[tuple[int, int, int, str], list[dict[str, Any]]] | None = None
+#: (штамп, живий перелік, сирі рядки усіх прогонів).
+_RUNS_CACHE: tuple[Any, ...] | None = None
 
 
 def _runs_stamp() -> tuple[int, int, int, str]:
@@ -690,8 +691,24 @@ def _scan_now() -> tuple[tuple[int, int, int, str], list[tuple[str, os.stat_resu
     # нього залежить порядок прогонів з однаковим `updated` у видачі.
     metas.sort(key=lambda x: os.path.normcase(x[0]))
     # Бібліотека й реєстр колізій опису: від них залежать шифра й канонічний
-    # ключ рядка (`case_canon`), який кеш тримає на диску.
-    return (n, newest, newest_meta, "|".join(_canon_stamp())), metas
+    # ключ рядка (`case_canon`), який кеш тримає на диску. Епоха власників
+    # кадрів (`cases.owners`) — від неї залежить, які прогони плівок живі.
+    return (n, newest, newest_meta, "|".join(_canon_stamp()) + "|" + _owners_sig()), metas
+
+
+def _owners_sig() -> str:
+    try:
+        from nyshporka.cases import owners as OW
+
+        return OW.sig()
+    except Exception:
+        return ""
+
+
+def _lib_part(stamp3: str) -> str:
+    """Штамп бібліотеки з `stamp[3]` — без епохи власників: та на рядок не впливає."""
+    head, sep, _tail = str(stamp3).rpartition("|o")
+    return head if sep else str(stamp3)
 
 
 def _library_stamp() -> str:
@@ -808,13 +825,39 @@ def mark_run_states(rows: list[dict[str, Any]]) -> None:
         r["state"] = RUN_READING if case and case in live else RUN_STOPPED
 
 
-def list_cases() -> list[dict[str, Any]]:
-    """Прогони з reports/htr/* — для списку в'ювера. Назва справи — з бібліотеки."""
+def list_cases(*, all_runs: bool = False) -> list[dict[str, Any]]:
+    """Прогони з reports/htr/* — для списку в'ювера. Назва справи — з бібліотеки.
+
+    Типово — ЖИВІ прогони: прогін плівки, чиї сторінки всі забрали справи, сюди
+    не потрапляє, а частково живий іде рядком `plivka` зі сторінками, що
+    лишились за плівкою (`cases.owners`). `all_runs=True` — усі прогони диска,
+    як вони є: для питань «чи цю теку вже читали», а не для пошуку й віддачі.
+    """
     from nyshporka.archives import pack as _PK
 
     # Один пак на весь перелік: див. `archives.pack.pinned`.
     with _PK.pinned():
+        if all_runs:
+            return _all_view()
         return _list_cases()
+
+
+def raw_rows() -> list[dict[str, Any]]:
+    """Сирі рядки всіх прогонів (з кешу за штампом мети), без поділу на живе.
+
+    Для `cases.owners`: йому треба знати, хто яку теку читав, і він не може
+    питати перелік, який сам і фільтрує."""
+    from nyshporka.archives import pack as _PK
+
+    with _PK.pinned():
+        return _raw_rows()
+
+
+def _all_view() -> list[dict[str, Any]]:
+    raw = _raw_rows()
+    out = [dict(r) for r in raw]
+    _mark_film(out, all_runs=True)
+    return out
 
 
 def _list_cases() -> list[dict[str, Any]]:
@@ -823,15 +866,63 @@ def _list_cases() -> list[dict[str, Any]]:
     snap = _LISTING.get()
     if snap is not None:
         return snap
+    stamp, _metas = _scan()
+    if _RUNS_CACHE is not None and _RUNS_CACHE[0] == stamp and _RUNS_CACHE[1] is not None:
+        return _RUNS_CACHE[1]
+    raw = _raw_rows()
+    out = [dict(r) for r in raw if not r.get("superseded")]
+    out = _mark_film(out, all_runs=False)
+    _RUNS_CACHE = (stamp, out, raw)
+    return out
+
+
+def _mark_film(rows: list[dict[str, Any]], *, all_runs: bool) -> list[dict[str, Any]]:
+    """Рядки прогонів плівок — живими сторінками (`cases.owners`), на місці.
+
+    Повністю схований прогін у живий перелік не йде; частково живий — рядком
+    `plivka` з `pages_live` (= `pages_done`) і `pages_all`. 🔴 Помилка обліку
+    власників — перелік як без нього: дубль видно, сховане — ні.
+    """
+    try:
+        from nyshporka.cases import owners as OW
+
+        stamps = {name: f"{ms.st_mtime_ns:x}-{ms.st_size:x}" for name, ms in _scan()[1]}
+        hid = OW.hidden_bulk([str(r.get("name") or "") for r in rows], stamps)
+    except Exception:
+        return rows
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        h = hid.get(str(r.get("name") or ""))
+        if h is None:
+            out.append(r)
+            continue
+        total = int(r.get("pages_done") or 0)
+        live = max(0, total - len(h))
+        r["plivka"] = True
+        r["pages_all"] = total
+        r["pages_live"] = live
+        r["pages_done"] = live
+        if live <= 0 and not all_runs:
+            continue
+        out.append(r)
+    return out
+
+
+def _raw_rows() -> list[dict[str, Any]]:
+    global _RUNS_CACHE
+
     stamp, metas = _scan()
     if _RUNS_CACHE is not None and _RUNS_CACHE[0] == stamp:
-        return _RUNS_CACHE[1]
+        got = _RUNS_CACHE[2] if len(_RUNS_CACHE) > 2 else _RUNS_CACHE[1]
+        if got is not None:
+            return got
     # 🔴 Кеш на диску ПО ПРОГОНАХ, за штампом мети кожного (mtime+розмір —
     # той самий, що в `decode.stamp_of`). Читання 1300 мет коштує 3 с у КОЖНІЙ
     # команді нового процесу; кеш за mtime кореня зривався щоразу, коли хоч
     # один прогін живий, а правку мети на місці не бачив узагалі (рецензія
     # 08.09). Тепер перечитуються лише прогони, чия мета змінилась.
-    entries = _runs_cache_read(stamp[3])
+    lib = _lib_part(stamp[3])
+    entries = _runs_cache_read(lib)
     changed = False
     out: list[dict[str, Any]] = []
     if not htr_root().is_dir():
@@ -848,30 +939,21 @@ def _list_cases() -> list[dict[str, Any]]:
         hit = entries.get(name)
         if hit and hit.get("stamp") == mstamp and isinstance(hit.get("row"), dict):
             row = hit["row"]
-            if not row.get("superseded") and hit.get("lib") != stamp[3]:
+            if hit.get("lib") != lib:
                 # 🔴 Змінилась бібліотека, а не мета: з неї в рядку лише шифра,
                 # назва, кадри й канонічний ключ. Перерахувати їх — мілісекунди;
                 # перечитати мету — секунди на прогін. Доти кожен `nysh case`
                 # скидав кеш цілком, і наступна команда читала ~11 тис. мет
                 # 10+ хв (14.10.2026: розбивка двох плівок — по 10 хв на кожну).
                 row = _decorate(dict(row), describe_case)
-                entries[name] = {"stamp": mstamp, "lib": stamp[3], "row": row}
+                entries[name] = {"stamp": mstamp, "lib": lib, "row": row}
                 changed = True
-            if not row.get("superseded"):
-                out.append(dict(row))
+            out.append(dict(row))
             continue
         changed = True
         meta = load_meta(name)
         if not meta:
             entries.pop(name, None)
-            continue
-        if meta.get("superseded"):
-            # 🔴 Прогін збірної теки, розкладеної на справи (`cases.split`): його
-            # сторінки лежать прогонами частин. У переліку він дав би кожен
-            # хіт пошуку двічі й перекрив би знаменник справи. Відсів тут — від
-            # нього успадковують пошук, віддача, пара голосів і покриття.
-            entries[name] = {"stamp": mstamp, "lib": stamp[3],
-                             "row": {"name": name, "superseded": True}}
             continue
         out.append(_decorate({
             "name": name,
@@ -917,15 +999,21 @@ def _list_cases() -> list[dict[str, Any]]:
             "updated": meta.get("updated") or "",
             # Хто замовив прогін (`stamp_project`); без позначки — корінь старого типу.
             "project": P.tag_of(meta.get("project")),
+            # 🔴 Застаріла позначка `superseded` (до обліку власників): прогін
+            # схований цілим, доки `nysh cases owners --sync` не зніме її й не
+            # покладе в стор живі сторінки. Рядок повний — для `all_runs`.
+            "superseded": bool(meta.get("superseded")),
         }, describe_case))
-        entries[name] = {"stamp": mstamp, "lib": stamp[3], "row": dict(out[-1])}
+        entries[name] = {"stamp": mstamp, "lib": lib, "row": dict(out[-1])}
     gone = [n for n in entries if n not in seen]
     for n in gone:
         entries.pop(n, None)
     out.sort(key=lambda c: c["updated"], reverse=True)
-    _RUNS_CACHE = (stamp, out)
+    # Живий перелік рахується окремо (`_list_cases`): облік власників сам питає
+    # ці сирі рядки, тож тут його кликати не можна.
+    _RUNS_CACHE = (stamp, None, out)
     if changed or gone:
-        _runs_cache_write(entries, stamp[3])
+        _runs_cache_write(entries, lib)
     return out
 
 
@@ -1007,6 +1095,10 @@ def run_key(row: dict[str, Any], bound: dict[str, str | None] | None = None) -> 
     name = row.get("name")
     if name in bound:
         return _canon_case_key(bound[name] or "")
+    if row.get("plivka"):
+        # 🔴 Прогін плівки під ключ справи не йде ніколи: його сторінки, що
+        # лишились живими, — саме ті, яких справи НЕ забрали (`cases.owners`).
+        return ""
     if "case_canon" in row:
         return str(row.get("case_canon") or "")
     return _canon_case_key(str(row.get("case_key") or "").strip())
@@ -1023,6 +1115,8 @@ def proven_key(row: dict[str, Any], bound: dict[str, str | None] | None = None) 
     raw = str(row.get("case_key") or "").strip()
     if row.get("name") in bound:
         return run_key(row, bound)
+    if row.get("plivka"):
+        return ""
     canon = str(row.get("case_canon") or "")
     # Тека прогону довела іншу справу (застарілий опис, `_stale_opys`).
     if canon and raw and canon != _canon_case_key(raw):
@@ -1040,7 +1134,9 @@ def _runs_cache_path() -> Path:
 #: «порожньо» тут не косметична: саме нею позначається чужий прогін.
 #: 6 — `case_canon` у формі ключа з описом (0.22).
 #: 7 — `shared_shifra` і штамп бібліотеки на рядок, а не на файл (0.29).
-ROW_SCHEMA = 8
+#: 9 — повний рядок і для прогону із застарілим `superseded` (облік власників
+#:     кадрів: живість — фільтр ПІСЛЯ кешу, а не заглушка в ньому).
+ROW_SCHEMA = 9
 
 
 def _runs_cache_read(lib: str = "") -> dict[str, dict[str, Any]]:
@@ -1071,7 +1167,7 @@ def _runs_cache_write(entries: dict[str, dict[str, Any]], lib: str = "") -> None
         pass  # кеш — зручність, не умова роботи
 
 
-def runs_by_case_dir() -> dict[str, list[dict[str, Any]]]:
+def runs_by_case_dir(*, all_runs: bool = False) -> dict[str, list[dict[str, Any]]]:
     """Мапа resolved-case_dir → прогони цієї теки. Для масового збагачення пікера
     файлового браузера (десятки тек за один запит) — щоб не пере-читувати всі
     `_htr_meta.json` per-тека (`list_cases()` уже це робить один раз).
@@ -1085,6 +1181,9 @@ def runs_by_case_dir() -> dict[str, list[dict[str, Any]]]:
     """
     global _RUNS_BY_DIR
 
+    if all_runs:
+        # Усі прогони диска — «чи цю теку вже читали» (розкладену плівку теж).
+        return _by_dir(list_cases(all_runs=True))
     rows = list_cases()
     root = str(case_base())
     memo = _RUNS_BY_DIR
@@ -1105,19 +1204,33 @@ def runs_by_case_dir() -> dict[str, list[dict[str, Any]]]:
     return out
 
 
+def _by_dir(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = {}
+    for c in rows:
+        try:
+            key = str(Path(os.path.abspath(case_base() / (c.get("case_dir") or ""))))
+        except OSError:
+            continue
+        out.setdefault(key, []).append(c)
+    return out
+
+
 #: Остання мапа `runs_by_case_dir()`: (перелік, з якого зібрана, корінь, мапа).
 _RUNS_BY_DIR: tuple[list[dict[str, Any]], str, dict[str, list[dict[str, Any]]]] | None = None
 
 
-def find_runs_for_case(case: str) -> list[dict[str, Any]]:
+def find_runs_for_case(case: str, *, all_runs: bool = False) -> list[dict[str, Any]]:
     """Прогони, чия case_dir збігається з `case` (та сама розрізнення теки, що при
-    enqueue) — щоб пікер показав «прогін уже був» ще до постановки в чергу."""
+    enqueue) — щоб пікер показав «прогін уже був» ще до постановки в чергу.
+
+    `all_runs=True` — і прогони плівки, чиї сторінки забрали справи: «прогін уже
+    був» мусить бачити й розкладену плівку."""
     case = (case or "").strip()
     if not case:
         return []
     case_dir = Path(os.path.abspath(
         Path(case) if Path(case).is_absolute() else case_base() / case))
-    return runs_by_case_dir().get(str(case_dir), [])
+    return runs_by_case_dir(all_runs=all_runs).get(str(case_dir), [])
 
 
 def unique_pages(rows: list[dict[str, Any]]) -> int:
@@ -1210,6 +1323,9 @@ def _local_reads_now(bound: dict[str, str | None]) -> dict[str, dict[str, list[s
     out: dict[str, dict[str, list[str]]] = {}
     for r in list_cases():
         name = str(r.get("name") or "")
+        if r.get("plivka") and name not in bound:
+            # Прогін плівки — не прочитана справа: звірка з пулом іде за справами.
+            continue
         if name in bound:
             key = _canon_case_key(bound[name] or "")
         else:
@@ -2076,7 +2192,15 @@ def _case_index(name: str) -> list[Any]:
     if d is None or meta_path is None or not meta_path.is_file():
         return []
     txts = sorted(d.glob("*.txt"))
-    key = f"{meta_path.stat().st_mtime_ns}|{len(txts)}"
+    # 🔴 Та сама точка фільтра, що в сторі (`search.store._run_head`): прогін
+    # плівки дає лише живі сторінки (`cases.owners`), інакше запасний пошук на
+    # gzip приносив би сторінку двічі — з плівки й зі справи.
+    from nyshporka.cases import owners as OW
+
+    hidden = OW.hidden(name)
+    if hidden:
+        txts = [t for t in txts if t.stem not in hidden]
+    key = f"{meta_path.stat().st_mtime_ns}|{len(txts)}|{OW.stamp_suffix(name)}"
     hit = _CACHE.get(name)
     if hit and hit[0] == key:
         _CACHE.move_to_end(name)

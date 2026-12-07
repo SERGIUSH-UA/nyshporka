@@ -1,0 +1,1279 @@
+"""Власник кадру котушки: яке читання кадру живе в пошуку.
+
+Плівку (котушку) читають цілою, а потім її кадри забирають справи:
+розкладка (`cases split`, паспорт частини `split_from`), склейка (`cases join`,
+паспорт справи `join_from`), окрема тека справи з тією самою котушкою (досилка
+`…_d100`: імена кадрів — номери FamilySearch). Доти облік дублів був
+прапорцем на ЦІЛОМУ прогоні плівки (`superseded`), а правда посторінкова: кадри
+«поза справами» (`-`) зникали з пошуку разом із прогоном, а прогони плівок, від
+яких склейки взяли шматки, шукались удруге поруч зі справами (аудит 07.12.2026).
+
+Тут власника виводять ПОСТОРІНКОВО, з боку справи, і нічого не пишуть у мету
+прогонів. Правило для кадру *f* і родини голосу *v* (pysar, diak, logofet,
+skryba, regent — префікс імені моделі):
+
+* читання справ живі завжди;
+* читання плівки живе лише тоді, коли для (*f*, *v*) немає читання справи;
+  з кількох читань плівки живе одне: власна тека DGS, інша тека того самого DGS,
+  дзеркало (декларація); за рівності — новіше;
+* справа без прогону (чи без цієї сторінки, чи без цієї родини) кадр не
+  забирає — він лишається за плівкою; «-» у карті заявою не є;
+* картки й мішені зйомки (`_cards/`) у читанні плівки не живуть (D3).
+
+🔴 Помилка лише в бік дубля: теку чи прогін, яких індекс не впізнав, не
+ховають ніколи. Хіт двічі видно й лікується; схована сторінка не видна нікому.
+
+Ідентичність котушки — паспорт (`dgs`, 9-значні `film`/`fetched_ref` → DGS,
+7-значний `film` → MF), ім'я теки — лише запас. MF↔DGS і покриття рівня справи
+— тільки декларацією людини (`reels.json`): ядро не вгадує за назвами джерел.
+
+Дві похідні, обидві в `data/derived`:
+
+* `owners_index.json` — тека → котушка, заяви, картки; перебудовується за
+  ЕПОХОЮ (`owners.epoch`), яку торкають розкладка, склейка, обидва зняття,
+  `rest_only`, декларація, перейменування прогону, `cases build`, картки;
+* `owners_live.json` — сховані сторінки кожного прогону плівки з переліком
+  залежностей (мети прогонів, від яких відповідь залежить). Наявність прогонів
+  справ рахується під час запиту, кеш лише пам'ятає відповідь за штампами мет.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import re
+import time
+import uuid
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+#: Файл епохи власників — у `data/derived`.
+EPOCH_NAME = "owners.epoch"
+#: Похідний індекс тек.
+INDEX_NAME = "owners_index.json"
+#: Сховані сторінки прогонів плівок із залежностями.
+LIVE_NAME = "owners_live.json"
+#: Декларації людини: дзеркала MF↔DGS і покриття рівня справи.
+REELS_NAME = "reels.json"
+#: Версія формату індексу: змінилась — індекс перебудовується.
+INDEX_VERSION = 2
+#: Версія кешу сховного: змінились правила — відповіді рахуються наново.
+LIVE_VERSION = 2
+#: Глибина обходу `data/raw`: `bess_early/anrm_88/film-…`, `anrm/f205_films/…`.
+DEPTH = 3
+
+#: Види тек в індексі.
+KIND_FILM = "film"          # котушка, з якої забирали: її прогони — читання плівки
+KIND_CASE = "case"          # тека справи із заявою (`split_from`/`join_from`)
+KIND_REELCASE = "reelcase"  # тека справи з ідентичністю котушки (досилка)
+
+_PASSPORTS = ("_source.json", "meta.json")
+_SPLIT = "_split.json"
+_JOIN = "_join.json"
+_CARDS_DIR = "_cards"
+
+
+class OwnersError(RuntimeError):
+    """Дія над власниками неможлива — з причиною для людини."""
+
+
+# ── дрібниці ─────────────────────────────────────────────────────────────────
+def _derived() -> Path:
+    from nyshporka.core.workspace import workspace
+
+    return workspace().derived
+
+
+def epoch_path() -> Path:
+    return _derived() / EPOCH_NAME
+
+
+def reels_path() -> Path:
+    """Декларації котушок — поруч із ручними прив'язками (`cases/overrides.json`)."""
+    from nyshporka.cases.resolve import overrides_path
+
+    return overrides_path().parent / REELS_NAME
+
+
+def touch(why: str = "") -> None:
+    """Нова епоха: індекс власників перебудується при наступному питанні.
+
+    Вміст — випадковий токен, а не лише час: два торкання в межах однієї
+    роздільності годинника файлової системи інакше дали б ту саму епоху.
+    """
+    from nyshporka.utils.atomic import atomic_write_text
+
+    p = epoch_path()
+    with contextlib.suppress(OSError):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(p, json.dumps({"token": uuid.uuid4().hex,
+                                         "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                                         "why": why}, ensure_ascii=False) + "\n")
+    forget()
+
+
+def _file_sig(p: Path) -> str:
+    try:
+        st = p.stat()
+    except OSError:
+        return "-"
+    return f"{st.st_mtime_ns:x}-{st.st_size:x}"
+
+
+def _epoch_token() -> str:
+    try:
+        raw = json.loads(epoch_path().read_text(encoding="utf-8"))
+        return str(raw.get("token") or "") or "-"
+    except (OSError, ValueError, AttributeError):
+        return "-"
+
+
+def sig() -> str:
+    """Відбиток стану власників: епоха + декларації. Для штампа переліку прогонів."""
+    return f"o{INDEX_VERSION}:{_epoch_token()}:{_file_sig(reels_path())}"
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _norm(p: str | Path) -> str:
+    return os.path.normcase(os.path.abspath(str(p)))
+
+
+def _real(p: str | Path) -> str:
+    """Шлях для порівняння: справжній (крізь junction `data/raw/…` → `T:/…/archive`).
+
+    Відносний шлях — від робочої теки або від кореня простору (`join._here`)."""
+    from nyshporka.cases import join as J
+
+    q = J._here(p)
+    return os.path.normcase(os.path.realpath(q))
+
+
+_DIGITS = re.compile(r"\d+")
+
+
+def frame_no(name: str) -> int | None:
+    """Номер кадру з імені: остання група цифр основи (`0341.jpg` → 341,
+    `2328638_0515.jpg` → 515). Без цифр — `None`."""
+    got = _DIGITS.findall(Path(str(name)).stem)
+    return int(got[-1]) if got else None
+
+
+def stem_of(name: str) -> str:
+    return Path(str(name)).stem
+
+
+def family_of(model: str) -> str:
+    """Родина голосу з імені моделі: `pysar_cyr_v17.pt` → `pysar`, `diak_v4` → `diak`."""
+    name = Path(str(model).strip()).name.lower()
+    head = re.split(r"[_.\-\s]", name, maxsplit=1)[0]
+    return head or "?"
+
+
+def families_of(model_field: str) -> frozenset[str]:
+    """Родини прогону: складене ім'я «Писар + Дяк» (`a.pt+diak_v4`) — обидві."""
+    got = {family_of(m) for m in str(model_field or "").split("+") if m.strip()}
+    return frozenset(got or {"?"})
+
+
+def reel_of(meta: dict[str, Any], dirname: str = "") -> tuple[str, str]:
+    """Ідентичність котушки теки: (`DGS:<9>` | `MF:<7>` | ``, звідки).
+
+    Паспорт першим: `dgs`, 9-значні `film` чи `fetched_ref` → DGS; 7-значний
+    `film` → MF. Ім'я теки (група з 9 чи 7 цифр) — лише запас."""
+    dgs = str(meta.get("dgs") or "").strip()
+    if dgs.isdigit() and len(dgs) == 9:
+        return f"DGS:{dgs}", "passport"
+    for key in ("film", "fetched_ref"):
+        val = str(meta.get(key) or "").strip()
+        if val.isdigit() and len(val) == 9:
+            return f"DGS:{val}", "passport"
+    film = str(meta.get("film") or "").strip()
+    if film.isdigit() and len(film) == 7:
+        return f"MF:{film}", "passport"
+    for grp in _DIGITS.findall(dirname or ""):
+        if len(grp) == 9:
+            return f"DGS:{grp}", "name"
+        if len(grp) == 7:
+            return f"MF:{grp}", "name"
+    return "", ""
+
+
+# ── декларації ───────────────────────────────────────────────────────────────
+def load_reels() -> dict[str, Any]:
+    """`reels.json`: {"mirrors": [...], "coverage": [...]}; немає файла — порожньо."""
+    raw = _read_json(reels_path())
+    return {"version": 1, "mirrors": list(raw.get("mirrors") or []),
+            "coverage": list(raw.get("coverage") or [])}
+
+
+def _int(v: Any, what: str) -> int:
+    try:
+        return int(str(v).strip().split(".")[0])
+    except (TypeError, ValueError):
+        raise OwnersError(f"{what}: «{v}» — не число кадру") from None
+
+
+def validate_reels(data: dict[str, Any]) -> list[str]:
+    """Помилки декларацій (порожньо — усе гаразд). Нічого не вгадує й не виправляє."""
+    from nyshporka.core import casekey
+
+    errs: list[str] = []
+    seen_mf: dict[tuple[str, int, int], str] = {}
+    for i, m in enumerate(data.get("mirrors") or []):
+        where = f"mirrors[{i}]"
+        if not isinstance(m, dict):
+            errs.append(f"{where}: мусить бути об'єктом")
+            continue
+        mf, dgs = str(m.get("mf") or "").strip(), str(m.get("dgs") or "").strip()
+        if not (mf.isdigit() and len(mf) == 7):
+            errs.append(f"{where}: mf «{mf}» — чекаю 7 цифр мікрофільму")
+        if not (dgs.isdigit() and len(dgs) == 9):
+            errs.append(f"{where}: dgs «{dgs}» — чекаю 9 цифр DGS")
+        try:
+            a, b = _int(m.get("from", 1), where + ".from"), _int(m.get("to", 99999), where + ".to")
+            _int(m.get("offset", 0), where + ".offset")
+        except OwnersError as exc:
+            errs.append(str(exc))
+            continue
+        if a > b:
+            errs.append(f"{where}: from {a} більше за to {b}")
+        for (omf, oa, ob), odgs in seen_mf.items():
+            if omf == mf and not (b < oa or a > ob) and odgs != dgs:
+                errs.append(f"{where}: кадри MF {mf} {a}–{b} уже віддано DGS {odgs}")
+        seen_mf[(mf, a, b)] = dgs
+        if not str(m.get("why") or "").strip():
+            errs.append(f"{where}: не названо підставу (why)")
+    for i, c in enumerate(data.get("coverage") or []):
+        where = f"coverage[{i}]"
+        if not isinstance(c, dict):
+            errs.append(f"{where}: мусить бути об'єктом")
+            continue
+        dgs = str(c.get("dgs") or "").strip()
+        if not (dgs.isdigit() and len(dgs) == 9):
+            errs.append(f"{where}: dgs «{dgs}» — чекаю 9 цифр DGS")
+        try:
+            a, b = _int(c.get("from"), where + ".from"), _int(c.get("to"), where + ".to")
+        except OwnersError as exc:
+            errs.append(str(exc))
+            continue
+        if a > b:
+            errs.append(f"{where}: from {a} більше за to {b}")
+        key = str(c.get("key") or "").strip()
+        ck = casekey.parse(key)
+        if ck is None or ck.bundle:
+            errs.append(f"{where}: key «{key}» — не ключ справи (напр. ANRM/134/2/448)")
+        if not str(c.get("why") or "").strip():
+            errs.append(f"{where}: не названо підставу (why)")
+    return errs
+
+
+def _decl_id(kind: str, d: dict[str, Any]) -> tuple[Any, ...]:
+    if kind == "mirrors":
+        return (str(d.get("mf")), str(d.get("dgs")), int(d.get("from", 1)), int(d.get("to", 99999)))
+    return (str(d.get("dgs")), int(d.get("from")), int(d.get("to")), str(d.get("key")))
+
+
+def declare(path: str | Path, *, dry_run: bool = False) -> dict[str, Any]:
+    """Злити декларації з файла (формат `reels.json`) у `reels.json` простору.
+
+    Запис із `"remove": true` прибирає такий самий наявний. Перевірка — до
+    запису: помилка хоч в одному рядку — не пишеться нічого."""
+    from nyshporka.utils.atomic import atomic_write_text
+
+    src = Path(path)
+    try:
+        incoming = json.loads(src.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise OwnersError(f"декларацію «{path}» не прочитано: {exc}") from None
+    if not isinstance(incoming, dict):
+        raise OwnersError(f"декларація «{path}» мусить бути об'єктом "
+                          f"{{\"mirrors\": [...], \"coverage\": [...]}}")
+    cur = load_reels()
+    added = removed = 0
+    for kind in ("mirrors", "coverage"):
+        rows = list(cur.get(kind) or [])
+        for d in incoming.get(kind) or []:
+            if not isinstance(d, dict):
+                raise OwnersError(f"{kind}: запис мусить бути об'єктом — {d!r}")
+            if d.get("remove"):
+                try:
+                    want = _decl_id(kind, d)
+                except (TypeError, ValueError):
+                    raise OwnersError(f"{kind}: запис на зняття неповний — {d!r}") from None
+                keep = [r for r in rows if _decl_id(kind, r) != want]
+                removed += len(rows) - len(keep)
+                rows = keep
+                continue
+            errs = validate_reels({kind: [d]})
+            if errs:
+                raise OwnersError("; ".join(errs))
+            want = _decl_id(kind, d)
+            rows = [r for r in rows if _decl_id(kind, r) != want]
+            rows.append({k: v for k, v in d.items() if k != "remove"})
+            added += 1
+        cur[kind] = rows
+    errs = validate_reels(cur)
+    if errs:
+        raise OwnersError("декларації разом суперечать: " + "; ".join(errs))
+    out = {"path": str(reels_path()), "added": added, "removed": removed,
+           "mirrors": len(cur["mirrors"]), "coverage": len(cur["coverage"]),
+           "dry_run": dry_run}
+    if not dry_run:
+        reels_path().parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(reels_path(), json.dumps(cur, ensure_ascii=False, indent=1) + "\n")
+        touch("declare")
+    return out
+
+
+# ── індекс тек ───────────────────────────────────────────────────────────────
+def _card_names(d: Path) -> list[str]:
+    """Кадри-картки й мішені зйомки теки (D3) — за ознаками самого ядра.
+
+    * кадр із `_cards/_ocr.jsonl`, чий текст `cardread.kind_of` визначає як
+      картку чи мішень (усе, крім `other`);
+    * крайовий шматок «-» карти `_cards/map.json` (перший чи останній рядок) не
+      довший за `cards.LEADER_MAX` кадрів — ракорд, таблиця роздільності.
+    """
+    from nyshporka.cases import cardread as CR
+    from nyshporka.cases import cards as CA
+
+    cdir = d / _CARDS_DIR
+    out: set[str] = set()
+    ocr = cdir / CR.OCR_CACHE
+    if ocr.is_file():
+        try:
+            lines = ocr.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            lines = []
+        for line in lines:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(row, dict) or not row.get("name"):
+                continue
+            if CR.kind_of(str(row.get("en") or ""), str(row.get("ru") or "")) != "other":
+                out.add(str(row["name"]))
+    mp = cdir / CR.MAP
+    if mp.is_file():
+        try:
+            rows = json.loads(mp.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            rows = []
+        if isinstance(rows, list) and rows:
+            for row in (rows[0], rows[-1]):
+                if not isinstance(row, dict) or str(row.get("spr") or "") != "-":
+                    continue
+                a, b = frame_no(str(row.get("first") or "")), frame_no(str(row.get("last") or ""))
+                if a is None or b is None or b < a or b - a + 1 > CA.LEADER_MAX:
+                    continue
+                first, last = str(row["first"]), str(row["last"])
+                ext = Path(first).suffix
+                width = len(stem_of(first))
+                for n in range(a, b + 1):
+                    name = f"{n:0{width}d}{ext}"
+                    if first <= name <= last:
+                        out.add(name)
+    return sorted(out)
+
+
+def _map_rows(d: Path) -> list[dict[str, Any]]:
+    from nyshporka.cases import cardread as CR
+
+    mp = d / _CARDS_DIR / CR.MAP
+    if not mp.is_file():
+        return []
+    try:
+        rows = json.loads(mp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+
+def _folder_record(d: Path) -> dict[str, Any] | None:
+    """Те, що індексу треба знати про теку: паспорт, журнали, картки."""
+    from nyshporka.core import skanoteka
+
+    side = _read_json(d / "_source.json")
+    loader = _read_json(d / "meta.json")
+    meta = {**loader, **side}
+    split_j = _read_json(d / _SPLIT)
+    if skanoteka.is_map(split_j):
+        split_j = {}       # карта сканів Сканотеки ПТГ, а не журнал розбивки
+    join_j = _read_json(d / _JOIN)
+    if not (meta or split_j or join_j):
+        return None
+    reel, reel_from = reel_of(meta, d.name)
+    rec: dict[str, Any] = {
+        "path": str(d), "reel": reel, "reel_from": reel_from,
+        "shifra": str(meta.get("shifra") or ""),
+        "spr_to": bool(meta.get("spr_to")),
+        "split_into": [str(k) for k in meta.get("split_into") or []],
+        "joined_into": str(meta.get("joined_into") or ""),
+        "joined_parts": [p for p in meta.get("joined_parts") or [] if isinstance(p, dict)],
+    }
+    sf = meta.get("split_from")
+    if isinstance(sf, dict) and sf.get("dir"):
+        rec["split_from"] = {"dir": str(sf["dir"]), "first": str(sf.get("first") or ""),
+                             "last": str(sf.get("last") or "")}
+    jf = meta.get("join_from")
+    if isinstance(jf, list) and jf:
+        rec["join_from"] = [{"dir": str(p.get("dir") or ""), "film": str(p.get("film") or ""),
+                             "first": str(p.get("first") or ""), "last": str(p.get("last") or "")}
+                            for p in jf if isinstance(p, dict)]
+    if split_j.get("parts"):
+        rec["split_journal"] = {
+            "state": str(split_j.get("state") or ""),
+            "runs": [str(r) for r in split_j.get("runs") or []],
+            "parts": [{"spr": str(p.get("spr") or ""), "key": str(p.get("key") or ""),
+                       "first": str(p.get("first") or ""), "last": str(p.get("last") or ""),
+                       "dir": str(p.get("dir") or "")}
+                      for p in split_j["parts"] if isinstance(p, dict)]}
+    if join_j.get("pieces"):
+        rec["join_journal"] = {
+            "key": str(join_j.get("key") or ""),
+            "runs": {str(k): str(v) for k, v in (join_j.get("runs") or {}).items()},
+            "pieces": [{"src": str(p.get("src") or ""), "first": str(p.get("first") or ""),
+                        "last": str(p.get("last") or ""), "label": str(p.get("label") or "")}
+                       for p in join_j["pieces"] if isinstance(p, dict)]}
+    if (d / _CARDS_DIR).is_dir():
+        rec["cards"] = _card_names(d)
+        rec["map"] = _map_rows(d)
+    return rec
+
+
+def _walk(raw: Path) -> Iterable[Path]:
+    """Теки з паспортом чи журналом під `data/raw` — до `DEPTH` рівнів.
+
+    Тека з паспортом — лист: у теки кадрів не спускаємось. Підтеки з «_» і «.»
+    (`_cards`, кеші) — не теки справ."""
+    stack: list[tuple[Path, int]] = [(raw, 0)]
+    names = (*_PASSPORTS, _SPLIT, _JOIN)
+    while stack:
+        here, depth = stack.pop()
+        try:
+            entries = [e for e in os.scandir(here) if e.is_dir()
+                       and not e.name.startswith(("_", "."))]
+        except OSError:
+            continue
+        for e in sorted(entries, key=lambda x: x.name):
+            p = Path(e.path)
+            if any(os.path.isfile(os.path.join(e.path, n)) for n in names):
+                yield p
+                continue
+            if depth + 1 < DEPTH:
+                stack.append((p, depth + 1))
+
+
+@dataclass
+class Index:
+    """Тека (справжній шлях, `normcase`) → запис; псевдоніми шляхів; декларації."""
+
+    folders: dict[str, dict[str, Any]]
+    aliases: dict[str, str]
+    reels: dict[str, Any]
+    sig: str
+    #: котушка → теки (справжні), що її несуть
+    by_reel: dict[str, list[str]] = field(default_factory=dict)
+    #: справжня тека джерела → теки справ, що забрали з неї кадри
+    claimants_of: dict[str, list[str]] = field(default_factory=dict)
+
+    def folder(self, real: str) -> dict[str, Any] | None:
+        return self.folders.get(real)
+
+
+def _build_index() -> dict[str, Any]:
+    from nyshporka import library as L
+
+    raw = L.raw_dir()
+    folders: dict[str, dict[str, Any]] = {}
+    aliases: dict[str, str] = {}
+    for d in _walk(raw):
+        rec = _folder_record(d)
+        if rec is None:
+            continue
+        try:
+            real = os.path.normcase(os.path.realpath(d))
+        except OSError:
+            continue
+        folders[real] = rec
+        aliases[_norm(d)] = real
+        aliases[real] = real
+    # Заяви з боку справи: шляхи джерел — справжніми, а джерело — плівкою.
+    for rec in folders.values():
+        sf = rec.get("split_from")
+        if sf:
+            with contextlib.suppress(OSError, ValueError):
+                sf["real"] = _real(sf["dir"])
+        for jf in rec.get("join_from") or []:
+            with contextlib.suppress(OSError, ValueError):
+                jf["real"] = _real(jf["dir"]) if jf["dir"] else ""
+        for piece in (rec.get("join_journal") or {}).get("pieces") or []:
+            with contextlib.suppress(OSError, ValueError):
+                piece["real"] = _real(piece["src"]) if piece["src"] else ""
+    return {"version": INDEX_VERSION, "folders": folders, "aliases": aliases}
+
+
+def _classify(data: dict[str, Any], reels: dict[str, Any]) -> Index:
+    folders: dict[str, dict[str, Any]] = data["folders"]
+    idx = Index(folders=folders, aliases=data["aliases"], reels=reels, sig=data.get("sig", ""))
+    mirrors: dict[str, list[dict[str, Any]]] = {}
+    for m in reels.get("mirrors") or []:
+        with contextlib.suppress(TypeError, ValueError):
+            mirrors.setdefault(f"MF:{m['mf']}", []).append(
+                {"dgs": f"DGS:{m['dgs']}", "from": int(m.get("from", 1)),
+                 "to": int(m.get("to", 99999)), "offset": int(m.get("offset", 0))})
+    targets: set[str] = set()
+    for real, rec in folders.items():
+        srcs = []
+        if rec.get("split_from", {}).get("real"):
+            srcs.append(rec["split_from"]["real"])
+        srcs += [jf["real"] for jf in rec.get("join_from") or [] if jf.get("real")]
+        for s in srcs:
+            idx.claimants_of.setdefault(s, []).append(real)
+            targets.add(s)
+    for real, rec in folders.items():
+        rec["mirror"] = mirrors.get(rec.get("reel") or "", [])
+        claimant = bool(rec.get("split_from") or rec.get("join_from"))
+        film_marks = bool(rec.get("split_into") or rec.get("joined_parts")
+                          or rec.get("joined_into") or rec.get("split_journal"))
+        if claimant:
+            kind = KIND_CASE
+        elif film_marks or real in targets or rec["mirror"]:
+            kind = KIND_FILM
+        elif rec.get("reel") and rec.get("shifra") and not rec.get("spr_to"):
+            kind = KIND_REELCASE
+        elif rec.get("reel"):
+            kind = "reel"           # котушка без шифри й без заяв — вирішиться нижче
+        else:
+            kind = ""
+        rec["kind"] = kind
+        reel = rec.get("reel") or ""
+        if kind == KIND_FILM and not reel:
+            reel = "DIR:" + real
+        rec["reel_key"] = reel
+        if reel:
+            idx.by_reel.setdefault(reel, []).append(real)
+        for m in rec["mirror"]:
+            idx.by_reel.setdefault(m["dgs"], []).append(real)
+        rec["rank"] = _rank(real, rec)
+    for real, rec in folders.items():
+        if rec["kind"] != "reel":
+            continue
+        # Котушка без шифри — плівка, лише коли її кадри ще хтось читає (інша
+        # тека того самого DGS, тека справи). Сама по собі вона лишається, як
+        # була: прогін живий цілим і не стає «плівкою» в переліку.
+        others = [f for f in idx.by_reel.get(rec["reel_key"], []) if f != real]
+        rec["kind"] = KIND_FILM if others else ""
+    for v in idx.by_reel.values():
+        v.sort()
+    return idx
+
+
+def _rank(real: str, rec: dict[str, Any]) -> int:
+    """Пріоритет читання плівки (D4): 0 — власна тека DGS, 1 — інша тека того
+    самого DGS, 2 — дзеркало чи MF. Ім'я теки тут лише впорядковує рівних, а не
+    визначає котушку."""
+    reel = str(rec.get("reel") or "")
+    if rec.get("mirror") or reel.startswith("MF:"):
+        return 2
+    if reel.startswith("DGS:"):
+        dgs = reel[4:]
+        base = os.path.basename(real).casefold()
+        return 0 if base in (dgs, f"film-{dgs}") else 1
+    return 1
+
+
+_INDEX: Index | None = None
+
+
+def forget() -> None:
+    """Скинути пам'ять процесу (після запису епохи чи в тестах)."""
+    global _INDEX, _RUNS, _LIVE_MEMO
+    _INDEX = None
+    _RUNS = None
+    _LIVE_MEMO = None
+
+
+def index(*, fresh: bool = False) -> Index:
+    """Індекс тек за поточною епохою: з пам'яті, з диска або обходом `data/raw`."""
+    global _INDEX
+    from nyshporka.utils.atomic import atomic_write_text
+
+    s = sig()
+    if not fresh and _INDEX is not None and _INDEX.sig == s:
+        return _INDEX
+    path = _derived() / INDEX_NAME
+    data = {} if fresh else _read_json(path)
+    if data.get("sig") != s or data.get("version") != INDEX_VERSION \
+            or str(data.get("raw") or "") != str(_raw_root()):
+        data = _build_index()
+        data["sig"] = s
+        data["raw"] = str(_raw_root())
+        with contextlib.suppress(OSError):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(path, json.dumps(data, ensure_ascii=False) + "\n")
+    _INDEX = _classify(data, load_reels())
+    _INDEX.sig = s
+    return _INDEX
+
+
+def _raw_root() -> Path:
+    from nyshporka import library as L
+
+    return Path(os.path.abspath(L.raw_dir()))
+
+
+def folder_of(case_dir: str, idx: Index | None = None) -> str | None:
+    """Справжня тека індексу для `case_dir` мети прогону; `None` — індекс її не знає."""
+    from nyshporka import htr_store as S
+
+    if not case_dir:
+        return None
+    idx = idx or index()
+    p = Path(case_dir)
+    full = p if p.is_absolute() else S.case_base() / p
+    key = _norm(full)
+    got = idx.aliases.get(key)
+    if got:
+        return got
+    hit = _REAL_MEMO.get(key)
+    if hit is None:
+        try:
+            hit = os.path.normcase(os.path.realpath(full))
+        except (OSError, ValueError):
+            hit = ""
+        _REAL_MEMO[key] = hit
+    return hit if hit in idx.folders else None
+
+
+_REAL_MEMO: dict[str, str] = {}
+
+
+# ── відображення кадрів на котушку ───────────────────────────────────────────
+def to_reel(idx: Index, real: str, name: str) -> tuple[str, Any]:
+    """Кадр `name` теки `real` → (котушка, номер кадру котушки)."""
+    rec = idx.folders.get(real) or {}
+    reel = str(rec.get("reel") or "")
+    no = frame_no(name)
+    if reel and no is not None:
+        for m in rec.get("mirror") or []:
+            if m["from"] <= no <= m["to"]:
+                return m["dgs"], no + m["offset"]
+        return reel, no
+    return "DIR:" + real, stem_of(name).casefold()
+
+
+def _in(first: str, last: str, name: str) -> bool:
+    return (not first or first <= name) and (not last or name <= last)
+
+
+def claim_of(idx: Index, real: str, name: str) -> tuple[str, Any] | None:
+    """Кадр котушки, який забирає кадр `name` теки справи `real`; `None` — не заява."""
+    rec = idx.folders.get(real) or {}
+    kind = rec.get("kind")
+    if kind == KIND_CASE:
+        sf = rec.get("split_from")
+        if sf and sf.get("real") in idx.folders and _in(sf["first"], sf["last"], name):
+            return to_reel(idx, sf["real"], name)
+        for jf in rec.get("join_from") or []:
+            label = re.escape(jf.get("film") or "")
+            m = re.match(rf"^(?:\d+_)?{label}_(.+)$", name) if label else None
+            if not m:
+                continue
+            src = m.group(1)
+            if jf.get("real") in idx.folders and _in(jf["first"], jf["last"], src):
+                return to_reel(idx, jf["real"], src)
+        if rec.get("reel") and not sf and not rec.get("join_from"):
+            return to_reel(idx, real, name)
+        if sf and sf.get("real") not in idx.folders and rec.get("reel"):
+            return to_reel(idx, real, name)
+        return None
+    if kind == KIND_REELCASE:
+        return to_reel(idx, real, name)
+    return None
+
+
+# ── прогони ──────────────────────────────────────────────────────────────────
+@dataclass
+class RunInfo:
+    name: str
+    folder: str | None
+    families: frozenset[str]
+    superseded: bool
+    updated: str
+    key: str
+    shared: bool
+
+
+@dataclass
+class Runs:
+    """Прогони простору, розкладені по теках індексу (без читання мет)."""
+
+    by_name: dict[str, RunInfo]
+    by_folder: dict[str, list[str]]
+    by_key: dict[str, list[str]]
+    marker: Any
+
+
+_RUNS: Runs | None = None
+
+
+def _runs_from_rows(rows: list[dict[str, Any]], idx: Index, marker: Any) -> Runs:
+    from nyshporka import htr_store as S
+
+    bound = S._bound_runs()
+    out = Runs(by_name={}, by_folder={}, by_key={}, marker=marker)
+    for r in rows:
+        name = str(r.get("name") or "")
+        if not name:
+            continue
+        folder = folder_of(str(r.get("case_dir") or ""), idx)
+        if name in bound:
+            key = S._canon_case_key(bound[name] or "")
+        else:
+            key = str(r.get("case_canon") or "") or str(r.get("case_key") or "").strip()
+        info = RunInfo(name=name, folder=folder, families=families_of(str(r.get("model") or "")),
+                       superseded=bool(r.get("superseded")), updated=str(r.get("updated") or ""),
+                       key=key, shared=bool(r.get("shared")))
+        out.by_name[name] = info
+        if folder:
+            out.by_folder.setdefault(folder, []).append(name)
+        if key:
+            out.by_key.setdefault(key, []).append(name)
+    return out
+
+
+def runs(idx: Index | None = None) -> Runs:
+    """Прогони простору за сирим переліком (`htr_store.raw_rows`)."""
+    global _RUNS
+    from nyshporka import htr_store as S
+
+    idx = idx or index()
+    rows = S.raw_rows()
+    marker = (id(rows), idx.sig)
+    if _RUNS is not None and _RUNS.marker == marker:
+        return _RUNS
+    _RUNS = _runs_from_rows(rows, idx, marker)
+    return _RUNS
+
+
+# ── сховане ──────────────────────────────────────────────────────────────────
+def _meta_stamp(run: str) -> str:
+    from nyshporka import htr_store as S
+
+    d = S._case_dir(run)
+    if d is None:
+        return "-"
+    return _file_sig(d / "_htr_meta.json")
+
+
+def _pages(run: str) -> list[str]:
+    from nyshporka import htr_store as S
+
+    meta = S.load_meta(run) or {}
+    pages = meta.get("pages")
+    return [str(k) for k in pages] if isinstance(pages, dict) else []
+
+
+@dataclass
+class _Reel:
+    """Розрахунок однієї котушки: хто читає кожен кадр."""
+
+    cover: dict[Any, set[str]] = field(default_factory=dict)        # кадр → родини справ
+    case_runs: dict[Any, list[str]] = field(default_factory=dict)   # кадр → прогони справ
+    film: dict[tuple[Any, str], tuple[Any, ...]] = field(default_factory=dict)  # (кадр,родина)→кращий
+    deps: dict[str, str] = field(default_factory=dict)
+    film_runs: list[str] = field(default_factory=list)
+    decl: list[tuple[int, int, frozenset[str], list[str]]] = field(default_factory=list)
+
+
+def _updated_ts(info: RunInfo) -> str:
+    return info.updated or ""
+
+
+def _compute_reel(reel: str, idx: Index, rs: Runs) -> _Reel:
+    out = _Reel()
+    folders = idx.by_reel.get(reel, [])
+    claimants: set[str] = set()
+    for f in folders:
+        rec = idx.folders[f]
+        if rec.get("kind") in (KIND_CASE, KIND_REELCASE):
+            claimants.add(f)
+        claimants |= set(idx.claimants_of.get(f, []))
+    # справи, що забирають кадри котушки
+    for c in sorted(claimants):
+        for run in rs.by_folder.get(c, []):
+            info = rs.by_name[run]
+            if info.superseded:
+                continue
+            out.deps[run] = _meta_stamp(run)
+            for page in _pages(run):
+                rf = claim_of(idx, c, page)
+                if rf is None or rf[0] != reel:
+                    continue
+                out.cover.setdefault(rf[1], set()).update(info.families)
+                out.case_runs.setdefault(rf[1], []).append(run)
+    # покриття рівня справи — лише декларацією (D2)
+    if reel.startswith("DGS:"):
+        for c in idx.reels.get("coverage") or []:
+            if f"DGS:{c.get('dgs')}" != reel:
+                continue
+            key = str(c.get("key") or "")
+            fams: set[str] = set()
+            names: list[str] = []
+            for run in rs.by_key.get(key, []):
+                info = rs.by_name[run]
+                if info.superseded:
+                    continue
+                fams |= info.families
+                names.append(run)
+                out.deps[run] = _meta_stamp(run)
+            if fams:
+                out.decl.append((int(c["from"]), int(c["to"]), frozenset(fams), names))
+    # читання плівки: хто кращий для (кадр, родина)
+    for f in folders:
+        rec = idx.folders[f]
+        if rec.get("kind") != KIND_FILM:
+            continue
+        cards = set(rec.get("cards") or [])
+        for run in rs.by_folder.get(f, []):
+            info = rs.by_name[run]
+            out.deps[run] = _meta_stamp(run)
+            out.film_runs.append(run)
+            if info.superseded:
+                continue
+            rank = (rec.get("rank", 1), _neg(_updated_ts(info)), run)
+            for page in _pages(run):
+                if page in cards:
+                    continue
+                rf = to_reel(idx, f, page)
+                if rf[0] != reel:
+                    continue
+                for v in info.families:
+                    cur = out.film.get((rf[1], v))
+                    if cur is None or rank < cur:
+                        out.film[(rf[1], v)] = rank
+    return out
+
+
+def _neg(s: str) -> tuple[int, ...]:
+    """Новіше — менше: для сортування «новіше першим» рядком дати ISO."""
+    return tuple(-ord(ch) for ch in s)
+
+
+def _decl_cover(r: _Reel, no: Any) -> set[str]:
+    out: set[str] = set()
+    if not isinstance(no, int):
+        return out
+    for a, b, fams, _names in r.decl:
+        if a <= no <= b:
+            out |= fams
+    return out
+
+
+def _hidden_of(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
+               ) -> tuple[frozenset[str], dict[str, str]] | None:
+    """(сховані основи сторінок, залежності) прогону плівки; `None` — не прогін плівки."""
+    info = rs.by_name.get(run)
+    if info is None or not info.folder:
+        return None
+    rec = idx.folders.get(info.folder) or {}
+    if rec.get("kind") != KIND_FILM:
+        return None
+    reels = {str(rec.get("reel_key") or "")} | {m["dgs"] for m in rec.get("mirror") or []}
+    for reel in reels:
+        if reel and reel not in cache:
+            cache[reel] = _compute_reel(reel, idx, rs)
+    cards = set(rec.get("cards") or [])
+    hidden: set[str] = set()
+    deps: dict[str, str] = {run: _meta_stamp(run)}
+    for reel in reels:
+        if reel:
+            deps.update(cache[reel].deps)
+    if info.superseded:
+        # Застаріла позначка `superseded` (до обліку власників) ховає прогін
+        # цілим, доки `nysh cases owners --sync` її не зніме: до декларацій
+        # дзеркал зняття воскресило б тисячі дублів (DEVIATIONS, п. 1).
+        from nyshporka import htr_store as S
+
+        d = S._case_dir(run)
+        stems = {stem_of(p) for p in _pages(run)}
+        if d is not None:
+            stems |= {t.stem for t in d.glob("*.txt")}
+        return frozenset(stems), deps
+    rank = (rec.get("rank", 1), _neg(_updated_ts(info)), run)
+    for page in _pages(run):
+        if page in cards:
+            hidden.add(stem_of(page))
+            continue
+        rf = to_reel(idx, info.folder, page)
+        r = cache.get(rf[0])
+        if r is None:
+            continue
+        covered = r.cover.get(rf[1], set()) | _decl_cover(r, rf[1])
+        live = False
+        for v in info.families:
+            if v in covered:
+                continue
+            best = r.film.get((rf[1], v))
+            if best is None or best == rank:
+                live = True
+                break
+        if not live:
+            hidden.add(stem_of(page))
+    return frozenset(hidden), deps
+
+
+# ── кеш сховного ─────────────────────────────────────────────────────────────
+#: Пам'ять процесу: (відбиток індексу, корінь прогонів) → {прогін: запис}.
+_LIVE_MEMO: dict[str, Any] | None = None
+
+
+def _root_sig() -> str:
+    from nyshporka import htr_store as S
+
+    try:
+        return f"{os.stat(S.htr_root()).st_mtime_ns:x}"
+    except OSError:
+        return "-"
+
+
+def _scan_stamps() -> dict[str, str]:
+    """Штампи мет усіх прогонів одним обходом кореня (`htr_store._scan`)."""
+    from nyshporka import htr_store as S
+
+    return {name: f"{ms.st_mtime_ns:x}-{ms.st_size:x}" for name, ms in S._scan()[1]}
+
+
+def _live_load(s: str) -> dict[str, Any]:
+    global _LIVE_MEMO
+    if _LIVE_MEMO is not None and _LIVE_MEMO.get("sig") == s:
+        return _LIVE_MEMO
+    data = _read_json(_derived() / LIVE_NAME)
+    if data.get("sig") != s or data.get("version") != LIVE_VERSION:
+        data = {"sig": s, "version": LIVE_VERSION, "root": "", "film": [], "runs": {}}
+    _LIVE_MEMO = data
+    return data
+
+
+def _live_save(data: dict[str, Any]) -> None:
+    from nyshporka.utils.atomic import atomic_write_text
+
+    with contextlib.suppress(OSError):
+        p = _derived() / LIVE_NAME
+        p.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(p, json.dumps(data, ensure_ascii=False) + "\n")
+
+
+def _fp(hidden: Iterable[str]) -> str:
+    h = hashlib.blake2b("\n".join(sorted(hidden)).encode("utf-8"), digest_size=6).hexdigest()
+    return h
+
+
+def _entry_valid(ent: dict[str, Any], stamps: dict[str, str] | None) -> bool:
+    for dep, st in (ent.get("deps") or {}).items():
+        now = stamps.get(dep) if stamps is not None else None
+        if now is None:
+            now = _meta_stamp(dep)
+        if now != st:
+            return False
+    return True
+
+
+def _refresh(data: dict[str, Any], idx: Index, *, only: Iterable[str] | None = None,
+             stamps: dict[str, str] | None = None) -> bool:
+    """Звірити записи з переліком прогонів і порахувати застарілі. → чи змінилось."""
+    rs = runs(idx)
+    film = sorted(n for n, i in rs.by_name.items()
+                  if i.folder and (idx.folders.get(i.folder) or {}).get("kind") == KIND_FILM)
+    changed = data.get("film") != film
+    data["film"] = film
+    ents: dict[str, Any] = data.setdefault("runs", {})
+    for gone in [n for n in ents if n not in rs.by_name]:
+        ents.pop(gone)
+        changed = True
+    want = film if only is None else [n for n in only if n in set(film)]
+    cache: dict[str, _Reel] = {}
+    for run in want:
+        ent = ents.get(run)
+        if ent is not None and _entry_valid(ent, stamps):
+            # Набір залежностей міг змінитись (з'явився прогін справи): звірити.
+            got_deps = _deps_only(run, idx, rs)
+            if got_deps is not None and set(got_deps) == set(ent.get("deps") or {}):
+                continue
+        got = _hidden_of(run, idx, rs, cache)
+        if got is None:
+            ents.pop(run, None)
+            changed = True
+            continue
+        hidden, deps = got
+        ents[run] = {"deps": deps, "hidden": sorted(hidden), "fp": _fp(hidden)}
+        changed = True
+    return changed
+
+
+def _deps_only(run: str, idx: Index, rs: Runs) -> dict[str, None] | None:
+    """Імена залежностей прогону плівки без читання мет (для звірки набору)."""
+    info = rs.by_name.get(run)
+    if info is None or not info.folder:
+        return None
+    rec = idx.folders.get(info.folder) or {}
+    reels = {str(rec.get("reel_key") or "")} | {m["dgs"] for m in rec.get("mirror") or []}
+    out: dict[str, None] = {run: None}
+    for reel in reels:
+        if not reel:
+            continue
+        folders = idx.by_reel.get(reel, [])
+        claimants: set[str] = set()
+        for f in folders:
+            r = idx.folders[f]
+            if r.get("kind") in (KIND_CASE, KIND_REELCASE):
+                claimants.add(f)
+            claimants |= set(idx.claimants_of.get(f, []))
+            if r.get("kind") == KIND_FILM:
+                for n in rs.by_folder.get(f, []):
+                    out[n] = None
+        for c in claimants:
+            for n in rs.by_folder.get(c, []):
+                if not rs.by_name[n].superseded:
+                    out[n] = None
+        if reel.startswith("DGS:"):
+            for c in idx.reels.get("coverage") or []:
+                if f"DGS:{c.get('dgs')}" == reel:
+                    for n in rs.by_key.get(str(c.get("key") or ""), []):
+                        if not rs.by_name[n].superseded:
+                            out[n] = None
+    return out
+
+
+def _state(*, runs_hint: Iterable[str] | None = None,
+           stamps: dict[str, str] | None = None) -> dict[str, Any]:
+    """Кеш сховного, звірений із поточним станом диска."""
+    idx = index()
+    data = _live_load(idx.sig)
+    root = _root_sig()
+    if data.get("root") != root:
+        # Тека прогону з'явилась чи зникла: перелік плівок і набори залежностей —
+        # наново (без перерахунку відповідей, чиї залежності не змінились).
+        # Штампи мет — з того самого обходу кореня, що й перелік прогонів.
+        if stamps is None:
+            stamps = _scan_stamps()
+        _refresh(data, idx, stamps=stamps)
+        data["root"] = root
+        _live_save(data)
+        return data
+    if runs_hint is not None:
+        film = set(data.get("film") or [])
+        todo = [r for r in runs_hint if r in film]
+        stale = [r for r in todo
+                 if r not in data["runs"] or not _entry_valid(data["runs"][r], stamps)]
+        if stale:
+            _refresh(data, idx, only=stale, stamps=stamps)
+            _live_save(data)
+    return data
+
+
+def is_film_run(run: str) -> bool:
+    """Чи прогін — читання котушки (його сторінки ховаються посторінково)."""
+    try:
+        data = _state(runs_hint=[run])
+    except Exception:
+        return False
+    return run in set(data.get("film") or [])
+
+
+def hidden(run: str) -> frozenset[str] | None:
+    """Основи сторінок прогону плівки, що в пошуку не живуть; `None` — не прогін плівки.
+
+    🔴 Помилка — `None` (живе все): дубль видно, сховане — ні."""
+    try:
+        data = _state(runs_hint=[run])
+    except Exception:
+        return None
+    ent = (data.get("runs") or {}).get(run)
+    if run not in set(data.get("film") or []) or ent is None:
+        return None
+    return frozenset(ent.get("hidden") or [])
+
+
+def hidden_bulk(names: Iterable[str], stamps: dict[str, str] | None = None
+                ) -> dict[str, frozenset[str]]:
+    """`hidden` для багатьох прогонів — один прохід (лише прогони плівок у відповіді)."""
+    names = list(names)
+    try:
+        data = _state(runs_hint=names, stamps=stamps)
+    except Exception:
+        return {}
+    film = set(data.get("film") or [])
+    ents = data.get("runs") or {}
+    return {n: frozenset(ents[n].get("hidden") or []) for n in names
+            if n in film and n in ents}
+
+
+def live_pages(run: str) -> frozenset[str] | None:
+    """Живі основи сторінок прогону плівки; `None` — не читання котушки (живе все)."""
+    from nyshporka import htr_store as S
+
+    h = hidden(run)
+    if h is None:
+        return None
+    d = S._case_dir(run)
+    stems = {p.stem for p in d.glob("*.txt")} if d is not None else set()
+    stems |= {stem_of(p) for p in _pages(run)}
+    return frozenset(stems - h)
+
+
+def stamp_suffix(run: str) -> str:
+    """Частина штампа свіжості від власників: `|o:<відбиток сховного>` або порожньо."""
+    h = hidden(run)
+    return "" if h is None else f"|o:{_fp(h)}"
+
+
+def stamp_suffixes(names: list[str], stamps: dict[str, str] | None = None) -> dict[str, str]:
+    """`stamp_suffix` для багатьох прогонів — той самий рядок, що поштучно."""
+    got = hidden_bulk(names, stamps)
+    return {n: f"|o:{_fp(h)}" for n, h in got.items()}
+
+
+def o_part(stamp: str) -> str:
+    """Частина `o:` штампа (порожньо — штамп не прогону плівки)."""
+    _, sep, tail = str(stamp or "").partition("|o:")
+    return tail if sep else ""
+
+
+# ── заяви для операцій ───────────────────────────────────────────────────────
+def claims_on(folder: str | Path, names: list[str], *, exclude: Iterable[str] = ()
+              ) -> dict[str, list[dict[str, Any]]]:
+    """Хто з тек справ забирає кадри `names` теки `folder`: кадр → [{dir, runs}].
+
+    `runs` — прогони справи, що справді мають цю сторінку (читання справи)."""
+    idx = index()
+    real = folder_of(str(folder), idx) or _real(folder)
+    if real not in idx.folders:
+        return {}
+    rs = runs(idx)
+    skip = {_real(e) for e in exclude}
+    want: dict[Any, list[str]] = {}
+    reel_of_name: dict[str, tuple[str, Any]] = {}
+    for n in names:
+        rf = to_reel(idx, real, n)
+        reel_of_name[n] = rf
+        want.setdefault(rf, []).append(n)
+    reels = {rf[0] for rf in want}
+    claimants: set[str] = set()
+    for reel in reels:
+        for f in idx.by_reel.get(reel, []) or ([real] if reel == "DIR:" + real else []):
+            r = idx.folders[f]
+            if r.get("kind") in (KIND_CASE, KIND_REELCASE) and f != real:
+                claimants.add(f)
+            claimants |= set(idx.claimants_of.get(f, []))
+    claimants |= set(idx.claimants_of.get(real, []))
+    claimants -= skip | {real}
+    out: dict[str, list[dict[str, Any]]] = {}
+    for c in sorted(claimants):
+        crec = idx.folders.get(c) or {}
+        pages: dict[str, list[str]] = {}
+        for run in rs.by_folder.get(c, []):
+            if rs.by_name[run].superseded:
+                continue
+            for p in _pages(run):
+                pages.setdefault(p, []).append(run)
+        for p, rlist in pages.items():
+            rf = claim_of(idx, c, p)
+            for n in want.get(rf, []) if rf is not None else []:
+                out.setdefault(n, []).append({"dir": crec.get("path") or c, "runs": rlist})
+        # заява без прогону — теж заява (для `rest_only`): кадри за межами
+        for n, rf in reel_of_name.items():
+            if n in out and any(x["dir"] == (crec.get("path") or c) for x in out[n]):
+                continue
+            if _claims_frame(idx, c, rf):
+                out.setdefault(n, []).append({"dir": crec.get("path") or c, "runs": []})
+    return out
+
+
+def _claims_frame(idx: Index, c: str, rf: tuple[str, Any]) -> bool:
+    """Чи тека справи `c` за паспортом забирає кадр котушки `rf` (без прогонів)."""
+    rec = idx.folders.get(c) or {}
+    sf = rec.get("split_from")
+    if sf and sf.get("real") in idx.folders:
+        a = to_reel(idx, sf["real"], sf["first"]) if sf["first"] else None
+        b = to_reel(idx, sf["real"], sf["last"]) if sf["last"] else None
+        if a and b and a[0] == rf[0] == b[0]:
+            return _between(a[1], rf[1], b[1])
+    for jf in rec.get("join_from") or []:
+        if jf.get("real") in idx.folders and jf["first"] and jf["last"]:
+            a, b = to_reel(idx, jf["real"], jf["first"]), to_reel(idx, jf["real"], jf["last"])
+            if a[0] == rf[0] == b[0] and _between(a[1], rf[1], b[1]):
+                return True
+    return False
+
+
+def _between(a: Any, x: Any, b: Any) -> bool:
+    try:
+        return bool(a <= x <= b)
+    except TypeError:
+        return False
+
+
+def claimed_names(folder: str | Path, names: list[str]) -> set[str]:
+    """Кадри теки, які за паспортами забрали теки справ (з прогоном чи без)."""
+    return set(claims_on(folder, names))
+
+
+def touched_runs(*folders: str | Path) -> list[str]:
+    """Прогони, чия живість могла змінитись від заяв на кадри цих тек.
+
+    Прогони самих тек і прогони плівок тих самих котушок (інша тека того самого
+    DGS, задеклароване дзеркало): їх стор переписує цілими (`ensure_all(force)`)."""
+    idx = index()
+    rs = runs(idx)
+    out: set[str] = set()
+    for f in folders:
+        real = folder_of(str(f), idx) or _real(f)
+        rec = idx.folders.get(real) or {}
+        out |= set(rs.by_folder.get(real, []))
+        reels = {str(rec.get("reel_key") or "")} | {m["dgs"] for m in rec.get("mirror") or []}
+        for reel in reels - {""}:
+            for x in idx.by_reel.get(reel, []):
+                if (idx.folders.get(x) or {}).get("kind") == KIND_FILM:
+                    out |= set(rs.by_folder.get(x, []))
+    return sorted(out)
+
+
+def refuse_overlap(folder: str | Path, names: list[str], *, exclude: Iterable[str | Path] = ()
+                   ) -> None:
+    """Відмова, коли кадр уже має читання ІНШОЇ справи (`split.plan`, `join._spans`).
+
+    Інакше з'являється пара «справа + справа»: обидва читання справ живі
+    завжди, і хіт приходить двічі під двома шифрами. Індекс — за епохою:
+    її торкають split, join і обидва undo — ті, хто пише заяви."""
+    got = claims_on(folder, names, exclude=[str(e) for e in exclude])
+    busy = {n: c for n, c in got.items() if any(x["runs"] for x in c)}
+    if not busy:
+        return
+    first = sorted(busy)[0]
+    who = next(x for x in busy[first] if x["runs"])
+    raise OwnersError(
+        f"{len(busy)} кадрів уже має читання іншої справи (напр. «{first}» — "
+        f"{who['dir']}, прогін {who['runs'][0]}). Дві справи на тих самих кадрах "
+        f"шукались би двічі: назвіть ці кадри «поза справами» («-») або спершу "
+        f"зніміть ту справу")
+
+
+def film_runs() -> set[str]:
+    """Імена прогонів, що читають котушку (теку `film`), — без читання мет."""
+    idx = index()
+    rs = runs(idx)
+    return {n for n, i in rs.by_name.items()
+            if i.folder and (idx.folders.get(i.folder) or {}).get("kind") == KIND_FILM}

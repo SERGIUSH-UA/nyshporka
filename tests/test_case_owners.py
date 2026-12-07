@@ -1,0 +1,414 @@
+"""Власник кадру котушки (`cases.owners`): яке читання кадру живе в пошуку.
+
+Аудит 07.12.2026: облік дублів був прапорцем на цілому прогоні плівки, а правда
+посторінкова. Тут стережеться саме правило власника: читання справи живе
+завжди, читання плівки — лише там, де справи цього кадру (цієї родини голосу)
+немає; ідентичність котушки — з паспорта, MF↔DGS — лише декларацією.
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+from _cherha import drop_space, frames, make_space
+
+OW: Any = None
+S: Any = None
+
+
+@pytest.fixture
+def space(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    make_space(tmp_path, monkeypatch)
+    global OW, S
+    from nyshporka import htr_store
+    from nyshporka.cases import owners
+
+    OW, S = owners, htr_store
+    owners.forget()
+    yield tmp_path
+    owners.forget()
+    drop_space()
+
+
+def _side(d: Path, **kw: Any) -> None:
+    (d / "_source.json").write_text(json.dumps(kw, ensure_ascii=False), encoding="utf-8")
+
+
+def _run(space: Path, name: str, case_dir: Path, names: list[str], *,
+         model: str = "pysar_cyr_v17.pt", key: str = "", updated: str = "2026-12-01") -> Path:
+    out = space / "reports" / "htr" / name
+    out.mkdir(parents=True, exist_ok=True)
+    for n in names:
+        (out / f"{Path(n).stem}.txt").write_text(f"{name} {n}\n", encoding="utf-8")
+    (out / "_htr_meta.json").write_text(json.dumps({
+        "case_dir": str(case_dir), "case_key": key, "model": model, "done": True,
+        "updated": updated, "pages": {n: {"lines": 1} for n in names}},
+        ensure_ascii=False), encoding="utf-8")
+    return out
+
+
+def _names(n: int) -> list[str]:
+    return [f"{i:04d}.jpg" for i in range(1, n + 1)]
+
+
+def _fresh() -> None:
+    OW.touch("тест")
+    S._RUNS_CACHE = None
+    S._META_MEMO.clear()
+
+
+@pytest.fixture
+def plivka(space: Path) -> Path:
+    """Плівка DGS 005601612 на 6 кадрів, прочитана Писарем і Дяком."""
+    film = frames(space, "anrm_211/film-005601612", 6)
+    _side(film, dgs="005601612", shifra="ANRM 211-3-film005601612",
+          split_into=["ANRM/211/3/50"])
+    _run(space, "film-005601612", film, _names(6))
+    _run(space, "film-005601612-diak_v16", film, _names(6), model="diak_cyr_v16.mlmodel")
+    return film
+
+
+def _part(space: Path, film: Path, spr: str, first: str, last: str, *,
+          read: list[str] | None = None, model: str = "pysar_cyr_v17.pt") -> Path:
+    d = frames(space, f"anrm_211/op3-spr-{spr}", 0)
+    _side(d, shifra=f"ANRM 211-3-{spr}", dgs="005601612",
+          split_from={"dir": str(film.relative_to(space)).replace("\\", "/"),
+                      "first": first, "last": last})
+    if read is not None:
+        _run(space, f"op3-spr-{spr}" + ("" if model.startswith("pysar") else "-diak_v16"),
+             d, read, model=model)
+    return d
+
+
+def test_chastyna_zabyraie_lyshe_svoi_storinky_svoiei_rodyny(space: Path, plivka: Path) -> None:
+    # 0001–0003 — справа 50 з прогоном Писаря; 0004–0005 — справа 51 без прогону; 0006 — «-»
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    _part(space, plivka, "51", "0004.jpg", "0005.jpg")
+    _fresh()
+
+    # Писар плівки: 0001–0002 забрала справа; 0003 справа не прочитала — живе
+    assert OW.hidden("film-005601612") == {"0001", "0002"}
+    # Дяка справа не має — уся плівка живе Дяком (неперенесений голос)
+    assert OW.hidden("film-005601612-diak_v16") == frozenset()
+    # читання справи живе завжди — його облік не чіпає
+    assert OW.hidden("op3-spr-50") is None
+    assert OW.live_pages("film-005601612") == {"0003", "0004", "0005", "0006"}
+    assert OW.stamp_suffix("op3-spr-50") == ""
+    assert OW.stamp_suffix("film-005601612").startswith("|o:")
+
+
+def test_dosylka_z_toiu_samoiu_kotushkoiu_zabyraie_za_nomeramy(space: Path) -> None:
+    film = frames(space, "anrm_134/film-005773800_cat1835", 6)
+    _side(film, dgs="005773800", shifra="ANRM 134-2-film005773800", split_into=["ANRM/134/2/99"])
+    _run(space, "film-005773800_cat1835", film, _names(6))
+    d100 = space / "data/raw/anrm_134/film-005773800_d100"
+    d100.mkdir(parents=True)
+    for n in ("0003.jpg", "0004.jpg"):
+        (d100 / n).write_bytes(b"x")
+    _side(d100, dgs="005773800", film="005773800", shifra="ANRM 134-2-100", spr="100_film")
+    _run(space, "film-005773800_d100", d100, ["0003.jpg", "0004.jpg"], key="ANRM/134/2/100")
+    _fresh()
+
+    assert OW.hidden("film-005773800_cat1835") == {"0003", "0004"}
+    assert OW.hidden("film-005773800_d100") is None
+
+
+def test_tretii_riven_i_skanoteka(space: Path) -> None:
+    film = frames(space, "bess_early/anrm_3/film-005610505", 3)
+    _side(film, dgs="005610505", split_into=["ANRM/3/1/1"])
+    _run(space, "f3", film, _names(3))
+    part = frames(space, "bess_early/anrm_3/op1-spr-1", 0)
+    _side(part, shifra="ANRM 3-1-1",
+          split_from={"dir": "data/raw/bess_early/anrm_3/film-005610505",
+                      "first": "0001.jpg", "last": "0002.jpg"})
+    _run(space, "op1-spr-1", part, ["0001.jpg", "0002.jpg"])
+    # Тека Сканотеки ПТГ: `_split.json` — карта сканів, не журнал розбивки
+    sk = frames(space, "skan/ptg_1", 2)
+    (sk / "_split.json").write_text(json.dumps({
+        "source": "https://metryki.genealodzy.pl", "frames": {"0001.jpg": ["1", "L"]}}),
+        encoding="utf-8")
+    _fresh()
+
+    assert OW.hidden("f3") == {"0001", "0002"}
+    idx = OW.index()
+    rec = idx.folders.get(os.path.normcase(os.path.realpath(sk))) or {}
+    assert "split_journal" not in rec and rec.get("kind", "") == ""
+
+
+def test_junction_odna_teka_dvoma_shliakhamy(space: Path, tmp_path: Path) -> None:
+    _winapi = pytest.importorskip("_winapi")
+    real_root = tmp_path / "archive_T"
+    film = real_root / "film-005601613"
+    film.mkdir(parents=True)
+    for n in _names(3):
+        (film / n).write_bytes(b"x")
+    _side(film, dgs="005601613", split_into=["ANRM/211/3/9"])
+    link = space / "data/raw/anrm_211"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    _winapi.CreateJunction(str(real_root), str(link))
+    part = space / "data/raw/anrm_211b/op3-spr-9"
+    part.mkdir(parents=True)
+    _side(part, shifra="ANRM 211-3-9",
+          split_from={"dir": "data/raw/anrm_211/film-005601613",
+                      "first": "0001.jpg", "last": "0003.jpg"})
+    # прогін плівки читав крізь junction, справа — справжнім шляхом хмари
+    _run(space, "fj", link / "film-005601613", _names(3))
+    _run(space, "op3-spr-9", part, ["0002.jpg"])
+    _fresh()
+
+    assert OW.hidden("fj") == {"0002"}
+
+
+def test_mf_lyshe_z_deklaratsiieiu(space: Path) -> None:
+    film = frames(space, "anrm_211/film-005610505", 4)
+    _side(film, dgs="005610505", split_into=["ANRM/211/1/1"])
+    _run(space, "dgs-run", film, _names(4), updated="2026-11-01")
+    mf = space / "data/raw/anrm_211/fsfilm_2328638"
+    mf.mkdir(parents=True)
+    mf_names = [f"2328638_{i:04d}.jpg" for i in range(1, 5)]
+    for n in mf_names:
+        (mf / n).write_bytes(b"x")
+    _side(mf, film="2328638")
+    _run(space, "mf-run", mf, mf_names, updated="2026-12-05")
+    _fresh()
+    # без декларації MF — окрема котушка: обидва читання живі цілком
+    assert OW.hidden("mf-run") is None
+    assert OW.hidden("dgs-run") == frozenset()
+
+    decl = space / "decl.json"
+    decl.write_text(json.dumps({"mirrors": [
+        {"mf": "2328638", "dgs": "005610505", "offset": 0, "from": 1, "to": 9999,
+         "why": "OCR картки"}]}), encoding="utf-8")
+    got = OW.declare(decl)
+    assert got["added"] == 1
+    S._RUNS_CACHE = None
+    # дзеркало нижче за власну теку DGS, хоч і новіше
+    assert OW.hidden("mf-run") == {f"2328638_{i:04d}" for i in range(1, 5)}
+    assert OW.hidden("dgs-run") == frozenset()
+
+
+def test_deklaratsiia_bez_pidstavy_vidmovliaie(space: Path) -> None:
+    decl = space / "decl.json"
+    decl.write_text(json.dumps({"mirrors": [{"mf": "2328638", "dgs": "5610505"}]}),
+                    encoding="utf-8")
+    with pytest.raises(OW.OwnersError, match="9 цифр"):
+        OW.declare(decl)
+    assert not OW.reels_path().exists()
+
+
+def test_pokryttia_rivnia_spravy_lyshe_deklaratsiieiu(space: Path) -> None:
+    film = frames(space, "anrm_134/film-005783051", 4)
+    _side(film, dgs="005783051", split_into=["ANRM/134/2/447"])
+    _run(space, "f51", film, _names(4))
+    # прийнятий із пулу прогін справи без `case_dir`, кадри `frame_NNNN`
+    pool = space / "reports/htr/anrm_134_2_448"
+    pool.mkdir(parents=True)
+    (pool / "frame_0001.txt").write_text("x\n", encoding="utf-8")
+    (pool / "_htr_meta.json").write_text(json.dumps({
+        "case_key": "ANRM/134/2/448", "model": "pysar_cyr_v31.pt",
+        "pages": {"frame_0001.jpg": {}}, "shared": {"from": "колега"}}), encoding="utf-8")
+    _fresh()
+    assert OW.hidden("f51") == frozenset()
+    decl = space / "d.json"
+    decl.write_text(json.dumps({"coverage": [{"dgs": "005783051", "from": 2, "to": 3,
+                                              "key": "ANRM/134/2/448", "why": "map.json"}]}),
+                    encoding="utf-8")
+    OW.declare(decl)
+    S._RUNS_CACHE = None
+    assert OW.hidden("f51") == {"0002", "0003"}
+
+
+def test_kartky_ne_zhyvut_u_chytanni_plivky(space: Path, plivka: Path) -> None:
+    cards = plivka / "_cards"
+    cards.mkdir()
+    rows = [{"name": "0004.jpg", "ru": "END ОБ ITEM", "en": "END OF ITEM"},
+            {"name": "0005.jpg", "ru": "СКАЗКА 9", "en": ""}]
+    (cards / "_ocr.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n",
+                                      encoding="utf-8")
+    (cards / "map.json").write_text(json.dumps([
+        {"spr": "-", "first": "0001.jpg", "last": "0001.jpg"},
+        {"spr": "211-3-50", "first": "0002.jpg", "last": "0006.jpg"}]), encoding="utf-8")
+    _fresh()
+    # 0004 — картка за OCR, 0001 — крайовий шматок «-» ≤ LEADER_MAX; 0005 — сторінка
+    assert OW.hidden("film-005601612") == {"0001", "0004"}
+
+
+def test_pereimenuvannia_prohonu_ne_mіniaie_vlasnyka(space: Path, plivka: Path) -> None:
+    from nyshporka.htr import rename as RN
+
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    _fresh()
+    before = OW.hidden("film-005601612")
+    RN.rename("op3-spr-50", "op3-spr-50-new") if hasattr(RN, "rename") else \
+        (space / "reports/htr/op3-spr-50").rename(space / "reports/htr/op3-spr-50-new")
+    S._RUNS_CACHE = None
+    assert OW.hidden("film-005601612") == before == {"0001", "0002"}
+
+
+def test_odne_chytannia_plivky_z_kilkokh_novishe_i_vlasna_teka(space: Path) -> None:
+    a = frames(space, "anrm_134/film-005773136", 3)
+    _side(a, dgs="005773136")
+    b = frames(space, "anrm_134/film-005773136_cat1835", 3)
+    _side(b, dgs="005773136")
+    _run(space, "own", a, _names(2), updated="2026-01-01")
+    _run(space, "cat", b, _names(3), updated="2026-12-01")
+    _fresh()
+    # власна тека DGS перемагає новішу іншу теку; кадр, якого в ній нема, — за іншою
+    assert OW.hidden("own") == frozenset()
+    assert OW.hidden("cat") == {"0001", "0002"}
+
+
+def test_spysok_prohoniv_plivka_i_zhyvi_storinky(space: Path, plivka: Path) -> None:
+    _part(space, plivka, "50", "0001.jpg", "0006.jpg", read=_names(6))
+    _fresh()
+    rows = {r["name"]: r for r in S.list_cases()}
+    # Писаря плівки забрала справа цілком — у живому переліку його немає
+    assert "film-005601612" not in rows
+    # Дяка — ні: рядок плівки з живими сторінками, ключа справи не несе
+    row = rows["film-005601612-diak_v16"]
+    assert row["plivka"] and row["pages_live"] == 6 and row["pages_done"] == 6
+    assert S.run_key(row) == ""
+    allr = {r["name"]: r for r in S.list_cases(all_runs=True)}
+    assert allr["film-005601612"]["pages_live"] == 0
+
+
+def test_bulk_i_poshtuchno_toi_samyi_shtamp(space: Path, plivka: Path) -> None:
+    from nyshporka.search import decode as D
+
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg"])
+    _fresh()
+    names = ["film-005601612", "film-005601612-diak_v16", "op3-spr-50"]
+    one = {n: D.stamp_of(n) for n in names}
+    OW.forget()
+    many = D.stamps_of(names)
+    assert one == many
+    assert "|o:" in one["film-005601612"] and "|o:" not in one["op3-spr-50"]
+
+
+# ── стор і запасний індекс ───────────────────────────────────────────────────
+def _store_rows(run: str) -> tuple[set[str], int]:
+    """(основи сторінок прогону в сторі, рядків FTS-сиріт у всьому сторі)."""
+    from nyshporka.search import store as ST
+
+    conn = ST.connect(readonly=True)
+    try:
+        rid = conn.execute("select id from runs where run=?", (run,)).fetchone()
+        stems: set[str] = set()
+        if rid:
+            stems = {str(r[0]) for r in conn.execute(
+                "select stem from pages where run_id=?", (rid[0],))}
+        alive = {int(r[0]) for r in conn.execute("select id from pages")}
+        orphans = sum(1 for (rowid,) in conn.execute("select rowid from fts")
+                      if (int(rowid) >> ST.LINE_BITS) not in alive)
+    finally:
+        conn.close()
+    return stems, orphans
+
+
+def _drop_claim(part: Path) -> None:
+    """Зняти заяву частини — як після зняття розбивки. Без `dgs` теж: тека з
+    шифрою на тій самій котушці забирала б кадри й так («досилка»)."""
+    side = part / "_source.json"
+    meta = json.loads(side.read_text(encoding="utf-8"))
+    meta.pop("split_from", None)
+    meta.pop("dgs", None)
+    side.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+
+def _set_claim(part: Path, film: Path, first: str, last: str) -> None:
+    side = part / "_source.json"
+    meta = json.loads(side.read_text(encoding="utf-8"))
+    meta["split_from"] = {"dir": str(film.relative_to(film.parents[3])).replace("\\", "/"),
+                          "first": first, "last": last}
+    side.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+
+def test_pidmnozhyna_bez_syrit_fts_pry_povtornykh_id(space: Path, plivka: Path) -> None:
+    """Перехід «усі сторінки → підмножина → усі» переписує прогін цілим: жодного
+    рядка FTS, що вказує на сторінку, якої вже немає, — і тоді, коли SQLite
+    віддає новим сторінкам ті самі id."""
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all(["film-005601612"], force=True))
+    full, orphans = _store_rows("film-005601612")
+    assert full == {f"{i:04d}" for i in range(1, 7)} and orphans == 0
+
+    part = _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    _fresh()
+    list(ST.ensure_all(["film-005601612", "op3-spr-50"]))
+    sub = {"0003", "0004", "0005", "0006"}
+    assert _store_rows("film-005601612") == (sub, 0)
+    assert ST.is_fresh("film-005601612")
+
+    # заяву знято — сторінки повертаються; поставлено знову — знову підмножина
+    for _ in range(2):
+        _drop_claim(part)
+        _fresh()
+        list(ST.ensure_all(["film-005601612"]))
+        assert _store_rows("film-005601612") == (full, 0)
+        _set_claim(part, plivka, "0001.jpg", "0003.jpg")
+        _fresh()
+        list(ST.ensure_all(["film-005601612"]))
+        assert _store_rows("film-005601612") == (sub, 0)
+
+
+def test_use_v_pidmnozhynu_ne_restamp(space: Path, plivka: Path) -> None:
+    """Мета й текст прогону плівки ті самі, змінились лише власники: це зміна
+    тексту в сторі. Скорочення «змінилась лише мета» тут не сміє спрацювати."""
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all(["film-005601612"], force=True))
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    _fresh()
+    assert not ST.is_fresh("film-005601612")
+    assert ST.restamp_meta_only(["film-005601612"]) == 0
+    assert not ST.is_fresh("film-005601612")
+    assert ST.stale_count(["film-005601612"]) == 1
+
+    list(ST.ensure_all(["film-005601612"]))
+    assert _store_rows("film-005601612")[0] == {"0003", "0004", "0005", "0006"}
+    assert ST.stale_count(["film-005601612"]) == 0
+
+
+def test_gzip_fallback_bachyt_lyshe_zhyvi(space: Path, plivka: Path) -> None:
+    from nyshporka.search import decode as D
+
+    assert {p for p, *_ in S._case_index("film-005601612")} == set(_names(6))
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    _fresh()
+    pages = {p for p, *_ in S._case_index("film-005601612")}
+    assert pages == {"0003.jpg", "0004.jpg", "0005.jpg", "0006.jpg"}
+    # Дяка справа не прочитала — він живий цілим
+    assert {p for p, *_ in S._case_index("film-005601612-diak_v16")} == set(_names(6))
+    # індекс gzip — під штампом з відбитком власників: учорашній файл не підхопиться
+    assert "|o:" in D.stamp_of("film-005601612")
+
+
+def test_zastarilyi_superseded_khovaie_tsilym_do_sync(space: Path, plivka: Path) -> None:
+    """Позначка `superseded` старих розкладок ховає прогін цілим, доки
+    `owners --sync` її не зніме (до декларацій дзеркал — без воскресіння)."""
+    meta_p = space / "reports/htr/film-005601612/_htr_meta.json"
+    meta = json.loads(meta_p.read_text(encoding="utf-8"))
+    meta["superseded"] = {"by": ["x"], "why": "теку розкладено на справи"}
+    meta_p.write_text(json.dumps(meta), encoding="utf-8")
+    _fresh()
+    assert OW.hidden("film-005601612") == {f"{i:04d}" for i in range(1, 7)}
+    assert "film-005601612" not in {r["name"] for r in S.list_cases()}
+
+    meta.pop("superseded")
+    meta_p.write_text(json.dumps(meta), encoding="utf-8")
+    S._RUNS_CACHE = None
+    S._META_MEMO.clear()
+    assert OW.hidden("film-005601612") == frozenset()
+
+
+def test_vidbytok_pravyl_ne_zminyvsia() -> None:
+    """🔴 Облік власників не чіпає правил розбору: відбиток той самий, що на
+    main до нього (2f8dce24), — інакше `rules_stale` погнав би перебудову
+    всього стору."""
+    from nyshporka.search import store as ST
+
+    assert ST.rules_hash() == "v4:23ca8fdb53b8f4f3"

@@ -139,7 +139,7 @@ def run_pages(case_dir: Path, frames_dir: Path | None) -> dict[str, dict[str, An
     from nyshporka import htr_store as S
     from nyshporka.cases import split as SPL
 
-    by_dir = S.runs_by_case_dir()
+    by_dir = S.runs_by_case_dir(all_runs=True)
     names = sorted({str(r.get("name") or "") for key in SPL._dir_keys(*(
         [frames_dir, case_dir] if frames_dir else [case_dir]))
         for r in by_dir.get(key) or []} - {""})
@@ -1050,6 +1050,11 @@ def save(rd: Reading, map_path: Path | None = None) -> dict[str, Path]:
         atomic_write_text(mp, json.dumps([r.as_map() for r in rd.rows], ensure_ascii=False,
                                          indent=1) + "\n")
         out["map"] = mp
+    # Картки зйомки й крайові шматки «-» не живуть у читанні плівки
+    # (`cases.owners`): нова карта — нова епоха.
+    from nyshporka.cases import owners as OW
+
+    OW.touch("cases cards")
     return out
 
 
