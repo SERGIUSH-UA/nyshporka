@@ -868,7 +868,8 @@ def _list_cases() -> list[dict[str, Any]]:
         return snap
     stamp, _metas = _scan()
     if _RUNS_CACHE is not None and _RUNS_CACHE[0] == stamp and _RUNS_CACHE[1] is not None:
-        return _RUNS_CACHE[1]
+        live: list[dict[str, Any]] = _RUNS_CACHE[1]
+        return live
     raw = _raw_rows()
     out = [dict(r) for r in raw if not r.get("superseded")]
     out = _mark_film(out, all_runs=False)
@@ -913,7 +914,8 @@ def _raw_rows() -> list[dict[str, Any]]:
 
     stamp, metas = _scan()
     if _RUNS_CACHE is not None and _RUNS_CACHE[0] == stamp:
-        got = _RUNS_CACHE[2] if len(_RUNS_CACHE) > 2 else _RUNS_CACHE[1]
+        got: list[dict[str, Any]] | None = (_RUNS_CACHE[2] if len(_RUNS_CACHE) > 2
+                                             else _RUNS_CACHE[1])
         if got is not None:
             return got
     # 🔴 Кеш на диску ПО ПРОГОНАХ, за штампом мети кожного (mtime+розмір —

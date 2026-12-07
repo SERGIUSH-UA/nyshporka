@@ -281,7 +281,7 @@ def validate_reels(data: dict[str, Any]) -> list[str]:
 def _decl_id(kind: str, d: dict[str, Any]) -> tuple[Any, ...]:
     if kind == "mirrors":
         return (str(d.get("mf")), str(d.get("dgs")), int(d.get("from", 1)), int(d.get("to", 99999)))
-    return (str(d.get("dgs")), int(d.get("from")), int(d.get("to")), str(d.get("key")))
+    return (str(d.get("dgs")), int(d["from"]), int(d["to"]), str(d.get("key")))
 
 
 def declare(path: str | Path, *, dry_run: bool = False) -> dict[str, Any]:
@@ -1191,8 +1191,8 @@ def claims_on(folder: str | Path, names: list[str], *, exclude: Iterable[str] = 
             for p in _pages(run):
                 pages.setdefault(p, []).append(run)
         for p, rlist in pages.items():
-            rf = claim_of(idx, c, p)
-            for n in want.get(rf, []) if rf is not None else []:
+            claim = claim_of(idx, c, p)
+            for n in want.get(claim, []) if claim is not None else []:
                 out.setdefault(n, []).append({"dir": crec.get("path") or c, "runs": rlist})
         # заява без прогону — теж заява (для `rest_only`): кадри за межами
         for n, rf in reel_of_name.items():
@@ -1423,8 +1423,8 @@ def audit(*, reel: str = "", series: str = "", examples: int = 20) -> dict[str, 
         for k in set(has_text) | set(live):
             if k[0] in card_frames:
                 continue
-            got = live.get(k, [])
-            case_dirs = {f for _run, f, is_case in got if is_case}
+            readers = live.get(k, [])
+            case_dirs = {f for _run, f, is_case in readers if is_case}
             if len(case_dirs) >= 2:
                 counts[A_CASES] += 1
                 key = (r, *sorted(case_dirs))
@@ -1432,16 +1432,16 @@ def audit(*, reel: str = "", series: str = "", examples: int = 20) -> dict[str, 
                     (idx.folders.get(d) or {}).get("path") or d for d in case_dirs),
                     "pages": 0, "runs": {}})
                 ent["pages"] += 1
-                for run, _f, is_case in got:
+                for run, _f, is_case in readers:
                     if is_case:
                         info = rs.by_name[run]
                         ent["runs"][run] = {"families": sorted(info.families),
                                             "updated": info.updated}
-            elif len(got) >= 2:
+            elif len(readers) >= 2:
                 counts[A_TWO] += 1
-            elif len(got) == 1:
+            elif len(readers) == 1:
                 counts[A_ODYN] += 1
-                if got[0][2]:
+                if readers[0][2]:
                     riven += 1
             elif has_text.get(k):
                 counts[A_NONE] += 1
