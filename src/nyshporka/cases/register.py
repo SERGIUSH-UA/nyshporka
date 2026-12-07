@@ -529,7 +529,25 @@ def describe(case_dir: str | Path, *, shifra: str = "", title: str = "",
     tmp.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     tmp.replace(d / SIDECAR)
     _passport_changed()
+    if any((old or {}).get(k) != out.get(k) for k in _OWNER_FIELDS):
+        _owners_touch(d, "nysh case")
     return out
+
+
+#: Поля паспорта, від яких залежить облік власників кадрів (`cases.owners`):
+#: ідентичність котушки, шифра (ключ склейки) і заяви.
+_OWNER_FIELDS = ("dgs", "film", "fetched_ref", "shifra", "split_from", "join_from",
+                 "joined_into", "split_into", "joined_parts", "spr_to")
+
+
+def _owners_touch(d: Path, why: str) -> None:
+    """Нова епоха власників для однієї теки (журнал індексу, без обходу)."""
+    try:
+        from nyshporka.cases import owners as OW
+
+        OW.touch(why, folders=[d])
+    except Exception:  # облік власників не умова опису справи
+        pass
 
 
 def _passport_changed() -> None:
@@ -553,4 +571,5 @@ def forget(case_dir: str | Path) -> bool:
         return False
     f.unlink()
     _passport_changed()
+    _owners_touch(f.parent, "nysh case --forget")
     return True

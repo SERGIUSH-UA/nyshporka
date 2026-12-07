@@ -3788,7 +3788,7 @@ def cases_join(a: CasesJoinArgs) -> Envelope:
         pieces = [J.parse_piece(p) for p in a.parts]
         ys = parse_years(a.years) if a.years.strip() else []
         if a.dry_run:
-            rows = J.plan(a.dest, pieces)
+            rows = J.plan(a.dest, pieces, shifra=a.shifra)
             return ok({"dest": a.dest, "frames": len(rows), "dry_run": True,
                        "first": rows[0]["dst"], "last": rows[-1]["dst"]})
         got = J.join(a.dest, pieces, copy=a.copy_frames, shifra=a.shifra, title=a.title,
@@ -3801,6 +3801,8 @@ def cases_join(a: CasesJoinArgs) -> Envelope:
                              f"--one-case, далі nysh cases build")
     for run in got.get("voices_skipped") or []:
         env.warn("voice_skipped", f"голос «{run}» є не в усіх частинах — у справу не зведено")
+    for text in got.get("warnings") or []:
+        env.warn("same_case_reading", text)
     for note in (got.get("index") or {}).get("notes") or []:
         env.warn("index", note)
     return env

@@ -110,7 +110,7 @@ def rename(old: str, new: str, *, dry_run: bool = False,
     # Власники кадрів рахують прогони за іменами: нова епоха (`cases.owners`).
     from nyshporka.cases import owners as OW
 
-    OW.touch("htr rename")
+    OW.touch("htr rename", folders=[])
     from nyshporka.search import store as ST
 
     if reindex and ST.exists():

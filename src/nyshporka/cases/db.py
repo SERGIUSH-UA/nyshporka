@@ -177,7 +177,7 @@ def owners_health() -> dict[str, Any]:
     try:
         from nyshporka.cases import owners as OW
 
-        return OW.health()
+        return OW.health(verify=True)
     except Exception as exc:
         return {"error": str(exc)}
 

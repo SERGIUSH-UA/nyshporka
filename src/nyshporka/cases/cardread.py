@@ -1054,7 +1054,7 @@ def save(rd: Reading, map_path: Path | None = None) -> dict[str, Path]:
     # (`cases.owners`): нова карта — нова епоха.
     from nyshporka.cases import owners as OW
 
-    OW.touch("cases cards")
+    OW.touch("cases cards", folders=[rd.case_dir])
     return out
 
 

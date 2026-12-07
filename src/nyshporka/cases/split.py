@@ -257,7 +257,6 @@ def rest_only(case_dir: str | Path, specs: list[tuple[str, str, str]], *,
         outside.update(names[pos[first]:pos[last] + 1])
     from nyshporka.cases import owners as OW
 
-    OW.index(fresh=True)
     taken = J.claimed(meta, names) | OW.claimed_names(d, names)
     free = [n for n in names if n not in taken and n not in outside]
     if free:
@@ -271,7 +270,7 @@ def rest_only(case_dir: str | Path, specs: list[tuple[str, str, str]], *,
     if not dry_run:
         runs = J._piece_runs(d, d if remote is not None else (frames_dir or d))
         J.retire_if_covered(d, names, runs, outside)
-        OW.touch("split rest_only")
+        OW.touch("split rest_only", folders=[d])
         _forget_caches()
         index: dict[str, Any] = {"catalog": False, "store": 0, "notes": []}
         # Плівку знято з бібліотеки, а її прогони — ні: стор переписує їх цілими,
@@ -365,13 +364,15 @@ def plan(case_dir: str | Path, specs: list[tuple[str, str, str]]) -> Plan:
     from nyshporka.cases import owners as OW
 
     try:
-        OW.refuse_overlap(d, [n for p in real for n in p.names],
-                          exclude=[p.dir for p in real if p.dir is not None])
+        same = OW.refuse_overlap(d, [n for p in real for n in p.names],
+                                 exclude=[p.dir for p in real if p.dir is not None],
+                                 key_of={n: p.key for p in real for n in p.names})
     except OW.OwnersError as exc:
         raise SplitError(str(exc)) from None
     root = workspace().hub
     out = Plan(case_dir=d, frames_dir=frames_dir, names=names, parts=parts,
                old_key=_old_key(d, meta), runs=[], remote=remote)
+    out.warnings += [("same_case_reading", w) for w in same]
     # Усі прогони теки, і заміщені колись цілими (`superseded`) теж: їхній
     # текст розбивка переносить у частини так само.
     by_dir = S.runs_by_case_dir(all_runs=True)
@@ -557,20 +558,24 @@ def split(case_dir: str | Path, specs: list[tuple[str, str, str]], *,
                           "made_passport": old.get("made_passport",
                                                    not (pl.case_dir / "_source.json").is_file())})
     real = [p for p in pl.parts if not p.leftover]
+    from nyshporka.cases import owners as OW
+
     for p in real:
         _frames(pl, p, copy=copy)
         _passport(pl, p, root)
+        # 🔴 Епоха одразу за паспортом частини: обрив далі не лишає заяви, якої
+        # облік власників не бачить. Теку — в журнал індексу (`owners.dirty`):
+        # розкладка в пачці не обходить увесь `data/raw`.
+        OW.touch("cases split: частина", folders=[p.dir] if p.dir else [])
         _fs_meta(pl, p)
         _seg_cache(pl, p)
         for run in pl.runs:
             _split_run(pl, p, run, root)
     moved = _move_notes(pl)
     _mark_old(pl, root)
-    from nyshporka.cases import owners as OW
-
-    # 🔴 Паспорти й журнал уже на диску — епоха одразу: обрив до стору
-    # доганяє будь-який `nysh text index` (штамп `|o:` прогону плівки інший).
-    OW.touch("cases split")
+    # Позначка розбивки плівки (`split_into`) — та сама вимога: епоха за нею.
+    # Обрив до стору доганяє будь-який `nysh text index` (штамп `|o:` інший).
+    OW.touch("cases split", folders=[pl.case_dir])
     index = _reindex(pl, rebuild=rebuild)
     done = json.loads(journal.read_text(encoding="utf-8"))
     done.update(state="done", done_at=_now())
@@ -1017,6 +1022,10 @@ def undo(case_dir: str | Path, *, rebuild: bool = True) -> dict[str, Any]:
                 f.unlink()
         with contextlib.suppress(OSError):
             pdir.rmdir()
+        from nyshporka.cases import owners as OW
+
+        # заяви частини вже немає — епоха одразу, теку в журнал індексу
+        OW.touch("cases split --undo: частина", folders=[pdir])
         if pdir.is_dir():
             kept.append(f"тека {part['dir']}: у ній лишились файли не з розбивки")
     passport = d / "_source.json"
@@ -1037,7 +1046,7 @@ def undo(case_dir: str | Path, *, rebuild: bool = True) -> dict[str, Any]:
     (d / JOURNAL).unlink(missing_ok=True)
     from nyshporka.cases import owners as OW
 
-    OW.touch("cases split --undo")
+    OW.touch("cases split --undo", folders=[d])
     _forget_caches()
     index: dict[str, Any] = {"catalog": False, "store": 0, "notes": []}
     _catalog(rebuild, index)

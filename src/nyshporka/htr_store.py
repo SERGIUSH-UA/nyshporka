@@ -705,6 +705,18 @@ def _owners_sig() -> str:
         return ""
 
 
+def raw_stamp(stamp: tuple[int, int, int, str],
+              metas: Sequence[tuple[str, os.stat_result]]) -> tuple[Any, ...]:
+    """Ключ сирих рядків: штамп переліку без епохи власників і відбиток імен.
+
+    Імена — бо перейменування прогону (`htr rename`) не міняє ні числа тек,
+    ні часу жодної мети; доти його ловила лише нова епоха в штампі."""
+    import zlib
+
+    names = zlib.crc32("\n".join(n for n, _ms in metas).encode("utf-8"))
+    return (stamp[0], stamp[1], stamp[2], _lib_part(stamp[3]), names)
+
+
 def _lib_part(stamp3: str) -> str:
     """Штамп бібліотеки з `stamp[3]` — без епохи власників: та на рядок не впливає."""
     head, sep, _tail = str(stamp3).rpartition("|o")
@@ -873,7 +885,7 @@ def _list_cases() -> list[dict[str, Any]]:
     raw = _raw_rows()
     out = [dict(r) for r in raw if not r.get("superseded")]
     out = _mark_film(out, all_runs=False)
-    _RUNS_CACHE = (stamp, out, raw)
+    _RUNS_CACHE = (stamp, out, raw, raw_stamp(stamp, _metas))
     return out
 
 
@@ -917,7 +929,10 @@ def _raw_rows() -> list[dict[str, Any]]:
     global _RUNS_CACHE
 
     stamp, metas = _scan()
-    if _RUNS_CACHE is not None and _RUNS_CACHE[0] == stamp:
+    # Сирі рядки від епохи власників не залежать: нова епоха (розкладка в
+    # пачці) не перечитує кеш рядків з диска — лише живий перелік поверх них.
+    key = raw_stamp(stamp, metas)
+    if _RUNS_CACHE is not None and len(_RUNS_CACHE) > 3 and _RUNS_CACHE[3] == key:
         got: list[dict[str, Any]] | None = (_RUNS_CACHE[2] if len(_RUNS_CACHE) > 2
                                              else _RUNS_CACHE[1])
         if got is not None:
@@ -1020,7 +1035,7 @@ def _raw_rows() -> list[dict[str, Any]]:
     out.sort(key=lambda c: c["updated"], reverse=True)
     # Живий перелік рахується окремо (`_list_cases`): облік власників сам питає
     # ці сирі рядки, тож тут його кликати не можна.
-    _RUNS_CACHE = (stamp, None, out)
+    _RUNS_CACHE = (stamp, None, out, key)
     if changed or gone:
         _runs_cache_write(entries, lib)
     return out

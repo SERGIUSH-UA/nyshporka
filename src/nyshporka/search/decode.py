@@ -85,6 +85,12 @@ def stamp_of(run: str) -> str:
     кожного прогону на кожне відкриття, тож зайвий `stat` множився на 4774
     прогони великого простору (замір 06.10.2026).
     """
+    base = stamp_base(run)
+    return base + _owners_suffix(run) if base else ""
+
+
+def stamp_base(run: str) -> str:
+    """Штамп мети й теки прогону — без частини власників (`stamp_of` без `|o:`)."""
     from nyshporka import htr_store as S
 
     d = S._case_dir(run)
@@ -94,10 +100,9 @@ def stamp_of(run: str) -> str:
         m = os.stat(d / "_htr_meta.json")
         if not stat.S_ISREG(m.st_mode):
             return ""
-        base = f"{m.st_mtime_ns:x}-{m.st_size:x}-{os.stat(d).st_mtime_ns:x}"
+        return f"{m.st_mtime_ns:x}-{m.st_size:x}-{os.stat(d).st_mtime_ns:x}"
     except OSError:
         return ""
-    return base + _owners_suffix(run)
 
 
 def _owners_suffix(run: str) -> str:

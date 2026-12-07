@@ -173,26 +173,31 @@ def _spans(pieces: list[Piece]) -> list[_Span]:
     return spans
 
 
-def plan(dest: str | Path, pieces: list[Piece]) -> list[dict[str, Any]]:
+def plan(dest: str | Path, pieces: list[Piece], *, shifra: str = "") -> list[dict[str, Any]]:
     """Що ляже в теку справи: [{src, dst, name, piece}], у порядку частин. Нічого не пише."""
     if not pieces:
         raise JoinError("жодної частини — нема що збирати")
     spans = _spans(pieces)
-    _refuse_overlap(dest, spans)
+    _refuse_overlap(dest, spans, shifra=shifra)
     return _plan(dest, spans)
 
 
-def _refuse_overlap(dest: str | Path, spans: list[_Span]) -> None:
+def _refuse_overlap(dest: str | Path, spans: list[_Span], *, shifra: str = "") -> list[str]:
     """Кадр шматка вже має читання іншої справи — відмова (`owners.refuse_overlap`).
 
-    Повтор склейки в ту саму теку — не перетин: тека справи виключена."""
+    Повтор склейки в ту саму теку — не перетин: тека справи виключена. Тека
+    справи з тим самим ключем — попередження (→ перелік)."""
     from nyshporka.cases import owners as OW
 
+    want = shifra or str(_read_json(_here(dest) / "_source.json").get("shifra") or "")
+    out: list[str] = []
     for s in spans:
         try:
-            OW.refuse_overlap(s.piece.src, s.names, exclude=[dest])
+            out += OW.refuse_overlap(s.piece.src, s.names, exclude=[dest],
+                                     key_of={n: want for n in s.names} if want else None)
         except OW.OwnersError as exc:
             raise JoinError(f"частина {s.piece.src.name}: {exc}") from None
+    return out
 
 
 def _plan(dest: str | Path, spans: list[_Span]) -> list[dict[str, Any]]:
@@ -244,7 +249,7 @@ def join(dest: str | Path, pieces: list[Piece], *, copy: bool = False, shifra: s
     if not pieces:
         raise JoinError("жодної частини — нема що збирати")
     spans = _spans(pieces)
-    _refuse_overlap(dest, spans)
+    same = _refuse_overlap(dest, spans, shifra=shifra)
     rows = _plan(dest, spans)
     if any(s.runs for s in spans) and not shifra:
         raise JoinError("плівки вже прочитано: щоб текст переїхав у справу, назвіть її шифру "
@@ -255,7 +260,8 @@ def join(dest: str | Path, pieces: list[Piece], *, copy: bool = False, shifra: s
     remote = spans[0].remote is not None
     made = _remote_frames(d, spans, rows) if remote else _link_frames(d, rows, copy=copy)
     out: dict[str, Any] = {"dest": str(d), "frames": len(rows), "made": made,
-                           "first": rows[0]["dst"], "last": rows[-1]["dst"], "remote": remote}
+                           "first": rows[0]["dst"], "last": rows[-1]["dst"], "remote": remote,
+                           "warnings": same}
     journal = _read_json(d / JOURNAL)
     journal.update({"pieces": [{"src": str(s.piece.src), "first": s.piece.first,
                                 "last": s.piece.last, "label": s.label} for s in spans],
@@ -266,6 +272,11 @@ def join(dest: str | Path, pieces: list[Piece], *, copy: bool = False, shifra: s
 
         root = workspace().hub
         _passport(d, spans, rows, shifra=shifra, title=title, years=years, root=root)
+        from nyshporka.cases import owners as OW
+
+        # 🔴 Епоха одразу за паспортом справи (`join_from`): обрив далі не лишає
+        # заяви, якої облік власників не бачить. Теку — в журнал індексу.
+        OW.touch("cases join: паспорт", folders=[d])
         runs, skipped = _carry_runs(d, spans, rows, key, root)
         _fs_meta(d, spans, rows)
         _seg_cache(d, spans, rows)
@@ -274,11 +285,10 @@ def join(dest: str | Path, pieces: list[Piece], *, copy: bool = False, shifra: s
         out["notes_moved"] = _move_notes(spans, rows, shifra)
         out["key"] = key
         out["retired"] = _retire(spans, runs, key)
-        from nyshporka.cases import owners as OW
-
-        # Паспорт справи (`join_from`) уже на диску: нова епоха — і прогони плівок
-        # переписуються в стор цілими, лише живими сторінками.
-        OW.touch("cases join")
+        # Паспорти джерел (`joined_into`, `joined_parts`, `split_into`) переписано:
+        # нова епоха — і прогони плівок переписуються в стор цілими, лише живими
+        # сторінками.
+        OW.touch("cases join", folders=[d, *(s.piece.src for s in spans)])
         _forget_caches()
         film = set(OW.touched_runs(*(s.piece.src for s in spans)))
         film |= {r for s in spans for r in s.runs}
@@ -855,7 +865,7 @@ def _undo(dest: str | Path, *, write: bool, rebuild: bool = True) -> dict[str, A
 
         # Заяви справи зникли — сторінки плівок знову живі: нова епоха, і стор
         # переписує прогони плівок цілими.
-        OW.touch("cases join --undo")
+        OW.touch("cases join --undo", folders=[d, *pieces])
         SPL._forget_caches()
         index: dict[str, Any] = {"catalog": False, "store": 0, "notes": []}
         SPL._catalog(rebuild, index)

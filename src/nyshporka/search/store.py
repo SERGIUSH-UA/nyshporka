@@ -915,8 +915,13 @@ def _run_head(run: str) -> dict[str, Any] | None:
     # власників, тож свіжість (`|o:` у штампі) відповідає тому, що лягло.
     from nyshporka.cases import owners as OW
 
-    hidden = OW.hidden(run) or frozenset()
-    stamp = stamp_of(run)
+    # Одне питання власникам: штамп будується з того самого схованого, що й
+    # перелік сторінок, — інакше нова епоха між двома питаннями дала б штамп
+    # одного стану при сторінках іншого (рецензія 07.12).
+    got = OW.hidden(run)
+    hidden = got or frozenset()
+    base = D.stamp_base(run)
+    stamp = base + OW.suffix_of(got) if base else ""
     meta = S.load_meta(run) or {}
     txts = [t.name for t in sorted(d.glob("*.txt")) if t.stem not in hidden]
     return {"run": run, "stamp": stamp, "txts": txts,
@@ -1819,7 +1824,7 @@ def _run_ids(conn: sqlite3.Connection, runs: list[str], *, fresh_only: bool = Fa
         fresh = (stamps if stamps is not None else D.stamps_of(runs)) if fresh_only else {}
         for run in runs:
             got = rows.get(run)
-            if got is None or (fresh_only and got[1] != fresh.get(run, "")):
+            if got is None or (fresh_only and not _usable(got[1], fresh.get(run, ""))):
                 continue
             out[run] = got[0]
         return out
@@ -1827,11 +1832,28 @@ def _run_ids(conn: sqlite3.Connection, runs: list[str], *, fresh_only: bool = Fa
         row = conn.execute("select id, stamp from runs where run=?", (run,)).fetchone()
         if not row:
             continue
-        if fresh_only and row[1] != (stamps[run] if stamps is not None and run in stamps
-                                     else stamp_of(run)):
+        if fresh_only and not _usable(str(row[1]), stamps[run] if stamps is not None
+                                      and run in stamps else stamp_of(run)):
             continue
         out[run] = int(row[0])
     return out
+
+
+def _usable(stored: str, now: str) -> bool:
+    """Чи прогін у сторі годиться для пошуку: штамп свіжий — або застарів лише
+    в частині власників (`|o:`).
+
+    🔴 Друге — щоб прогін плівки, якому змінились власники кадрів (злиття
+    обліку, розкладка до переіндексації), шукався своїм учорашнім текстом, а
+    не випадав із пошуку цілим: помилка в бік дубля, а не схованої сторінки.
+    Текст прогону той самий — змінилось лише, які його сторінки живі. Червоний
+    рядок `cases build` (`o_stale`) і `stale_count` такі прогони й далі
+    рахують застарілими, тож переіндексація їх доганяє."""
+    if not now:
+        return False
+    if stored == now:
+        return True
+    return stored.partition("|o:")[0] == now.partition("|o:")[0]
 
 
 #: З якої кількості прогонів `_run_ids` бере всі рядки й штампи гуртом:

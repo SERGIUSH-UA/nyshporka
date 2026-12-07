@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -133,6 +134,32 @@ def test_skladenyi_holos_ne_khovaie_pysaria_plivky(space: Path) -> None:
     assert OW.hidden("film-005605308-logofet_ro_v11") == frozenset()
     # Дяка справа несе на 0001–0002 — лише там Дяк плівки сховано
     assert OW.hidden("film-005605308-diak_v16") == {"0001", "0002"}
+
+
+def test_nichoho_ne_skhovano_bez_sufiksa(space: Path, plivka: Path) -> None:
+    # Плівка, з якої справи нічого не забрали: штамп той самий, що до обліку
+    # власників, — прогін не застаріває в сторі даремно (рецензія 07.12, I7).
+    _fresh()
+    assert OW.hidden("film-005601612") == frozenset()
+    assert OW.stamp_suffix("film-005601612") == ""
+    assert OW.stamp_suffixes(["film-005601612"]) == {}
+    from nyshporka.search import decode as D
+
+    assert D.stamp_of("film-005601612") == D.stamp_base("film-005601612")
+
+
+def test_poshuk_do_pereindeksatsii_bere_vchorashnii_tekst(space: Path, plivka: Path) -> None:
+    # Власники змінились, стор ще не переписано: прогін плівки шукається своїм
+    # учорашнім текстом (дубль), а не випадає з пошуку цілим (схована сторінка).
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all(["film-005601612", "film-005601612-diak_v16"]))
+    _part(space, plivka, "50", "0001.jpg", "0002.jpg", read=["0001.jpg", "0002.jpg"])
+    _fresh()
+    assert OW.stamp_suffix("film-005601612")          # o-частина змінилась
+    assert ST.stale_count(["film-005601612"]) == 1    # і стор це знає
+    hits = ST.grep("film-005601612 0001", ["film-005601612"])["hits"]
+    assert [h["name"] for h in hits] == ["film-005601612"]
 
 
 def test_dosylka_z_toiu_samoiu_kotushkoiu_zabyraie_za_nomeramy(space: Path) -> None:
@@ -739,3 +766,58 @@ def test_rozkladka_vidmovliaie_na_kadrakh_inshoi_spravy(space: Path) -> None:
                          SPL.parse_part("-=0003.jpg..0003.jpg"),
                          SPL.parse_part("12=0004.jpg..0004.jpg")])
     assert [p.spr for p in pl.parts] == ["10", "-", "12"]
+
+
+def test_rozkladka_toi_samoi_spravy_poperedzhaie(space: Path) -> None:
+    """Тека справи з ТИМ САМИМ ключем (холдаут-кадри, вирізка тієї самої справи)
+    — попередження, не відмова; частина розкладки чи інший ключ — відмова."""
+    from nyshporka.cases import split as SPL
+
+    film = frames(space, "anrm_211/film-005601700", 4)
+    _side(film, dgs="005601700", shifra="ANRM 211-3-10")
+    _run(space, "film-005601700", film, _names(4))
+    extra = space / "data/raw/anrm_211/film-005601700_d12"
+    extra.mkdir(parents=True)
+    (extra / "0003.jpg").write_bytes(b"x")
+    _side(extra, dgs="005601700", shifra="ANRM 211-3-12")
+    _run(space, "film-005601700_d12", extra, ["0003.jpg"], key="ANRM/211/3/12")
+    _fresh()
+
+    pl = SPL.plan(film, [SPL.parse_part("10=0001.jpg..0002.jpg"),
+                         SPL.parse_part("12=0003.jpg..0004.jpg")])
+    assert [code for code, _t in pl.warnings].count("same_case_reading") == 1
+    with pytest.raises(SPL.SplitError, match="читання іншої справи"):
+        SPL.plan(film, [SPL.parse_part("10=0001.jpg..0003.jpg"),
+                        SPL.parse_part("12=0004.jpg..0004.jpg")])
+
+
+def test_nysh_case_torkaie_epokhu_lyshe_za_polem_kotushky(space: Path, plivka: Path) -> None:
+    """`nysh case` міняє котушку чи заяви — нова епоха з журналом теки; назва — ні (I6)."""
+    from nyshporka.cases import register as REG
+
+    _fresh()
+    t0 = OW._epoch_token()
+    REG.describe(plivka, shifra="ANRM 211-3-film005601612", title="інша назва")
+    assert OW._epoch_token() == t0                   # назва котушки не міняє
+    d = frames(space, "anrm_211/op3-spr-77", 0)
+    REG.describe(d, shifra="ANRM 211-3-77", dgs="005601612")
+    assert OW._epoch_token() != t0
+    assert str(d).lower().replace("\\", "/") in OW.dirty_path().read_text(
+        encoding="utf-8").lower().replace("\\", "/")
+
+
+def test_cases_build_bachyt_pasport_perepysanyi_poza_yadrom(space: Path, plivka: Path) -> None:
+    """Паспорт, переписаний скриптом повз `nysh case`: індекс за журналом його
+    не бачить, `health(verify=True)` (`cases build`) — бачить і торкає епоху."""
+    _part(space, plivka, "50", "0001.jpg", "0002.jpg", read=["0001.jpg", "0002.jpg"])
+    _fresh()
+    assert OW.hidden("film-005601612") == {"0001", "0002"}
+    side = plivka.parent / "op3-spr-50" / "_source.json"
+    raw = json.loads(side.read_text(encoding="utf-8"))
+    raw["split_from"]["last"] = "0003.jpg"
+    side.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+    os.utime(side, (time.time() + 5, time.time() + 5))
+    got = OW.health(verify=True)
+    assert got["folders_changed_outside"] == 1
+    assert OW.hidden("film-005601612") == {"0001", "0002"}   # кадр 0003 не прочитано справою
+    assert OW.claims_on(plivka, ["0003.jpg"])["0003.jpg"]   # але заява вже бачить 0003
