@@ -2544,8 +2544,8 @@ def _take_many(env: Envelope, items: list[tuple[str, Any]], *, replace: bool,
             continue
         try:
             # Вимогу — лише коли вона є: порожня означає «будь-яку», як досі.
-            got = accept(r.url, sha256=r.sha256, replace=replace,
-                         **({"require": need} if need else {}))
+            kw: dict[str, Any] = {"require": need} if need else {}
+            got = accept(r.url, sha256=r.sha256, replace=replace, **kw)
         except BindingBelow as exc:
             below.append({"label": label, "alignment": exc.label})
             continue
@@ -2972,8 +2972,8 @@ def share_pull(a: SharePullArgs) -> Envelope:
 
         try:
             # Байти звіряються з тим, що обіцяє рядок каталогу.
-            data["imported"] = accept(url, sha256=found[0].sha256, replace=a.force,
-                                      **({"require": a.require} if a.require else {}))
+            req: dict[str, Any] = {"require": a.require} if a.require else {}
+            data["imported"] = accept(url, sha256=found[0].sha256, replace=a.force, **req)
         except AcceptError as exc:
             return fail(str(exc))
         _after_import(env, data["imported"])

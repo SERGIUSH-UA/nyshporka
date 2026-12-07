@@ -53,7 +53,7 @@ def plan(target: str) -> dict[str, Any]:
         if not d.is_dir():
             continue
         (theirs if _is_shared(d) else own).append(name)
-    keys = sorted({str(k) for k in ([sc.get("key")] + list(sc.get("keys") or [])) if k})
+    keys = sorted({str(k) for k in (sc.get("key"), *(sc.get("keys") or [])) if k})
     names = set(theirs)
     imports = [r for r in journal.live_imports()
                if names & set(r.get("runs") or [])

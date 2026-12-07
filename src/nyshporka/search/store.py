@@ -724,7 +724,7 @@ def gone_runs(conn: sqlite3.Connection | None = None) -> list[str]:
     from nyshporka.search import decode as D
 
     own = conn is None
-    c = connect(readonly=True) if own else conn
+    c: sqlite3.Connection = connect(readonly=True) if conn is None else conn
     try:
         names = [str(r) for (r,) in c.execute("select run from runs")]
     finally:

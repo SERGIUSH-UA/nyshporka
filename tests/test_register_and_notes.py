@@ -695,7 +695,7 @@ def test_volume_after_shifra_goes_to_its_own_field(space: Path) -> None:
 
 
 def test_dash_tail_that_is_not_a_range_is_refused(space: Path) -> None:
-    with pytest.raises(R.RegisterError, match="т. 3"):
+    with pytest.raises(R.RegisterError, match=r"т. 3"):
         R.parse_shifra("ДАХмО 226-79-2719-3")
     # діапазон справ — як і був
     assert R.parse_shifra("RGIA 592-25-926-929").spr == "926"

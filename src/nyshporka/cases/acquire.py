@@ -264,8 +264,9 @@ def record_fetch(case_dir: Path, res: Any, *, source: str, ref: str, url: str = 
         if len(parts) > 1:
             # Знаменник теки — сума томів, а не останній узятий.
             proms = [p.get("promised") for p in parts]
-            if all(isinstance(x, int) for x in proms):
-                passport["frames_promised"] = sum(int(x) for x in proms)
+            nums = [x for x in proms if isinstance(x, int)]
+            if len(nums) == len(proms):
+                passport["frames_promised"] = sum(nums)
     passport.update(extra or {})
     patch_meta(case_dir, passport)
     return verdict

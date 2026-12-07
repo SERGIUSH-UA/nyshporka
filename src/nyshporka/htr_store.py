@@ -1847,11 +1847,10 @@ def resolve_scan_how(name: str, page: str) -> tuple[Path, int, str] | None:
     if info is None:
         # Сторінка голосу без запису в його меті — кадр той самий, що в
         # базового прогону справи (відгук №38): шукаємо там, під його іменем.
-        base = voice_base(name, meta)
-        if base:
-            stem = Path(page).stem
-            bpage = stem_pages(base).get(stem) or page
-            return resolve_scan_how(base, bpage)
+        vbase = voice_base(name, meta)
+        if vbase:
+            bpage = stem_pages(vbase).get(Path(page).stem) or page
+            return resolve_scan_how(vbase, bpage)
         return None
     orient = int(info.get("orient") or 0)
     # junction-safe: див. `under_raw` — `.resolve()` тут відкидав увесь ф.196
