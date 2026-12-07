@@ -62,7 +62,7 @@ REELS_NAME = "reels.json"
 #: Версія формату індексу: змінилась — індекс перебудовується.
 INDEX_VERSION = 2
 #: Версія кешу сховного: змінились правила — відповіді рахуються наново.
-LIVE_VERSION = 2
+LIVE_VERSION = 3
 #: Глибина обходу `data/raw`: `bess_early/anrm_88/film-…`, `anrm/f205_films/…`.
 DEPTH = 3
 
@@ -181,9 +181,15 @@ def family_of(model: str) -> str:
 
 
 def families_of(model_field: str) -> frozenset[str]:
-    """Родини прогону: складене ім'я «Писар + Дяк» (`a.pt+diak_v4`) — обидві."""
-    got = {family_of(m) for m in str(model_field or "").split("+") if m.strip()}
-    return frozenset(got or {"?"})
+    """Родина голосу прогону — одна: те, що після ОСТАННЬОГО «+».
+
+    Прогін доданого голосу (`--with`) пише в меті `pysar_cyr_v31.pt+diak_v16`:
+    перша частина — модель рядків основного прогону, голос — друга (так само
+    `train.cut.model_voice`, `share.bundle`). Дві родини з такого імені дали б
+    прогонові Дяка право ховати Писаря тієї самої плівки (рецензія 07.12:
+    ~1 тис. живих сторінок на трьох плівках)."""
+    last = str(model_field or "").rsplit("+", 1)[-1].strip()
+    return frozenset({family_of(last) if last else "?"})
 
 
 def reel_of(meta: dict[str, Any], dirname: str = "") -> tuple[str, str]:

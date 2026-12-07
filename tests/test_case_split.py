@@ -52,7 +52,7 @@ def _run(space: Path, name: str, d: Path, *, key: str, voice: bool = False) -> P
             (out / f"{Path(n).stem}.lines.json").write_text("{}", encoding="utf-8")
     (out / "_htr_meta.json").write_text(json.dumps({
         "case_dir": f"data/raw/{OLD}", "case_key": key, "frames_total": len(names),
-        "model": "diak_cyr_v4.mlmodel" if voice else "pysar_cyr_v17.pt",
+        "model": "pysar_cyr_v31.pt+diak_v16" if voice else "pysar_cyr_v31.pt",
         "engine": "kraken" if voice else "parseq", "script": "cyrillic",
         "done": len(names) if voice else True, "stages_total": {"seg": 99.0},
         "failed": ["0005.jpg"], "pages": {n: {"lines": 1} for n in names},
@@ -307,7 +307,7 @@ def _druha_plivka(space: Path) -> tuple[Path, list[tuple[str, str, str]]]:
         (run / f"{Path(n).stem}.txt").write_text(f"друга плівка {n}\n", encoding="utf-8")
     (run / "_htr_meta.json").write_text(json.dumps({
         "case_dir": f"data/raw/{rel}", "case_key": "RGIA/592/25/930", "frames_total": 4,
-        "model": "pysar_cyr_v17.pt", "script": "cyrillic", "done": True,
+        "model": "pysar_cyr_v31.pt", "script": "cyrillic", "done": True,
         "pages": {f"{i:04d}.jpg": {"lines": 1} for i in range(1, 5)}}), encoding="utf-8")
     S._RUNS_CACHE = None
     return d, [("930", "0001.jpg", "0002.jpg"), ("931", "0003.jpg", "0004.jpg")]

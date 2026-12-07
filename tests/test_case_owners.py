@@ -38,7 +38,7 @@ def _side(d: Path, **kw: Any) -> None:
 
 
 def _run(space: Path, name: str, case_dir: Path, names: list[str], *,
-         model: str = "pysar_cyr_v17.pt", key: str = "", updated: str = "2026-12-01") -> Path:
+         model: str = "pysar_cyr_v31.pt", key: str = "", updated: str = "2026-12-01") -> Path:
     out = space / "reports" / "htr" / name
     out.mkdir(parents=True, exist_ok=True)
     for n in names:
@@ -67,18 +67,19 @@ def plivka(space: Path) -> Path:
     _side(film, dgs="005601612", shifra="ANRM 211-3-film005601612",
           split_into=["ANRM/211/3/50"])
     _run(space, "film-005601612", film, _names(6))
-    _run(space, "film-005601612-diak_v16", film, _names(6), model="diak_cyr_v16.mlmodel")
+    _run(space, "film-005601612-diak_v16", film, _names(6), model="pysar_cyr_v31.pt+diak_v16")
     return film
 
 
 def _part(space: Path, film: Path, spr: str, first: str, last: str, *,
-          read: list[str] | None = None, model: str = "pysar_cyr_v17.pt") -> Path:
+          read: list[str] | None = None, model: str = "pysar_cyr_v31.pt") -> Path:
     d = frames(space, f"anrm_211/op3-spr-{spr}", 0)
-    _side(d, shifra=f"ANRM 211-3-{spr}", dgs="005601612",
+    dgs = json.loads((film / "_source.json").read_text(encoding="utf-8")).get("dgs") or ""
+    _side(d, shifra=f"ANRM 211-3-{spr}", dgs=dgs,
           split_from={"dir": str(film.relative_to(space)).replace("\\", "/"),
                       "first": first, "last": last})
     if read is not None:
-        _run(space, f"op3-spr-{spr}" + ("" if model.startswith("pysar") else "-diak_v16"),
+        _run(space, f"op3-spr-{spr}" + ("" if "+" not in model else "-" + model.rsplit("+", 1)[-1]),
              d, read, model=model, key=f"ANRM/211/3/{spr}")
     return d
 
@@ -98,6 +99,39 @@ def test_chastyna_zabyraie_lyshe_svoi_storinky_svoiei_rodyny(space: Path, plivka
     assert OW.live_pages("film-005601612") == {"0003", "0004", "0005", "0006"}
     assert OW.stamp_suffix("op3-spr-50") == ""
     assert OW.stamp_suffix("film-005601612").startswith("|o:")
+
+
+@pytest.mark.parametrize(("model", "family"), [
+    ("pysar_cyr_v31.pt", "pysar"),
+    ("pysar_cyr_v31.pt+diak_v16", "diak"),
+    ("pysar_cyr_v31.pt+logofet_ro_v11", "logofet"),
+    ("pysar_cyr_v19.pt+skryba_pp_v3", "skryba"),
+    ("skryba_pp_v5", "skryba"),
+    ("regent_v6.safetensors", "regent"),
+])
+def test_rodyna_holosu_z_zhyvykh_imen_modelei(space: Path, model: str, family: str) -> None:
+    # Складене ім'я — модель рядків основного прогону + голос: родина ОДНА, голосу.
+    assert OW.families_of(model) == {family}
+
+
+def test_skladenyi_holos_ne_khovaie_pysaria_plivky(space: Path) -> None:
+    # Рецензія 07.12 (R1): новіший `pysar…+logofet` мав родини {pysar, logofet}
+    # і за родиною pysar перемагав Писаря плівки — той ховався цілим.
+    film = frames(space, "anrm_211/film-005605308", 4)
+    _side(film, dgs="005605308", shifra="ANRM 211-5-film005605308", split_into=["ANRM/211/5/9"])
+    _run(space, "film-005605308", film, _names(4), updated="2026-11-01")
+    _run(space, "film-005605308-logofet_ro_v11", film, _names(4),
+         model="pysar_cyr_v31.pt+logofet_ro_v11", updated="2026-12-05")
+    _run(space, "film-005605308-diak_v16", film, _names(4),
+         model="pysar_cyr_v31.pt+diak_v16", updated="2026-12-06")
+    _part(space, film, "9", "0001.jpg", "0002.jpg", read=["0001.jpg", "0002.jpg"],
+          model="pysar_cyr_v31.pt+diak_v16")
+    _fresh()
+
+    assert OW.hidden("film-005605308") == frozenset()
+    assert OW.hidden("film-005605308-logofet_ro_v11") == frozenset()
+    # Дяка справа несе на 0001–0002 — лише там Дяк плівки сховано
+    assert OW.hidden("film-005605308-diak_v16") == {"0001", "0002"}
 
 
 def test_dosylka_z_toiu_samoiu_kotushkoiu_zabyraie_za_nomeramy(space: Path) -> None:

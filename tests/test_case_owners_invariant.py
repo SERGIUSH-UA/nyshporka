@@ -56,7 +56,7 @@ def _films(space: Path) -> tuple[Path, Path]:
     REG.describe(f2, shifra="ЦДІАК 127-1012-538", dgs=F2_DGS)
     names1 = [f"{i:04d}.jpg" for i in range(1, 9)]
     _run(space, f"film-{F1_DGS}", f1, names1, "pysar_cyr_v31.pt")
-    _run(space, f"film-{F1_DGS}-diak_v10", f1, names1, "diak_cyr_v10.mlmodel")
+    _run(space, f"film-{F1_DGS}-diak_v10", f1, names1, "pysar_cyr_v31.pt+diak_v10")
     _run(space, f"film-{F2_DGS}", f2, [f"{i:04d}.jpg" for i in range(1, 5)],
          "pysar_cyr_v31.pt")
     db.rebuild(rescan=True)
