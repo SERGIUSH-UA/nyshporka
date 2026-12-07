@@ -1009,6 +1009,38 @@ def test_sync_propuskaie_kotushku_z_chytachem_za_shyfroiu_promizhku(space: Path,
         assert env.data["film_runs"] == 0
 
 
+@pytest.mark.parametrize("z_pulom", [False, True])
+def test_sync_ne_trymaie_chytach_z_inshoho_rolyka(space: Path, z_pulom: bool) -> None:
+    """Читач за шифрою проміжку, чия тека стоїть лише на ІНШІЙ котушці
+    (продовження справи на сусідній плівці), `--sync` не тримає; читач без
+    записаного походження (пул) тримає й далі (рецензія 3, X16)."""
+    from nyshporka import ops as O
+
+    film = frames(space, "anrm_211/film-005601700", 4)
+    _side(film, dgs="005601700", shifra="ANRM 211-3-film005601700", repo="ANRM",
+          split_into=["ANRM/211/3/62"])
+    (film / "_cards").mkdir()
+    (film / "_cards" / "map.json").write_text(json.dumps([
+        {"spr": "211-3-60", "first": "0001.jpg", "last": "0003.jpg"},
+        {"spr": "-", "first": "0004.jpg", "last": "0004.jpg"}]), encoding="utf-8")
+    _run(space, "film-005601700", film, _names(4))
+    _supersede(space, "film-005601700")
+    other = frames(space, "anrm_211/op3-spr-60", 3)
+    _side(other, dgs="005601699", shifra="ANRM 211-3-60", repo="ANRM")
+    _run(space, "op3-spr-60", other, _names(3), key="ANRM/211/3/60")
+    if z_pulom:
+        _pool_run(space, "anrm_211_3_60", "ANRM/211/3/60", 2)
+    _fresh()
+    env = O.call("cases.owners", {"sync": True, "all": True, "dry_run": True})
+    assert env.ok, env.error
+    if z_pulom:
+        assert [g["readers"] for g in env.data["held_gap"]] == [["anrm_211_3_60"]]
+        assert env.data["superseded_stripped"] == 0
+    else:
+        assert env.data["held_gap"] == []
+        assert env.data["superseded_stripped"] == 1
+
+
 @pytest.mark.parametrize("prapor", [False, True])
 def test_sync_ne_voskreshuie_shmatok_spravy_chytanoi_deinde(space: Path, prapor: bool) -> None:
     """Тека-шматок «X (частина A)» зі старим `superseded`, а справу X цілою
