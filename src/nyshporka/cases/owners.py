@@ -274,6 +274,40 @@ def families_of(model_field: str) -> frozenset[str]:
     return frozenset({family_of(last) if last else "?"})
 
 
+#: Розширення файлів ваг, які відкидаються з імені моделі.
+_MODEL_EXT = (".pt", ".pth", ".mlmodel", ".safetensors", ".onnx", ".bin", ".ckpt")
+#: Лінії з різними іменами, що є однією лінією (Дяк: `diak_v16` і `diak_cyr_v6`).
+_LINE_ALIASES = {"diak_cyr": "diak"}
+
+
+@functools.lru_cache(maxsize=4096)
+def voice_of(model_field: str) -> tuple[str, int | None]:
+    """Лінія й версія голосу прогону: ім'я моделі (після останнього «+») без
+    `_vN` і розширення, і N. Версію не розібрано — `None`.
+
+    🔴 Порівнювати можна лише версії однієї ЛІНІЇ (рішення координатора,
+    рецензія 2): номер у межах родини дає хибний порядок (`skryba_f792_v6`
+    kraken проти бойового `skryba_pp_v5`), а дата прогону як тай-брейк на
+    живому відкрила б ≈402 тис. сторінок."""
+    last = str(model_field or "").rsplit("+", 1)[-1].strip()
+    name = Path(last).name.lower()
+    for ext in _MODEL_EXT:
+        if name.endswith(ext):
+            name = name[: -len(ext)]
+            break
+    m = re.fullmatch(r"(.+?)_v(\d+)", name)
+    if not m:
+        return (name or "?", None)
+    return (_LINE_ALIASES.get(m.group(1), m.group(1)), int(m.group(2)))
+
+
+def not_older(a: tuple[str, int | None], b: tuple[str, int | None]) -> bool:
+    """Голос `a` не старший за `b`: та сама лінія, обидві версії розібрано, a ≥ b.
+
+    Різні лінії чи нерозібрана версія — `False`: порядку немає, живуть обидва."""
+    return a[0] == b[0] and a[1] is not None and b[1] is not None and a[1] >= b[1]
+
+
 def reel_of(meta: dict[str, Any], dirname: str = "") -> tuple[str, str]:
     """Ідентичність котушки теки: (`DGS:<9>` | `MF:<7>` | ``, звідки).
 
@@ -1093,6 +1127,8 @@ class RunInfo:
     updated: str
     key: str
     shared: bool
+    #: лінія й версія голосу (`voice_of`)
+    voice: tuple[str, int | None] = ("?", None)
 
 
 @dataclass
@@ -1125,7 +1161,8 @@ def _runs_from_rows(rows: list[dict[str, Any]], idx: Index, marker: Any) -> Runs
             key = str(r.get("case_canon") or "") or str(r.get("case_key") or "").strip()
         info = RunInfo(name=name, folder=folder, families=families_of(str(r.get("model") or "")),
                        superseded=bool(r.get("superseded")), updated=str(r.get("updated") or ""),
-                       key=key, shared=bool(r.get("shared")))
+                       key=key, shared=bool(r.get("shared")),
+                       voice=voice_of(str(r.get("model") or "")))
         out.by_name[name] = info
         if folder:
             out.by_folder.setdefault(folder, []).append(name)
@@ -2317,6 +2354,28 @@ def sync(*, reel: str = "", series: str = "", dry_run: bool = False) -> dict[str
     return out
 
 
+def _held(r: _Reel, rs: Runs, no: Any, fam: str, voice: tuple[str, int | None]) -> bool:
+    """Чи кадр (родина) несе сторінка справи з непорожнім `.txt` того самого голосу
+    — тієї самої лінії й не старшої версії (`--drop-run`, рецензія 2, N2).
+
+    Різні лінії однієї родини, нерозібрана версія, порожня сторінка — ні.
+    Покриття з декларації (`coverage`) сюди не входить: без зсуву кадрів не
+    довести, що читач має текст саме цього кадру."""
+    from nyshporka import htr_store as S
+
+    root = S.htr_root()
+    for c, stem in r.case_runs.get(no, []):
+        try:
+            if (root / c / f"{stem}.txt").stat().st_size <= 0:
+                continue
+        except OSError:
+            continue
+        info = rs.by_name.get(c)
+        if info is not None and fam in info.families and not_older(info.voice, voice):
+            return True
+    return False
+
+
 def drop_run(run: str, *, dry_run: bool = False) -> dict[str, Any]:
     """Прибрати прогін плівки з диска й стору — лише коли він нічого не несе.
 
@@ -2357,12 +2416,15 @@ def drop_run(run: str, *, dry_run: bool = False) -> dict[str, Any]:
         if rf[0] not in cache:
             cache[rf[0]] = _compute_reel(rf[0], idx, rs)
         r = cache[rf[0]]
-        alive = [c for c, _stem in r.case_runs.get(rf[1], []) if (S.htr_root() / c).is_dir()]
-        if not alive and not _decl_cover(r, rf[1]):
+        if not all(_held(r, rs, rf[1], v, info.voice) for v in info.families):
             bare.append(stem)
     if bare:
-        raise OwnersError(f"{len(bare)} сторінок «{run}» не мають читання справи "
-                          f"(напр. «{bare[0]}»): текст пропав би")
+        raise OwnersError(
+            f"{len(bare)} сторінок «{run}» не мають читання справи з непорожнім текстом "
+            f"тієї самої лінії моделі й не старшої версії ({info.voice[0]} "
+            f"v{info.voice[1] if info.voice[1] is not None else '?'}; напр. «{bare[0]}»): "
+            f"зняття стерло б новіше чи єдине читання. Декларація покриття без зсуву "
+            f"доказом не є")
     out = {"run": run, "dry_run": dry_run, "pages": len(texts | set(by_stem)),
            "warning": "зняття розбивки чи склейки цього тексту вже не поверне"}
     if dry_run:

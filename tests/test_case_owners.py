@@ -719,6 +719,100 @@ def test_drop_run_bez_chytannia_spravy_vidmovliaie(space: Path, plivka: Path) ->
     assert not env.ok and "не мають читання справи" in env.error
 
 
+@pytest.mark.parametrize(("model", "want"), [
+    ("pysar_cyr_v31.pt", ("pysar_cyr", 31)),
+    ("pysar_cyr_v31.pt+diak_v16", ("diak", 16)),
+    ("diak_cyr_v6.safetensors", ("diak", 6)),
+    ("skryba_f792_v6.mlmodel", ("skryba_f792", 6)),
+    ("skryba_pp_v3.safetensors", ("skryba_pp", 3)),
+    ("pysar_x18_v1.pt", ("pysar_x18", 1)),
+    ("logofet_ro_v2.safetensors", ("logofet_ro", 2)),
+    ("models/regent_v6.safetensors", ("regent", 6)),
+    ("pysar_cyr.pt", ("pysar_cyr", None)),
+    ("", ("?", None)),
+])
+def test_linia_i_versiia_holosu(model: str, want: tuple[str, int | None]) -> None:
+    from nyshporka.cases import owners
+
+    assert owners.voice_of(model) == want
+
+
+def test_ne_starshyi_lyshe_v_mezhakh_linii() -> None:
+    from nyshporka.cases import owners as OW
+
+    assert OW.not_older(("pysar_cyr", 31), ("pysar_cyr", 31))         # рівна — не старший
+    assert OW.not_older(("pysar_cyr", 32), ("pysar_cyr", 31))
+    assert not OW.not_older(("pysar_cyr", 19), ("pysar_cyr", 31))
+    assert not OW.not_older(("skryba_f792", 6), ("skryba_pp", 3))     # різні лінії
+    assert not OW.not_older(("skryba_pp", 3), ("skryba_f792", 6))
+    assert not OW.not_older(("pysar_cyr", None), ("pysar_cyr", 31))   # версію не розібрано
+    assert not OW.not_older(("pysar_cyr", 31), ("pysar_cyr", None))
+
+
+@pytest.mark.parametrize(("model", "ok"), [
+    ("pysar_cyr_v19.pt", False),     # старіше читання справи проти новішого плівки
+    ("pysar_x18_v1.pt", False),      # інша лінія тієї самої родини
+    ("pysar_cyr.pt", False),         # версію не розібрано
+    ("pysar_cyr_v31.pt", True),      # та сама версія
+    ("pysar_cyr_v32.pt", True),      # новіша
+])
+def test_drop_run_lyshe_nad_tiieiu_zh_liniieiu_ne_starshoiu(space: Path, plivka: Path,
+                                                             model: str, ok: bool) -> None:
+    """Рецензія 2, N2: `--drop-run` стер би єдину копію новішого читання плівки,
+    бо прогін справи старішого Писаря (чи іншої лінії) ховає її цілим."""
+    from nyshporka import ops as O
+
+    _part(space, plivka, "50", "0001.jpg", "0006.jpg", read=_names(6), model=model)
+    _fresh()
+    assert OW.hidden("film-005601612") == {f"{i:04d}" for i in range(1, 7)}
+    env = O.call("cases.owners", {"drop_run": "film-005601612", "dry_run": True})
+    if ok:
+        assert env.ok and env.data["pages"] == 6, env.error
+    else:
+        assert not env.ok
+        assert "6 сторінок «film-005601612» не мають читання справи з непорожнім текстом" \
+            in env.error
+
+
+def test_drop_run_porozhnia_storinka_spravy_ne_dokaz(space: Path, plivka: Path) -> None:
+    from nyshporka import ops as O
+
+    _part(space, plivka, "50", "0001.jpg", "0006.jpg", read=_names(6))
+    (space / "reports/htr/op3-spr-50/0003.txt").write_text("", encoding="utf-8")
+    _fresh()
+    env = O.call("cases.owners", {"drop_run": "film-005601612", "dry_run": True})
+    assert not env.ok
+    assert "1 сторінок «film-005601612» не мають читання справи" in env.error
+    assert "«0003»" in env.error
+
+
+def test_drop_run_deklaratsiia_pokryttia_ne_dokaz(space: Path) -> None:
+    """Покриття з декларації `coverage` ховає плівку, але зняти її не дає:
+    без зсуву кадрів не доведено, що читач має текст саме цих кадрів."""
+    from nyshporka import ops as O
+
+    film = frames(space, "anrm_134/film-005783051", 4)
+    _side(film, dgs="005783051", split_into=["ANRM/134/2/447"])
+    _run(space, "f51", film, _names(4))
+    pool = space / "reports/htr/anrm_134_2_448"
+    pool.mkdir(parents=True)
+    for i in range(1, 5):
+        (pool / f"frame_{i:04d}.txt").write_text("x\n", encoding="utf-8")
+    (pool / "_htr_meta.json").write_text(json.dumps({
+        "case_key": "ANRM/134/2/448", "model": "pysar_cyr_v31.pt",
+        "pages": {f"frame_{i:04d}.jpg": {} for i in range(1, 5)},
+        "shared": {"from": "колега"}}), encoding="utf-8")
+    decl = space / "d.json"
+    decl.write_text(json.dumps({"coverage": [{"dgs": "005783051", "from": 1, "to": 4,
+                                              "key": "ANRM/134/2/448", "why": "map.json"}]}),
+                    encoding="utf-8")
+    OW.declare(decl)
+    _fresh()
+    assert OW.hidden("f51") == {f"{i:04d}" for i in range(1, 5)}
+    env = O.call("cases.owners", {"drop_run": "f51", "dry_run": True})
+    assert not env.ok and "Декларація покриття без зсуву доказом не є" in env.error
+
+
 def test_sync_zdiimaie_superseded_i_perepysuie(space: Path, plivka: Path) -> None:
     from nyshporka import ops as O
     from nyshporka.search import store as ST
