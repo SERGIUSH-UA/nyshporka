@@ -180,10 +180,13 @@ def _mark_dirty(folders: Iterable[str | Path] | None) -> None:
     if folders is None:
         _new_generation()           # повний обхід: старі записи журналу ні до чого
         return
+    # 🔴 Шлях — лексичний (як його бачить простір), не справжній: тека за
+    # junction (`data/raw/anrm_211` → `T:/…/archive`) справжнім шляхом лежить
+    # поза `data/raw`, і журнал викидав її з індексу (рецензія 2, N1).
     lines = []
     for f in folders:
         with contextlib.suppress(OSError, ValueError):
-            lines.append(os.path.realpath(os.path.abspath(str(f))))
+            lines.append(os.path.abspath(str(f)))
     if not lines:
         return
     head, size = _dirty_state()
@@ -667,11 +670,51 @@ def _build_index(prev: dict[str, Any] | None = None) -> dict[str, Any]:
     return {"version": INDEX_VERSION, "folders": folders, "aliases": aliases}
 
 
-def _reachable(raw: Path, d: Path) -> bool:
-    """Чи обхід `_walk` дійшов би до теки `d` (глибина, теки «_»/«.», листи)."""
+def _lexical(raw: Path, d: Path) -> Path | None:
+    """Тека `d` лексичним шляхом під `data/raw` — так, як її бачить `_walk`.
+
+    Шлях журналу вже лексичний; справжній шлях (крізь junction верхнього рівня
+    `data/raw/<архів>` → інший диск) переводиться назад за тими junction'ами.
+    Поза `data/raw` — `None`."""
+    lex = os.path.abspath(d)
+    base = os.path.abspath(raw)
     try:
-        rel = Path(os.path.relpath(os.path.realpath(d), os.path.realpath(raw)))
-    except (OSError, ValueError):
+        if os.path.commonpath([os.path.normcase(lex), os.path.normcase(base)]) \
+                == os.path.normcase(base):
+            return Path(lex)
+    except ValueError:
+        pass
+    real = os.path.normcase(os.path.realpath(lex))
+    try:
+        entries = list(os.scandir(base))
+    except OSError:
+        return None
+    for e in entries:
+        try:
+            top = os.path.normcase(os.path.realpath(e.path))
+        except OSError:
+            continue
+        if top == os.path.normcase(e.path):
+            continue                       # не зв'язок — лексичний шлях і так під raw
+        try:
+            if os.path.commonpath([real, top]) == top:
+                return Path(e.path) / os.path.relpath(real, top)
+        except ValueError:
+            continue
+    return None
+
+
+def _reachable(raw: Path, d: Path) -> bool:
+    """Чи обхід `_walk` дійшов би до теки `d` (глибина, теки «_»/«.», листи).
+
+    Рахується від ЛЕКСИЧНОГО шляху під `data/raw`, як і сам обхід: справжній
+    шлях теки за junction лежить поза `data/raw` (рецензія 2, N1)."""
+    lex = _lexical(raw, d)
+    if lex is None:
+        return False
+    try:
+        rel = Path(os.path.relpath(lex, os.path.abspath(raw)))
+    except ValueError:
         return False
     parts = rel.parts
     if not parts or parts[0] == ".." or len(parts) > DEPTH:
@@ -679,7 +722,7 @@ def _reachable(raw: Path, d: Path) -> bool:
     if any(p.startswith(("_", ".")) for p in parts):
         return False
     names = (*_PASSPORTS, _SPLIT, _JOIN)
-    here = Path(os.path.realpath(raw))
+    here = Path(os.path.abspath(raw))
     for depth, p in enumerate(parts[:-1]):
         here = here / p
         # тека з паспортом глибше першого рівня — лист (див. `_walk`)
@@ -699,11 +742,11 @@ def _apply_dirty(data: dict[str, Any], off: int, size: int) -> None:
     except OSError:
         return
     raw = Path(L.raw_dir())
-    raw_real = os.path.realpath(raw)
     folders: dict[str, dict[str, Any]] = data["folders"]
     aliases: dict[str, str] = data["aliases"]
     for line in dict.fromkeys(x.strip() for x in chunk.splitlines() if x.strip()):
-        d = Path(line)
+        lex = _lexical(raw, Path(line))
+        d = lex if lex is not None else Path(line)
         try:
             real = os.path.normcase(os.path.realpath(d))
         except OSError:
@@ -711,7 +754,7 @@ def _apply_dirty(data: dict[str, Any], off: int, size: int) -> None:
         folders.pop(real, None)
         for k in [k for k, v in aliases.items() if v == real]:
             aliases.pop(k)
-        if not d.is_dir() or not _reachable(raw, d):
+        if lex is None or not d.is_dir() or not _reachable(raw, d):
             continue
         rec = _folder_record(d)
         if rec is None:
@@ -720,8 +763,6 @@ def _apply_dirty(data: dict[str, Any], off: int, size: int) -> None:
         folders[real] = rec
         aliases[real] = real
         aliases[_norm(d)] = real
-        with contextlib.suppress(OSError, ValueError):
-            aliases[_norm(raw / os.path.relpath(os.path.realpath(d), raw_real))] = real
 
 
 def _classify(data: dict[str, Any], reels: dict[str, Any]) -> Index:
