@@ -361,6 +361,40 @@ def test_pokryttia_prefer_lyshe_reader_abo_film(space: Path) -> None:
         OW.declare(decl)
 
 
+def _pool_448(space: Path, model: str) -> None:
+    pool = space / "reports/htr/anrm_134_2_448"
+    pool.mkdir(parents=True)
+    (pool / "frame_0001.txt").write_text("x\n", encoding="utf-8")
+    (pool / "_htr_meta.json").write_text(json.dumps({
+        "case_key": "ANRM/134/2/448", "model": model,
+        "pages": {"frame_0001.jpg": {}}, "shared": {"from": "колега"}}), encoding="utf-8")
+
+
+def _declare_448(space: Path, prefer: str) -> None:
+    decl = space / "d.json"
+    decl.write_text(json.dumps({"coverage": [{
+        "dgs": "005783051", "from": 2, "to": 3, "key": "ANRM/134/2/448", "why": "map.json",
+        "prefer": prefer}]}), encoding="utf-8")
+    OW.declare(decl)
+    _fresh()
+
+
+def test_prefer_reader_khovaie_lyshe_rodyny_chytacha(space: Path) -> None:
+    """`prefer: "reader"` ховає лише родини, які читач має: читач — лише Писар
+    (старий v19), тож Писар плівки в проміжку схований, а Логофет і Дяк плівки
+    живі (рецензія 3, X9 / проба P1)."""
+    film = frames(space, "anrm_134/film-005783051", 4)
+    _side(film, dgs="005783051", split_into=["ANRM/134/2/447"])
+    _run(space, "f51", film, _names(4))
+    _run(space, "f51-logofet_ro_v11", film, _names(4), model="pysar_cyr_v31.pt+logofet_ro_v11")
+    _run(space, "f51-diak_v16", film, _names(4), model="pysar_cyr_v31.pt+diak_v16")
+    _pool_448(space, "pysar_cyr_v19.pt")
+    _declare_448(space, "reader")
+    assert OW.hidden("f51") == {"0002", "0003"}
+    assert OW.hidden("f51-logofet_ro_v11") == frozenset()
+    assert OW.hidden("f51-diak_v16") == frozenset()
+
+
 def test_kartky_ne_zhyvut_u_chytanni_plivky(space: Path, plivka: Path) -> None:
     cards = plivka / "_cards"
     cards.mkdir()
