@@ -1204,6 +1204,28 @@ def _pages(run: str) -> list[str]:
     return [str(k) for k in pages] if isinstance(pages, dict) else []
 
 
+def _text_pages(run: str) -> list[str]:
+    """Сторінки прогону, що мають непорожній `.txt`, — один перелік теки прогону.
+
+    🔴 Лише такі сторінки справи заявляють кадр (рецензія 2, N3): прогін справи,
+    що впав на сторінці, лишає її в меті без тексту, і вона ховала б непорожню
+    сторінку плівки."""
+    from nyshporka import htr_store as S
+
+    d = S._case_dir(run)
+    if d is None:
+        return []
+    full: set[str] = set()
+    try:
+        with os.scandir(d) as it:
+            for e in it:
+                if e.name.endswith(".txt") and e.is_file() and e.stat().st_size > 0:
+                    full.add(e.name[:-4])
+    except OSError:
+        return []
+    return [p for p in _pages(run) if stem_of(p) in full]
+
+
 @dataclass
 class _Reel:
     """Розрахунок однієї котушки: хто читає кожен кадр."""
@@ -1235,7 +1257,7 @@ def _compute_reel(reel: str, idx: Index, rs: Runs) -> _Reel:
             if info.superseded:
                 continue
             out.deps[run] = _meta_stamp(run)
-            for page in _pages(run):
+            for page in _text_pages(run):
                 rf = claim_of(idx, c, page)
                 if rf is None or rf[0] != reel:
                     continue

@@ -687,6 +687,18 @@ def test_chastyna_joined_into_a_skleika_vziala_kadry_z_plivky(space: Path,
     assert OW.hidden("film-005601612") == {"0001", "0002", "0003"}
 
 
+def test_zaiava_kadru_lyshe_storinka_z_tekstom(space: Path, plivka: Path) -> None:
+    """Рецензія 2, N3: прогін справи, що впав на сторінці, лишає її в меті без
+    тексту — така сторінка не ховає непорожню сторінку плівки."""
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg", "0003.jpg"])
+    run = space / "reports" / "htr" / "op3-spr-50"
+    (run / "0002.txt").unlink()                            # тексту немає
+    (run / "0003.txt").write_text("", encoding="utf-8")    # текст порожній
+    _fresh()
+    assert OW.hidden("film-005601612") == {"0001"}
+    assert OW.hidden("film-005601612-diak_v16") == frozenset()
+
+
 def test_drop_run_vidmovliaie(space: Path, plivka: Path) -> None:
     from nyshporka import ops as O
 
@@ -781,9 +793,8 @@ def test_drop_run_porozhnia_storinka_spravy_ne_dokaz(space: Path, plivka: Path) 
     (space / "reports/htr/op3-spr-50/0003.txt").write_text("", encoding="utf-8")
     _fresh()
     env = O.call("cases.owners", {"drop_run": "film-005601612", "dry_run": True})
-    assert not env.ok
-    assert "1 сторінок «film-005601612» не мають читання справи" in env.error
-    assert "«0003»" in env.error
+    # порожня сторінка справи кадру не заявляє (N3): сторінка плівки жива
+    assert not env.ok and "живих сторінок 1" in env.error and "«0003»" in env.error
 
 
 def test_drop_run_deklaratsiia_pokryttia_ne_dokaz(space: Path) -> None:
