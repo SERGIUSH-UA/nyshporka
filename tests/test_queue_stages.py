@@ -168,9 +168,9 @@ def test_status_bere_odyn_znimok_prohoniv(space: Path, chytach: Chytach,
     calls: list[int] = []
     real = S.runs_by_case_dir
 
-    def counted() -> Any:
+    def counted(**kw: Any) -> Any:
         calls.append(1)
-        return real()
+        return real(**kw)
 
     monkeypatch.setattr(S, "runs_by_case_dir", counted)
     env = O.call("queue.status", {})

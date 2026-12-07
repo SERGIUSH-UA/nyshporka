@@ -189,6 +189,13 @@ def _iter_htr_runs(unreadable: list[Unreadable] | None = None,
     """
     if not htr_root().is_dir():
         return
+    films: set[str] | None
+    try:
+        from nyshporka.cases import owners as OW
+
+        films = OW.film_runs()
+    except Exception:
+        films = None
     for meta_path in sorted(htr_root().glob("*/_htr_meta.json")):
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -201,6 +208,11 @@ def _iter_htr_runs(unreadable: list[Unreadable] | None = None,
         if meta.get("superseded"):
             # Прогін збірної теки, розкладеної на справи: його сторінки вже
             # лежать прогонами частин, і порахований ще раз він подвоїв би їх.
+            continue
+        if films is not None and meta_path.parent.name in films:
+            # Прогін плівки — не справа й не «нерозв'язаний» прогін: його живі
+            # сторінки (кадри поза справами) показує окремий підсумок обліку
+            # власників (`cases.owners.health`) у `cases build`.
             continue
         yield meta_path.parent.name, meta
 

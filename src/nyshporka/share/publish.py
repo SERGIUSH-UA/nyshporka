@@ -61,6 +61,13 @@ def resolve_runs(scope: str, *,
             f"«{scope}» не розпізнано як одну справу (знайдено серію: {keys}). "
             "Назвіть справу ключем, напр. DAVO/792/25")
     rows = got.get("rows") or []
+    if got.get("kind") == "run" and any(r.get("plivka") for r in rows):
+        # 🔴 Прогін плівки, чиї сторінки забрали справи: його живе — кадри поза
+        # справами, і під шифрою справи вони б поїхали в пул чужим текстом.
+        raise PublishError(
+            f"«{scope}» — прогін плівки, не справа: її кадри розійшлись по справах "
+            f"(`nysh cases owners --audit`). Віддавайте справи, які їх забрали")
+    rows = [r for r in rows if not r.get("plivka")]
     if not rows:
         raise PublishError(
             f"для «{scope}» прочитаного немає. Що є взагалі: nysh text state")
@@ -136,6 +143,12 @@ def choose_voices(dirs: list[Path], key: str, *,
     keep: list[tuple[Path, dict[str, Any], set[str]]] = []
     want = S._canon_case_key(key) if key else ""
     skip_set = {str(s).strip() for s in skip if str(s).strip()}
+    try:
+        from nyshporka.cases import owners as OW
+
+        films = OW.film_runs()
+    except Exception:
+        films = set()
     own_set = {n for n in own if n}
     bound = S._bound_runs() if want else {}
     own_frames = {S.frames_dir_key(_meta_of(d).get("case_dir"))
@@ -149,9 +162,9 @@ def choose_voices(dirs: list[Path], key: str, *,
             skipped.append({"run": d.name, "why": "чужий прийнятий прогін — його "
                                                   "віддає автор, не ви"})
             continue
-        if meta.get("superseded"):
+        if meta.get("superseded") or d.name in films:
             skipped.append({"run": d.name, "why": "прогін збірної теки, розкладеної "
-                                                  "на справи"})
+                                                  "на справи (читання плівки)"})
             continue
         if meta.get("control_run"):
             skipped.append({"run": d.name, "why": "вимірювальний прогін "

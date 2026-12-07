@@ -285,7 +285,7 @@ def case_info(case_dir: str, *, script_hint: str = "") -> dict[str, Any]:
         guess = guess_script_for_dir(case_dir)
 
     try:
-        runs = S.find_runs_for_case(case_dir) if case_dir else []
+        runs = S.find_runs_for_case(case_dir, all_runs=True) if case_dir else []
     except Exception:
         runs = []
     done = covered(runs)

@@ -143,7 +143,7 @@ def one_moment() -> Iterator[None]:
     """
     from nyshporka import htr_store as S
 
-    tok = _RUNS_NOW.set(S.runs_by_case_dir())
+    tok = _RUNS_NOW.set(S.runs_by_case_dir(all_runs=True))
     try:
         yield
     finally:
@@ -159,7 +159,7 @@ def _judge(w: Where) -> Any:
     C._forget_caches()
     runs = _RUNS_NOW.get()
     return C.judge(w.case_dir, frames=w.frames,
-                   runs=runs if runs is not None else S.runs_by_case_dir())
+                   runs=runs if runs is not None else S.runs_by_case_dir(all_runs=True))
 
 
 def case_key(item: dict[str, Any], w: Where) -> str:

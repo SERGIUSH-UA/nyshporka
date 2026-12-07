@@ -228,6 +228,12 @@ def text_index(a: TextIndexArgs) -> Envelope:
             return fail(str(exc))
     else:
         runs = [c["name"] for c in S.list_cases()]
+        # Прогони плівок, чиї сторінки всі забрали справи, у живому переліку
+        # немає — а їхній учорашній рядок у сторі ще може лежати. Повна збірка
+        # переписує й їх (цілими, тобто прибирає): інакше хіт ішов би двічі.
+        live = set(runs)
+        runs += [c["name"] for c in S.list_cases(all_runs=True)
+                 if c.get("plivka") and not c.get("superseded") and c["name"] not in live]
     # 🔴 Для названої справи FTS не оптимізується ніколи: `optimize` зливає ВСІ
     # сегменти стору під замком на запис, і `--rebuild --case X` на сторі в 52 ГБ
     # висів понад дві хвилини (убито), тримаючи замок для наглядачів хмари
