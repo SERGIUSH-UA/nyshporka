@@ -664,6 +664,12 @@ def add_plan(case_dir: str | Path, spec: tuple[str, str, str]) -> Plan:
                                           f"самої справи?) — частина ляже в {p.dir.name}"))
     from nyshporka.cases import owners as OW
 
+    have = [c for c in OW.same_key_claimants(d, p.names, p.key)
+            if p.dir is None or os.path.normcase(c) != os.path.normcase(str(p.dir))]
+    if have:
+        raise SplitError(f"кадри вже заявляє тека справи під тим самим ключем {p.key}: "
+                         f"{have[0]} — друга частина дала б той самий текст двічі. Якщо її "
+                         f"прогони з позначкою superseded — nysh cases owners --sync")
     try:
         same = OW.refuse_overlap(d, p.names, exclude=[p.dir],
                                  key_of={n: p.key for n in p.names})

@@ -1979,7 +1979,7 @@ ALL_R = {"frame_0002", "frame_0003", "frame_0004", "frame_0005"}
 @pytest.mark.parametrize(("reader_model", "film_words", "reader_words", "hid_r", "hid_p"), [
     ("pysar_cyr_v19.pt", 10, 10, ALL_R, set()),      # плівка новіша, не бідніша
     ("pysar_cyr_v19.pt", 9, 10, ALL_R, set()),       # 0,9 ≥ поріг 0,85
-    ("pysar_cyr_v19.pt", 8, 10, set(), ALL_P),       # 0,8 — бідніша: читач лишається
+    ("pysar_cyr_v19.pt", 8, 10, set(), set()),       # 0,8 — новіша, але бідніша: обидві
     ("pysar_cyr_v31.pt", 10, 10, set(), ALL_P),      # рівні версії — читач, частина схована
     ("pysar_cyr_v31.pt", 10, 8, set(), set()),       # рівні, читач бідніший — обидва
     ("pysar_cyr_v32.pt", 10, 10, set(), ALL_P),      # читач новіший
@@ -2032,11 +2032,11 @@ def test_krok_b_zapys_skhovyshcha_storinok_ne_khovaietsia(space: Path) -> None:
     pf.write_text(json.dumps({"key": K448, "pages": {"frame_0003.jpg": {"scan": "frame_0003.jpg"}},
                               "records": [{"scans": ["0004.jpg"]}]}), encoding="utf-8")
     _fresh()
-    # к.2 ↔ frame_0003 (запис): читач живий, частина к.2 схована
+    # к.2 ↔ frame_0003 (запис): читача не сховано; частина новіша — теж жива
     # к.3 ↔ frame_0004: частина 0003 новіша — читача сховано
     # к.4: запис на сторінці частини 0004 — частина жива, читача frame_0005 сховано
     assert OW.hidden("anrm_134_2_448") == {"frame_0002", "frame_0004", "frame_0005"}
-    assert OW.hidden("p448") == {"0002"}
+    assert OW.hidden("p448") == frozenset()
 
 
 def test_krok_b_linii_okremo(space: Path) -> None:
@@ -2347,3 +2347,21 @@ def test_krok_b_whatis_i_manifest(space: Path) -> None:
     m, run_dirs, _frames, _details = PUB.build_manifest(K448)
     assert {d.name for d in run_dirs} == {"anrm_134_2_448", "p448"}
     assert m.decode["pages"] == 4
+
+
+def test_krok_b_add_part_tsei_samyi_kliuch_vidmova(space: Path) -> None:
+    """Кадри вже заявляє частина під тим самим ключем (прогін ще superseded):
+    друга частина того самого тексту — відмова, порада `--sync`."""
+    from nyshporka.cases import split as SPL
+
+    film = _krok_b(space)
+    meta_f = space / "reports/htr/p448/_htr_meta.json"
+    m = json.loads(meta_f.read_text(encoding="utf-8"))
+    m["superseded"] = True
+    meta_f.write_text(json.dumps(m), encoding="utf-8")
+    side = json.loads((film / "_source.json").read_text(encoding="utf-8"))
+    side["split_into"] = ["ANRM/134/2/447"]
+    (film / "_source.json").write_text(json.dumps(side), encoding="utf-8")
+    _fresh()
+    with pytest.raises(SPL.SplitError, match="тим самим ключем"):
+        SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))

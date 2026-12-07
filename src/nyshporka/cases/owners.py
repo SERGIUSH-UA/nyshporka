@@ -1633,7 +1633,8 @@ def _align_reel(reel: str, out: _Reel, idx: Index, rs: Runs) -> None:
     сторінка частини P під ключем справи, коли версія P новіша, P не бідніша
     (`NOT_POORER`) і про сторінку читача сховище сторінок нічого не знає.
     Інакше, щоб під ключем жило ОДНЕ читання, ховається сторінка P — лише якщо
-    читач не порожній і не бідніший за неї, а сама вона не має запису сховища
+    версія читача не старша, читач не порожній і не бідніший за неї (новіша, але
+    бідніша частина не ховається: її сторінку могли вже шукати), а сама вона не має запису сховища
     (до кроку Б цей текст плівки ховала декларація `prefer: "reader"`). Жодна
     умова — живуть обидві. Інші лінії й нерозібрана версія — не чіпаються."""
     for rec in _align_recs(idx):
@@ -1666,7 +1667,7 @@ def _align_reel(reel: str, out: _Reel, idx: Index, rs: Runs) -> None:
                 if vp > vr and s.casefold() not in prot and not_poorer(tp, tr):
                     verdict = AL_READER
                     out.align_hide.add((r, s))
-                elif tr > 0 and pst.casefold() not in prot and not_poorer(tr, tp):
+                elif vr >= vp and tr > 0 and pst.casefold() not in prot and not_poorer(tr, tp):
                     verdict = AL_PART
                     out.align_hide.add((p, pst))
                 else:
@@ -2127,6 +2128,33 @@ def o_part(stamp: str) -> str:
 
 
 # ── заяви для операцій ───────────────────────────────────────────────────────
+def same_key_claimants(folder: str | Path, names: list[str], key: str) -> list[str]:
+    """Теки справ під ключем `key`, що вже заявляють хоч один із кадрів `names`
+    теки `folder` — і тоді, коли їхні прогони ще з позначкою `superseded`
+    (`split.add_part`: друга частина того самого тексту під тим самим ключем
+    дала б дубль, щойно `--sync` зніме позначку)."""
+    idx = index()
+    real = folder_of(str(folder), idx) or _real(folder)
+    if real not in idx.folders:
+        return []
+    want = {to_reel(idx, real, n) for n in names}
+    ck = _canon_key(key)
+    out: list[str] = []
+    for reel in {rf[0] for rf in want}:
+        for c in sorted(_reel_claimants(idx, reel)):
+            crec = idx.folders.get(c) or {}
+            if crec.get("kind") != KIND_CASE:
+                continue
+            sh = _PART_TAIL.sub("", str(crec.get("shifra") or "")).strip()
+            if not sh or _canon_key(sh) != ck:
+                continue
+            # імена кадрів плівки (заява розкладки — проміжком імен плівки) і самої
+            # теки (склейка — своїми іменами)
+            if any(claim_of(idx, c, n) in want for n in [*names, *_frame_names(c)])                     and c not in out:
+                out.append(c)
+    return out
+
+
 def claims_on(folder: str | Path, names: list[str], *, exclude: Iterable[str] = ()
               ) -> dict[str, list[dict[str, Any]]]:
     """Хто з тек справ забирає кадри `names` теки `folder`: кадр → [{dir, runs}].
