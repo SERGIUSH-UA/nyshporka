@@ -3827,8 +3827,7 @@ class CasesOwnersArgs(BaseModel):
 @op("cases.owners", summary="Власники кадрів котушок: хто з читань кадру живе в пошуку",
     args=CasesOwnersArgs, mutates=True, long=True,
     skill="take-delivery",
-    when="після розкладок і склейок — чи нема дублів і кадрів без читання; "
-         "декларація дзеркал MF↔DGS; прибрати прогін плівки, який усе віддав справам")
+    when="дублі чи кадри без читання після розкладок; дзеркала MF↔DGS; зняти прогін плівки")
 def cases_owners(a: CasesOwnersArgs) -> Envelope:
     """Облік власника кадру (`cases.owners`): читання справи живе завжди,
     читання плівки — лише там, де справи цього кадру немає.

@@ -1409,8 +1409,10 @@ def audit(*, reel: str = "", series: str = "", examples: int = 20) -> dict[str, 
                         has_text[k] = True
                         if stem_of(page) not in hid:
                             live.setdefault(k, []).append((run, f, False))
-                        elif v not in (data.cover.get(rf[1], set())
-                                       | _decl_cover(data, rf[1])):
+                        elif not info.superseded and v not in (
+                                data.cover.get(rf[1], set()) | _decl_cover(data, rf[1])):
+                            # (застарілий superseded — не «інше читання»: це
+                            # текст без живого читання, `zhodnoho_tekst_ye`)
                             counts[A_OTHER] += 1
         for no, case_runs in data.case_runs.items():
             for run in case_runs:
