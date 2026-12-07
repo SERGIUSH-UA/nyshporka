@@ -172,6 +172,34 @@ def test_tretii_riven_i_skanoteka(space: Path) -> None:
     assert "split_journal" not in rec and rec.get("kind", "") == ""
 
 
+def test_teky_pid_pasportom_arkhivu_vydno(space: Path) -> None:
+    # Рецензія 07.12 (B3): `data/raw/rgia_592/_source.json` робив теку архіву
+    # листом обходу — 186 підтек (джерела розкладок і частини) індекс не бачив.
+    arch = space / "data/raw/rgia_592"
+    arch.mkdir(parents=True)
+    _side(arch, source="rgia", title="РДІА ф.592")
+    film = frames(space, "rgia_592/film-004417081", 4)
+    _side(film, dgs="004417081", split_into=["RGIA/592/1/5"])
+    _run(space, "rgia-film", film, _names(4), updated="2026-11-01")
+    part = frames(space, "rgia_592/op1-spr-5", 0)
+    _side(part, shifra="РДІА 592-1-5",
+          split_from={"dir": "data/raw/rgia_592/film-004417081",
+                      "first": "0001.jpg", "last": "0003.jpg"})
+    _run(space, "rgia-op1-spr-5", part, ["0001.jpg", "0002.jpg", "0003.jpg"])
+    meta = space / "reports/htr/rgia-film/_htr_meta.json"
+    m = json.loads(meta.read_text(encoding="utf-8"))
+    m["superseded"] = True        # позначка старої розкладки — до обліку власників
+    meta.write_text(json.dumps(m), encoding="utf-8")
+    _fresh()
+
+    idx = OW.index()
+    assert (idx.folders[os.path.normcase(os.path.realpath(film))]["kind"]) == OW.KIND_FILM
+    # застарілий superseded такої плівки теж рахується й знімається `--sync`
+    assert OW.health()["legacy_superseded"] == 1
+    assert OW.sync()["superseded_stripped"] == 1
+    assert OW.hidden("rgia-film") == {"0001", "0002", "0003"}
+
+
 def test_junction_odna_teka_dvoma_shliakhamy(space: Path, tmp_path: Path) -> None:
     _winapi = pytest.importorskip("_winapi")
     real_root = tmp_path / "archive_T"

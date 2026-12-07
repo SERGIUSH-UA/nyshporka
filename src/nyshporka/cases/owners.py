@@ -60,7 +60,7 @@ LIVE_NAME = "owners_live.json"
 #: Декларації людини: дзеркала MF↔DGS і покриття рівня справи.
 REELS_NAME = "reels.json"
 #: Версія формату індексу: змінилась — індекс перебудовується.
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 #: Версія кешу сховного: змінились правила — відповіді рахуються наново.
 LIVE_VERSION = 3
 #: Глибина обходу `data/raw`: `bess_early/anrm_88/film-…`, `anrm/f205_films/…`.
@@ -462,8 +462,12 @@ def _folder_record(d: Path) -> dict[str, Any] | None:
 def _walk(raw: Path) -> Iterable[Path]:
     """Теки з паспортом чи журналом під `data/raw` — до `DEPTH` рівнів.
 
-    Тека з паспортом — лист: у теки кадрів не спускаємось. Підтеки з «_» і «.»
-    (`_cards`, кеші) — не теки справ."""
+    Тека з паспортом глибше першого рівня — лист: у теки кадрів не спускаємось
+    (обхід кожної справи перелічив би мільйони кадрів). Тека першого рівня
+    (`data/raw/<архів>`) з паспортом — це паспорт архіву, а не справи: у неї
+    спускаємось (рецензія 07.12: `rgia_592/_source.json` ховав від індексу 186
+    тек — джерела розкладок і частини). Таких тек кілька десятків. Підтеки з «_»
+    і «.» (`_cards`, кеші) — не теки справ."""
     stack: list[tuple[Path, int]] = [(raw, 0)]
     names = (*_PASSPORTS, _SPLIT, _JOIN)
     while stack:
@@ -477,6 +481,8 @@ def _walk(raw: Path) -> Iterable[Path]:
             p = Path(e.path)
             if any(os.path.isfile(os.path.join(e.path, n)) for n in names):
                 yield p
+                if depth == 0 and DEPTH > 1:
+                    stack.append((p, depth + 1))
                 continue
             if depth + 1 < DEPTH:
                 stack.append((p, depth + 1))
