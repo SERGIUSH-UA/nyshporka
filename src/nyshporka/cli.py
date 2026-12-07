@@ -2557,6 +2557,74 @@ def cases_list_cmd(
                       f"{'; '.join(env.stale.reasons[:2])} — nysh cases build[/muted]")
 
 
+@cases_app.command("owners")
+def cases_owners_cmd(
+    audit: bool = typer.Option(False, "--audit", help="звіт: хто читає кожен кадр котушок"),
+    sync: bool = typer.Option(False, "--sync",
+                              help="перевести облік на власників і переписати прогони плівок"),
+    all_: bool = typer.Option(False, "--all", help="для --sync: усі котушки"),
+    reel: str = typer.Option("", "--reel", help="котушка: DGS, MF або тека"),
+    series: str = typer.Option("", "--series", help="фонд/опис: «ANRM 211-3»"),
+    drop_run: str = typer.Option("", "--drop-run",
+                                 help="прибрати прогін плівки, усі сторінки якого несуть справи"),
+    declare: str = typer.Option("", "--declare",
+                                help="файл декларацій: дзеркала MF↔DGS, покриття справою"),
+    dry: bool = typer.Option(False, "--dry-run", help="лише показати, що буде зроблено"),
+    as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
+) -> None:
+    """Власники кадрів котушок: читання справи живе завжди, читання плівки —
+    лише на кадрах, яких не забрала жодна справа.
+
+    Перехід: --audit → --declare → --sync --dry-run → --sync --all.
+    """
+    from rich.markup import escape as _e
+
+    from nyshporka import ops as O
+    from nyshporka.cli_emit import answer, notes
+
+    env = O.call("cases.owners", {"audit": audit, "sync": sync, "all": all_, "reel": reel,
+                                  "series": series, "drop_run": drop_run, "declare": declare,
+                                  "dry_run": dry})
+    if answer(env, as_json):
+        return
+    d = env.data or {}
+    tail = " · проба, нічого не змінено" if d.get("dry_run") else ""
+    if declare:
+        console.print(f"декларації: додано {d.get('added', 0)}, знято {d.get('removed', 0)} · "
+                      f"дзеркал {d.get('mirrors', 0)}, покриттів {d.get('coverage', 0)}{tail}")
+    elif drop_run:
+        console.print(f"прогін {_e(str(d.get('run')))}: сторінок {d.get('pages')} — "
+                      + ("знято б" if d.get("dry_run") else "знято з диска й стору"))
+        console.print(f"  [warn]{_e(str(d.get('warning') or ''))}[/warn]")
+    elif sync:
+        console.print(f"котушок {d.get('reels')} · прогонів плівок {d.get('film_runs')} · "
+                      f"зняти superseded: {d.get('superseded_stripped')}"
+                      + (f" · переписати в сторі: {d.get('store_rewrite')}"
+                         if d.get("store_rewrite") is not None else "")
+                      + (f" · переписано: {d.get('indexed')}" if not d.get("dry_run") else "")
+                      + tail)
+    else:
+        c = d.get("classes") or {}
+        console.print(f"котушок {d.get('reels')} · прогонів плівок {d.get('film_runs')}")
+        console.print("  " + " · ".join(f"{k}: {v}" for k, v in c.items())
+                      + f" · з них читання справи: {d.get('riven_spravy', 0)}")
+        if d.get("sprava_sprava_pairs"):
+            console.print(f"  [err]🔴 справа + справа на тих самих кадрах: "
+                          f"{d['sprava_sprava_pairs']} пар — вирішує людина[/err]")
+            for p in d.get("sprava_sprava") or []:
+                console.print(f"    [muted]{_e(' ↔ '.join(p['dirs']))}: {p['pages']} стор.[/muted]")
+        if d.get("store_mismatch"):
+            console.print(f"  [warn]стор розходиться з обліком: {d['store_mismatch']} прогонів "
+                          f"— nysh cases owners --sync[/warn]")
+        if d.get("journal_runs_missing_n"):
+            console.print(f"  [warn]журнали обіцяють прогонів, яких немає на диску: "
+                          f"{d['journal_runs_missing_n']}[/warn]")
+        if d.get("legacy_superseded"):
+            console.print(f"  [warn]застарілий superseded ще на {d['legacy_superseded']} "
+                          f"прогонах — після декларацій: nysh cases owners --sync --all[/warn]")
+    notes(env)
+
+
 @cases_app.command("split")
 def cases_split_cmd(
     case_dir: str = typer.Argument(..., help="збірна тека — кадри кількох справ"),

@@ -46,6 +46,7 @@ def print_store_debt(res: dict[str, Any]) -> None:
 
     Друкується після КОЖНОЇ збірки реєстру — а її роблять після кожної дії, тож
     борг стору не може лишатись непоміченим тижнями, як цілий опис у жовтні 2026."""
+    print_owners(res.get("owners") or {})
     debt = res.get("store_debt") or {}
     if debt.get("restamped"):
         console.print(f"[muted]стор пошуку: змінилась лише мета {debt['restamped']} прогонів — "
@@ -58,6 +59,31 @@ def print_store_debt(res: dict[str, Any]) -> None:
     console.print(f"[err]🔴 поза стором пошуку: {debt['runs']} прогонів у {debt['cases']} "
                   f"справах{how} — їхнього тексту пошук не бачить, нуль по них хибний "
                   f"(найбільше: {ex}). Догнати: nysh text index[/err]")
+
+
+def print_owners(h: dict[str, Any]) -> None:
+    """🔴 Облік власників кадрів (`cases.owners.health`): стор розійшовся з обліком,
+    журнали обіцяють прогони, яких немає, пари «справа + справа»."""
+    if not h or h.get("error"):
+        return
+    if h.get("o_stale"):
+        ex = ", ".join(h.get("o_stale_examples") or [])
+        console.print(f"[err]🔴 прогони плівок у сторі не відповідають власникам кадрів: "
+                      f"{h['o_stale']} (напр. {ex}) — хіт може йти двічі. "
+                      f"Догнати: nysh text index[/err]")
+    if h.get("journal_runs_missing"):
+        ex = ", ".join(h.get("journal_runs_missing_examples") or [])
+        console.print(f"[err]🔴 журнали розбивки й склейки обіцяють прогони, яких на диску "
+                      f"немає: {h['journal_runs_missing']} (напр. {ex}) — "
+                      f"nysh cases owners --audit[/err]")
+    if h.get("sprava_sprava_pairs"):
+        console.print(f"[err]🔴 дві справи на тих самих кадрах: {h['sprava_sprava_pairs']} пар — "
+                      f"хіт іде двічі під двома шифрами; вирішує людина "
+                      f"(nysh cases owners --audit)[/err]")
+    if h.get("legacy_superseded"):
+        console.print(f"[warn]⚠ застарілий superseded на {h['legacy_superseded']} прогонах "
+                      f"плівок — перехід: nysh cases owners --audit → --declare → "
+                      f"--sync --all[/warn]")
 
 
 def _place(row: dict[str, Any]) -> str:

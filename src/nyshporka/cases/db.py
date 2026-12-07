@@ -110,6 +110,7 @@ def build_index(db_path: Path | None = None,
     unreadable: list[dict[str, str]] = []
     rows, orphans = collect_rows(index, unreadable=unreadable)
     debt = store_debt(rows)
+    owners = owners_health()
     # 🔴 Аудит 29.09.2026: tmp мав одне ім'я на всіх (`case_index.sqlite.tmp`),
     # а заміна йшла без повтору. Дві паралельні `cases build` (дві сесії, демон
     # після пульсу) видаляли чи підміняли проміжну базу одна одній, а на
@@ -166,7 +167,19 @@ def build_index(db_path: Path | None = None,
     replace_retrying(tmp, path)
     return {"cases": len(rows), "orphans": len(orphans) - decided,
             "decided": decided, "path": str(path), "unreadable": unreadable,
-            "store_debt": debt}
+            "store_debt": debt, "owners": owners}
+
+
+def owners_health() -> dict[str, Any]:
+    """Стан обліку власників кадрів для червоного рядка (`cases.owners.health`).
+
+    Помилка — порожньо: облік не сміє зірвати збірку реєстру."""
+    try:
+        from nyshporka.cases import owners as OW
+
+        return OW.health()
+    except Exception as exc:
+        return {"error": str(exc)}
 
 
 def store_debt(rows: list[Any]) -> dict[str, Any]:

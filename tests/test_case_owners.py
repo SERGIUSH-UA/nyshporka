@@ -79,7 +79,7 @@ def _part(space: Path, film: Path, spr: str, first: str, last: str, *,
                       "first": first, "last": last})
     if read is not None:
         _run(space, f"op3-spr-{spr}" + ("" if model.startswith("pysar") else "-diak_v16"),
-             d, read, model=model)
+             d, read, model=model, key=f"ANRM/211/3/{spr}")
     return d
 
 
@@ -412,3 +412,169 @@ def test_vidbytok_pravyl_ne_zminyvsia() -> None:
     from nyshporka.search import store as ST
 
     assert ST.rules_hash() == "v4:23ca8fdb53b8f4f3"
+
+
+# ── споживачі: плівка — не справа ────────────────────────────────────────────
+def test_seriia_bachyt_kadry_poza_spravamy_ale_ne_pid_chuzhym_kliuchem(
+        space: Path, plivka: Path) -> None:
+    """Серія `--case` бачить сторінки плівки, яких не забрала жодна справа, —
+    але ніколи під ключем справи, навіть коли мета плівки несе чужий ключ."""
+    meta_p = space / "reports/htr/film-005601612/_htr_meta.json"
+    meta = json.loads(meta_p.read_text(encoding="utf-8"))
+    meta["case_key"] = "ANRM/211/3/50"        # стара мета: ключ першої справи
+    meta_p.write_text(json.dumps(meta), encoding="utf-8")
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    _fresh()
+
+    series = S.runs_for_scope("ANRM 211-3")
+    names = {r["name"] for r in series["rows"]}
+    assert "film-005601612" in names and "op3-spr-50" in names
+    film = next(r for r in series["rows"] if r["name"] == "film-005601612")
+    assert film["plivka"] and film["pages_live"] == 4
+    assert S.run_key(film) == "" and S.proven_key(film) == ""
+    assert series["keys"] == ["ANRM/211/3/50"]
+
+    case = S.runs_for_scope("ANRM/211/3/50")
+    assert {r["name"] for r in case["rows"]} == {"op3-spr-50"}
+
+
+def test_viddacha_i_zbirka_ne_berut_plivku_za_spravu(space: Path, plivka: Path) -> None:
+    from nyshporka.share import publish as PB
+
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    _fresh()
+    with pytest.raises(PB.PublishError, match="плівки, не справа"):
+        PB.resolve_runs("film-005601612")
+    assert "film-005601612" in OW.film_runs()
+
+    from nyshporka.cases import collect as CL
+
+    names = {n for n, _m in CL._iter_htr_runs()}
+    assert "op3-spr-50" in names and "film-005601612" not in names
+
+
+def test_row_schema_kesh_pereibudovuietsia(space: Path, plivka: Path) -> None:
+    """Кеш рядків старої схеми (заглушка `superseded`) — перечитується, а не
+    віддається як є (ROW_SCHEMA 9)."""
+    p = S._runs_cache_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"lib": "", "row_schema": 8, "entries": {
+        "film-005601612": {"stamp": "x", "lib": "", "row": {"name": "film-005601612",
+                                                         "superseded": True}}}}),
+        encoding="utf-8")
+    S._RUNS_CACHE = None
+    rows = {r["name"]: r for r in S.list_cases()}
+    assert rows["film-005601612"]["pages_done"] == 6
+    assert json.loads(p.read_text(encoding="utf-8"))["row_schema"] == S.ROW_SCHEMA == 9
+
+
+# ── операція ─────────────────────────────────────────────────────────────────
+def test_audyt_klasy_i_sprava_sprava(space: Path, plivka: Path) -> None:
+    from nyshporka import ops as O
+
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    # досилка тієї самої котушки з шифрою, яка читала 0002 і 0003
+    extra = frames(space, "anrm_211/film-005601612_d51", 0)
+    for n in ("0002.jpg", "0003.jpg"):
+        (extra / n).write_bytes(b"x")
+    _side(extra, dgs="005601612", shifra="ANRM 211-3-51")
+    _run(space, "film-005601612_d51", extra, ["0002.jpg", "0003.jpg"], key="ANRM/211/3/51")
+    _fresh()
+
+    env = O.call("cases.owners", {"audit": True})
+    assert env.ok, env.error
+    d = env.data
+    c = d["classes"]
+    # Писар: 0001 справа · 0002 дві справи · 0003 досилка · 0004–0006 плівка
+    # Дяк: 0001–0006 лише плівка (справи Дяка не читали)
+    assert c["sprava_sprava"] == 1 and d["sprava_sprava_pairs"] == 1
+    assert c["odyn"] == 5 + 6 and d["riven_spravy"] == 2
+    assert c["dva_plius"] == 0 and c["zhodnoho_tekst_ye"] == 0
+    pair = d["sprava_sprava"][0]
+    assert pair["pages"] == 1 and len(pair["dirs"]) == 2
+    assert set(pair["runs"]) == {"op3-spr-50", "film-005601612_d51"}
+    assert d["store_mismatch"] == 0 or not d["store"]
+    # червоний рядок `cases build` бачить пару з цього аудиту
+    assert OW.health()["sprava_sprava_pairs"] == 1
+
+
+def test_drop_run_vidmovliaie(space: Path, plivka: Path) -> None:
+    from nyshporka import ops as O
+
+    _part(space, plivka, "50", "0001.jpg", "0006.jpg", read=_names(6))
+    _fresh()
+    # Дяк плівки живий цілим — справа Дяка не читала
+    env = O.call("cases.owners", {"drop_run": "film-005601612-diak_v16"})
+    assert not env.ok and "живих сторінок 6" in env.error
+    # прогін справи так не знімається
+    env = O.call("cases.owners", {"drop_run": "op3-spr-50"})
+    assert not env.ok and "не читання плівки" in env.error
+    # Писар плівки — усе несе справа: проба нічого не чіпає
+    env = O.call("cases.owners", {"drop_run": "film-005601612", "dry_run": True})
+    assert env.ok and env.data["dry_run"] and env.data["pages"] == 6
+    assert (space / "reports/htr/film-005601612").is_dir()
+    assert "не поверне" in env.data["warning"]
+
+
+def test_drop_run_bez_chytannia_spravy_vidmovliaie(space: Path, plivka: Path) -> None:
+    """Сторінка схована, бо її краще читає ІНША тека плівки, — це не читання
+    справи: прибрати прогін не можна."""
+    from nyshporka import ops as O
+
+    other = frames(space, "anrm_211/005601612", 6)        # теж власна тека DGS, новіша
+    _side(other, dgs="005601612")
+    _run(space, "own-dgs", other, _names(6), updated="2026-12-06")
+    _fresh()
+    assert OW.live_pages("film-005601612") == frozenset()
+    env = O.call("cases.owners", {"drop_run": "film-005601612"})
+    assert not env.ok and "не мають читання справи" in env.error
+
+
+def test_sync_zdiimaie_superseded_i_perepysuie(space: Path, plivka: Path) -> None:
+    from nyshporka import ops as O
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all(["film-005601612"], force=True))
+    meta_p = space / "reports/htr/film-005601612/_htr_meta.json"
+    meta = json.loads(meta_p.read_text(encoding="utf-8"))
+    meta["superseded"] = {"by": ["x"]}
+    meta_p.write_text(json.dumps(meta), encoding="utf-8")
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    _fresh()
+
+    env = O.call("cases.owners", {"sync": True})
+    assert not env.ok and "--all" in env.error
+    env = O.call("cases.owners", {"sync": True, "all": True, "dry_run": True})
+    assert env.ok and env.data["superseded_stripped"] == 1
+    assert "superseded" in json.loads(meta_p.read_text(encoding="utf-8"))
+
+    env = O.call("cases.owners", {"sync": True, "all": True})
+    assert env.ok, env.error
+    assert "superseded" not in json.loads(meta_p.read_text(encoding="utf-8"))
+    assert _store_rows("film-005601612") == ({"0003", "0004", "0005", "0006"}, 0)
+    assert O.call("cases.owners", {"audit": True}).data["store_mismatch"] == 0
+
+
+def test_rozkladka_vidmovliaie_na_kadrakh_inshoi_spravy(space: Path) -> None:
+    """Пара «справа + справа» не створюється мовчки: кадр уже читає досилка з
+    шифрою — розкладка відмовляє, поки людина не назве його «-»."""
+    from nyshporka.cases import split as SPL
+
+    film = frames(space, "anrm_211/film-005601700", 4)
+    _side(film, dgs="005601700", shifra="ANRM 211-3-10")
+    _run(space, "film-005601700", film, _names(4))
+    extra = space / "data/raw/anrm_211/film-005601700_d11"
+    extra.mkdir(parents=True)
+    (extra / "0003.jpg").write_bytes(b"x")
+    _side(extra, dgs="005601700", shifra="ANRM 211-3-11")
+    _run(space, "film-005601700_d11", extra, ["0003.jpg"], key="ANRM/211/3/11")
+    _fresh()
+
+    with pytest.raises(SPL.SplitError, match="читання іншої справи"):
+        SPL.plan(film, [SPL.parse_part("10=0001.jpg..0002.jpg"),
+                        SPL.parse_part("12=0003.jpg..0004.jpg")])
+    # кадр досилки названо «поза справами» — розкладка можлива
+    pl = SPL.plan(film, [SPL.parse_part("10=0001.jpg..0002.jpg"),
+                         SPL.parse_part("-=0003.jpg..0003.jpg"),
+                         SPL.parse_part("12=0004.jpg..0004.jpg")])
+    assert [p.spr for p in pl.parts] == ["10", "-", "12"]

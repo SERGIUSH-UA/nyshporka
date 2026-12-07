@@ -3594,7 +3594,8 @@ def cases_split(a: CasesSplitArgs) -> Envelope:
     покладений під сусідню справу, гірший за збірну теку.
 
     Нічого не видаляється: теки частин — жорсткі посилання на ті самі файли,
-    стара тека й старий прогін лишаються з позначкою. Зняти — `undo`.
+    стара тека лишається з позначкою `split_into`, а прогін плівки — живим на
+    кадрах, яких не забрала жодна справа (`cases owners`). Зняти — `undo`.
     """
     from nyshporka.cases import split as SPL
     from nyshporka.core.workspace import workspace
@@ -3803,6 +3804,57 @@ def cases_join(a: CasesJoinArgs) -> Envelope:
     for note in (got.get("index") or {}).get("notes") or []:
         env.warn("index", note)
     return env
+
+
+class CasesOwnersArgs(BaseModel):
+    audit: bool = Field(default=False, description="звіт: хто читає кожен кадр котушок "
+                                                   "(типова дія, коли інших не названо)")
+    sync: bool = Field(default=False, description="перевести облік на власників: зняти "
+                                                  "застарілий superseded, переписати прогони "
+                                                  "плівок у стор лише живими сторінками")
+    all: bool = Field(default=False, description="для --sync: усі котушки (без --reel/--series)")
+    reel: str = Field(default="", description="лише ця котушка: DGS (9 цифр), MF (7 цифр) "
+                                              "або тека котушки")
+    series: str = Field(default="", description="лише котушки, чиї теки чи шифри містять "
+                                                "цей фонд/опис («ANRM 211-3», «anrm_211»)")
+    drop_run: str = Field(default="", description="прибрати прогін плівки з диска й стору — "
+                                                  "лише коли всі його сторінки несуть справи")
+    declare: str = Field(default="", description="файл декларацій JSON: дзеркала MF↔DGS і "
+                                                 "покриття рівня справи (reels.json)")
+    dry_run: bool = Field(default=False, description="лише показати, що буде зроблено")
+
+
+@op("cases.owners", summary="Власники кадрів котушок: хто з читань кадру живе в пошуку",
+    args=CasesOwnersArgs, mutates=True, long=True,
+    skill="take-delivery",
+    when="після розкладок і склейок — чи нема дублів і кадрів без читання; "
+         "декларація дзеркал MF↔DGS; прибрати прогін плівки, який усе віддав справам")
+def cases_owners(a: CasesOwnersArgs) -> Envelope:
+    """Облік власника кадру (`cases.owners`): читання справи живе завжди,
+    читання плівки — лише там, де справи цього кадру немає.
+
+    🔴 Порядок переходу живого простору: `--audit` → `--declare` (дзеркала) →
+    `--sync --dry-run` → `--sync --all`. Без декларацій `--sync` поверне в пошук
+    читання MF поруч із DGS.
+    """
+    from nyshporka.cases import owners as OW
+
+    acts = [n for n, on in (("sync", a.sync), ("drop_run", bool(a.drop_run)),
+                            ("declare", bool(a.declare))) if on]
+    if len(acts) > 1:
+        return fail("одна дія за раз: --sync, --drop-run або --declare")
+    try:
+        if a.declare:
+            return ok(OW.declare(a.declare, dry_run=a.dry_run))
+        if a.drop_run:
+            return ok(OW.drop_run(a.drop_run, dry_run=a.dry_run))
+        if a.sync:
+            if not (a.all or a.reel or a.series):
+                return fail("назвіть, що переводити: --reel, --series або --all")
+            return ok(OW.sync(reel=a.reel, series=a.series, dry_run=a.dry_run))
+        return ok(OW.audit(reel=a.reel, series=a.series))
+    except OW.OwnersError as exc:
+        return fail(str(exc))
 
 
 class CasesBatchArgs(BaseModel):
