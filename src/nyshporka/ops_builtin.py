@@ -3835,6 +3835,12 @@ class CasesOwnersArgs(BaseModel):
                                                   "лише коли всі його сторінки несуть справи")
     declare: str = Field(default="", description="файл декларацій JSON: дзеркала MF↔DGS і "
                                                  "покриття рівня справи (reels.json)")
+    with_gap_readers: bool = Field(
+        default=False, description="для --sync: не пропускати котушки, де шифра проміжку веде до "
+                                   "читання справи деінде без декларації coverage (дубль)")
+    with_same_key: bool = Field(
+        default=False, description="для --sync: знімати superseded і з тек, чию справу вже живо "
+                                   "читано в іншій теці не на цій котушці (дубль під ключем)")
     dry_run: bool = Field(default=False, description="лише показати, що буде зроблено")
 
 
@@ -3864,7 +3870,19 @@ def cases_owners(a: CasesOwnersArgs) -> Envelope:
         if a.sync:
             if not (a.all or a.reel or a.series):
                 return fail("назвіть, що переводити: --reel, --series або --all")
-            return ok(OW.sync(reel=a.reel, series=a.series, dry_run=a.dry_run))
+            got = OW.sync(reel=a.reel, series=a.series, dry_run=a.dry_run,
+                          with_gap_readers=a.with_gap_readers, with_same_key=a.with_same_key)
+            env = ok(got)
+            for g in got["held_gap"]:
+                env.warn("held_gap", f"{g['reel']} → {g['key']}: {g['frames']} кадрів, читач "
+                                     f"{', '.join(g['readers'][:3])} — пропущено: немає "
+                                     f"декларації coverage (--with-gap-readers — обхід)")
+            for h in got["held_same_key"]:
+                env.warn("held_same_key", f"{h['dir']} ({h['run']}): {h['frames']} кадрів — "
+                                          f"справу {h['key']} уже читано в "
+                                          f"{', '.join(h['readers'][:3])}; пропущено "
+                                          f"(--with-same-key — обхід)")
+            return env
         return ok(OW.audit(reel=a.reel, series=a.series))
     except OW.OwnersError as exc:
         return fail(str(exc))

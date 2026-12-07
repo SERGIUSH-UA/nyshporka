@@ -2406,12 +2406,81 @@ def health(*, verify: bool = False) -> dict[str, Any]:
     return out
 
 
-def sync(*, reel: str = "", series: str = "", dry_run: bool = False) -> dict[str, Any]:
+#: хвіст шифри теки-шматка: «(частина A)», «(ч. 2)», «ч.2»
+_PART_TAIL = re.compile(r"\s*(?:\(\s*(?:частина|част\.|ч\.)\s*[^)]*\)|,?\s+ч\.\s*\d+[A-Za-zА-Яа-я]?)\s*$",
+                        re.IGNORECASE)
+
+
+def _gap_held(idx: Index, rs: Runs, reels: set[str]) -> list[dict[str, Any]]:
+    """Пари (котушка, ключ) для `--sync`: шифра проміжку плівки веде до читання
+    справи деінде (будь-якої повноти, не з іншого ролика), а декларації
+    `coverage` на цю пару немає. Зняття `superseded` повернуло б у пошук
+    читання плівки поруч із читанням справи — дубль (30 пар пропозиції
+    `reels_proposal.json`, ≈9,1 тис. кадрів, рецензія 2)."""
+    declared = {(f"DGS:{c.get('dgs')}", _canon_key(str(c.get("key") or "")))
+                for c in idx.reels.get("coverage") or []}
+    out: list[dict[str, Any]] = []
+    for r in sorted(reels):
+        film_dirs = [f for f in idx.by_reel.get(r, [])
+                     if (idx.folders.get(f) or {}).get("kind") == KIND_FILM]
+        here = set(idx.by_reel.get(r, [])) | _reel_claimants(idx, r)
+        frames: dict[str, set[Any]] = {}
+        for f in film_dirs:
+            for name, gk in _gap_keys(idx, f, _frame_names(f)).items():
+                rf = to_reel(idx, f, name)
+                if rf[0] == r:
+                    frames.setdefault(gk, set()).add(rf[1])
+        for gk, nos in sorted(frames.items()):
+            if (r, gk) in declared:
+                continue
+            readers = sorted(n for n in rs.by_key.get(gk, [])
+                             if not rs.by_name[n].superseded and rs.by_name[n].folder not in here
+                             and _provenance(idx, rs, n, r) != PROV_INSHYI)
+            if readers:
+                out.append({"reel": r, "key": gk, "frames": len(nos), "readers": readers})
+    return out
+
+
+def _elsewhere(idx: Index, folder: str | None, own: str | None, reels: set[str]) -> bool:
+    """Читання в іншій теці, що не лежить на котушках `reels` (прогін пулу — деінде)."""
+    return folder != own and not (folder and _run_reels(idx, folder) & reels)
+
+
+def _same_key_held(idx: Index, rs: Runs, cand: list[str]) -> list[dict[str, Any]]:
+    """Прогони тек для `--sync`, чию справу (шифра теки без хвоста «(частина X)»
+    чи «ч.N») уже живо читано в іншій теці не на цій котушці (інша зйомка,
+    копія): зняття `superseded` дало б дубль під тим самим ключем
+    (`cdiak_127/127-1012-1351_f005681794`, `127-1012-1071_a`, координатор 07.12)."""
+    out: list[dict[str, Any]] = []
+    for n in cand:
+        info = rs.by_name[n]
+        rec = idx.folders.get(info.folder or "") or {}
+        shifra = _PART_TAIL.sub("", str(rec.get("shifra") or "")).strip()
+        if not shifra:
+            continue
+        key = _canon_key(shifra)
+        mine = _run_reels(idx, info.folder or "")
+        readers = sorted(m for m in rs.by_key.get(key, [])
+                         if not rs.by_name[m].superseded
+                         and _elsewhere(idx, rs.by_name[m].folder, info.folder, mine))
+        if readers:
+            out.append({"run": n, "dir": rec.get("path") or info.folder, "key": key,
+                        "frames": len(_pages(n)), "readers": readers})
+    return out
+
+
+def sync(*, reel: str = "", series: str = "", dry_run: bool = False,
+         with_gap_readers: bool = False, with_same_key: bool = False) -> dict[str, Any]:
     """Перевести облік на власників: зняти застарілий `superseded` з прогонів
     плівок, торкнути епоху й переписати прогони плівок у стор цілими.
 
     🔴 Декларації дзеркал (`--declare`) — ДО цього кроку: зняття позначки без
-    них воскресило б читання MF поруч із DGS."""
+    них воскресило б читання MF поруч із DGS.
+    🔴 Типово пропускає (і друкує переліком з числом кадрів):
+    - котушки, де шифра проміжку веде до читання справи деінде без декларації
+      `coverage` (`held_gap`; обхід — `with_gap_readers`);
+    - прогони тек, чию справу вже живо читано в іншій теці не на цій котушці
+      (`held_same_key`; обхід — `with_same_key`)."""
     from nyshporka import htr_store as S
     from nyshporka.cloud.verify import META_NAME
 
@@ -2422,10 +2491,20 @@ def sync(*, reel: str = "", series: str = "", dry_run: bool = False) -> dict[str
     # прогони плівок і зведених справ (частин, які забрала склейка) цих котушок
     film = sorted(n for n in set(film_l) | set(parts_l)
                   if _run_reels(idx, rs.by_name[n].folder or "") & reels)
+    gap = [] if with_gap_readers else _gap_held(idx, rs, reels)
+    gap_reels = {g["reel"] for g in gap}
+    film = [n for n in film if not _run_reels(idx, rs.by_name[n].folder or "") & gap_reels]
+    same = [] if with_same_key else _same_key_held(
+        idx, rs, [n for n in film if rs.by_name[n].superseded])
+    same_runs = {s["run"] for s in same}
+    film = [n for n in film if n not in same_runs]
     legacy = [n for n in film if rs.by_name[n].superseded]
     out: dict[str, Any] = {"dry_run": dry_run, "reels": len(reels), "film_runs": len(film),
                            "superseded_stripped": len(legacy), "indexed": 0,
-                           "examples": legacy[:10]}
+                           "examples": legacy[:10],
+                           "held_gap": gap, "held_gap_frames": sum(g["frames"] for g in gap),
+                           "held_same_key": same,
+                           "held_same_key_frames": sum(s["frames"] for s in same)}
     if dry_run:
         stored = _store_pages(film)
         if stored is not None:
