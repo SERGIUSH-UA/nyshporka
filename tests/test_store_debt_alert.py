@@ -109,3 +109,18 @@ def test_registry_without_a_store_reports_no_debt(monkeypatch) -> None:
 
     monkeypatch.setattr(ST, "exists", lambda: False)
     assert db.store_debt([SimpleNamespace(shifra="X", htr_runs=["a"])])["runs"] is None
+
+
+def test_fully_hidden_run_outside_the_store_is_no_debt(monkeypatch) -> None:
+    """07.12.2026: частина, яку цілком забрала склейка, у стор не кладеться (її
+    текст пошук бачить через справу-власника). Борг — лише частково живий прогін."""
+    from nyshporka.cases import owners as OW
+
+    _fake_store(monkeypatch, {"a": "s1"}, {"a": "s1"})
+    monkeypatch.setattr(OW, "hidden_bulk", lambda names: {"full": frozenset({"0001", "0002"}),
+                                                          "half": frozenset({"0001"})})
+    live = {"full": frozenset(), "half": frozenset({"0002"})}
+    monkeypatch.setattr(OW, "live_pages", lambda run: live.get(run))
+    debt = db.store_debt([SimpleNamespace(shifra="X 1-1-1", htr_runs=["a", "full"]),
+                          SimpleNamespace(shifra="Y 2-2-2", htr_runs=["half", "c"])])
+    assert debt["runs"] == 2 and debt["cases"] == 1 and debt["examples"] == ["Y 2-2-2"]

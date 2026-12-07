@@ -1802,3 +1802,27 @@ def test_kraiovyi_shmatok_kartky_lyshe_do_chotyriokh(space: Path, plivka: Path, 
         {"spr": "211-3-50", "first": nxt, "last": "0006.jpg"}]), encoding="utf-8")
     _fresh()
     assert OW.hidden("film-005601612") == want
+
+
+def test_health_ne_rakhuie_utrymanyi_superseded(space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """07.12.2026: 39 прогонів, утриманих `--sync` (`superseded`), сиділи в червоному
+    рядку «стор не відповідає власникам» — пошук їх не бере, а `nysh text index`
+    не переписує, тож рядок не знімався нічим. Рахується лише живий прогін."""
+    from types import SimpleNamespace
+
+    from nyshporka.search import decode as D
+    from nyshporka.search import store as ST
+
+    info = {"s": SimpleNamespace(superseded=True), "l": SimpleNamespace(superseded=False)}
+    monkeypatch.setattr(OW, "index", lambda **_: SimpleNamespace(sig="x"))
+    monkeypatch.setattr(OW, "runs", lambda idx=None: SimpleNamespace(by_name=info))
+    monkeypatch.setattr(OW, "_hidable", lambda idx, rs: (["l", "s"], []))
+    monkeypatch.setattr(OW, "journal_runs_missing", lambda idx, rs: [])
+    monkeypatch.setattr(OW, "_read_json", lambda p: {})
+    monkeypatch.setattr(ST, "exists", lambda: True)
+    monkeypatch.setattr(ST, "connect", lambda **_: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(ST, "stamps", lambda conn: {"s": "a|o:1", "l": "b|o:1"})
+    monkeypatch.setattr(D, "stamps_of", lambda runs: {"s": "a|o:2", "l": "b|o:2"})
+    got = OW.health()
+    assert got["o_stale"] == 1 and got["o_stale_examples"] == ["l"]
+    assert got["legacy_superseded"] == 1

@@ -2411,8 +2411,13 @@ def health(*, verify: bool = False) -> dict[str, Any]:
         finally:
             conn.close()
         now = D.stamps_of(film)
+        # 🔴 Прогін із позначкою `superseded` (утриманий `--sync`) пошук не бере
+        # (`htr_store._list_cases`), а `nysh text index` не переписує: рядок про
+        # нього не знімався б нічим і вчив би ігнорувати тривогу (07.12.2026:
+        # 39 утриманих прогонів після міграції).
         stale = [r for r in film
-                 if now.get(r) and o_part(known.get(r, "")) != o_part(now[r])
+                 if not rs.by_name[r].superseded
+                 and now.get(r) and o_part(known.get(r, "")) != o_part(now[r])
                  and (r in known or (live_pages(r) or frozenset()))]
         out["o_stale"] = len(stale)
         out["o_stale_examples"] = stale[:5]

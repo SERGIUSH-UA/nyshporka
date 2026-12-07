@@ -237,10 +237,24 @@ def store_debt(rows: list[Any]) -> dict[str, Any]:
                     conn.close()
     except Exception as exc:          # борг — підказка; збірку реєстру він не валить
         return {"runs": None, "cases": 0, "examples": [], "error": f"{type(exc).__name__}: {exc}"}
+    # 🔴 Прогін, усі сторінки якого сховано (частину цілком забрала склейка чи
+    # розкладка), у стор не кладеться зовсім: його текст пошук бачить через
+    # справу-власника. Боргом він не є — інакше рядок не знімав би жоден
+    # `nysh text index` (07.12.2026: 71 прогін у 29 справах після міграції).
+    absent = {n for _, names in per_row for n in names if n not in have}
+    empty: set[str] = set()
+    if absent:
+        try:
+            from nyshporka.cases import owners as OW
+
+            hid = OW.hidden_bulk(absent)
+            empty = {n for n, h in hid.items() if h and OW.live_pages(n) == frozenset()}
+        except Exception:     # облік власників недоступний — борг лишається боргом
+            empty = set()
     runs = stale = 0
     cases: list[tuple[str, int]] = []
     for r, names in per_row:
-        miss = [n for n in names if n not in have]
+        miss = [n for n in names if n not in have and n not in empty]
         old = [n for n in names if n in have and fresh.get(n, "") != have[n]]
         if miss or old:
             runs += len(miss) + len(old)
