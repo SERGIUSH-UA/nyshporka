@@ -2635,3 +2635,35 @@ def test_krok_b_paket_poza_tablytseiu_odyn_raz(space: Path) -> None:
         "frame_0001", "frame_0003", "frame_0005"}
     meta = json.loads((by["p448"] / "_htr_meta.json").read_text(encoding="utf-8"))
     assert set(meta["pages"]) == {"0001.jpg", "0003.jpg"}
+
+
+
+def test_krok_b_chytach_align_ne_dvichi_za_shyfroiu(space: Path) -> None:
+    """Рецензія кроку Б, п. 3: на кадрі таблиці живе лише читач `align` (рівні
+    версії — частину сховано); шифра проміжку (карта карток) веде до того самого
+    ключа, де є ще одне повне читання з пулу. Читач `align` — уже читач кадру:
+    шифра не додає другого, клас — `odyn`, не `dva_plius`."""
+    from nyshporka.search import store as ST
+
+    film = _krok_b(space, reader_model="pysar_cyr_v31.pt")
+    side = json.loads((film / "_source.json").read_text(encoding="utf-8"))
+    side["repo"] = "ANRM"
+    (film / "_source.json").write_text(json.dumps(side), encoding="utf-8")
+    (film / "_cards").mkdir()
+    (film / "_cards" / "map.json").write_text(json.dumps([
+        {"spr": "134-2-448", "first": "0001.jpg", "last": "0004.jpg"}]), encoding="utf-8")
+    out = space / "reports/htr/a448pool"
+    out.mkdir(parents=True)
+    pages = [f"p{i:04d}.jpg" for i in range(1, 6)]
+    for pg in pages:
+        _txt(space, "a448pool", Path(pg).stem, 10)
+    (out / "_htr_meta.json").write_text(json.dumps({
+        "case_key": K448, "model": "pysar_cyr_v19.pt", "done": True, "updated": "2026-10-01",
+        "pages": {pg: {"lines": 1} for pg in pages}}), encoding="utf-8")
+    _fresh()
+    assert OW.hidden("p448") == ALL_P
+    list(ST.ensure_all(["anrm_134_2_448", "p448", "f51"]))
+    d = OW.audit()
+    assert d["align"][OW.AL_PART] == 4
+    assert d["classes"][OW.A_TWO] == 0
+    assert d["classes"][OW.A_ODYN] == 4
