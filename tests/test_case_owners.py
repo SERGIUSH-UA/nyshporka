@@ -2667,3 +2667,24 @@ def test_krok_b_chytach_align_ne_dvichi_za_shyfroiu(space: Path) -> None:
     assert d["align"][OW.AL_PART] == 4
     assert d["classes"][OW.A_TWO] == 0
     assert d["classes"][OW.A_ODYN] == 4
+
+
+
+def test_krok_b_chastyna_poza_promizhkom_dubl_z_shyfroiu(space: Path) -> None:
+    """Рецензія кроку Б, п. 1 (730 ключів): кадри частини поза проміжком запису
+    (к.3–4; запис к.1–2), а шифра проміжку веде до того самого ключа з живим
+    читачем — частина не «гасить» читача: це дубль, і аудит так і лічить."""
+    from nyshporka.search import store as ST
+
+    film = _krok_b(space, align={"1": "frame_0002", "2": "frame_0003"}, lo=1, hi=2)
+    side = json.loads((film / "_source.json").read_text(encoding="utf-8"))
+    side["repo"] = "ANRM"
+    (film / "_source.json").write_text(json.dumps(side), encoding="utf-8")
+    (film / "_cards").mkdir()
+    (film / "_cards" / "map.json").write_text(json.dumps([
+        {"spr": "134-2-448", "first": "0001.jpg", "last": "0004.jpg"}]), encoding="utf-8")
+    _fresh()
+    list(ST.ensure_all(["anrm_134_2_448", "p448", "f51"]))
+    d = OW.audit()
+    assert d["classes"][OW.A_TWO] == 2                # к.3, к.4: частина + читач
+    assert d["classes"][OW.A_ODYN] == 2               # к.1, к.2: частина (читача сховано)

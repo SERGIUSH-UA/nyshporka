@@ -2706,6 +2706,8 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
             if readers_ and parts_:
                 tabled.setdefault(arec.key, set()).update(arec.table)
                 pset_of.setdefault(arec.key, set()).update(parts_)
+        apart = {p: _canon_key(akey) for akey, pset in pset_of.items() for p in pset}
+        tabled_c = {_canon_key(akey): fr for akey, fr in tabled.items()}
         for akey, pset in pset_of.items():
             for fno, crs in data.case_runs.items():
                 if fno not in tabled[akey] and any(
@@ -2763,8 +2765,15 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
             # `inshe_chytannia` — лише кадри без власного тексту (нижче).
             # Читач `align` (кадр таблиці, поза таблицею) — теж читач: шифра
             # проміжку не додає його вдруге (рецензія кроку Б, п. 3).
-            if k[0] in gap and not any(c is True or c in ("decl", "align", "poza")
-                                       for _r, _f, c in readers):
+            # Частина запису `align` під ТИМ САМИМ ключем, що й шифра проміжку, на
+            # кадрі поза таблицею — не власник «замість» читача: це той самий текст
+            # під ключем справи, а читач справи живий поруч (кадр поза проміжками
+            # записів) — дубль. На кадрі таблиці сторінку читача вже розведено.
+            gk_ = _canon_key(gap[k[0]]) if k[0] in gap else ""
+            if k[0] in gap and not any(
+                    (c is True and not (apart.get(rn) == gk_
+                                        and k[0] not in tabled_c.get(gk_, set())))
+                    or c in ("decl", "align", "poza") for rn, _f, c in readers):
                 got_run = key_fam[gap[k[0]]].get(k[1])
                 if got_run and not any(rn == got_run for rn, _f, _c in readers):
                     readers = [*readers, (got_run, "", None)]
