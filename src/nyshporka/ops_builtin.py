@@ -3877,15 +3877,19 @@ def cases_owners(a: CasesOwnersArgs) -> Envelope:
             got = OW.sync(reel=a.reel, series=a.series, dry_run=a.dry_run,
                           with_gap_readers=a.with_gap_readers, with_same_key=a.with_same_key)
             env = ok(got)
-            for g in got["held_gap"]:
+            for g in got["held_gap"][:10]:
                 env.warn("held_gap", f"{g['reel']} → {g['key']}: {g['frames']} кадрів, читач "
                                      f"{', '.join(g['readers'][:3])} — пропущено: немає "
                                      f"декларації coverage (--with-gap-readers — обхід)")
-            for h in got["held_same_key"]:
+            for h in got["held_same_key"][:10]:
                 env.warn("held_same_key", f"{h['dir']} ({h['run']}): {h['frames']} кадрів — "
                                           f"справу {h['key']} уже читано в "
                                           f"{', '.join(h['readers'][:3])}; пропущено "
                                           f"(--with-same-key — обхід)")
+            more = max(0, len(got["held_gap"]) - 10) + max(0, len(got["held_same_key"]) - 10)
+            if more:
+                env.warn("held_more", f"ще утримано {more} — повний перелік: --json "
+                                      f"(held_gap, held_same_key, held)")
             return env
         return ok(OW.audit(reel=a.reel, series=a.series))
     except OW.OwnersError as exc:

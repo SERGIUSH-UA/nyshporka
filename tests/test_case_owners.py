@@ -1063,6 +1063,48 @@ def test_sync_propuskaie_kotushku_z_chytachem_za_shyfroiu_promizhku(space: Path,
         assert env.data["film_runs"] == 0
 
 
+def test_sync_json_povnyi_perelik_vyvid_desiat(space: Path) -> None:
+    """`--sync --dry-run --json` віддає ПОВНИЙ перелік прогонів, з яких знімається
+    позначка (`stripped`), і утриманих із причиною (`held`); звичайний вивід —
+    10 прикладів і «ще N» (рецензія 3, п. 6)."""
+    from typer.testing import CliRunner
+
+    from nyshporka.cli import app
+
+    for i in range(11):
+        dgs = f"0056017{i:02d}"
+        film = frames(space, f"anrm_211/film-{dgs}", 2)
+        _side(film, dgs=dgs, repo="ANRM", split_into=[f"ANRM/211/3/{200 + i}"])
+        _run(space, f"film-{dgs}", film, _names(2))
+        _supersede(space, f"film-{dgs}")
+        dgs = f"0056018{i:02d}"
+        film = frames(space, f"anrm_211/film-{dgs}", 2)
+        _side(film, dgs=dgs, repo="ANRM", split_into=[f"ANRM/211/3/{300 + i}"])
+        (film / "_cards").mkdir()
+        (film / "_cards" / "map.json").write_text(json.dumps([
+            {"spr": f"211-3-{100 + i}", "first": "0001.jpg", "last": "0002.jpg"}]),
+            encoding="utf-8")
+        _run(space, f"film-{dgs}", film, _names(2))
+        _supersede(space, f"film-{dgs}")
+        _pool_run(space, f"anrm_211_3_{100 + i}", f"ANRM/211/3/{100 + i}", 2)
+    _fresh()
+    args = ["cases", "owners", "--sync", "--all", "--dry-run"]
+    out = CliRunner().invoke(app, [*args, "--json"])
+    assert out.exit_code == 0, out.output
+    d = json.loads(out.output)["data"]
+    assert d["stripped"] == [f"film-0056017{i:02d}" for i in range(11)]
+    assert d["examples"] == d["stripped"][:10]
+    assert sorted(h["run"] for h in d["held"]) == [f"film-0056018{i:02d}" for i in range(11)]
+    assert {h["reason"] for h in d["held"]} == {"held_gap"}
+    assert d["held"][0]["reels"] == ["DGS:005601800"]
+    assert len(d["held_gap"]) == 11
+    out = CliRunner().invoke(app, args)
+    assert out.exit_code == 0, out.output
+    text = " ".join(out.output.split())
+    assert "film-005601709 … ще 1" in text and "film-005601710" not in text
+    assert text.count("ANRM/211/3/1") == 10 and "ще утримано 1" in text
+
+
 @pytest.mark.parametrize("z_pulom", [False, True])
 def test_sync_ne_trymaie_chytach_z_inshoho_rolyka(space: Path, z_pulom: bool) -> None:
     """Читач за шифрою проміжку, чия тека стоїть лише на ІНШІЙ котушці
@@ -1121,6 +1163,8 @@ def test_sync_ne_voskreshuie_shmatok_spravy_chytanoi_deinde(space: Path, prapor:
             ("127-1012-1071_a", "CDIAK/127/1012/1071", 3, ["127-1012-1071"])]
         assert env.data["held_same_key_frames"] == 3 and env.data["superseded_stripped"] == 0
         assert any(w.code == "held_same_key" for w in env.warnings)
+        assert env.data["held"] == [{"run": "127-1012-1071_a", "reason": "held_same_key",
+                                     "key": "CDIAK/127/1012/1071", "readers": ["127-1012-1071"]}]
     assert O.call("cases.owners", args).ok
     assert ("superseded" in json.loads(meta_p.read_text(encoding="utf-8"))) == (not prapor)
 

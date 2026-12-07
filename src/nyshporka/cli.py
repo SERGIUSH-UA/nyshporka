@@ -2610,6 +2610,11 @@ def cases_owners_cmd(
                          if d.get("store_rewrite") is not None else "")
                       + (f" · переписано: {d.get('indexed')}" if not d.get("dry_run") else "")
                       + tail)
+        if d.get("examples"):
+            more = len(d.get("stripped") or []) - len(d["examples"])
+            console.print("  [muted]приклади: " + _e(", ".join(d["examples"]))
+                          + (f" … ще {more} (--json — увесь перелік)" if more > 0 else "")
+                          + "[/muted]")
         if d.get("held_gap") or d.get("held_same_key"):
             console.print(f"  [warn]утримано (дубль після зняття): котушок за шифрою проміжку "
                           f"{len(d.get('held_gap') or [])} ({d.get('held_gap_frames', 0)} кадрів), "

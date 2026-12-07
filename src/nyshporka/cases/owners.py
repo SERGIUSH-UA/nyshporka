@@ -2534,15 +2534,23 @@ def sync(*, reel: str = "", series: str = "", dry_run: bool = False,
     gap = [] if with_gap_readers else _gap_held(
         idx, rs, reels & set().union(*(reels_of[n] for n in legacy)))
     gap_reels = {g["reel"] for g in gap}
+    held: list[dict[str, Any]] = [
+        {"run": n, "reason": "held_gap", "reels": sorted(reels_of[n] & gap_reels)}
+        for n in legacy if reels_of[n] & gap_reels]
     legacy = [n for n in legacy if not reels_of[n] & gap_reels]
     same = [] if with_same_key else _same_key_held(idx, rs, legacy)
     same_runs = {s["run"] for s in same}
+    held += [{"run": s["run"], "reason": "held_same_key", "key": s["key"],
+              "readers": s["readers"]} for s in same]
     legacy = [n for n in legacy if n not in same_runs]
     # утримані прогони лишаються як є: ні зняття позначки, ні переписування
     film = [n for n in film if not (rs.by_name[n].superseded and n not in legacy)]
     out: dict[str, Any] = {"dry_run": dry_run, "reels": len(reels), "film_runs": len(film),
                            "superseded_stripped": len(legacy), "indexed": 0,
                            "examples": legacy[:10],
+                           # повні переліки (`--json`): з чого знімається позначка й що
+                           # утримано з причиною; у звичайному виводі — 10 прикладів
+                           "stripped": legacy, "held": held,
                            "held_gap": gap, "held_gap_frames": sum(g["frames"] for g in gap),
                            "held_same_key": same,
                            "held_same_key_frames": sum(s["frames"] for s in same)}
