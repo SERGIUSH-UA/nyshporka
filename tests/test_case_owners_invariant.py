@@ -374,6 +374,8 @@ def test_zastarilyi_superseded_do_sync(space: Path) -> None:
         meta["superseded"] = True
         mf.write_text(json.dumps(meta), encoding="utf-8")
     _index()
+    with pytest.raises(AssertionError):
+        _check(space)               # шматок «-» 0007–0008 поза пошуком — борг старого обліку
     env = O.call("cases.owners", {"sync": True, "all": True})
     assert env.ok, env.error
     _check(space)

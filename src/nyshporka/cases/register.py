@@ -571,5 +571,5 @@ def forget(case_dir: str | Path) -> bool:
         return False
     f.unlink()
     _passport_changed()
-    _owners_touch(f.parent, "nysh case --forget")
+    _owners_touch(f.parent, "register.forget")
     return True

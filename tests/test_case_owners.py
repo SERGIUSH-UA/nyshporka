@@ -322,7 +322,7 @@ def test_kartky_ne_zhyvut_u_chytanni_plivky(space: Path, plivka: Path) -> None:
         {"spr": "-", "first": "0001.jpg", "last": "0001.jpg"},
         {"spr": "211-3-50", "first": "0002.jpg", "last": "0006.jpg"}]), encoding="utf-8")
     _fresh()
-    # 0004 — картка за OCR, 0001 — крайовий шматок «-» ≤ LEADER_MAX; 0005 — сторінка
+    # 0004 — картка за OCR, 0001 — крайовий шматок «-» ≤ EDGE_CARDS_MAX; 0005 — сторінка
     assert OW.hidden("film-005601612") == {"0001", "0004"}
 
 
@@ -864,6 +864,25 @@ def test_audyt_shyfra_promizhku_i_kadry_v_r2(space: Path) -> None:
     # 0006 (локальний) і 0007–0008 (лише R2) — нікому не належать і не читані
     assert c["nema_tekstu"] == 3
     assert OW.hidden("film-005601700") == frozenset()
+
+
+def test_audyt_vlasnyi_tekst_bez_zhyvoho_ne_inshe(space: Path) -> None:
+    """Текст плівки є, живого читання немає (застарілий `superseded`), шифра
+    проміжку веде до справи без читання — це `zhodnoho_tekst_ye`, не
+    `inshe_chytannia`: клас каже «текст є, пошук його не бачить»."""
+    film = frames(space, "anrm_211/film-005601700", 2)
+    _side(film, dgs="005601700", shifra="ANRM 211-3-film005601700", repo="ANRM",
+          split_into=["ANRM/211/3/62"])
+    (film / "_cards").mkdir()
+    (film / "_cards" / "map.json").write_text(json.dumps([
+        {"spr": "211-3-61", "first": "0001.jpg", "last": "0002.jpg"}]), encoding="utf-8")
+    out = _run(space, "film-005601700", film, ["0001.jpg", "0002.jpg"])
+    meta = json.loads((out / "_htr_meta.json").read_text(encoding="utf-8"))
+    meta["superseded"] = True
+    (out / "_htr_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    _fresh()
+    c = OW.audit()["classes"]
+    assert c["zhodnoho_tekst_ye"] == 2 and c["inshe_chytannia"] == 0
 
 
 def test_audyt_nichoho_ne_pyshe(space: Path, plivka: Path) -> None:
