@@ -979,3 +979,20 @@ def test_meta_only_predykat_bachyt_vlasnykiv(postarile: Path) -> None:
         assert pred("film-005601612-diak_v16") is True
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize(("last", "want"), [
+    ("0004.jpg", {"0001", "0002", "0003", "0004"}),   # ракорд — картки
+    ("0005.jpg", set()),                              # 5 кадрів — може бути хвіст справи
+])
+def test_kraiovyi_shmatok_kartky_lyshe_do_chotyriokh(space: Path, plivka: Path, last: str,
+                                                     want: set[str]) -> None:
+    """Крайовий «-» карти ховається як картки лише до `EDGE_CARDS_MAX` (4) кадрів (D6)."""
+    cards = plivka / "_cards"
+    cards.mkdir()
+    nxt = f"{int(last[:4]) + 1:04d}.jpg"
+    (cards / "map.json").write_text(json.dumps([
+        {"spr": "-", "first": "0001.jpg", "last": last},
+        {"spr": "211-3-50", "first": nxt, "last": "0006.jpg"}]), encoding="utf-8")
+    _fresh()
+    assert OW.hidden("film-005601612") == want

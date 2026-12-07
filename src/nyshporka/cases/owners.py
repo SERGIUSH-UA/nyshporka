@@ -83,7 +83,7 @@ def read_only() -> Iterator[None]:
 
 
 #: Версія формату індексу: змінилась — індекс перебудовується.
-INDEX_VERSION = 4
+INDEX_VERSION = 5
 #: Версія кешу сховного: змінились правила — відповіді рахуються наново.
 LIVE_VERSION = 3
 #: Глибина обходу `data/raw`: `bess_early/anrm_88/film-…`, `anrm/f205_films/…`.
@@ -422,16 +422,23 @@ def declare(path: str | Path, *, dry_run: bool = False) -> dict[str, Any]:
 
 
 # ── індекс тек ───────────────────────────────────────────────────────────────
+#: Найдовший крайовий шматок «-», який облік вважає картками (сховано з читання
+#: плівки). Не `cards.LEADER_MAX` (6): той вирішує, чи шматок — справа, а тут
+#: сховане зникає з пошуку. Заміряно на живому (рецензія 07.12): ракорд і
+#: таблиця роздільності — до 4 кадрів; 5–6 кадрів уже бувають хвостом справи з
+#: іншої котушки, і тоді помилка в бік дубля (картка в пошуку) дешевша.
+EDGE_CARDS_MAX = 4
+
+
 def _card_names(d: Path) -> list[str]:
     """Кадри-картки й мішені зйомки теки (D3) — за ознаками самого ядра.
 
     * кадр із `_cards/_ocr.jsonl`, чий текст `cardread.kind_of` визначає як
       картку чи мішень (усе, крім `other`);
     * крайовий шматок «-» карти `_cards/map.json` (перший чи останній рядок) не
-      довший за `cards.LEADER_MAX` кадрів — ракорд, таблиця роздільності.
+      довший за `EDGE_CARDS_MAX` кадрів — ракорд, таблиця роздільності.
     """
     from nyshporka.cases import cardread as CR
-    from nyshporka.cases import cards as CA
 
     cdir = d / _CARDS_DIR
     out: set[str] = set()
@@ -461,7 +468,7 @@ def _card_names(d: Path) -> list[str]:
                 if not isinstance(row, dict) or str(row.get("spr") or "") != "-":
                     continue
                 a, b = frame_no(str(row.get("first") or "")), frame_no(str(row.get("last") or ""))
-                if a is None or b is None or b < a or b - a + 1 > CA.LEADER_MAX:
+                if a is None or b is None or b < a or b - a + 1 > EDGE_CARDS_MAX:
                     continue
                 first, last = str(row["first"]), str(row["last"])
                 ext = Path(first).suffix
