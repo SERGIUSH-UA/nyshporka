@@ -201,6 +201,17 @@ def test_read_since_gives_the_cases_of_runs_indexed_since(monkeypatch: pytest.Mo
     assert T.read_since("2026-11-30") == ["A/1/1/1", "r3"]
 
 
+def test_read_since_names_a_film_run_by_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    """08.12.2026: ключ прогону плівки («ANRM/211/3/film005601612») пошук не розбирає
+    чи не находить за ним прогону — одна така назва валила весь `--since`."""
+    monkeypatch.setattr(ST, "runs_indexed_since", lambda day: ["film-1", "r1"])
+    monkeypatch.setattr(S, "runs_for_scope", lambda s: {
+        "kind": "all", "key": "", "shifra": "",
+        "rows": [{"name": "film-1", "case_canon": "ANRM/211/3/film1", "plivka": True},
+                 {"name": "r1", "case_canon": "A/1/1/1"}]})
+    assert T.read_since("2026-11-30") == ["film-1", "A/1/1/1"]
+
+
 def test_read_since_refuses_bad_date_and_empty_week(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ValueError, match="РРРР-ММ-ДД"):
         T.read_since("30.11.2026")

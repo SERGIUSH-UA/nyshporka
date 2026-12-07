@@ -920,7 +920,11 @@ def read_since(day: str, scope: str | Sequence[str] = "") -> list[str]:
     for r in sc["rows"]:
         if str(r.get("name")) not in names:
             continue
-        k = str(r.get("case_canon") or "").strip() or str(r.get("name"))
+        # 🔴 Прогін плівки — сам собі область: його «ключ справи» («ANRM/211/3/film005601612»,
+        # «ANRM 88-_-film007785487») пошук не розбирає або не находить за ним жодного прогону,
+        # і одна така назва валила весь `--since` (08.12.2026: 320 плівок із 539 справ).
+        k = (str(r.get("name")) if r.get("plivka")
+             else str(r.get("case_canon") or "").strip() or str(r.get("name")))
         out.append(k)
     got = list(dict.fromkeys(out))
     if not got:
