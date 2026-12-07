@@ -746,7 +746,15 @@ def add_part(case_dir: str | Path, spec: tuple[str, str, str], *, copy: bool = F
     if resume:
         data = old
     elif old:
-        data = {**old, "parts": [*(old.get("parts") or []), entry],
+        # решта «-» старої розбивки, що перекриває додану частину, урізається:
+        # кадр або в частині, або в решті (рецензія кроку Б, п. 5); `--undo-part`
+        # повертає записи решти, як були
+        kept_parts, rest_was, rest_new = _carve_rest(old.get("parts") or [], p, pl.names)
+        entry["rest_was"] = rest_was
+        entry["rest_new"] = rest_new
+        entry["runs_added"] = sorted(set(pl.runs) - set(old.get("runs") or []))
+        # додана частина — ОСТАННЯ в журналі: доробка після обриву бере саме її
+        data = {**old, "parts": [*kept_parts, entry],
                 "runs": sorted(set(old.get("runs") or []) | set(pl.runs))}
     else:
         data = {"at": _now(), "copy": copy, "parts": [entry], "runs": pl.runs,
@@ -775,6 +783,140 @@ def add_part(case_dir: str | Path, spec: tuple[str, str, str], *, copy: bool = F
     _write_json(journal, done)
     return {**pl.as_json(root), "added": p.key, "dir": _rel(p.dir, root) if p.dir else "",
             "index": index, "journal": _rel(journal, root)}
+
+
+def _carve_rest(parts: list[dict[str, Any]], p: Part, names: list[str]
+                ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Записи журналу без перекриття решти «-» з частиною `p`: (нові записи,
+    урізані записи решти як були, їхні залишки). Позиції — з одиниці."""
+    a, b = p.pos
+    out: list[dict[str, Any]] = []
+    was: list[dict[str, Any]] = []
+    new: list[dict[str, Any]] = []
+    for e in parts:
+        lo, hi = int(e.get("from") or 0), int(e.get("to") or 0)
+        if e.get("spr") != LEFTOVER or e.get("dir") or hi < a or lo > b or not lo:
+            out.append(e)
+            continue
+        was.append(e)
+        for x, y in ((lo, a - 1), (b + 1, hi)):
+            if x <= y:
+                rest = {**e, "first": names[x - 1], "last": names[y - 1], "from": x, "to": y,
+                        "frames": y - x + 1}
+                new.append(rest)
+                out.append(rest)
+    return out, was, new
+
+
+def _remove_part(part: dict[str, Any], d: Path, root: Path, frames_dir: Path,
+                 src_ref: Any, kept: list[str], gone_runs: list[str]) -> None:
+    """Прибрати одну частину журналу: її прогони (лише дослівні вибірки), кадри
+    й паспорт у її теці; нотатки сховища — назад під ключ теки (`undo`)."""
+    from nyshporka import htr_store as S
+    from nyshporka.cases import owners as OW
+    from nyshporka.cloud.verify import META_NAME, REMOTE_FRAMES
+    from nyshporka.pagestore import store as PS
+    from nyshporka.share import align
+
+    pdir = root / str(part["dir"])
+    for old, new in (part.get("runs") or {}).items():
+        run_dir = S.htr_root() / str(new)
+        if not run_dir.is_dir():
+            continue
+        if _read_json(run_dir / META_NAME).get("split_from", {}).get("run") != old \
+                or not _run_is_copy(run_dir, S.htr_root() / str(old)):
+            kept.append(f"прогін {new}: змінено після розбивки — лишаю")
+            continue
+        shutil.rmtree(run_dir)
+        gone_runs.append(str(new))
+    if src_ref is not None and part.get("shifra"):
+        dst_ref = _pagestore_ref(str(part["shifra"]))
+        if dst_ref is not None and pdir.is_dir():
+            names = [x.name for x in align.frames_sorted(pdir)] or [
+                str(f.get("name")) for f in
+                _read_json(pdir / REMOTE_FRAMES).get("frames") or []]
+            PS.move_pages(dst_ref, src_ref, names)
+    if not pdir.is_dir():
+        return
+    side = _read_json(pdir / "_source.json")
+    mine = str((side.get("split_from") or {}).get("dir") or "") == _rel(d, root)
+    for f in list(pdir.iterdir()):
+        frame = f.is_file() and (frames_dir / f.name).is_file() and _same(frames_dir / f.name, f)
+        if frame or (mine and f.name in ("_source.json", align.FS_META, REMOTE_FRAMES)):
+            f.unlink()
+    with contextlib.suppress(OSError):
+        pdir.rmdir()
+    # заяви частини вже немає — епоха одразу, теку в журнал індексу
+    OW.touch("cases split --undo: частина", folders=[pdir])
+    if pdir.is_dir():
+        kept.append(f"тека {part['dir']}: у ній лишились файли не з розбивки")
+
+
+def undo_part(case_dir: str | Path, what: str, *, dry_run: bool = False,
+              rebuild: bool = True) -> dict[str, Any]:
+    """Зняти ЛИШЕ додану частину (`add_part`) — за ключем чи номером справи.
+
+    Старі частини розбивки не чіпаються; записи решти «-», які частина
+    урізала, повертаються; ключ виходить з `split_into`. Якщо журнал завела
+    саме ця частина і інших у ньому немає — це повне зняття (`undo`)."""
+    from nyshporka.core.workspace import workspace
+    from nyshporka.share import align
+
+    d = _case_of(case_dir)
+    root = workspace().hub
+    journal = _read_journal(d / JOURNAL)
+    if not journal:
+        raise SplitError(f"розбивки в теці немає (файла {JOURNAL} не знайдено): {d}")
+    if journal.get("state") != "done":
+        raise SplitError("розбивка в теці незавершена — спершу доробити її (--add-part тим "
+                         "самим) чи зняти цілою (--undo)")
+    parts = list(journal.get("parts") or [])
+    want = what.strip()
+    hits = [e for e in parts if e.get(ADDED) and want in (
+        str(e.get("key") or ""), str(e.get("spr") or ""), str(e.get("shifra") or ""))]
+    if not hits:
+        raise SplitError(f"доданої частини «{what}» у журналі немає (--undo-part знімає лише "
+                         f"частини, додані --add-part)")
+    if len(hits) > 1:
+        raise SplitError(f"«{what}» підходить кільком доданим частинам — назвіть ключ справи")
+    e = hits[0]
+    rest_new = [x for x in e.get("rest_new") or [] if isinstance(x, dict)]
+    left = [x for x in parts if x is not e and x not in rest_new]
+    left += [x for x in e.get("rest_was") or [] if isinstance(x, dict)]
+    left.sort(key=lambda x: int(x.get("from") or 0))
+    alone = not any(x.get("dir") for x in left)
+    if alone:
+        # журнал завела ця частина — повне зняття (повертає `split_into`, що був до неї)
+        if dry_run:
+            return {**undo_plan(case_dir), "undo_part": str(e.get("key") or "")}
+        return {**undo(case_dir, rebuild=rebuild), "undo_part": str(e.get("key") or "")}
+    if dry_run:
+        return {"case_dir": _rel(d, root), "dry_run": True, "undo_part": str(e.get("key") or ""),
+                "dir": str(e.get("dir") or ""), "runs": sorted((e.get("runs") or {}).values())}
+    frames_dir = align._frames_dir(d) or d
+    kept: list[str] = []
+    gone_runs: list[str] = []
+    _remove_part(e, d, root, frames_dir, _pagestore_ref(str(journal.get("old_key") or "")),
+                 kept, gone_runs)
+    journal["parts"] = left
+    drop = set(e.get("runs_added") or [])
+    journal["runs"] = [r for r in journal.get("runs") or [] if r not in drop]
+    _write_json(d / JOURNAL, journal)
+    passport = d / "_source.json"
+    meta = _read_json(passport)
+    key = str(e.get("key") or "")
+    meta["split_into"] = [k for k in meta.get("split_into") or [] if str(k) != key]
+    _write_json(passport, meta)
+    from nyshporka.cases import owners as OW
+
+    OW.touch("cases split --undo-part", folders=[d])
+    _forget_caches()
+    index: dict[str, Any] = {"catalog": False, "store": 0, "notes": []}
+    _catalog(rebuild, index)
+    fresh = set(OW.touched_runs(d, frames_dir))
+    sync_store(gone_runs, sorted(fresh - set(gone_runs)), index)
+    return {"case_dir": _rel(d, root), "undo_part": key, "runs_removed": gone_runs,
+            "kept": kept, "notes": index["notes"]}
 
 
 def _case_of(case_dir: str | Path) -> Path:
@@ -1170,6 +1312,7 @@ def undo_plan(case_dir: str | Path) -> dict[str, Any]:
     journal = _read_journal(d / JOURNAL)
     if not journal:
         raise SplitError(f"розбивки в теці немає (файла {JOURNAL} не знайдено): {d}")
+    _refuse_mixed(journal)
     parts: list[dict[str, Any]] = []
     kept: list[str] = []
     for part in journal.get("parts") or []:
@@ -1192,6 +1335,17 @@ def undo_plan(case_dir: str | Path) -> dict[str, Any]:
             "runs_restored": [str(r) for r in journal.get("runs") or []], "kept": kept}
 
 
+def _refuse_mixed(journal: dict[str, Any]) -> None:
+    """Повне зняття не зносить разом зі старою розбивкою додані частини (і
+    навпаки): спершу `--undo-part` кожної доданої (рецензія кроку Б, п. 5)."""
+    real = [e for e in journal.get("parts") or [] if e.get("dir")]
+    added = [e for e in real if e.get(ADDED)]
+    if added and len(added) < len(real):
+        keys = ", ".join(str(e.get("key") or e.get("spr")) for e in added)
+        raise SplitError(f"у журналі поруч зі старою розбивкою — додані частини ({keys}): "
+                         f"спершу nysh cases split <тека> --undo-part <ключ> для кожної")
+
+
 def undo(case_dir: str | Path, *, rebuild: bool = True) -> dict[str, Any]:
     """Зняти розбивку: прибрати лише те, що вона створила, і повернути позначки.
 
@@ -1203,7 +1357,6 @@ def undo(case_dir: str | Path, *, rebuild: bool = True) -> dict[str, Any]:
     from nyshporka.cases.register import case_path
     from nyshporka.cloud.verify import META_NAME
     from nyshporka.core.workspace import workspace
-    from nyshporka.pagestore import store as PS
     from nyshporka.share import align
 
     d = case_path(case_dir)
@@ -1211,48 +1364,15 @@ def undo(case_dir: str | Path, *, rebuild: bool = True) -> dict[str, Any]:
     journal = _read_journal(d / JOURNAL)
     if not journal:
         raise SplitError(f"розбивки в теці немає (файла {JOURNAL} не знайдено): {d}")
+    _refuse_mixed(journal)
     frames_dir = align._frames_dir(d) or d
-    from nyshporka.cloud.verify import REMOTE_FRAMES
     kept: list[str] = []
     gone_runs: list[str] = []
     src_ref = _pagestore_ref(str(journal.get("old_key") or ""))
     for part in journal.get("parts") or []:
         if not part.get("dir"):
             continue
-        pdir = root / str(part["dir"])
-        for old, new in (part.get("runs") or {}).items():
-            run_dir = S.htr_root() / str(new)
-            if not run_dir.is_dir():
-                continue
-            if _read_json(run_dir / META_NAME).get("split_from", {}).get("run") != old \
-                    or not _run_is_copy(run_dir, S.htr_root() / str(old)):
-                kept.append(f"прогін {new}: змінено після розбивки — лишаю")
-                continue
-            shutil.rmtree(run_dir)
-            gone_runs.append(str(new))
-        if src_ref is not None and part.get("shifra"):
-            dst_ref = _pagestore_ref(str(part["shifra"]))
-            if dst_ref is not None and pdir.is_dir():
-                names = [p.name for p in align.frames_sorted(pdir)] or [
-                    str(f.get("name")) for f in
-                    _read_json(pdir / REMOTE_FRAMES).get("frames") or []]
-                PS.move_pages(dst_ref, src_ref, names)
-        if not pdir.is_dir():
-            continue
-        side = _read_json(pdir / "_source.json")
-        mine = str((side.get("split_from") or {}).get("dir") or "") == _rel(d, root)
-        for f in list(pdir.iterdir()):
-            frame = f.is_file() and (frames_dir / f.name).is_file()                 and _same(frames_dir / f.name, f)
-            if frame or (mine and f.name in ("_source.json", align.FS_META, REMOTE_FRAMES)):
-                f.unlink()
-        with contextlib.suppress(OSError):
-            pdir.rmdir()
-        from nyshporka.cases import owners as OW
-
-        # заяви частини вже немає — епоха одразу, теку в журнал індексу
-        OW.touch("cases split --undo: частина", folders=[pdir])
-        if pdir.is_dir():
-            kept.append(f"тека {part['dir']}: у ній лишились файли не з розбивки")
+        _remove_part(part, d, root, frames_dir, src_ref, kept, gone_runs)
     passport = d / "_source.json"
     meta = _read_json(passport)
     meta.pop("split_into", None)

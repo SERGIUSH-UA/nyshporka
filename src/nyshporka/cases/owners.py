@@ -90,7 +90,9 @@ INDEX_VERSION = 5
 #: тож старі записи інакше пройшли б звірку свіжими.
 #: 5 — крок Б: читач і частина записів `align` теж ховаються, залежність від
 #: файла сховища сторінок (`file:`), лік замін (`replaced`).
-LIVE_VERSION = 5
+#: 6 — `align` + `prefer: reader`: частина поступається читачеві поза таблицею
+#: й там, де не доведена (рецензія кроку Б, 08.12).
+LIVE_VERSION = 6
 #: Глибина обходу `data/raw`: `bess_early/anrm_88/film-…`, `anrm/f205_films/…`.
 DEPTH = 3
 
@@ -445,16 +447,19 @@ def _validate_align(where: str, c: dict[str, Any], a: int, b: int) -> list[str]:
     """Помилки таблиці `align` одного запису (крок Б): кадр котушки → основа
     сторінки названого читача (`reader` — основний прогін, його голоси —
     `<reader>-…`). `prefer` разом з `align` не годиться: таблиця вирішує
-    посторінково, а `prefer` ховав би плівку в усьому проміжку."""
+    посторінково. `prefer: "reader"` разом з нею — проміжок поводиться як стара
+    декларація (плівку й частину ховає читач у родинах, які він має), крім
+    кадрів таблиці, де частину доведено новішою й не біднішою; `prefer: "film"`
+    — ні."""
     errs: list[str] = []
     al = c.get("align")
     if not isinstance(al, dict):
         return [f"{where}: align мусить бути об'єктом «кадр котушки → основа сторінки читача»"]
     if not str(c.get("reader") or "").strip():
         errs.append(f"{where}: align без reader — назвіть основний прогін читача")
-    if str(c.get("prefer") or ""):
-        errs.append(f"{where}: prefer разом з align — align вирішує посторінково, "
-                    f"prefer приберіть")
+    if str(c.get("prefer") or "") not in ("", "reader"):
+        errs.append(f"{where}: prefer «{c.get('prefer')}» разом з align — лише «reader» "
+                    f"(частина поступається читачеві там, де таблиця її не довела)")
     for k, v in al.items():
         try:
             f = int(str(k))
@@ -1317,6 +1322,11 @@ class _Reel:
     align: dict[tuple[Any, str], tuple[str, str, str, str, str]] = field(default_factory=dict)
     #: крок Б: сховані сторінки (прогін, основа) — читача чи частини
     align_hide: set[tuple[str, str]] = field(default_factory=set)
+    #: крок Б: (кадр, лінія) → чому живуть обидва (`AL_BOTH`)
+    align_why: dict[tuple[Any, str], str] = field(default_factory=dict)
+    #: крок Б: (кадр, родина) проміжку запису поза таблицею, де є сторінка частини,
+    #: а читач має родину (декларацією він читає й цей кадр) → чи сховано частину
+    align_off: dict[tuple[Any, str], bool] = field(default_factory=dict)
 
 
 def _updated_ts(info: RunInfo) -> str:
@@ -1348,10 +1358,12 @@ def _compute_reel(reel: str, idx: Index, rs: Runs) -> _Reel:
         for c in idx.reels.get("coverage") or []:
             if f"DGS:{c.get('dgs')}" != reel:
                 continue
-            if c.get("align"):
-                # Крок Б: запис із таблицею плівку не ховає — текст плівки йде під
-                # ключ справи частиною розкладки, а читача й частину розводить
-                # `_align_reel` посторінково. Частини ще немає — живуть обидва.
+            if c.get("align") and str(c.get("prefer") or "") != "reader":
+                # Крок Б: запис із таблицею без `prefer` плівку не ховає — текст
+                # плівки йде під ключ справи частиною розкладки, а читача й частину
+                # розводить `_align_reel` посторінково. Частини ще немає — живуть
+                # обидва. З `prefer: reader` — як стара декларація (плівку ховає
+                # читач у своїх родинах), частину розводить `_align_reel`.
                 continue
             key = str(c.get("key") or "")
             voices: dict[str, list[tuple[str, int | None]]] = {}
@@ -1463,14 +1475,14 @@ def _decl_hides(r: _Reel, no: Any, fam: str, voice: tuple[str, int | None]) -> b
 # ── крок Б: кадр плівки ↔ сторінка читача (`align`) ──────────────────────────
 #: Сторінка частини (текст плівки під ключем справи) «не бідніша» за сторінку
 #: читача тієї самої лінії, коли має слів (≥ 2 літер) щонайменше `NOT_POORER`
-#: від читача; так само навпаки. Замір 07.12.2026 на 29 парах `coverage`
-#: (7 530 кадрів таблиці, 19 658 пар сторінок плівка/читач тієї самої лінії):
-#: частка слів плівки до читача — Писар v31/v28 медіана 0,96, 1-й перцентиль
-#: 0,875 (новіший Писар пише менше дрібних слів — зсув стилю, не втрата);
-#: Дяк і Логофет — медіана 1,00, 1-й перцентиль ≥ 0,95. Нижче 0,85 — хвіст
-#: окремо від зсуву: 104 пари (0,53 %), медіана частки РЯДКІВ у ньому 0,81 —
-#: у плівки бракує рядків (сегментація), читач справді повніший. Порожніх
-#: сторінок з обох боків на таблиці немає.
+#: від читача. Замір 08.12.2026 (рецензія): 35 пар таблиць `align`, 24 427 пар
+#: сторінок «кадр × лінія» з непорожнім читачем. Частка слів плівки до читача:
+#: Писар v31/v28 (6 570) медіана 0,963, 1-й перцентиль 0,871 (новіший Писар
+#: пише менше дрібних слів — зсув стилю, не втрата); Дяк v16/v10 (6 570)
+#: медіана 1,00, p1 0,939; Дяк v10/v6 (1 051) p1 0,917; Логофет v11/v10 (4 818)
+#: p1 0,959. Нижче 0,85 — 374 пари (1,5 %), з них 247 — одна пара 005681794 ↔
+#: CDIAK 127/1012/1351 (рівні версії, p1 0,14: таблиця зсунута — розворот проти
+#: сторінки, у спірних), решта 127 (0,5 %) — у плівки бракує рядків.
 NOT_POORER = 0.85
 _TOK2 = re.compile(r"[^\W\d_]{2,}")
 
@@ -1479,6 +1491,10 @@ AL_READER = "chytach_skhovano"      # читача сховано: частин�
 AL_PART = "chastyna_skhovano"       # частину сховано: читач лишається й не бідніший
 AL_BOTH = "oba_zhyvi"               # живуть обидва: жодна не доведена (рівні, захищені, бідніші)
 AL_UNPARSED = "versiia_nevidoma"    # версію не розібрано — порядку немає
+AL_OFF = "poza_skhovano"            # поза таблицею: частину сховано (`prefer: reader`)
+#: чому живуть обидва на кадрі таблиці
+WHY_NO_PREFER = "bez_prefer"        # запис без `prefer: reader` (була жива частина)
+WHY_PROTECTED = "skhovyshche"       # сторінка частини має запис сховища сторінок
 
 
 @dataclass
@@ -1491,6 +1507,8 @@ class AlignRec:
     lo: int
     hi: int
     table: dict[int, str]
+    #: `prefer: "reader"` — недоведена частина поступається читачеві
+    prefer: bool = False
 
 
 def _align_recs(idx: Index) -> list[AlignRec]:
@@ -1512,7 +1530,8 @@ def _align_recs(idx: Index) -> list[AlignRec]:
             continue
         out.append(AlignRec(reel=f"DGS:{c.get('dgs')}", key=str(c.get("key") or ""),
                             reader=reader, lo=lo, hi=hi,
-                            table={f: s for f, s in table.items() if s and lo <= f <= hi}))
+                            table={f: s for f, s in table.items() if s and lo <= f <= hi},
+                            prefer=str(c.get("prefer") or "") == "reader"))
     pages: dict[tuple[str, str, str], int] = {}
     frames_: dict[tuple[str, int], int] = {}
     for r in out:
@@ -1627,16 +1646,22 @@ def not_poorer(a: int, b: int) -> bool:
 
 
 def _align_reel(reel: str, out: _Reel, idx: Index, rs: Runs) -> None:
-    """Рішення кроку Б на кадрах таблиць `align` цієї котушки (після заяв справ).
+    """Рішення кроку Б на кадрах записів `align` цієї котушки (після заяв справ).
 
-    На кадрі *f* (таблиця 1:1) і лінії моделі *L* сторінку читача ховає
-    сторінка частини P під ключем справи, коли версія P новіша, P не бідніша
-    (`NOT_POORER`) і про сторінку читача сховище сторінок нічого не знає.
-    Інакше, щоб під ключем жило ОДНЕ читання, ховається сторінка P — лише якщо
-    версія читача не старша, читач не порожній і не бідніший за неї (новіша, але
-    бідніша частина не ховається: її сторінку могли вже шукати), а сама вона не має запису сховища
-    (до кроку Б цей текст плівки ховала декларація `prefer: "reader"`). Жодна
-    умова — живуть обидві. Інші лінії й нерозібрана версія — не чіпаються."""
+    Кадр таблиці *f* (1:1), лінія моделі *L*: сторінку читача ховає сторінка
+    частини P під ключем справи, коли версія P новіша, P не бідніша
+    (`NOT_POORER`) і про сторінку читача сховище сторінок нічого не знає
+    (`AL_READER`). Інакше:
+    - запис із `prefer: "reader"` (до кроку Б плівку тут ховав читач): ховається
+      сторінка P (`AL_PART`), крім сторінки з записом сховища — тоді обидві;
+    - запис без `prefer` (під ключем уже жила частина): живуть обидві (`AL_BOTH`).
+    Нерозібрана версія — обидві (`AL_UNPARSED`); інші лінії не чіпаються.
+
+    Кадри проміжку запису ПОЗА таблицею, де лежить сторінка частини: читач
+    декларацією читає й їх (його сторінку кадру не зіставлено). З `prefer:
+    "reader"` сторінка частини ховається в родинах, які має читач (як стара
+    декларація ховала плівку), крім сторінки з записом сховища; без `prefer`
+    — жива. Ці кадри аудит лічить окремо (`align_off`)."""
     for rec in _align_recs(idx):
         if rec.reel != reel or not rec.table:
             continue
@@ -1667,12 +1692,30 @@ def _align_reel(reel: str, out: _Reel, idx: Index, rs: Runs) -> None:
                 if vp > vr and s.casefold() not in prot and not_poorer(tp, tr):
                     verdict = AL_READER
                     out.align_hide.add((r, s))
-                elif vr >= vp and tr > 0 and pst.casefold() not in prot and not_poorer(tr, tp):
+                elif rec.prefer and pst.casefold() not in prot:
                     verdict = AL_PART
                     out.align_hide.add((p, pst))
                 else:
                     verdict = AL_BOTH
+                    out.align_why[(f, line)] = WHY_PROTECTED if rec.prefer else WHY_NO_PREFER
                 out.align[(f, line)] = (r, s, p, pst, verdict)
+        rfam: set[str] = set()
+        for r in readers:
+            rfam |= rs.by_name[r].families
+        for f, crs in out.case_runs.items():
+            if f in rec.table or not (isinstance(f, int) and rec.lo <= f <= rec.hi):
+                continue
+            for p, pst in crs:
+                if p not in pset:
+                    continue
+                fams = rs.by_name[p].families & rfam
+                if not fams:
+                    continue
+                hide = rec.prefer and pst.casefold() not in prot
+                if hide:
+                    out.align_hide.add((p, pst))
+                for v in fams:
+                    out.align_off[(f, v)] = out.align_off.get((f, v), True) and hide
 
 
 def _hidden_of(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
@@ -2323,7 +2366,13 @@ A_CASES = "sprava_sprava"             # дві справи на тих сами
 A_OTHER = "inshe_chytannia"           # точного власника немає; шифра проміжку веде до справи без повного живого читання
 A_EMPTY = "nema_tekstu"               # кадр забрала справа без прогону, плівка не читала
 A_CARD = "kartka"                     # картка зйомки / крайовий «-» (D3)
+#: крок Б: кадр проміжку запису `align` поза таблицею — живе лише читач
+#: декларацією (сторінку частини сховано, бо читач її має; яка саме його
+#: сторінка — не зіставлено)
+A_POZA = "chytach_poza_tablytsi"
 AUDIT_NAME = "owners_audit.json"
+#: база червоного рядка: класи аудиту, прийняті людиною (`--audit --baseline`)
+BASELINE_NAME = "owners_baseline.json"
 
 
 def _reels_of(idx: Index, *, reel: str = "", series: str = "") -> list[str]:
@@ -2488,14 +2537,30 @@ def _store_pages(runs_: Iterable[str]) -> dict[str, set[str]] | None:
         conn.close()
 
 
-def audit(*, reel: str = "", series: str = "", examples: int = 20) -> dict[str, Any]:
+def audit(*, reel: str = "", series: str = "", examples: int = 20,
+          baseline: bool = False) -> dict[str, Any]:
     """Посторінковий звіт: хто читає кожен кадр котушок, де є читання плівки.
 
     Нічого не пише, крім `owners_audit.json` (підсумок для червоного рядка
     `cases build`): ні індекс, ні кеш сховного, ні `runs_cache` (`read_only`).
-    Стор питається лише на читання, без блобів."""
+    Стор питається лише на читання, без блобів.
+
+    `baseline` — прийняти класи цього аудиту (усі котушки) базою червоного
+    рядка (`owners_baseline.json`): далі `cases build` кричить лише про
+    приріст дублів і тексту без живого читання понад неї. Це рішення людини —
+    само собою база не пишеться."""
+    if baseline and (reel or series):
+        raise OwnersError("--baseline — лише з аудитом усіх котушок (без --reel/--series)")
     with read_only():
-        return _audit(reel=reel, series=series, examples=examples)
+        out = _audit(reel=reel, series=series, examples=examples)
+    if baseline:
+        from nyshporka.utils.atomic import atomic_write_text
+
+        atomic_write_text(_derived() / BASELINE_NAME, json.dumps(
+            {"classes": out["classes"], "sig": out["sig"],
+             "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, ensure_ascii=False) + "\n")
+        out["baseline"] = True
+    return out
 
 
 def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
@@ -2504,7 +2569,7 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
     idx = index(fresh=True)
     rs = runs(idx)
     cache: dict[str, _Reel] = {}
-    counts = {k: 0 for k in (A_ODYN, A_NONE, A_TWO, A_CASES, A_OTHER, A_EMPTY, A_CARD)}
+    counts = {k: 0 for k in (A_ODYN, A_NONE, A_TWO, A_CASES, A_OTHER, A_EMPTY, A_CARD, A_POZA)}
     riven = 0
     older_pages = older_sup = 0
     older_runs: set[str] = set()
@@ -2518,7 +2583,9 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
     pairs: dict[tuple[str, ...], dict[str, Any]] = {}
     none_ex: list[dict[str, Any]] = []
     # крок Б: рішення на кадрах таблиць `align` (кадр × лінія) і прогони читачів
-    al_counts = {k: 0 for k in (AL_READER, AL_PART, AL_BOTH, AL_UNPARSED)}
+    al_counts = {k: 0 for k in (AL_READER, AL_PART, AL_BOTH, AL_UNPARSED, AL_OFF)}
+    al_why: dict[str, int] = {}
+    al_both_ex: list[dict[str, Any]] = []
     al_frames = 0
     al_offtable = 0
     align_runs: set[str] = set()
@@ -2617,6 +2684,17 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                             live.setdefault(k, []).append((rr, "", "align"))
         for _k, (_r, _s, _p, _ps, verdict) in data.align.items():
             al_counts[verdict] += 1
+            if verdict == AL_BOTH:
+                why = data.align_why.get(_k, "")
+                al_why[why] = al_why.get(why, 0) + 1
+                if len(al_both_ex) < examples:
+                    al_both_ex.append({"reel": r, "frame": _k[0], "line": _k[1], "reader": _r,
+                                       "page": _s, "part": _p, "part_page": _ps, "why": why})
+        # поза таблицею: читач декларацією читає й ці кадри (у родинах, які має)
+        for k, hid_ in data.align_off.items():
+            has_text[k] = True
+            live.setdefault(k, []).append(("", "", "poza"))
+            al_counts[AL_OFF] += hid_
         # кадри частини під ключем запису поза таблицею: читач теж живий (його
         # сторінку цьому кадру не зіставлено) — можливий дубль, лічиться окремо
         tabled: dict[str, set[Any]] = {}
@@ -2675,15 +2753,20 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
             readers: list[tuple[str, str, bool | str | None]] = [*live.get(k, [])]
             # Читач із декларації `coverage` — читач (рецензія 3): його кадр
             # не «текст без живого читання».
-            if k in decl_read:
+            # (той самий читач запису `align` уже стоїть сторінкою кадру таблиці
+            # чи кадром поза нею — удруге декларацією його не лічити)
+            if k in decl_read and not any(c in ("align", "poza") for _r, _f, c in readers):
                 readers.append(("", "", "decl"))
             # Власний текст без живого читання лишається `zhodnoho_tekst_ye` і
             # тоді, коли шифра проміжку веде до справи без повного читання:
             # цей клас каже «текст є, а пошук його не бачить» (`--sync`).
             # `inshe_chytannia` — лише кадри без власного тексту (нижче).
-            if k[0] in gap and not any(c is True or c == "decl" for _r, _f, c in readers):
+            # Читач `align` (кадр таблиці, поза таблицею) — теж читач: шифра
+            # проміжку не додає його вдруге (рецензія кроку Б, п. 3).
+            if k[0] in gap and not any(c is True or c in ("decl", "align", "poza")
+                                       for _r, _f, c in readers):
                 got_run = key_fam[gap[k[0]]].get(k[1])
-                if got_run:
+                if got_run and not any(rn == got_run for rn, _f, _c in readers):
                     readers = [*readers, (got_run, "", None)]
             case_dirs = {f for _run, f, is_case in readers if is_case is True}
             if len(case_dirs) >= 2:
@@ -2700,6 +2783,8 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                                             "updated": info.updated}
             elif len(readers) >= 2:
                 counts[A_TWO] += 1
+            elif len(readers) == 1 and readers[0][2] == "poza":
+                counts[A_POZA] += 1
             elif len(readers) == 1:
                 counts[A_ODYN] += 1
                 if readers[0][2] is None:
@@ -2763,7 +2848,9 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
         # сховано / частину сховано / живуть обидва / версію не розібрано
         "align": {"frames": al_frames, "runs": len(align_runs), **al_counts,
                   # кадри проміжку записів із живою частиною, яких немає в таблиці
-                  "poza_tablytseiu": al_offtable},
+                  "poza_tablytseiu": al_offtable,
+                  # чому живуть обидва на кадрі таблиці (з прикладами)
+                  "oba_zhyvi_chomu": al_why, "oba_zhyvi_pryklady": al_both_ex},
         "journal_runs_orphaned": orphans[:examples],
         "journal_runs_orphaned_n": len(orphans),
         "sprava_sprava": sorted(pairs.values(), key=lambda e: -e["pages"])[:examples],
@@ -2840,19 +2927,21 @@ _SHAPE_FIELDS = ("kind", "reel", "split_from", "join_from", "mirror")
 
 
 def shape(idx: Index, rs: Runs) -> str:
-    """Відбиток НАБОРУ, від якого залежать висновки аудиту: прогони плівок і
-    зведених справ, заяви тек справ на кадри (частини, склейки, досилки) і
-    декларації. Епоха (`sig`) змінюється від кожного торкання — розкладки
-    іншого фонду, перейменування, `--sync`; цей відбиток — лише коли змінився
-    сам набір (червоний рядок «аудит про іншу епоху» не кричить щоразу й не
-    вчить себе ігнорувати)."""
-    film, parts = _hidable(idx, rs)
+    """Відбиток НАБОРУ, від якого залежать висновки аудиту: заяви тек на кадри
+    (плівки й їхні котушки, частини, склейки, досилки) і декларації. Епоха
+    (`sig`) змінюється від кожного торкання — розкладки іншого фонду,
+    перейменування, `--sync`; цей відбиток — лише коли змінився сам набір.
+    Імена прогонів сюди НЕ входять (рецензія кроку Б, п. 4): новий прогін
+    плівки на відомій теці — щоденна подія, і «аудит про іншу епоху» на кожен
+    такий вчив би ігнорувати червоний рядок; нова тека плівки (нова котушка) —
+    нова заява, вона рядок запалює."""
+    del rs
     claims = []
     for real in sorted(idx.folders):
         rec = idx.folders[real]
         if rec.get("kind") in (KIND_CASE, KIND_REELCASE, KIND_FILM):
             claims.append([real, {k: rec.get(k) for k in _SHAPE_FIELDS}])
-    payload = [film, parts, claims, idx.reels.get("coverage") or [], idx.reels.get("mirrors") or []]
+    payload = [claims, idx.reels.get("coverage") or [], idx.reels.get("mirrors") or []]
     return hashlib.blake2b(json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
                            .encode("utf-8"), digest_size=8).hexdigest()
 
@@ -2962,6 +3051,16 @@ def health(*, verify: bool = False) -> dict[str, Any]:
         out["sprava_sprava_pairs"] = int(last.get("sprava_sprava_pairs") or 0)
         out["dva_plius"] = int(classes.get(A_TWO) or 0)
         out["zhodnoho_tekst_ye"] = int(classes.get(A_NONE) or 0)
+        out[A_POZA] = int(classes.get(A_POZA) or 0)
+        # База (прийнята людиною): червоний рядок — лише приріст понад неї
+        base = _read_json(_derived() / BASELINE_NAME)
+        bcl = base.get("classes") if isinstance(base.get("classes"), dict) else None
+        if bcl is not None:
+            out["baseline_at"] = str(base.get("at") or "")
+            out["dva_plius_new"] = max(0, out["dva_plius"] - int(bcl.get(A_TWO) or 0))
+            out["zhodnoho_new"] = max(0, out["zhodnoho_tekst_ye"] - int(bcl.get(A_NONE) or 0))
+        else:
+            out["baseline_at"] = None
     else:
         # Аудит про інший набір прогонів плівок чи заяв (або його не було, а
         # плівки є): його числа вже нічого не кажуть — і мовчати не можна.
