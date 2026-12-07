@@ -2412,9 +2412,9 @@ _PART_TAIL = re.compile(r"\s*(?:\(\s*(?:частина|част\.|ч\.)\s*[^)]*\
 
 
 def _gap_held(idx: Index, rs: Runs, reels: set[str]) -> list[dict[str, Any]]:
-    """Пари (котушка, ключ) для `--sync`: шифра проміжку плівки веде до читання
-    справи деінде (будь-якої повноти, не з іншого ролика), а декларації
-    `coverage` на цю пару немає. Зняття `superseded` повернуло б у пошук
+    """Пари (котушка, ключ) для `--sync`: шифра проміжку плівки (чи частина
+    розкладки без власного прогону) веде до читання справи деінде (будь-якої
+    повноти, не з іншого ролика), а декларації `coverage` на цю пару немає. Зняття `superseded` повернуло б у пошук
     читання плівки поруч із читанням справи — дубль (30 пар пропозиції
     `reels_proposal.json`, ≈9,1 тис. кадрів, рецензія 2)."""
     declared = {(f"DGS:{c.get('dgs')}", _canon_key(str(c.get("key") or "")))
@@ -2430,6 +2430,21 @@ def _gap_held(idx: Index, rs: Runs, reels: set[str]) -> list[dict[str, Any]]:
                 rf = to_reel(idx, f, name)
                 if rf[0] == r:
                     frames.setdefault(gk, set()).add(rf[1])
+        # Частина (заявник) без власного прогону, чию справу живо читано деінде
+        # (прийнята з пулу, інша зйомка): кадри частини пошук бере з плівки, і
+        # після зняття позначки — ще й з того читання (пари `coverage`, знайдені
+        # текстом: шифри проміжку на плівці немає).
+        for c in sorted(_reel_claimants(idx, r) - set(film_dirs)):
+            crec = idx.folders.get(c) or {}
+            if any(not rs.by_name[n].superseded for n in rs.by_folder.get(c, [])):
+                continue
+            ck = _canon_key(_PART_TAIL.sub("", str(crec.get("shifra") or "")).strip())
+            if not ck:
+                continue
+            for name in _frame_names(c):
+                got = claim_of(idx, c, name)
+                if got is not None and got[0] == r:
+                    frames.setdefault(ck, set()).add(got[1])
         for gk, nos in sorted(frames.items()):
             if (r, gk) in declared:
                 continue
@@ -2491,14 +2506,18 @@ def sync(*, reel: str = "", series: str = "", dry_run: bool = False,
     # прогони плівок і зведених справ (частин, які забрала склейка) цих котушок
     film = sorted(n for n in set(film_l) | set(parts_l)
                   if _run_reels(idx, rs.by_name[n].folder or "") & reels)
-    gap = [] if with_gap_readers else _gap_held(idx, rs, reels)
-    gap_reels = {g["reel"] for g in gap}
-    film = [n for n in film if not _run_reels(idx, rs.by_name[n].folder or "") & gap_reels]
-    same = [] if with_same_key else _same_key_held(
-        idx, rs, [n for n in film if rs.by_name[n].superseded])
-    same_runs = {s["run"] for s in same}
-    film = [n for n in film if n not in same_runs]
+    reels_of = {n: _run_reels(idx, rs.by_name[n].folder or "") for n in film}
     legacy = [n for n in film if rs.by_name[n].superseded]
+    # Лише котушки, де `--sync` справді щось зніме: решта вже живі.
+    gap = [] if with_gap_readers else _gap_held(
+        idx, rs, reels & set().union(*(reels_of[n] for n in legacy)))
+    gap_reels = {g["reel"] for g in gap}
+    legacy = [n for n in legacy if not reels_of[n] & gap_reels]
+    same = [] if with_same_key else _same_key_held(idx, rs, legacy)
+    same_runs = {s["run"] for s in same}
+    legacy = [n for n in legacy if n not in same_runs]
+    # утримані прогони лишаються як є: ні зняття позначки, ні переписування
+    film = [n for n in film if not (rs.by_name[n].superseded and n not in legacy)]
     out: dict[str, Any] = {"dry_run": dry_run, "reels": len(reels), "film_runs": len(film),
                            "superseded_stripped": len(legacy), "indexed": 0,
                            "examples": legacy[:10],

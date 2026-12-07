@@ -2569,6 +2569,12 @@ def cases_owners_cmd(
                                  help="прибрати прогін плівки, усі сторінки якого несуть справи"),
     declare: str = typer.Option("", "--declare",
                                 help="файл декларацій: дзеркала MF↔DGS, покриття справою"),
+    with_gap: bool = typer.Option(
+        False, "--with-gap-readers",
+        help="для --sync: не пропускати котушки з читачем за шифрою проміжку без декларації"),
+    with_same: bool = typer.Option(
+        False, "--with-same-key",
+        help="для --sync: знімати й там, де справу вже живо читано в іншій теці"),
     dry: bool = typer.Option(False, "--dry-run", help="лише показати, що буде зроблено"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
@@ -2584,6 +2590,7 @@ def cases_owners_cmd(
 
     env = O.call("cases.owners", {"audit": audit, "sync": sync, "all": all_, "reel": reel,
                                   "series": series, "drop_run": drop_run, "declare": declare,
+                                  "with_gap_readers": with_gap, "with_same_key": with_same,
                                   "dry_run": dry})
     if answer(env, as_json):
         return
@@ -2603,11 +2610,21 @@ def cases_owners_cmd(
                          if d.get("store_rewrite") is not None else "")
                       + (f" · переписано: {d.get('indexed')}" if not d.get("dry_run") else "")
                       + tail)
+        if d.get("held_gap") or d.get("held_same_key"):
+            console.print(f"  [warn]утримано (дубль після зняття): котушок за шифрою проміжку "
+                          f"{len(d.get('held_gap') or [])} ({d.get('held_gap_frames', 0)} кадрів), "
+                          f"прогонів зі справою деінде {len(d.get('held_same_key') or [])} "
+                          f"({d.get('held_same_key_frames', 0)} кадрів) — перелік нижче[/warn]")
     else:
         c = d.get("classes") or {}
         console.print(f"котушок {d.get('reels')} · прогонів плівок {d.get('film_runs')}")
         console.print("  " + " · ".join(f"{k}: {v}" for k, v in c.items())
                       + f" · з них читання справи: {d.get('riven_spravy', 0)}")
+        old = d.get("sprava_starsha") or {}
+        if old.get("pages"):
+            console.print(f"  [warn]плівку ховає справа, читана старшою версією тієї самої лінії: "
+                          f"{old['pages']} стор. ({old.get('film_runs')} прогонів плівок) — "
+                          f"перечитати справу[/warn]")
         if d.get("sprava_sprava_pairs"):
             console.print(f"  [err]🔴 справа + справа на тих самих кадрах: "
                           f"{d['sprava_sprava_pairs']} пар — вирішує людина[/err]")

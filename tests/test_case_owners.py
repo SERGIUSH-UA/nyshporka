@@ -906,7 +906,7 @@ def _supersede(space: Path, run: str) -> Path:
     return p
 
 
-@pytest.mark.parametrize("how", ["typovo", "deklaratsiia", "prapor"])
+@pytest.mark.parametrize("how", ["typovo", "deklaratsiia", "prapor", "zhyva"])
 def test_sync_propuskaie_kotushku_z_chytachem_za_shyfroiu_promizhku(space: Path,
                                                                     how: str) -> None:
     """Захист `--sync` (рецензія 2, п. 5): шифра проміжку веде до читання справи
@@ -923,7 +923,10 @@ def test_sync_propuskaie_kotushku_z_chytachem_za_shyfroiu_promizhku(space: Path,
         {"spr": "211-3-60", "first": "0001.jpg", "last": "0003.jpg"},
         {"spr": "-", "first": "0004.jpg", "last": "0004.jpg"}]), encoding="utf-8")
     _run(space, "film-005601700", film, _names(4))
-    meta_p = _supersede(space, "film-005601700")
+    # «zhyva»: прогін плівки без старої позначки — `--sync` нічого не знімає,
+    # котушку не названо
+    meta_p = (space / "reports/htr/film-005601700/_htr_meta.json" if how == "zhyva"
+              else _supersede(space, "film-005601700"))
     _pool_run(space, "anrm_211_3_60", "ANRM/211/3/60", 2)        # будь-якої повноти
     if how == "deklaratsiia":
         decl = space / "d.json"
@@ -942,10 +945,13 @@ def test_sync_propuskaie_kotushku_z_chytachem_za_shyfroiu_promizhku(space: Path,
         assert env.data["superseded_stripped"] == 0
         assert any(w.code == "held_gap" and "3 кадрів" in w.text for w in env.warnings)
     else:
-        assert env.data["held_gap"] == [] and env.data["superseded_stripped"] == 1
+        assert env.data["held_gap"] == []
+        assert env.data["superseded_stripped"] == (0 if how == "zhyva" else 1)
     env = O.call("cases.owners", args)
     assert env.ok, env.error
     assert ("superseded" in json.loads(meta_p.read_text(encoding="utf-8"))) == (how == "typovo")
+    if how == "typovo":                      # утриманий прогін не переписано в стор
+        assert env.data["film_runs"] == 0
 
 
 @pytest.mark.parametrize("prapor", [False, True])
@@ -976,6 +982,26 @@ def test_sync_ne_voskreshuie_shmatok_spravy_chytanoi_deinde(space: Path, prapor:
         assert any(w.code == "held_same_key" for w in env.warnings)
     assert O.call("cases.owners", args).ok
     assert ("superseded" in json.loads(meta_p.read_text(encoding="utf-8"))) == (not prapor)
+
+
+def test_sync_propuskaie_chastynu_bez_prohonu_chytanu_v_puli(space: Path, plivka: Path) -> None:
+    """Частина розкладки без власного прогону, її справу прийнято з пулу
+    (кадри `frame_NNNN`, шифри проміжку на плівці немає): `--sync` котушку
+    пропускає — пари `coverage`, знайдені текстом (004922550 → ANRM/134/2/689)."""
+    from nyshporka import ops as O
+
+    meta_p = _supersede(space, "film-005601612")
+    _supersede(space, "film-005601612-diak_v16")
+    d = _part(space, plivka, "50", "0001.jpg", "0003.jpg")
+    for n in _names(3):                                  # кадри частини — у її теці
+        (d / n).write_bytes(b"x")
+    _pool_run(space, "anrm_211_3_50", "ANRM/211/3/50", 3)
+    _fresh()
+    env = O.call("cases.owners", {"sync": True, "all": True})
+    assert env.ok, env.error
+    assert env.data["held_gap"] == [{"reel": "DGS:005601612", "key": "ANRM/211/3/50",
+                                     "frames": 3, "readers": ["anrm_211_3_50"]}]
+    assert "superseded" in json.loads(meta_p.read_text(encoding="utf-8"))
 
 
 def test_sync_ne_trymaie_chastyn_tiiei_zh_kotushky(space: Path, plivka: Path) -> None:
