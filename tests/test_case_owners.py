@@ -633,6 +633,32 @@ def test_chastyna_zvedena_v_bilshu_spravu_ne_dubliuie(space: Path, plivka: Path,
     assert _store_rows("op3-spr-50") == ({"0003"}, 0)
 
 
+def test_chastyna_joined_into_a_skleika_vziala_kadry_z_plivky(space: Path,
+                                                             plivka: Path) -> None:
+    # Живий `anrm_3/op1-spr-295`: частина має `joined_into` K, а склейка під тим
+    # самим ключем узяла ті самі кадри просто з плівки — `join_from` на частину
+    # не вказує. Частина ховається там, де склейка несе кадр.
+    _part(space, plivka, "295", "0001.jpg", "0003.jpg",
+          read=["0001.jpg", "0002.jpg", "0003.jpg"])
+    p = space / "data/raw/anrm_211/op3-spr-295"
+    side = json.loads((p / "_source.json").read_text(encoding="utf-8"))
+    side["joined_into"] = "ANRM/211/3/295"
+    (p / "_source.json").write_text(json.dumps(side), encoding="utf-8")
+    dest = frames(space, "anrm_211/op3-spr-295-joined", 0)
+    joined = [f"{i:04d}_005601612_{i:04d}.jpg" for i in (1, 2, 3)]
+    for n in joined:
+        (dest / n).write_bytes(b"x")
+    _side(dest, shifra="ANRM 211-3-295",
+          join_from=[{"dir": "data/raw/anrm_211/film-005601612", "film": "005601612",
+                      "first": "0001.jpg", "last": "0003.jpg"}])
+    _run(space, "op3-spr-295-joined", dest, joined[:2], key="ANRM/211/3/295")
+    _fresh()
+
+    assert OW.hidden("op3-spr-295") == {"0001", "0002"}
+    assert OW.hidden("op3-spr-295-joined") is None
+    assert OW.hidden("film-005601612") == {"0001", "0002", "0003"}
+
+
 def test_drop_run_vidmovliaie(space: Path, plivka: Path) -> None:
     from nyshporka import ops as O
 

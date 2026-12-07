@@ -500,6 +500,8 @@ class Index:
     by_reel: dict[str, list[str]] = field(default_factory=dict)
     #: справжня тека джерела → теки справ, що забрали з неї кадри
     claimants_of: dict[str, list[str]] = field(default_factory=dict)
+    #: ключ справи → теки склейок (`join_from`) під ним; рахується на вимогу
+    join_dests: dict[str, list[str]] | None = None
 
     def folder(self, real: str) -> dict[str, Any] | None:
         return self.folders.get(real)
@@ -730,10 +732,44 @@ def is_joined_case(idx: Index, real: str | None) -> bool:
     """Тека справи, з якої кадри забрала інша справа (частина розкладки,
     зведена склейкою, цілою чи шматком). Її читання живі там, де склейка кадру
     не несе (рецензія 07.12, B2); справою вона лишається — ключ і решта сторінок."""
+    return bool(_takers(idx, real))
+
+
+def _takers(idx: Index, real: str | None) -> set[str]:
+    """Теки справ, що забрали кадри теки справи `real`: прямо (`join_from` на неї,
+    транзитивно) або склейка під ключем її `joined_into`, яка взяла ті самі кадри
+    з плівки напряму (на живому — `anrm_3/op1-spr-295` → `op1-spr-295-joined`)."""
     if not real:
-        return False
+        return set()
     rec = idx.folders.get(real) or {}
-    return rec.get("kind") in (KIND_CASE, KIND_REELCASE) and bool(idx.claimants_of.get(real))
+    if rec.get("kind") not in (KIND_CASE, KIND_REELCASE):
+        return set()
+    out = _closure(idx, [real])
+    into = str(rec.get("joined_into") or "")
+    if into:
+        dests = [d for d in _join_dests(idx).get(_canon_key(into), []) if d != real]
+        out |= set(dests) | _closure(idx, dests)
+    out.discard(real)
+    return out
+
+
+def _canon_key(value: str) -> str:
+    from nyshporka import htr_store as S
+
+    try:
+        return S._canon_case_key(value) or value
+    except Exception:
+        return value
+
+
+def _join_dests(idx: Index) -> dict[str, list[str]]:
+    if idx.join_dests is None:
+        got: dict[str, list[str]] = {}
+        for real, rec in idx.folders.items():
+            if rec.get("join_from") and rec.get("shifra"):
+                got.setdefault(_canon_key(str(rec["shifra"])), []).append(real)
+        idx.join_dests = got
+    return idx.join_dests
 
 
 def claim_of(idx: Index, real: str, name: str, *, _depth: int = 0) -> tuple[str, Any] | None:
@@ -1015,7 +1051,7 @@ def _hidden_of(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
     if joined:
         # Читання справи, з якої кадри забрала інша справа: сторінка ховається
         # лише там, де кадр (цієї родини) несе справа, що забрала саме з неї.
-        down = _closure(idx, [info.folder])
+        down = _takers(idx, info.folder)
         for page in _pages(run):
             rf = claim_of(idx, info.folder, page) or to_reel(idx, info.folder, page)
             r = cache.get(rf[0])
