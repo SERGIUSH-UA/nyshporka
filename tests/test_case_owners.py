@@ -1826,3 +1826,84 @@ def test_health_ne_rakhuie_utrymanyi_superseded(space: Path, monkeypatch: pytest
     got = OW.health()
     assert got["o_stale"] == 1 and got["o_stale_examples"] == ["l"]
     assert got["legacy_superseded"] == 1
+
+
+def test_health_audyt_inshoi_epokhy_lyshe_koly_zminyvsia_nabir(space: Path, plivka: Path) -> None:
+    """Блок 1 кроку Б: рядок «справа + справа» зникав, щойно епоха змінювалась
+    (будь-яке торкання), хоч нічого не розв'язано. Тепер числа аудиту — доки
+    той самий НАБІР прогонів плівок і заяв (`shape`); змінився набір — рядок
+    «аудит про іншу епоху», а не мовчання."""
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    extra = frames(space, "anrm_211/film-005601612_d51", 0)
+    for n in ("0002.jpg", "0003.jpg"):
+        (extra / n).write_bytes(b"x")
+    _side(extra, dgs="005601612", shifra="ANRM 211-3-51")
+    _run(space, "film-005601612_d51", extra, ["0002.jpg", "0003.jpg"], key="ANRM/211/3/51")
+    _fresh()
+    OW.audit()
+    h = OW.health()
+    assert h["audit"] == "fresh" and h["sprava_sprava_pairs"] == 1
+    assert h["dva_plius"] == 0 and h["zhodnoho_tekst_ye"] == 0
+    # нова епоха без зміни набору (перейменування, `--sync`, чужа тека) — числа ті самі
+    OW.touch("тест: нічого не змінилось", folders=[])
+    assert OW.health()["audit"] == "fresh"
+    assert OW.health()["sprava_sprava_pairs"] == 1
+    # нова заява на кадри — аудит застарів, і про це сказано
+    _part(space, plivka, "52", "0005.jpg", "0006.jpg", read=["0005.jpg"])
+    _fresh()
+    h = OW.health()
+    assert h["audit"] == "stale" and h["sprava_sprava_pairs"] is None
+    assert "dva_plius" not in h
+
+
+def test_health_bez_audytu_z_plivkamy_kazhe(space: Path, plivka: Path) -> None:
+    _part(space, plivka, "50", "0001.jpg", "0002.jpg", read=["0001.jpg"])
+    _fresh()
+    assert OW.health()["audit"] == "none"
+
+
+def test_health_nova_para_shyfry_promizhku_bez_audytu(space: Path) -> None:
+    """Пара (котушка, ключ), яку шифра проміжку веде до читання справи деінде,
+    а декларації немає: аудит її бачив — тиша; нова (з'явився читач з пулу) —
+    червоний рядок; задекларовано — знову тиша."""
+    film = frames(space, "anrm_211/film-005601700", 4)
+    _side(film, dgs="005601700", shifra="ANRM 211-3-film005601700", repo="ANRM",
+          split_into=["ANRM/211/3/62"])
+    (film / "_cards").mkdir()
+    (film / "_cards" / "map.json").write_text(json.dumps([
+        {"spr": "211-3-60", "first": "0001.jpg", "last": "0002.jpg"},
+        {"spr": "211-3-61", "first": "0003.jpg", "last": "0004.jpg"}]), encoding="utf-8")
+    _run(space, "film-005601700", film, _names(4))
+    _pool_run(space, "anrm_211_3_60", "ANRM/211/3/60", 2)
+    _fresh()
+    OW.audit()
+    h = OW.health()
+    assert h["gap_new"] == 0
+    _pool_run(space, "anrm_211_3_61", "ANRM/211/3/61", 2)
+    _fresh()
+    h = OW.health()
+    assert h["gap_new"] == 1 and h["gap_new_examples"] == ["005601700 ↔ ANRM/211/3/61"]
+    decl = space / "d.json"
+    decl.write_text(json.dumps({"coverage": [{
+        "dgs": "005601700", "from": 3, "to": 4, "key": "ANRM/211/3/61",
+        "why": "текст збігся"}]}), encoding="utf-8")
+    OW.declare(decl)
+    _fresh()
+    assert OW.health()["gap_new"] == 0
+
+
+def test_print_owners_audyt_inshoi_epokhy(capsys: pytest.CaptureFixture[str]) -> None:
+    from nyshporka.cases.cli import print_owners
+
+    print_owners({"audit": "stale", "audit_at": "2026-12-07T18:00:00+0200",
+                  "sprava_sprava_pairs": None, "gap_new": 2,
+                  "gap_new_examples": ["005601700 ↔ ANRM/211/3/61"]})
+    out = " ".join(capsys.readouterr().out.split())
+    assert "аудит власників кадрів про іншу епоху" in out and "nysh cases owners --audit" in out
+    assert "нові пари з іншої зйомки без декларації: 2" in out
+    print_owners({"audit": "fresh", "sprava_sprava_pairs": 0, "dva_plius": 7,
+                  "zhodnoho_tekst_ye": 3})
+    out = " ".join(capsys.readouterr().out.split())
+    assert "іншу епоху" not in out
+    assert "дублів (кадр, родина) 7, тексту без живого читання 3" in out
+

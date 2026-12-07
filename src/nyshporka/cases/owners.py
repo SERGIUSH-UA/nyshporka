@@ -254,7 +254,20 @@ def frame_no(name: str) -> int | None:
 
 
 def stem_of(name: str) -> str:
-    return Path(str(name)).stem
+    """Основа імені кадру (як `Path.stem`) — рядковими операціями: `Path` на
+    839 тис. сторінок `health` коштував 37 с із 130 (замір 07.12, крок Б)."""
+    return os.path.splitext(os.path.basename(str(name)))[0]
+
+
+def _txt_stems(d: Path | None) -> set[str]:
+    """Основи `*.txt` теки прогону одним `scandir` (не `glob`: 30 с на живому)."""
+    if d is None:
+        return set()
+    try:
+        with os.scandir(d) as it:
+            return {e.name[:-4] for e in it if e.name.endswith(".txt")}
+    except OSError:
+        return set()
 
 
 def family_of(model: str) -> str:
@@ -1416,10 +1429,7 @@ def _hidden_full(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
         # дзеркал зняття воскресило б тисячі дублів (DEVIATIONS, п. 1).
         from nyshporka import htr_store as S
 
-        d = S._case_dir(run)
-        stems = {stem_of(p) for p in _pages(run)}
-        if d is not None:
-            stems |= {t.stem for t in d.glob("*.txt")}
+        stems = {stem_of(p) for p in _pages(run)} | _txt_stems(S._case_dir(run))
         return frozenset(stems), deps, set(reels)
     used = set(reels)
     if joined:
@@ -1737,8 +1747,7 @@ def live_pages(run: str) -> frozenset[str] | None:
     h = hidden(run)
     if h is None:
         return None
-    d = S._case_dir(run)
-    stems = {p.stem for p in d.glob("*.txt")} if d is not None else set()
+    stems = _txt_stems(S._case_dir(run))
     stems |= {stem_of(p) for p in _pages(run)}
     return frozenset(stems - h)
 
@@ -2335,8 +2344,12 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
 
         with contextlib.suppress(OSError):
             atomic_write_text(_derived() / AUDIT_NAME, json.dumps(
-                {k: out[k] for k in ("sig", "sprava_sprava_pairs", "classes",
-                                     "store_mismatch", "legacy_superseded")},
+                {**{k: out[k] for k in ("sig", "sprava_sprava_pairs", "classes",
+                                        "store_mismatch", "legacy_superseded")},
+                 # набір, про який цей аудит (`health` порівнює його, а не епоху),
+                 # і пари шифри проміжку, які він бачив (нові — червоний рядок)
+                 "shape": shape(idx, rs), "gap_pairs": [list(p) for p in gap_pairs(idx, rs)],
+                 "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")},
                 ensure_ascii=False) + "\n")
     return out
 
@@ -2385,10 +2398,90 @@ def journal_runs_missing(idx: Index, rs: Runs) -> list[dict[str, str]]:
     return out
 
 
+#: Поля запису теки, що описують заяву на кадри (для `shape`).
+_SHAPE_FIELDS = ("kind", "reel", "split_from", "join_from", "mirror")
+
+
+def shape(idx: Index, rs: Runs) -> str:
+    """Відбиток НАБОРУ, від якого залежать висновки аудиту: прогони плівок і
+    зведених справ, заяви тек справ на кадри (частини, склейки, досилки) і
+    декларації. Епоха (`sig`) змінюється від кожного торкання — розкладки
+    іншого фонду, перейменування, `--sync`; цей відбиток — лише коли змінився
+    сам набір (червоний рядок «аудит про іншу епоху» не кричить щоразу й не
+    вчить себе ігнорувати)."""
+    film, parts = _hidable(idx, rs)
+    claims = []
+    for real in sorted(idx.folders):
+        rec = idx.folders[real]
+        if rec.get("kind") in (KIND_CASE, KIND_REELCASE, KIND_FILM):
+            claims.append([real, {k: rec.get(k) for k in _SHAPE_FIELDS}])
+    payload = [film, parts, claims, idx.reels.get("coverage") or [], idx.reels.get("mirrors") or []]
+    return hashlib.blake2b(json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
+                           .encode("utf-8"), digest_size=8).hexdigest()
+
+
+def gap_pairs(idx: Index, rs: Runs) -> list[tuple[str, str]]:
+    """(котушка, ключ), де шифра проміжку плівки (рядок карти карток, група
+    каталогу FS з однією справою) чи частина без власного прогону веде до
+    живого читання справи деінде, а декларації `coverage` на цю пару немає —
+    та сама логіка, що `_gap_held`, але без обходу кадрів (лише записи індексу:
+    позиції кадрів для «чи є пара» не потрібні). Для червоного рядка `cases
+    build`: пара, якої не було в останньому аудиті, — нова невирішена пара з
+    іншої зйомки (дубль у пошуку), про яку ще ніхто не питав."""
+    from nyshporka.cases import cardread as CR
+
+    declared = {(f"DGS:{c.get('dgs')}", _canon_key(str(c.get("key") or "")))
+                for c in idx.reels.get("coverage") or []}
+    keys_of: dict[str, set[str]] = {}
+    for rec in idx.folders.values():
+        if rec.get("kind") != KIND_FILM:
+            continue
+        reel = str(rec.get("reel_key") or "")
+        if not reel:
+            continue
+        got = keys_of.setdefault(reel, set())
+        repo = str(rec.get("repo") or "") or str(rec.get("shifra") or "").split(" ")[0]
+        if not repo:
+            continue
+        for row in rec.get("map") or []:
+            spr = str(row.get("spr") or "")
+            if _SPR_RE.fullmatch(spr):
+                got.add(_canon_key(f"{repo} {spr}"))
+        for g in rec.get("catalog") or []:
+            refs = CR.parse_group_ref(str(g.get("ref") or ""))
+            if len(refs) == 1:
+                got.add(_canon_key(f"{repo} {refs[0][0]}"))
+    for reel in list(keys_of):
+        for c in _reel_claimants(idx, reel):
+            if (idx.folders.get(c) or {}).get("kind") == KIND_FILM or any(
+                    not rs.by_name[n].superseded for n in rs.by_folder.get(c, [])):
+                continue
+            ck = _canon_key(_PART_TAIL.sub("", str((idx.folders.get(c) or {}).get("shifra")
+                                                   or "")).strip())
+            if ck:
+                keys_of[reel].add(ck)
+    out: list[tuple[str, str]] = []
+    for reel in sorted(keys_of):
+        here: set[str] | None = None
+        for gk in sorted(keys_of[reel]):
+            if (reel, gk) in declared or not rs.by_key.get(gk):
+                continue
+            if here is None:
+                here = set(idx.by_reel.get(reel, [])) | _reel_claimants(idx, reel)
+            if any(not rs.by_name[n].superseded and rs.by_name[n].folder not in here
+                   and _provenance(idx, rs, n, reel) != PROV_INSHYI
+                   for n in rs.by_key.get(gk, [])):
+                out.append((reel, gk))
+    return out
+
+
 def health(*, verify: bool = False) -> dict[str, Any]:
     """Дешевий стан для `cases build`: розходження стору зі штампами прогонів
-    плівок, обіцяні журналами прогони, яких немає, і пари «справа + справа» з
-    останнього аудиту (якщо він ще про цю епоху).
+    плівок, обіцяні журналами прогони, яких немає, і з останнього аудиту — пари
+    «справа + справа», дублі й текст без живого читання (якщо аудит ще про цей
+    НАБІР прогонів плівок і заяв — `shape`); інакше — ознака «аудит застарів».
+    Ще — нові пари шифри проміжку без декларації (`gap_pairs`), яких аудит не
+    бачив.
 
     `verify` — спершу звірити індекс із диском (`verify_index`): паспорт,
     переписаний поза ядром, інакше лишився б невидимим до наступної епохи.
@@ -2425,10 +2518,24 @@ def health(*, verify: bool = False) -> dict[str, Any]:
     out["journal_runs_missing"] = len(miss)
     out["journal_runs_missing_examples"] = [m["run"] for m in miss[:5]]
     last = _read_json(_derived() / AUDIT_NAME)
-    if last.get("sig") == idx.sig:
+    classes: dict[str, Any] = last["classes"] if isinstance(last.get("classes"), dict) else {}
+    if last and (last.get("sig") == idx.sig
+                 or (last.get("shape") and last.get("shape") == shape(idx, rs))):
+        out["audit"] = "fresh"
         out["sprava_sprava_pairs"] = int(last.get("sprava_sprava_pairs") or 0)
+        out["dva_plius"] = int(classes.get(A_TWO) or 0)
+        out["zhodnoho_tekst_ye"] = int(classes.get(A_NONE) or 0)
     else:
-        out["sprava_sprava_pairs"] = None     # аудит не про цю епоху
+        # Аудит про інший набір прогонів плівок чи заяв (або його не було, а
+        # плівки є): його числа вже нічого не кажуть — і мовчати не можна.
+        out["audit"] = "stale" if last else ("none" if film else "fresh")
+        out["audit_at"] = str(last.get("at") or "")
+        out["sprava_sprava_pairs"] = None
+    if last.get("gap_pairs") is not None:
+        seen_gap = {(str(a), str(b)) for a, b in last.get("gap_pairs") or []}
+        new = [p for p in gap_pairs(idx, rs) if p not in seen_gap]
+        out["gap_new"] = len(new)
+        out["gap_new_examples"] = [f"{a.removeprefix('DGS:')} ↔ {b}" for a, b in new[:5]]
     out["legacy_superseded"] = sum(1 for n in film if rs.by_name[n].superseded)
     return out
 
