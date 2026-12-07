@@ -391,6 +391,8 @@ def validate_reels(data: dict[str, Any]) -> list[str]:
             continue
         if a > b:
             errs.append(f"{where}: from {a} більше за to {b}")
+        if str(c.get("prefer") or "") not in ("", "reader", "film"):
+            errs.append(f"{where}: prefer «{c.get('prefer')}» — лише «reader» або «film»")
         key = str(c.get("key") or "").strip()
         ck = casekey.parse(key)
         if ck is None or ck.bundle:
@@ -1238,7 +1240,9 @@ class _Reel:
     film: dict[tuple[Any, str], tuple[Any, ...]] = field(default_factory=dict)  # (кадр,родина)→кращий
     deps: dict[str, str] = field(default_factory=dict)
     film_runs: list[str] = field(default_factory=list)
-    decl: list[tuple[int, int, frozenset[str], list[str]]] = field(default_factory=list)
+    #: декларації покриття: (від, до, родина → голоси читача, прогони читача, prefer)
+    decl: list[tuple[int, int, dict[str, list[tuple[str, int | None]]], list[str], str]] = \
+        field(default_factory=list)
 
 
 def _updated_ts(info: RunInfo) -> str:
@@ -1271,17 +1275,19 @@ def _compute_reel(reel: str, idx: Index, rs: Runs) -> _Reel:
             if f"DGS:{c.get('dgs')}" != reel:
                 continue
             key = str(c.get("key") or "")
-            fams: set[str] = set()
+            voices: dict[str, list[tuple[str, int | None]]] = {}
             names: list[str] = []
             for run in rs.by_key.get(key, []):
                 info = rs.by_name[run]
                 if info.superseded:
                     continue
-                fams |= info.families
+                for v in info.families:
+                    voices.setdefault(v, []).append(info.voice)
                 names.append(run)
                 out.deps[run] = _meta_stamp(run)
-            if fams:
-                out.decl.append((int(c["from"]), int(c["to"]), frozenset(fams), names))
+            if voices:
+                out.decl.append((int(c["from"]), int(c["to"]), voices, names,
+                                 str(c.get("prefer") or "")))
     # читання плівки: хто кращий для (кадр, родина)
     for f in folders:
         rec = idx.folders[f]
@@ -1354,14 +1360,21 @@ def _neg(s: str) -> tuple[int, ...]:
     return tuple(-ord(ch) for ch in s)
 
 
-def _decl_cover(r: _Reel, no: Any) -> set[str]:
-    out: set[str] = set()
+def _decl_hides(r: _Reel, no: Any, fam: str, voice: tuple[str, int | None]) -> bool:
+    """Чи декларація покриття ховає сторінку плівки (кадр, родина) з голосом `voice`.
+
+    Крок А (рецензія 2): ховає, лише коли читач має голос тієї самої лінії й не
+    старшої версії, або коли запис несе `prefer: "reader"`. `prefer: "film"`,
+    різні лінії, нерозібрана версія — живуть обидва читання: старіше читання
+    справи не закріплюється над новішим читанням плівки."""
     if not isinstance(no, int):
-        return out
-    for a, b, fams, _names in r.decl:
-        if a <= no <= b:
-            out |= fams
-    return out
+        return False
+    for a, b, voices, _names, prefer in r.decl:
+        if not a <= no <= b or fam not in voices or prefer == "film":
+            continue
+        if prefer == "reader" or any(not_older(rv, voice) for rv in voices[fam]):
+            return True
+    return False
 
 
 def _hidden_of(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
@@ -1427,10 +1440,10 @@ def _hidden_full(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
         r = cache.get(rf[0])
         if r is None:
             continue
-        covered = r.cover.get(rf[1], set()) | _decl_cover(r, rf[1])
+        covered = r.cover.get(rf[1], set())
         live = False
         for v in info.families:
-            if v in covered:
+            if v in covered or _decl_hides(r, rf[1], v, info.voice):
                 continue
             best = r.film.get((rf[1], v))
             if best is None or best == rank:
@@ -2097,8 +2110,8 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                         has_text[k] = True
                         if stem_of(page) not in hid:
                             live.setdefault(k, []).append((run, f, False))
-                        elif not info.superseded and v not in (
-                                data.cover.get(rf[1], set()) | _decl_cover(data, rf[1])):
+                        elif not info.superseded and v not in data.cover.get(rf[1], set()) \
+                                and not _decl_hides(data, rf[1], v, info.voice):
                             # сховане кращим читанням плівки (побічний лік)
                             hidden_better += 1
         for no, case_runs in data.case_runs.items():

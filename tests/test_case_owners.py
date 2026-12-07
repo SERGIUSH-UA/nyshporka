@@ -311,6 +311,55 @@ def test_pokryttia_rivnia_spravy_lyshe_deklaratsiieiu(space: Path) -> None:
     assert OW.hidden("f51") == {"0002", "0003"}
 
 
+def _coverage(space: Path, model: str, prefer: str = "") -> None:
+    """Плівка f51 (Писар v31) на 4 кадри; кадри 2–3 декларацією покриває прогін
+    із пулу ключа ANRM/134/2/448 голосом `model`."""
+    film = frames(space, "anrm_134/film-005783051", 4)
+    _side(film, dgs="005783051", split_into=["ANRM/134/2/447"])
+    _run(space, "f51", film, _names(4))
+    pool = space / "reports/htr/anrm_134_2_448"
+    pool.mkdir(parents=True)
+    (pool / "frame_0001.txt").write_text("x\n", encoding="utf-8")
+    (pool / "_htr_meta.json").write_text(json.dumps({
+        "case_key": "ANRM/134/2/448", "model": model,
+        "pages": {"frame_0001.jpg": {}}, "shared": {"from": "колега"}}), encoding="utf-8")
+    entry = {"dgs": "005783051", "from": 2, "to": 3, "key": "ANRM/134/2/448", "why": "map.json"}
+    if prefer:
+        entry["prefer"] = prefer
+    decl = space / "d.json"
+    decl.write_text(json.dumps({"coverage": [entry]}), encoding="utf-8")
+    OW.declare(decl)
+    _fresh()
+
+
+@pytest.mark.parametrize(("model", "prefer", "hidden"), [
+    ("pysar_cyr_v31.pt", "", {"0002", "0003"}),       # та сама лінія, рівна версія
+    ("pysar_cyr_v32.pt", "", {"0002", "0003"}),       # новіша
+    ("pysar_cyr_v19.pt", "", set()),                  # старіша — живуть обидва
+    ("pysar_x18_v1.pt", "", set()),                   # інша лінія родини (R2)
+    ("pysar_cyr.pt", "", set()),                      # версію не розібрано (R3)
+    ("pysar_cyr_v19.pt", "reader", {"0002", "0003"}),  # явний вибір читача
+    ("pysar_x18_v1.pt", "reader", {"0002", "0003"}),
+    ("pysar_cyr_v31.pt", "film", set()),              # явний вибір плівки
+])
+def test_pokryttia_khovaie_lyshe_tiiu_zh_liniiu_ne_starshu(
+        space: Path, model: str, prefer: str, hidden: set[str]) -> None:
+    """Крок А (рецензія 2): декларація `coverage` не закріплює старіше читання
+    справи над новішим читанням плівки — лише та сама лінія й не старша версія
+    або явний `prefer`."""
+    _coverage(space, model, prefer)
+    assert OW.hidden("f51") == hidden
+
+
+def test_pokryttia_prefer_lyshe_reader_abo_film(space: Path) -> None:
+    decl = space / "d.json"
+    decl.write_text(json.dumps({"coverage": [{
+        "dgs": "005783051", "from": 2, "to": 3, "key": "ANRM/134/2/448", "why": "map.json",
+        "prefer": "case"}]}), encoding="utf-8")
+    with pytest.raises(OW.OwnersError, match="prefer «case» — лише «reader» або «film»"):
+        OW.declare(decl)
+
+
 def test_kartky_ne_zhyvut_u_chytanni_plivky(space: Path, plivka: Path) -> None:
     cards = plivka / "_cards"
     cards.mkdir()
