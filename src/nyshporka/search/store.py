@@ -1096,6 +1096,29 @@ def _index(conn: sqlite3.Connection, run: str, *, only_stale: bool, wait: float,
     return _write_parsed(conn, got)
 
 
+def meta_only_check(conn: sqlite3.Connection) -> Callable[[str], bool]:
+    """Предикат `_ParseAhead`: прогін змінився лише метою — штампувати без розбору.
+
+    🔴 Власники кадрів змінились (`|o:`) — це зміна тексту в сторі, не мети."""
+    from nyshporka.cases.owners import o_part
+    from nyshporka.search import decode as D
+
+    rules_now = rules_hash()
+    rows = {str(r[0]): (int(r[1] or 0), str(r[2] or ""), str(r[3] or ""))
+            for r in conn.execute(
+                "select run, coalesce(pages,0), coalesce(indexed_at,''), "
+                "coalesce(stamp,'') from runs where coalesce(rules,'')=?", (rules_now,))}
+
+    def meta_only(run: str) -> bool:
+        row = rows.get(run)
+        d = D._run_dir(run) if row else None
+        return bool(row and d is not None
+                    and o_part(row[2]) == o_part(stamp_of(run))
+                    and _text_unchanged(d, row[0], row[1]))
+
+    return meta_only
+
+
 def restamp_meta_only(runs: list[str], *, conn: sqlite3.Connection | None = None,
                       cancel: Callable[[], bool] | None = None,
                       stamps: dict[str, str] | None = None) -> int:
@@ -1230,25 +1253,7 @@ class _ParseAhead:
         from nyshporka.core.workspace import workspace
 
         if not force:
-            from nyshporka.cases.owners import o_part
-            from nyshporka.search import decode as D
-
-            rules_now = rules_hash()
-            rows = {str(r[0]): (int(r[1] or 0), str(r[2] or ""), str(r[3] or ""))
-                    for r in conn.execute(
-                        "select run, coalesce(pages,0), coalesce(indexed_at,''), "
-                        "coalesce(stamp,'') from runs where coalesce(rules,'')=?",
-                        (rules_now,))}
-
-            def meta_only(run: str) -> bool:
-                row = rows.get(run)
-                d = D._run_dir(run) if row else None
-                # Власники змінились — розбирати наново, а не лише штампувати.
-                return bool(row and d is not None
-                            and o_part(row[2]) == o_part(stamp_of(run))
-                            and _text_unchanged(d, row[0], row[1]))
-
-            self._meta_only = meta_only
+            self._meta_only = meta_only_check(conn)
         self._pool = ProcessPoolExecutor(
             max_workers=self._workers, mp_context=mp.get_context("spawn"),
             initializer=_block_init, initargs=(workspace(),))

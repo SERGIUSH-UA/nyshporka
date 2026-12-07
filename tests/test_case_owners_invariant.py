@@ -5,12 +5,19 @@
 Перевіряється на випадкових послідовностях операцій над двома плівками:
 розкладка (і обірвана посередині), склейка шматка «-» з головою другої плівки,
 обидва зняття, `rest_only`, перечитування прогону плівки й перейменування
-прогону справи. Після кожного кроку — те, що зробить людина: `nysh text index`.
+прогону справи.
+
+🔴 Після кожного кроку стор перевіряється ОДРАЗУ, без `nysh text index`: операція
+сама мусить лишити його правильним (рецензія 07.12 — повний `text.index` перед
+перевіркою ховав мутацію «розкладка не переписала прогони плівки»). Збірка —
+лише після обриву, як зробила б людина. Очікуване — з таблиці самого тесту
+(тека → котушка, ім'я сторінки → кадр), а не з `claim_of`/`to_reel` ядра.
 """
 from __future__ import annotations
 
 import json
 import random
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -46,13 +53,13 @@ def _run(space: Path, name: str, d: Path, names: list[str], model: str) -> None:
         "pages": {n: {"lines": 1} for n in names}}, ensure_ascii=False), encoding="utf-8")
 
 
-def _films(space: Path) -> tuple[Path, Path]:
+def _films(space: Path, *, under: str = "cdiak_127") -> tuple[Path, Path]:
     from nyshporka.cases import db
     from nyshporka.cases import register as REG
 
-    f1 = frames(space, f"cdiak_127/film-{F1_DGS}", 8)
+    f1 = frames(space, f"{under}/film-{F1_DGS}", 8)
     REG.describe(f1, shifra="ЦДІАК 127-1012-529", dgs=F1_DGS)
-    f2 = frames(space, f"cdiak_127/film-{F2_DGS}", 4)
+    f2 = frames(space, f"{under}/film-{F2_DGS}", 4)
     REG.describe(f2, shifra="ЦДІАК 127-1012-538", dgs=F2_DGS)
     names1 = [f"{i:04d}.jpg" for i in range(1, 9)]
     _run(space, f"film-{F1_DGS}", f1, names1, "pysar_cyr_v31.pt")
@@ -63,15 +70,43 @@ def _films(space: Path) -> tuple[Path, Path]:
     return f1, f2
 
 
-def _where(idx: Any, folder: str | None, page: str) -> tuple[Any, ...] | None:
-    from nyshporka.cases import owners as OW
+#: Таблиця тесту: тека (останній сегмент) → котушка. Частини розкладки лежать
+#: на кадрах своєї плівки під тими самими іменами; склейки — під іменами
+#: «NNNN_<dgs>_<кадр>»; досилка `film-<dgs>_d…` — на кадрах свого DGS.
+FOLDER_REEL = {"op1012-spr-530": F1_DGS, "op1012-spr-531": F1_DGS, "op1012-spr-540": F2_DGS}
+_JOINED = re.compile(r"^\d{4}_(\d{9})_(\d{4})$")
 
-    if not folder:
-        return None
-    rec = idx.folders.get(folder) or {}
-    if rec.get("kind") in (OW.KIND_CASE, OW.KIND_REELCASE):
-        return OW.claim_of(idx, folder, page)
-    return OW.to_reel(idx, folder, page)
+
+def _frame(folder: str, page: str) -> tuple[str, int]:
+    """(DGS, кадр) сторінки — лише з таблиці тесту, без ядра."""
+    stem = Path(page).stem
+    m = _JOINED.match(stem)
+    if m:
+        return m.group(1), int(m.group(2))
+    base = Path(folder).name
+    f = re.match(r"^film-(\d{9})", base)
+    dgs = f.group(1) if f else FOLDER_REEL.get(base)
+    assert dgs and stem.isdigit(), f"таблиця тесту не знає «{base}/{page}»"
+    return dgs, int(stem)
+
+
+def _family(model: str) -> str:
+    voice = model.rsplit("+", 1)[-1]
+    return "diak" if voice.startswith("diak") else "pysar"
+
+
+def _runs_on_disk(space: Path) -> dict[str, tuple[str, str, dict[str, str]]]:
+    """Прогін → (тека кадрів, родина, основа → ім'я сторінки) — з мет на диску."""
+    out: dict[str, tuple[str, str, dict[str, str]]] = {}
+    for d in (space / "reports" / "htr").iterdir():
+        meta_f = d / "_htr_meta.json"
+        if not meta_f.is_file():
+            continue
+        meta = json.loads(meta_f.read_text(encoding="utf-8"))
+        pages = {Path(p).stem: p for p in meta.get("pages") or {}}
+        out[d.name] = (str(meta.get("case_dir") or ""), _family(str(meta.get("model") or "")),
+                       pages)
+    return out
 
 
 def _check(space: Path) -> None:
@@ -83,20 +118,11 @@ def _check(space: Path) -> None:
     S._RUNS_CACHE = None
     S._META_MEMO.clear()
     OW.forget()
-    idx = OW.index(fresh=True)
-    rs = OW.runs(idx)
-    stem2page: dict[str, dict[str, str]] = {}
+    disk = _runs_on_disk(space)
     want: set[tuple[Any, ...]] = set()
-    for name, info in rs.by_name.items():
-        d = S._case_dir(name)
-        assert d is not None
-        pages = {Path(p).stem: p for p in (S.load_meta(name) or {}).get("pages") or {}}
-        stem2page[name] = pages
-        for t in d.glob("*.txt"):
-            where = _where(idx, info.folder, pages.get(t.stem, t.stem + ".jpg"))
-            assert where is not None, f"{name}/{t.name}: кадр без котушки"
-            for fam in info.families:
-                want.add((*where, fam))
+    for name, (folder, fam, pages) in disk.items():
+        for t in (space / "reports" / "htr" / name).glob("*.txt"):
+            want.add((*_frame(folder, pages.get(t.stem, t.stem + ".jpg")), fam))
     assert want, "на диску немає тексту — перевіряти нічого"
 
     conn = ST.connect(readonly=True)
@@ -107,24 +133,18 @@ def _check(space: Path) -> None:
         conn.close()
     in_store: Counter[tuple[Any, ...]] = Counter()
     for run, _stem, page in got:
-        info = rs.by_name.get(run)
-        assert info is not None, f"у сторі прогін, якого немає на диску: {run}"
-        where = _where(idx, info.folder, page)
-        assert where is not None
-        for fam in info.families:
-            in_store[(*where, fam)] += 1
+        assert run in disk, f"у сторі прогін, якого немає на диску: {run}"
+        folder, fam, _pages = disk[run]
+        in_store[(*_frame(folder, page), fam)] += 1
     twice = {k: v for k, v in in_store.items() if v > 1}
     assert not twice, f"стор: двічі {sorted(twice)[:5]}"
     assert set(in_store) == want, (f"стор: бракує {sorted(want - set(in_store))[:5]}, "
                                    f"зайве {sorted(set(in_store) - want)[:5]}")
 
     in_gz: Counter[tuple[Any, ...]] = Counter()
-    for name, info in rs.by_name.items():
+    for name, (folder, fam, _pages) in disk.items():
         for page in {p for p, *_ in S._case_index(name)}:
-            where = _where(idx, info.folder, page)
-            assert where is not None
-            for fam in info.families:
-                in_gz[(*where, fam)] += 1
+            in_gz[(*_frame(folder, page), fam)] += 1
     twice = {k: v for k, v in in_gz.items() if v > 1}
     assert not twice, f"gzip: двічі {sorted(twice)[:5]}"
     assert set(in_gz) == want
@@ -239,7 +259,8 @@ def test_kozhna_para_kadr_rodyna_rivno_raz(space: Path, seed: int,
         op = rng.choice(_ops(st))
         _do(op, st, space, monkeypatch)
         done.append(op)
-        _index()
+        if op == "split_obryv":
+            _index()
         try:
             _check(space)
         except AssertionError as exc:
@@ -257,8 +278,102 @@ def test_povna_poslidovnist(space: Path, monkeypatch: pytest.MonkeyPatch) -> Non
         assert op in _ops(st), (op, done)
         _do(op, st, space, monkeypatch)
         done.append(op)
-        _index()
+        if op == "split_obryv":
+            _index()
         try:
             _check(space)
         except AssertionError as exc:
             raise AssertionError(f"після {' → '.join(done)}: {exc}") from None
+
+
+# ── окремі випадки (рецензія 07.12, I5): кожен — перевірка стору одразу ──────
+MAP2 = [("540", "0001.jpg", "0002.jpg"), ("-", "0003.jpg", "0004.jpg")]
+
+
+def test_pachka_rozkladok_bez_zbirky(space: Path) -> None:
+    """Дві розкладки поспіль (пачка) і обидва зняття — стор правильний після кожної."""
+    from nyshporka.cases import split as SPL
+
+    f1, f2 = _films(space)
+    _index()
+    SPL.split(f1, MAP1, rebuild=False)
+    SPL.split(f2, MAP2, rebuild=False)
+    _check(space)
+    SPL.undo(f2, rebuild=False)
+    _check(space)
+    SPL.undo(f1, rebuild=False)
+    _check(space)
+
+
+def test_vkladeni_teky_pid_pasportom_arkhivu(space: Path,
+                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """Плівки в теці архіву, що сама має паспорт (`rgia_592/_source.json`)."""
+    arch = space / "data" / "raw" / "rgia_592"
+    arch.mkdir(parents=True)
+    (arch / "_source.json").write_text(json.dumps({"repo": "RGIA", "title": "архів"}),
+                                       encoding="utf-8")
+    f1, f2 = _films(space, under="rgia_592")
+    st = _State(f1, f2, space / "data" / "raw" / "cdiak_127" / "op1012-spr-532")
+    _index()
+    _check(space)
+    done: list[str] = []
+    for op in ["split", "join", "undo_join", "undo_split"]:
+        _do(op, st, space, monkeypatch)
+        done.append(op)
+        try:
+            _check(space)
+        except AssertionError as exc:
+            raise AssertionError(f"після {' → '.join(done)}: {exc}") from None
+
+
+def test_dosylka_na_kotushtsi_plivky(space: Path) -> None:
+    """Тека-справа на кадрі котушки плівки (досилка з шифрою) — і розкладка поруч."""
+    from nyshporka.cases import register as REG
+    from nyshporka.cases import split as SPL
+
+    f1, _f2 = _films(space)
+    extra = frames(space, f"cdiak_127/film-{F1_DGS}_d9", 0)
+    (extra / "0008.jpg").write_bytes(b"x")
+    REG.describe(extra, shifra="ЦДІАК 127-1012-539", dgs=F1_DGS)
+    _run(space, f"film-{F1_DGS}_d9", extra, ["0008.jpg"], "pysar_cyr_v31.pt")
+    # До розкладки обидві теки — справи на котушці (пара «справа + справа»:
+    # аудит її показує, ядро не розв'язує). Після розкладки плівка — плівка.
+    _index()
+    SPL.split(f1, MAP1, rebuild=False)
+    _check(space)
+
+
+def test_skleika_chastyny_rozkladky(space: Path) -> None:
+    """Частину розкладки зведено цілою в більшу справу (B2) — без дубля."""
+    from nyshporka.cases import join as J
+    from nyshporka.cases import split as SPL
+
+    f1, f2 = _films(space)
+    _index()
+    SPL.split(f1, MAP1, rebuild=False)
+    _check(space)
+    part = f1.parent / "op1012-spr-531"
+    J.join(space / "data" / "raw" / "cdiak_127" / "op1012-spr-541",
+           [J.Piece(part, "0004.jpg", "0006.jpg"), J.Piece(f2, "0003.jpg", "0004.jpg")],
+           shifra="ЦДІАК 127-1012-541", rebuild=False)
+    _check(space)
+
+
+def test_zastarilyi_superseded_do_sync(space: Path) -> None:
+    """Старий облік: прогони плівки позначено `superseded` цілими — шматок «-»
+    поза пошуком. `--sync` знімає позначку й переписує їх живими сторінками."""
+    from nyshporka import ops as O
+    from nyshporka.cases import split as SPL
+
+    f1, _f2 = _films(space)
+    _index()
+    SPL.split(f1, MAP1, rebuild=False)
+    for name in (f"film-{F1_DGS}", f"film-{F1_DGS}-diak_v10"):
+        mf = space / "reports" / "htr" / name / "_htr_meta.json"
+        meta = json.loads(mf.read_text(encoding="utf-8"))
+        meta["superseded"] = True
+        mf.write_text(json.dumps(meta), encoding="utf-8")
+    _index()
+    env = O.call("cases.owners", {"sync": True, "all": True})
+    assert env.ok, env.error
+    _check(space)

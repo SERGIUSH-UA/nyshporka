@@ -913,3 +913,69 @@ def test_bind_na_progin_plivky_poperedzhaie(space: Path, plivka: Path) -> None:
                                 "why": "тест", "force": True})
     assert env.ok, env.error
     assert "film_run" in [w.code for w in env.warnings]
+
+
+# ── «змінилась лише мета» не має ковтати зміну власників (рецензія I5, мутація 2) ──
+def _age(d: Path) -> None:
+    """Файли прогону — на дві години старші: `_text_unchanged` тоді каже «текст
+    той самий», і скорочення «лише мета» справді досяжне (у межах однієї секунди
+    воно завжди хибне, і мутація його перевірки лишалась непоміченою)."""
+    old = time.time() - 7200
+    for f in d.iterdir():
+        os.utime(f, (old, old))
+    os.utime(d, (old, old))
+
+
+def _store_stems(run: str) -> set[str]:
+    from nyshporka.search import store as ST
+
+    conn = ST.connect(readonly=True)
+    try:
+        return {str(r[0]) for r in conn.execute(
+            "select p.stem from pages p join runs r on r.id = p.run_id where r.run=?", (run,))}
+    finally:
+        conn.close()
+
+
+@pytest.fixture
+def postarile(space: Path, plivka: Path) -> Path:
+    """Прогони плівки в сторі, їхні файли старші за збірку; потім частина
+    забирає 0001–0002 — змінились лише власники, текст прогону той самий."""
+    from nyshporka.search import store as ST
+
+    _fresh()
+    for r in ("film-005601612", "film-005601612-diak_v16"):
+        _age(space / "reports" / "htr" / r)
+    list(ST.ensure_all(["film-005601612", "film-005601612-diak_v16"]))
+    assert _store_stems("film-005601612") == {f"{i:04d}" for i in range(1, 7)}
+    _part(space, plivka, "50", "0001.jpg", "0002.jpg", read=["0001.jpg", "0002.jpg"])
+    _fresh()
+    return plivka
+
+
+def test_ensure_ne_shtampuie_zminu_vlasnykiv(postarile: Path) -> None:
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all(["film-005601612"]))
+    assert _store_stems("film-005601612") == {"0003", "0004", "0005", "0006"}
+
+
+def test_grep_ne_shtampuie_zminu_vlasnykiv(postarile: Path) -> None:
+    from nyshporka.search import store as ST
+
+    ST.grep("film-005601612", ["film-005601612"])
+    assert ST.stale_count(["film-005601612"]) == 1
+
+
+def test_meta_only_predykat_bachyt_vlasnykiv(postarile: Path) -> None:
+    from nyshporka.search import store as ST
+
+    conn = ST.connect(readonly=True)
+    try:
+        pred = ST.meta_only_check(conn)
+        assert pred("film-005601612") is False
+        # контроль: Дяка частина не читала — його власники ті самі, текст старший
+        # за збірку, і скорочення «лише мета» для нього законне
+        assert pred("film-005601612-diak_v16") is True
+    finally:
+        conn.close()
