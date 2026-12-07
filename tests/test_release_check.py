@@ -130,3 +130,10 @@ def test_the_check_reads_the_commit_not_the_working_tree(repo: Path) -> None:
     _commit(repo, _release("0.2.0"))
     _put(repo, {RC.VERSION_FILE: '__version__ = "9.9.9"\n'})     # не закомічено
     assert RC.check("0.2.0").errors == []
+
+def test_changelog_bez_odynokoho_cr() -> None:
+    """Одинокий CR (рядок, що кінчається CR CR LF) вимикає для git нормалізацію
+    кінців рядків, і файл комітиться цілим у CRLF: diff проти main — увесь
+    журнал (337cc4c3, рецензія 3)."""
+    data = (ROOT / RC.CHANGELOG).read_bytes()
+    assert data.count(b"\r") == data.count(b"\r\n")
