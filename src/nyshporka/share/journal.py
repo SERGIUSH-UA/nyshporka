@@ -34,6 +34,10 @@ PUBLISHED = "publish"
 #: і записана тим самим словом вона рахувалася б другим прийомом: «справ
 #: прийнято» росло б удвічі проти зробленого.
 GEOMETRY = "geometry"
+#: Прийняте знято (`share drop`): прогони прибрано, справа знову не прочитана.
+#: Подія не стирає `import` (журнал лише дописується), а гасить його: прийом
+#: старший за зняття тієї самої справи вже не рахується (відгук №41).
+DROPPED = "drop"
 
 #: Події обміну, які взагалі показуються в журналі. Відмова «цю не віддам»
 #: (`suggest.DECLINED`) сюди не входить: це не обмін, а рішення про нього.
@@ -102,6 +106,33 @@ def read(event: str = "") -> list[dict[str, Any]]:
     return out
 
 
+def _drop_key(r: dict[str, Any]) -> str:
+    return str(r.get("case_key") or r.get("shifra") or r.get("path") or "")
+
+
+def live_imports() -> list[dict[str, Any]]:
+    """Події `import`, яких не погасило пізніше зняття (`drop`) тієї самої справи.
+
+    Найновіші спершу, як `read`. Зняття гасить лише СТАРШІ прийоми: справу,
+    прийняту знову після зняття, видно знову.
+    """
+    return _live(read())
+
+
+def _live(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`rows` — найновіші спершу (як `read`). Порядок — за файлом, не за `at`:
+    мітка часу до секунди, і прийом-зняття-прийом в одну секунду злипались."""
+    live: dict[str, list[dict[str, Any]]] = {}
+    for r in reversed(rows):                      # від найстаршої
+        k = _drop_key(r)
+        if r.get("event") == DROPPED:
+            live.pop(k, None)
+        elif r.get("event") == IMPORTED:
+            live.setdefault(k, []).append(r)
+    keep_ids = {id(r) for rs in live.values() for r in rs}
+    return [r for r in rows if id(r) in keep_ids]
+
+
 def keep(src: Path, name: str, sha256: str = "") -> Path:
     """Покласти прийнятий пакет у постійне сховище. Повертає шлях доказу.
 
@@ -150,6 +181,8 @@ def stats() -> dict[str, Any]:
     вже зводить в одне (відгук №7 з порталу, 28.10.2026).
     """
     rows = read()
+    live = {id(r) for r in _live(rows)}
+    rows = [r for r in rows if r.get("event") != IMPORTED or id(r) in live]
     packed: dict[str, dict[str, Any]] = {}
     taken: dict[str, dict[str, Any]] = {}
     people: dict[str, int] = {}

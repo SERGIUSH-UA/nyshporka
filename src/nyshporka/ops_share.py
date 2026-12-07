@@ -1113,6 +1113,50 @@ def _push(a: SharePushArgs, *, say: Any) -> Envelope:
     return env
 
 
+class ShareDropArgs(BaseModel):
+    target: str = Field(description="справа, шифра або прогін, чиє прийняте з Супряги "
+                                    "зняти (прогін — уся його справа)")
+    drop_inbox: bool = Field(default=False,
+                             description="прибрати й пакет-доказ з data/share/inbox; "
+                                         "типово лишається: на нього можуть спиратись "
+                                         "цитати канону")
+    confirm: bool = Field(default=False,
+                          description="справді зняти; без нього — лише перегляд того, "
+                                      "що буде прибрано")
+
+    def only_shows(self) -> bool:
+        return not self.confirm
+
+
+@op("share.drop", summary="Зняти прийняте з Супряги: прогони пакета, текст у сторі, облік",
+    args=ShareDropArgs, mutates=True, section=SECTION, private=True,
+    skill="pull-case",
+    when="відкотити прийнятий пакет Супряги — справа знову непрочитана")
+def share_drop(a: ShareDropArgs) -> Envelope:
+    """Перегляд без `confirm`, дія з ним (відгук №41). Своє не чіпається ніколи."""
+    from nyshporka.share import drop as DR
+
+    try:
+        pl = DR.plan(a.target)
+    except DR.DropError as exc:
+        return fail(str(exc))
+    if not a.confirm:
+        env = ok({**pl, "dropped": False})
+        env.warn("confirm", f"це лише перегляд: буде знято прогонів {len(pl['runs'])}"
+                            + (f", пакетів-доказів {len(pl['inbox'])}" if a.drop_inbox
+                               else "") + ". Зняти: --confirm")
+        if pl["own_kept"]:
+            env.warn("own_kept", f"власні прогони справи лишаються: "
+                                 f"{', '.join(pl['own_kept'][:5])}")
+        return env
+    got = DR.execute(pl, drop_inbox=a.drop_inbox)
+    env = ok({**pl, **got, "dropped": True})
+    for n in got.get("notes") or []:
+        env.warn("note", n)
+    env.suggest("cases.build", "перебудувати реєстр справ: справа знову непрочитана")
+    return env
+
+
 class ShareWithdrawArgs(BaseModel):
     contribution: int = Field(description="номер власного внеску в Супрязі")
     why: str = Field(description="чому — побачить модератор, а через рік і ви самі")
@@ -2215,7 +2259,7 @@ def _vziate_zastarilo(env: Envelope, base: str) -> None:
     svii = (urlsplit(base_url(base)).hostname or "").lower()
     # Номер внеску — у самій адресі пакета: `b/<справа>/<внесок>/text.nyshtext`.
     vziate: dict[int, dict[str, Any]] = {}
-    for r in journal.read(journal.IMPORTED):
+    for r in journal.live_imports():
         # Лише адреса пулу: у локальному шляху (`…/2024/text.nyshtext`) число
         # перед іменем файла — не номер внеску, і попередження було б про чужий.
         dzherelo = str(r.get("source") or "")

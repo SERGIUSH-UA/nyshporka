@@ -972,6 +972,38 @@ def import_cmd(
     _notes(env)
 
 
+@app.command("drop")
+def drop_cmd(
+    target: str = typer.Argument(..., help="справа, шифра або прогін (прогін — уся справа)"),
+    drop_inbox: bool = typer.Option(False, "--drop-inbox",
+                                    help="прибрати й пакет-доказ з data/share/inbox"),
+    confirm: bool = typer.Option(False, "--confirm", help="справді зняти; без нього — перегляд"),
+    as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
+) -> None:
+    """Зняти прийняте з Супряги: прогони пакета, текст у сторі, сліди в обліку.
+
+    Без --confirm лише показує, що буде прибрано. Власні прогони не чіпаються.
+    """
+    from nyshporka import ops as O
+
+    env = O.call("share.drop", {"target": target, "drop_inbox": drop_inbox,
+                                "confirm": confirm})
+    if _answer(env, as_json):
+        return
+    d = env.data or {}
+    verb = "знято" if d.get("dropped") else "буде знято"
+    console.print(f"{verb} прогонів [bold]{len(d.get('runs') or [])}[/bold]: "
+                  f"{_e(', '.join((d.get('runs') or [])[:8]))}")
+    for i in d.get("imports") or []:
+        console.print(f"  прийом {_e(i.get('at'))}: {_e(i.get('shifra'))} · "
+                      f"від {_e(i.get('publisher') or 'без імені')}")
+    if d.get("dropped"):
+        console.print(f"[dim]стор: −{d.get('store', 0)} прогонів · індекс декоду: "
+                      f"−{d.get('decode_index', 0)} · Бібліотека "
+                      f"{'перезібрана' if d.get('library') else 'без змін'}[/dim]")
+    _notes(env)
+
+
 @app.command("geometry")
 def geometry_cmd(
     src: str = typer.Argument(..., help="пакет .geom.nyshtext або адреса"),

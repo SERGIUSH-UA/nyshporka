@@ -2050,7 +2050,7 @@ def _pool_rows() -> dict[str, dict[str, Any]]:
     try:
         from nyshporka.share import journal
 
-        rows = journal.read(journal.IMPORTED)
+        rows = journal.live_imports()
     except Exception:
         return {}
     out: dict[str, dict[str, Any]] = {}
