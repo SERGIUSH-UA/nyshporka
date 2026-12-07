@@ -1020,6 +1020,49 @@ def test_audyt_shyfra_promizhku_i_kadry_v_r2(space: Path) -> None:
     assert OW.hidden("film-005601700") == frozenset()
 
 
+@pytest.mark.parametrize(("reader", "riven", "nevidomo", "inshe"), [
+    ("тека_іншої_котушки", 0, 0, 1),   # справа стоїть на сусідньому ролику (продовження)
+    ("назви_іншого_dgs", 0, 0, 1),      # склейка частин інших плівок: DGS у назвах
+    ("назви_цього_dgs", 1, 0, 0),       # назви сторінок несуть DGS цієї котушки
+    ("пул_frame", 1, 1, 0),             # походження не записано — riven, окремим лічильником
+])
+def test_audyt_riven_lyshe_storinky_z_tsiiei_kotushky(
+        space: Path, reader: str, riven: int, nevidomo: int, inshe: int) -> None:
+    """Рецензія 2, N4: читання справи за шифрою проміжку — власник кадрів лише
+    тоді, коли його сторінки з цієї котушки; «сторінок не менше, ніж кадрів
+    проміжку» цього не доводить (005608573 → op11-spr-4, 005601627 → op3-spr-64)."""
+    film = frames(space, "anrm_211/film-005601700", 3)
+    _side(film, dgs="005601700", shifra="ANRM 211-3-film005601700", repo="ANRM",
+          split_into=["ANRM/211/3/62"])
+    (film / "_cards").mkdir()
+    (film / "_cards" / "map.json").write_text(json.dumps([
+        {"spr": "211-3-60", "first": "0001.jpg", "last": "0003.jpg"}]), encoding="utf-8")
+    _run(space, "film-005601700", film, ["0001.jpg", "0002.jpg"])
+    if reader == "тека_іншої_котушки":
+        d = frames(space, "anrm_211/op3-spr-60", 3)
+        _side(d, dgs="005601701", shifra="ANRM 211-3-60")
+        _run(space, "op3-spr-60", d, _names(3), key="ANRM/211/3/60")
+    else:
+        names = {"назви_іншого_dgs": [f"{i:04d}_005601701_{i:04d}.jpg" for i in range(1, 4)],
+                 "назви_цього_dgs": [f"{i:04d}_005601700_{i:04d}.jpg" for i in range(1, 4)],
+                 "пул_frame": [f"frame_{i:04d}.jpg" for i in range(1, 4)]}[reader]
+        out = space / "reports/htr/anrm_211_3_60"
+        out.mkdir(parents=True)
+        for n in names:
+            (out / f"{Path(n).stem}.txt").write_text("x\n", encoding="utf-8")
+        (out / "_htr_meta.json").write_text(json.dumps({
+            "case_key": "ANRM/211/3/60", "model": "pysar_cyr_v31.pt", "done": True,
+            "pages": {n: {"lines": 1} for n in names}}), encoding="utf-8")
+    _fresh()
+    d = OW.audit()
+    assert d["riven_spravy"] == riven
+    assert d["side"]["riven_nevidomo"] == nevidomo
+    assert d["side"]["riven_inshyi_rolyk_prohony"] == (1 if inshe else 0)
+    assert d["classes"]["inshe_chytannia"] == inshe          # 0003: лише шифра, читача немає
+    # 0001–0002: плівка жива; читач цієї котушки додається поруч (dva_plius)
+    assert d["classes"]["dva_plius"] == (2 if riven else 0)
+
+
 def test_audyt_vlasnyi_tekst_bez_zhyvoho_ne_inshe(space: Path) -> None:
     """Текст плівки є, живого читання немає (застарілий `superseded`), шифра
     проміжку веде до справи без читання — це `zhodnoho_tekst_ye`, не

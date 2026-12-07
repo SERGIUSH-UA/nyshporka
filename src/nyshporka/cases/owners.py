@@ -2030,6 +2030,36 @@ def _gap_keys(idx: Index, real: str, names: list[str]) -> dict[str, str]:
     return out
 
 
+#: DGS у назві сторінки прогону (`0010_005608571_0435.jpg` — склейка частин плівок)
+_DGS_IN_NAME = re.compile(r"(?<!\d)(\d{9})(?!\d)")
+#: походження читання справи за шифрою проміжку відносно котушки
+PROV_TSEI, PROV_INSHYI, PROV_NEVIDOMO = "tsei", "inshyi", "nevidomo"
+
+
+def _provenance(idx: Index, rs: Runs, run: str, reel: str) -> str:
+    """Чи сторінки прогону справи — з котушки `reel` (рецензія 2, N4).
+
+    - `tsei`: тека справи стоїть на цій котушці чи забирає з неї (паспорт,
+      `_split`/`_join`), або назва сторінки несе DGS котушки;
+    - `inshyi`: тека чи назви сторінок ведуть лише до ІНШИХ котушок — справа
+      читала інший ролик (продовження справи на сусідній плівці);
+    - `nevidomo`: походження не записано (прогін із пулу без `case_dir`,
+      кадри `frame_NNNN`, вирівнювання лише текстом)."""
+    info = rs.by_name.get(run)
+    if info is None:
+        return PROV_NEVIDOMO
+    if info.folder:
+        got = {x for x in _run_reels(idx, info.folder) if not x.startswith("DIR:")}
+        if reel in got:
+            return PROV_TSEI
+        if got:
+            return PROV_INSHYI
+    named = {f"DGS:{m}" for p in _pages(run) for m in _DGS_IN_NAME.findall(p)}
+    if reel in named:
+        return PROV_TSEI
+    return PROV_INSHYI if named else PROV_NEVIDOMO
+
+
 def _store_pages(runs_: Iterable[str]) -> dict[str, set[str]] | None:
     """Основи сторінок прогонів у сторі (лише читання, без блобів); `None` — стору немає."""
     from nyshporka.search import store as ST
@@ -2069,6 +2099,8 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
     cache: dict[str, _Reel] = {}
     counts = {k: 0 for k in (A_ODYN, A_NONE, A_TWO, A_CASES, A_OTHER, A_EMPTY, A_CARD)}
     riven = 0
+    riven_unknown = 0
+    riven_other = 0
     odyn_case = 0
     hidden_better = 0
     part_runs: set[str] = set()
@@ -2144,14 +2176,24 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
         for gkey in gap.values():
             span[gkey] = span.get(gkey, 0) + 1
         key_fam: dict[str, dict[str, str]] = {}
+        prov: dict[str, str] = {}
         for gkey, n_frames in span.items():
             fam: dict[str, str] = {}
             for run in rs.by_key.get(gkey, []):
                 info = rs.by_name[run]
                 if info.superseded or info.folder in here or len(_pages(run)) < n_frames:
                     continue       # неповне читання справи — не власник
+                # 🔴 Сторінки справи мусять бути з цієї котушки (N4): справа, що
+                # читала сусідній ролик (продовження), за число сторінок «повною»
+                # ставала власником кадрів, яких не читала.
+                prov[run] = _provenance(idx, rs, run, r)
+                if prov[run] == PROV_INSHYI:
+                    riven_other += 1
+                    continue
                 for v in info.families:
-                    fam.setdefault(v, run)
+                    cur = fam.get(v)
+                    if cur is None or (prov[run] == PROV_TSEI and prov[cur] != PROV_TSEI):
+                        fam[v] = run
             key_fam[gkey] = fam
         for k in set(has_text) | set(live):
             if k[0] in card_frames:
@@ -2184,6 +2226,7 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                 counts[A_ODYN] += 1
                 if readers[0][2] is None:
                     riven += 1
+                    riven_unknown += prov.get(readers[0][0]) == PROV_NEVIDOMO
                 elif readers[0][2]:
                     odyn_case += 1
             elif has_text.get(k):
@@ -2203,6 +2246,7 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
             if gfam:
                 counts[A_ODYN] += len(gfam)
                 riven += len(gfam)
+                riven_unknown += sum(1 for g in gfam.values() if prov.get(g) == PROV_NEVIDOMO)
             elif no in gap:
                 counts[A_OTHER] += 1
             else:
@@ -2222,7 +2266,11 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
     out = {
         "reels": len(reels), "film_runs": len(film_runs), "classes": counts,
         "riven_spravy": riven,
-        "side": {"odyn_sprava": odyn_case, "skhovano_krashchym": hidden_better},
+        "side": {"odyn_sprava": odyn_case, "skhovano_krashchym": hidden_better,
+                 # з `riven_spravy`: читач без записаного походження (пул, `frame_NNNN`)
+                 "riven_nevidomo": riven_unknown,
+                 # читання справи за шифрою проміжку з ІНШОЇ котушки — не власник (N4)
+                 "riven_inshyi_rolyk_prohony": riven_other},
         "journal_runs_orphaned": orphans[:examples],
         "journal_runs_orphaned_n": len(orphans),
         "sprava_sprava": sorted(pairs.values(), key=lambda e: -e["pages"])[:examples],
