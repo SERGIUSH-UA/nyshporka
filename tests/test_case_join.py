@@ -14,6 +14,7 @@ import pytest
 from _cherha import drop_space, make_space
 
 from nyshporka.cases import join as J
+from nyshporka.cases import owners as OW
 
 
 def _film(root: Path, name: str, n: int) -> Path:
@@ -240,7 +241,9 @@ def test_chastyny_spravy_tsilymy_plivkamy_znimaiutsia(space: Path) -> None:
         assert side["joined_into"] == "CDIAK/127/1012/502"
         assert sorted(side["joined_runs"]) == [run, run + "-diak_v10"]
         meta = _json.loads((space / "reports/htr" / run / "_htr_meta.json").read_text(encoding="utf-8"))
-        assert meta["superseded"]["by"] == ["op1012-spr-502", "op1012-spr-502-diak_v10"]
+        # мету не позначено; сторінки плівки забрала справа обома голосами
+        assert "superseded" not in meta
+        assert OW.live_pages(run) == frozenset() == OW.live_pages(run + "-diak_v10")
         assert L.split_into(str(d.relative_to(L.case_base())).replace("\\", "/")) == [
             "CDIAK/127/1012/502"]
 
@@ -339,8 +342,8 @@ def test_plivka_dvokh_skleiok_znimaietsia_pislia_druhoi(space: Path) -> None:
     assert sorted(side["joined_runs"]) == ["film-005613345", "film-005613345-diak_v10"]
     assert L.split_into(str(b.relative_to(L.case_base())).replace("\\", "/")) == [
         "ANRM/211/20/16", "ANRM/211/20/17"]
-    assert _meta(space, "film-005613345")["superseded"]["by"] == sorted(
-        [*first["runs"].values(), *second["runs"].values()])
+    assert "superseded" not in _meta(space, "film-005613345")
+    assert OW.live_pages("film-005613345") == frozenset()
 
     # повтор склейки бере прогони заміщеної плівки з паспорта й доробляє те саме
     again = J.join(raw / "op20-spr-17", [J.Piece(b, "0004.jpg", "0006.jpg"),
@@ -375,8 +378,9 @@ def test_chuzhyi_khvist_plivky_nazyvaietsia_poza_spravamy(space: Path) -> None:
     assert got is not None and got["split_into"] == ["ANRM/134/2/56"]
     assert (got["claimed"], got["outside"]) == (3, 1)
     assert _side(a)["split_into"] == ["ANRM/134/2/56"]
-    assert _meta(space, "film-005773174")["superseded"]["by"] == [
-        "op2-spr-56", "op2-spr-56-diak_v10"]
+    # кадр «-» лишається живим у прогоні плівки, решту несе справа
+    assert "superseded" not in _meta(space, "film-005773174")
+    assert OW.live_pages("film-005773174") == {"0001"}
 
 
 def test_kray_plivky_pidkazuie_mozhlyvyi_shmatok(space: Path) -> None:

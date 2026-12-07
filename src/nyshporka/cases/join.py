@@ -111,9 +111,9 @@ def _write_json(path: Path, data: Any) -> None:
 def _piece_runs(src: Path, frames_dir: Path) -> list[str]:
     """Прогони теки плівки разом із голосами.
 
-    Розкладену плівку (`cases split`) перелік прогонів уже не показує — її
-    прогони заміщено частинами, — тож вони беруться з журналу розбивки: саме
-    там лежить текст шматків, що лишились поза справами (`-`).
+    Розкладену плівку — з журналу розбивки: саме там названо прогони, чий
+    текст шматків лишився поза справами (`-`). Інакше — усі прогони теки,
+    зокрема ті, чиї сторінки забрали справи (`all_runs`).
     """
     from nyshporka import htr_store as S
     from nyshporka.cases import split as SPL
@@ -122,12 +122,11 @@ def _piece_runs(src: Path, frames_dir: Path) -> list[str]:
     journal = _read_json(src / SPL.JOURNAL)
     if journal.get("runs"):
         return sorted(str(r) for r in journal["runs"])
-    # Тека, що ввійшла в справу цілою, свої прогони вже заміщено (`_retire`):
-    # повтор бере їх із паспорта.
+    # Тека, що ввійшла в справу цілою: повтор бере її прогони з паспорта.
     joined = _read_json(src / "_source.json").get("joined_runs")
     if isinstance(joined, list) and joined:
         return sorted(str(r) for r in joined)
-    by_dir = S.runs_by_case_dir()
+    by_dir = S.runs_by_case_dir(all_runs=True)
     mains = {str(r.get("name") or "") for key in SPL._dir_keys(frames_dir, src)
              for r in by_dir.get(key) or []} - {""}
     runs = set(mains)
@@ -178,7 +177,22 @@ def plan(dest: str | Path, pieces: list[Piece]) -> list[dict[str, Any]]:
     """Що ляже в теку справи: [{src, dst, name, piece}], у порядку частин. Нічого не пише."""
     if not pieces:
         raise JoinError("жодної частини — нема що збирати")
-    return _plan(dest, _spans(pieces))
+    spans = _spans(pieces)
+    _refuse_overlap(dest, spans)
+    return _plan(dest, spans)
+
+
+def _refuse_overlap(dest: str | Path, spans: list[_Span]) -> None:
+    """Кадр шматка вже має читання іншої справи — відмова (`owners.refuse_overlap`).
+
+    Повтор склейки в ту саму теку — не перетин: тека справи виключена."""
+    from nyshporka.cases import owners as OW
+
+    for s in spans:
+        try:
+            OW.refuse_overlap(s.piece.src, s.names, exclude=[dest])
+        except OW.OwnersError as exc:
+            raise JoinError(f"частина {s.piece.src.name}: {exc}") from None
 
 
 def _plan(dest: str | Path, spans: list[_Span]) -> list[dict[str, Any]]:
@@ -230,6 +244,7 @@ def join(dest: str | Path, pieces: list[Piece], *, copy: bool = False, shifra: s
     if not pieces:
         raise JoinError("жодної частини — нема що збирати")
     spans = _spans(pieces)
+    _refuse_overlap(dest, spans)
     rows = _plan(dest, spans)
     if any(s.runs for s in spans) and not shifra:
         raise JoinError("плівки вже прочитано: щоб текст переїхав у справу, назвіть її шифру "
@@ -259,7 +274,15 @@ def join(dest: str | Path, pieces: list[Piece], *, copy: bool = False, shifra: s
         out["notes_moved"] = _move_notes(spans, rows, shifra)
         out["key"] = key
         out["retired"] = _retire(spans, runs, key)
-        out["index"] = _reindex(sorted(runs.values()), rebuild=rebuild)
+        from nyshporka.cases import owners as OW
+
+        # Паспорт справи (`join_from`) уже на диску: нова епоха — і прогони плівок
+        # переписуються в стор цілими, лише живими сторінками.
+        OW.touch("cases join")
+        _forget_caches()
+        film = set(OW.touched_runs(*(s.piece.src for s in spans)))
+        film |= {r for s in spans for r in s.runs}
+        out["index"] = _reindex(sorted(set(runs.values()) | film), rebuild=rebuild)
         journal.update({"shifra": shifra, "key": key, "runs": runs})
     _write_json(d / JOURNAL, journal)
     return out
@@ -273,7 +296,8 @@ def _retire(spans: list[_Span], runs: dict[str, str], key: str) -> list[str]:
     би в бібліотеці окремою «справою» поруч із цілою, і в Супрягу пішли б обидві
     (29.10.2026: 12 частин справ ДАОО ф.37). Так само, як `cases split` знімає
     розкладену теку: `joined_into` у паспорті ховає її з бібліотеки
-    (`library.split_into`), `superseded` у меті — її прогони з підрахунку.
+    (`library.split_into`). Прогони теки позначок не мають: сторінки, які
+    забрала справа (`join_from` її паспорта), ховає облік власників.
     Шматок плівки знімає теку, лише коли склейки разом забрали всі її кадри
     (`joined_parts` у паспорті плівки, `retire_if_covered`).
     """
@@ -290,7 +314,6 @@ def _retire(spans: list[_Span], runs: dict[str, str], key: str) -> list[str]:
         if s.whole:
             if meta.get("joined_into") != key or meta.get("joined_runs") != s.runs:
                 _write_json(side, {**meta, "joined_into": key, "joined_runs": s.runs})
-            _supersede(s.runs, by, f"теку зведено в справу {key}")
             done.append(str(src))
             continue
         # 🔴 Шматок плівки. Плівка, що ВСЯ розійшлась по кількох склейках (кінець
@@ -315,21 +338,11 @@ def _retire(spans: list[_Span], runs: dict[str, str], key: str) -> list[str]:
 JOINED_PARTS = "joined_parts"
 
 
-def _supersede(film_runs: list[str], by: list[str], why: str) -> None:
-    from nyshporka import htr_store as S
-    from nyshporka.cases import split as SPL
-    from nyshporka.cloud.verify import META_NAME
-
-    for run in film_runs:
-        f = S.htr_root() / run / META_NAME
-        m = _read_json(f)
-        if m and not m.get("superseded"):
-            m["superseded"] = {"by": by, "at": SPL._now(), "why": why}
-            _write_json(f, m)
-
-
 def claimed(meta: dict[str, Any], names: list[str]) -> set[str]:
-    """Кадри плівки, які забрали склейки, — за `joined_parts` паспорта."""
+    """Кадри плівки, які забрали склейки, — за `joined_parts` паспорта.
+
+    ⚠ Поле неповне: склейка шматка РОЗКЛАДЕНОЇ плівки в її паспорт нічого не
+    пише. Повний облік — з боку справ, `cases.owners.claimed_names`."""
     out: set[str] = set()
     pos = {n: i for i, n in enumerate(names)}
     for p in meta.get(JOINED_PARTS) or []:
@@ -343,13 +356,15 @@ def retire_if_covered(src: Path, names: list[str], film_runs: list[str],
                       outside: set[str] | None = None) -> bool:
     """Зняти плівку, коли кожен її кадр забрала склейка або названо «поза справами».
 
-    Позначки ті самі, що ставить `cases split`: `split_into` у паспорті ховає
-    теку з бібліотеки, `superseded` у меті — її прогони з підрахунку."""
+    Позначка та сама, що ставить `cases split`: `split_into` у паспорті ховає
+    теку з бібліотеки. Прогони плівки позначок не мають — їхні сторінки, які
+    забрали справи, ховає облік власників (`cases.owners`)."""
+    from nyshporka.cases import owners as OW
     from nyshporka.cases import split as SPL
 
     side = src / "_source.json"
     meta = _read_json(side)
-    taken = claimed(meta, names)
+    taken = claimed(meta, names) | OW.claimed_names(src, names)
     if not taken or set(names) - taken - (outside or set()):
         return False
     parts = meta.get(JOINED_PARTS) or []
@@ -357,11 +372,9 @@ def retire_if_covered(src: Path, names: list[str], film_runs: list[str],
     if meta.get("split_into") != keys or meta.get("joined_runs") != film_runs:
         meta["split_into"] = keys
         meta["split_at"] = SPL._now()
-        # прогони плівки вже заміщено — повтор склейки бере їх звідси (`_piece_runs`)
+        # прогони плівки — повтор склейки бере їх звідси (`_piece_runs`)
         meta["joined_runs"] = list(film_runs)
         _write_json(side, meta)
-    by = sorted({str(r) for p in parts for r in p.get("runs") or []})
-    _supersede(film_runs, by, "теку зведено в справи " + ", ".join(keys))
     return True
 
 
@@ -612,6 +625,12 @@ def _move_notes(spans: list[_Span], rows: list[dict[str, Any]], shifra: str) -> 
     return moved
 
 
+def _forget_caches() -> None:
+    from nyshporka.cases import split as SPL
+
+    SPL._forget_caches()
+
+
 def _reindex(runs: list[str], *, rebuild: bool) -> dict[str, Any]:
     """Каталог справ і стор тексту: нова справа — пошуку, як після розбивки."""
     from nyshporka.cases import split as SPL
@@ -690,7 +709,8 @@ def _carried_is_copy(run_dir: Path, meta: dict[str, Any],
 
 
 def _unsupersede(runs: list[str], ours: set[str]) -> list[str]:
-    """Зняти «заміщено», якщо заміщували прогони цієї склейки."""
+    """Зняти застаріле «заміщено» (склейки до обліку власників), якщо заміщували
+    прогони цієї склейки: інакше зняття склейки лишило б текст плівки схованим."""
     from nyshporka import htr_store as S
     from nyshporka.cloud.verify import META_NAME
 
@@ -772,7 +792,10 @@ def _undo(dest: str | Path, *, write: bool, rebuild: bool = True) -> dict[str, A
         if write and did:
             _write_json(side, meta)
         if film_runs:
-            restored += _unsupersede(film_runs, ours) if write else film_runs
+            if write:
+                _unsupersede(film_runs, ours)
+            # Заяву знято — сторінки цих прогонів плівки знову живі.
+            restored += film_runs
         pieces_out.append({"dir": str(src), "marks": did})
 
     # 3. нотатки сховища сторінок — назад у справи частин, під іменами плівок
@@ -828,10 +851,16 @@ def _undo(dest: str | Path, *, write: bool, rebuild: bool = True) -> dict[str, A
                            "pieces": pieces_out, "files_removed": len(removed),
                            "notes_moved": moved, "kept": kept}
     if write:
+        from nyshporka.cases import owners as OW
+
+        # Заяви справи зникли — сторінки плівок знову живі: нова епоха, і стор
+        # переписує прогони плівок цілими.
+        OW.touch("cases join --undo")
         SPL._forget_caches()
         index: dict[str, Any] = {"catalog": False, "store": 0, "notes": []}
         SPL._catalog(rebuild, index)
-        SPL.sync_store(list(gone), sorted(set(restored)), index)
+        fresh = set(restored) | set(OW.touched_runs(*pieces))
+        SPL.sync_store(list(gone), sorted(fresh - set(gone)), index)
         out["notes"] = index["notes"]
     return out
 

@@ -7,8 +7,11 @@
 
 🔴 Нічого не видаляється й не переміщується. Частини — жорсткі посилання на ті
 самі файли кадрів під тими самими іменами; стара тека й старий прогін
-лишаються на диску з позначками (`split_into` у паспорті, `superseded` у меті
-прогону), за якими їх перестають рахувати справою й шукати в них двічі.
+лишаються на диску. Тека — з позначкою `split_into` у паспорті (справою її
+більше не рахують), а прогін плівки — без жодної позначки: які його сторінки
+живі, виводить облік власників (`cases.owners`) із паспортів частин. Сторінки,
+які забрала справа з прогоном, пошук бачить лише в справі; кадри «-» і кадри
+частин без прогону лишаються живими в прогоні плівки.
 
 Операція не атомарна — теки, паспорти, прогони, сховище сторінок, — тож кожен
 крок ідемпотентний, а `_split.json` у старій теці тримає карту: повторний
@@ -252,7 +255,10 @@ def rest_only(case_dir: str | Path, specs: list[tuple[str, str, str]], *,
             if name not in pos:
                 raise SplitError(f"частина «-»: файла «{name}» у теці немає")
         outside.update(names[pos[first]:pos[last] + 1])
-    taken = J.claimed(meta, names)
+    from nyshporka.cases import owners as OW
+
+    OW.index(fresh=True)
+    taken = J.claimed(meta, names) | OW.claimed_names(d, names)
     free = [n for n in names if n not in taken and n not in outside]
     if free:
         raise SplitError(
@@ -265,7 +271,13 @@ def rest_only(case_dir: str | Path, specs: list[tuple[str, str, str]], *,
     if not dry_run:
         runs = J._piece_runs(d, d if remote is not None else (frames_dir or d))
         J.retire_if_covered(d, names, runs, outside)
+        OW.touch("split rest_only")
         _forget_caches()
+        index: dict[str, Any] = {"catalog": False, "store": 0, "notes": []}
+        # Плівку знято з бібліотеки, а її прогони — ні: стор переписує їх цілими,
+        # лише живими сторінками (кадри «-» лишаються в пошуку).
+        sync_store([], sorted(set(runs) | set(OW.touched_runs(d))), index)
+        out["notes"] = index["notes"]
     return out
 
 
@@ -350,10 +362,19 @@ def plan(case_dir: str | Path, specs: list[tuple[str, str, str]]) -> Plan:
         if p.dir.resolve() in (d.resolve(), frames_dir.resolve()):
             raise SplitError(f"частина «{p.spr}» лягла б у ту саму теку, що розкладається")
 
+    from nyshporka.cases import owners as OW
+
+    try:
+        OW.refuse_overlap(d, [n for p in real for n in p.names],
+                          exclude=[p.dir for p in real if p.dir is not None])
+    except OW.OwnersError as exc:
+        raise SplitError(str(exc)) from None
     root = workspace().hub
     out = Plan(case_dir=d, frames_dir=frames_dir, names=names, parts=parts,
                old_key=_old_key(d, meta), runs=[], remote=remote)
-    by_dir = S.runs_by_case_dir()
+    # Усі прогони теки, і заміщені колись цілими (`superseded`) теж: їхній
+    # текст розбивка переносить у частини так само.
+    by_dir = S.runs_by_case_dir(all_runs=True)
     mains = {str(r.get("name") or "") for key in _dir_keys(frames_dir, d)
              for r in by_dir.get(key) or []} - {""}
     allruns = set(mains)
@@ -525,8 +546,7 @@ def split(case_dir: str | Path, specs: list[tuple[str, str, str]], *,
     pl = plan(case_dir, specs)
     if old:
         # 🔴 Після обриву прогони старої теки беруться з журналу, а не з
-        # переліку: якщо обрив стався після позначки «заміщено», перелік їх уже
-        # не показує — і доробка записала б, що прогонів у теки не було.
+        # переліку: журнал — те, що розбивка обіцяла перенести.
         pl.runs = [str(r) for r in old.get("runs") or pl.runs]
         for p, was in zip(pl.parts, old.get("parts") or [], strict=False):
             if was.get("runs"):
@@ -546,6 +566,11 @@ def split(case_dir: str | Path, specs: list[tuple[str, str, str]], *,
             _split_run(pl, p, run, root)
     moved = _move_notes(pl)
     _mark_old(pl, root)
+    from nyshporka.cases import owners as OW
+
+    # 🔴 Паспорти й журнал уже на диску — епоха одразу: обрив до стору
+    # доганяє будь-який `nysh text index` (штамп `|o:` прогону плівки інший).
+    OW.touch("cases split")
     index = _reindex(pl, rebuild=rebuild)
     done = json.loads(journal.read_text(encoding="utf-8"))
     done.update(state="done", done_at=_now())
@@ -724,23 +749,13 @@ def _move_notes(pl: Plan) -> int:
 
 
 def _mark_old(pl: Plan, root: Path) -> None:
-    from nyshporka import htr_store as S
-    from nyshporka.cloud.verify import META_NAME
-
+    """Стара тека — не справа (`split_into`). Прогони плівки позначок не мають:
+    живість їхніх сторінок рахує `cases.owners` із паспортів частин."""
     side = pl.case_dir / "_source.json"
     meta = _read_json(side)
     meta["split_into"] = [p.key for p in pl.parts if not p.leftover]
     meta["split_at"] = _now()
     _write_json(side, meta)
-    for run in pl.runs:
-        f = S.htr_root() / run / META_NAME
-        m = _read_json(f)
-        if not m:
-            continue
-        m["superseded"] = {"by": sorted({p.runs[run] for p in pl.parts
-                                         if not p.leftover and run in p.runs}),
-                           "at": _now(), "why": "теку розкладено на справи"}
-        _write_json(f, m)
 
 
 def _forget_caches() -> None:
@@ -753,6 +768,9 @@ def _forget_caches() -> None:
             clear()
     S._RUNS_CACHE = None
     S._META_MEMO.clear()
+    from nyshporka.cases import owners as OW
+
+    OW.forget()
 
 
 # ── пачка ────────────────────────────────────────────────────────────────────
@@ -761,7 +779,8 @@ class _Batch:
     """Що пачка відклала: перебудову каталогу й зміни стору — на один прохід у кінці."""
 
     rebuild: bool
-    #: прогін → `True` (зібрати в стор) / `False` (прибрати); остання дія перемагає
+    #: прогін → `True` (переписати в стор цілим, лише живими сторінками) /
+    #: `False` (прибрати: теки прогону вже немає); остання дія перемагає
     store: dict[str, bool] = field(default_factory=dict)
     steps: int = 0
 
@@ -864,18 +883,24 @@ def sync_store(drop: list[str], fresh: list[str], out: dict[str, Any]) -> None:
 
 
 def _reindex(pl: Plan, *, rebuild: bool = True) -> dict[str, Any]:
-    """Каталог справ і текстовий стор: старе прибрати, нове показати пошуку.
+    """Каталог справ і текстовий стор: нове показати пошуку, плівку — переписати.
 
     ⏱ Перебудова каталогу — це обхід усього диска (хвилини на тисячах справ), а
     стор чіпає лише прогони цієї теки. Пачка тек відкладає каталог
     (`rebuild=False`) і перебудовує його один раз у кінці: інакше десять тек
     платили десять повних обходів (14.10.2026: ~3 хв на теку).
     """
+    from nyshporka.cases import owners as OW
+
     _forget_caches()
     out: dict[str, Any] = {"catalog": False, "store": 0, "notes": []}
     _catalog(rebuild, out)
-    fresh = sorted({n for p in pl.parts if not p.leftover for n in p.runs.values()})
-    sync_store(list(pl.runs), fresh, out)
+    fresh = {n for p in pl.parts if not p.leftover for n in p.runs.values()}
+    # 🔴 Прогони плівки — у `fresh`, а не в `drop`: стор переписує їх цілими,
+    # лише живими сторінками (`_write_parsed` → `_delete_run`). Кадри «-» і
+    # частини без прогону лишаються в пошуку під плівкою.
+    fresh |= set(pl.runs) | set(OW.touched_runs(pl.case_dir, pl.frames_dir))
+    sync_store([], sorted(fresh), out)
     return out
 
 
@@ -1003,15 +1028,21 @@ def undo(case_dir: str | Path, *, rebuild: bool = True) -> dict[str, Any]:
     elif passport.is_file():
         _write_json(passport, meta)
     for run in journal.get("runs") or []:
+        # Застаріла позначка (розбивки до обліку власників): прогін плівки був
+        # схований цілим — зняти, інакше зняття розбивки сховало б його текст.
         f = S.htr_root() / str(run) / META_NAME
         m = _read_json(f)
         if m.pop("superseded", None) is not None:
             _write_json(f, m)
     (d / JOURNAL).unlink(missing_ok=True)
+    from nyshporka.cases import owners as OW
+
+    OW.touch("cases split --undo")
     _forget_caches()
     index: dict[str, Any] = {"catalog": False, "store": 0, "notes": []}
     _catalog(rebuild, index)
-    sync_store(gone_runs, [str(r) for r in journal.get("runs") or []], index)
+    fresh = {str(r) for r in journal.get("runs") or []} | set(OW.touched_runs(d, frames_dir))
+    sync_store(gone_runs, sorted(fresh - set(gone_runs)), index)
     return {"case_dir": _rel(d, root), "runs_removed": gone_runs, "kept": kept,
             "notes": index["notes"]}
 
