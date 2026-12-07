@@ -685,7 +685,45 @@ def _query_threads() -> int:
 
 
 class TooBroad(RuntimeError):
-    """Запит бере забагато рядків індексу — передфільтр тут не звужує."""
+    """Запит бере забагато рядків індексу — передфільтр тут не звужує.
+
+    🔴 Дві різні причини під одним ім'ям, і людині вони кажуть протилежне.
+    `by_memory` — межу знизила вільна пам'ять цієї миті: той самий запит за
+    хвилину, коли пам'ять звільниться, пройде індексом за хвилину. Інакше
+    запит ширший за стелю `MAX_HITS` — індекс тут не допоможе на жодній машині.
+    07.12.2026 пошук роду по 767 справах тижня пішов свіпом на 30 хв із
+    поясненням «заширокий»: межа була 489 тис. рядків замість 16 млн, бо
+    вільно лишалось 0,39 ГБ із 32, а сам запит брав 6,5 млн рядків.
+    """
+
+    def __init__(self, why: str, *, total: int = 0, limit: int | None = None,
+                 free_bytes: int | None = None) -> None:
+        super().__init__(why)
+        self.total = total
+        self.limit = limit
+        self.free_bytes = free_bytes
+
+    @property
+    def by_memory(self) -> bool:
+        """Межу нижче стелі дала вільна пам'ять, а не ширина самого запиту."""
+        # Межа 0 — найчистіший випадок пам'яті (вільно ні на що), тож «не задано» —
+        # це None, а не нуль.
+        return self.limit is not None and self.limit < MAX_HITS and self.total <= MAX_HITS
+
+    @property
+    def need_bytes(self) -> int:
+        """Скільки вільної пам'яті треба, щоб цей запит пройшов індексом."""
+        return int(self.total * HIT_BYTES / HIT_MEM_SHARE)
+
+
+def free_memory() -> int | None:
+    """Вільна пам'ять машини зараз, байти; None — коли її не видно."""
+    try:
+        import psutil
+
+        return int(psutil.virtual_memory().available)
+    except Exception:
+        return None
 
 
 #: Скільки відповідей індексу тримати в пам'яті процесу.
@@ -696,8 +734,8 @@ QUERY_VERSION = 2
 
 #: Відповіді індексу на процес: (стеми, штамп стану) → прогін → [(pid, рядок)].
 _ANSWERS: dict[tuple[str, tuple[str, ...], int], dict[int, list[tuple[int, int]]]] = {}
-#: Запити, заширокі для індексу (той самий ключ) → чому.
-_BROAD: dict[tuple[str, tuple[str, ...], int], str] = {}
+#: Запити, заширокі для індексу (той самий ключ) → (чому, скільки рядків брав).
+_BROAD: dict[tuple[str, tuple[str, ...], int], tuple[str, int]] = {}
 
 
 def by_run(stems: list[str]) -> dict[int, list[tuple[int, int]]]:
@@ -720,7 +758,9 @@ def by_run(stems: list[str]) -> dict[int, list[tuple[int, int]]]:
         return got
     if key in _BROAD:
         # Пошук по серії кличе індекс на кожну справу — не перераховувати.
-        raise TooBroad(_BROAD[key])
+        # У кеші лише відмови за стелею, тож межа тут — сама стеля.
+        why, total = _BROAD[key]
+        raise TooBroad(why, total=total, limit=MAX_HITS)
     index = _open(create=False)
     index.reload()
     terms = query_terms(stems)
@@ -747,8 +787,8 @@ def by_run(stems: list[str]) -> dict[int, list[tuple[int, int]]]:
             # пам'ять ЦЬОГО моменту, і за хвилину той самий запит уже пройде
             # (рецензія 22.10.2026).
             if total > MAX_HITS:
-                _BROAD[key] = why
-            raise TooBroad(why)
+                _BROAD[key] = (why, total)
+            raise TooBroad(why, total=total, limit=limit, free_bytes=free_memory())
         found = list(ex.map(lambda c: _collect_part(*c), counted))
     seen: set[tuple[int, int]] = set()
     out: dict[int, list[tuple[int, int]]] = {}

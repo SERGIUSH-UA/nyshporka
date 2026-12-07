@@ -19,6 +19,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -50,6 +51,30 @@ class NormaVycherpana(AcceptError):
         super().__init__(message)
         self.retry_after = retry_after
         self.norma = norma or {}
+
+
+class BindingBelow(AcceptError):
+    """Прив'язка пакета слабша за вимогу (`--require`, профіль `accept_min`).
+
+    Окремий клас: серія такий пакет не рахує збоєм, а кладе в перелік
+    «покладіть кадри — і прийміть знову» (відгук №42).
+    """
+
+    def __init__(self, message: str, *, label: str, require: str) -> None:
+        super().__init__(message)
+        self.label = label
+        self.require = require
+
+
+def require_for(require: str | None) -> str:
+    """Чинна вимога прив'язки: названа явно, інакше з профілю (`accept_min`)."""
+    if require is not None:
+        if require and require not in align.RANK:
+            raise AcceptError(f"--require: одне з {', '.join(sorted(align.RANK))}")
+        return "" if require == align.TEXT_ONLY else require
+    from nyshporka.share import profile as PR
+
+    return PR.load().accept_min
 
 
 class GatesRefused(AcceptError):
@@ -691,7 +716,7 @@ def _swap_in(stage: Path, staged: list[Path], htr_root: Path,
 
 def accept(src: str, *, hash_frames: bool = False, force: bool = False,
            replace: bool = False, keep_bundle: bool = True,
-           sha256: str = "") -> dict[str, Any]:
+           sha256: str = "", require: str | None = None) -> dict[str, Any]:
     """Покласти пакет до себе. Повертає, що саме лягло і як воно прив'язалось.
 
     Два різні дозволи, і змішувати їх не можна (аудит 29.09.2026):
@@ -703,18 +728,29 @@ def accept(src: str, *, hash_frames: bool = False, force: bool = False,
     «оновити взяті роки» тихо приймало й пакети, яких ворота не пропустили,
     тобто той самий хибний знаменник оптом, від якого ворота стоять.
     """
+    need = require_for(require)
     seen = look(src, hash_frames=hash_frames, sha256=sha256)
     try:
         return _accept_seen(seen, src, force=force, replace=replace or force,
-                            keep_bundle=keep_bundle)
+                            keep_bundle=keep_bundle, require=need)
     finally:
         discard(seen)
 
 
 def _accept_seen(seen: Look, src: str, *, force: bool, replace: bool,
-                 keep_bundle: bool) -> dict[str, Any]:
+                 keep_bundle: bool, require: str = "") -> dict[str, Any]:
     from nyshporka.core.workspace import workspace
 
+    label = seen.alignment.label
+    if not align.meets(label, require):
+        # 🔴 До розпакування: пакет, який людина просила не брати, не лишає
+        # по собі ні прогону, ні рядка в журналі. `--force` цього не знімає —
+        # це вимога самої людини, а не ворота.
+        raise BindingBelow(
+            f"прив'язка пакета «{label}» ({align.LABEL_TEXT.get(label, label)}) слабша "
+            f"за вимогу «{require}»: кропів із нього не буде. Покладіть кадри справи "
+            f"— і прийміть знову; або без вимоги: --require text-only",
+            label=label, require=require)
     inv = seen.inventory or bundle.Inventory()
     if inv.problems:
         # Вади пакета (шляхи, спецфайли, стелі) не знімаються `--force`:
@@ -808,6 +844,7 @@ def _accept_seen(seen: Look, src: str, *, force: bool, replace: bool,
             shutil.rmtree(stage, ignore_errors=True)
     stamped_key = len(dirs) if key else 0
     stamped_dir = len(dirs) if case_dir is not None else 0
+    thin = _thin_meta(dirs)
 
     proof = ""
     # Завантажене з адреси йде в доказ завжди: робоча тека чиститься, і
@@ -842,6 +879,9 @@ def _accept_seen(seen: Look, src: str, *, force: bool, replace: bool,
         # {ім'я в пакеті: ім'я тут}, і чий ключ те ім'я тримає.
         "runs_renamed": renamed,
         "runs_busy": busy,
+        # Голоси, у меті яких записано менше сторінок, ніж лягло тексту
+        # (відгук №38): ім'я кадру такі сторінки беруть у базового прогону.
+        "thin_meta": thin,
         "stamped_key": stamped_key,
         "stamped_case_dir": stamped_dir,
         "proof": proof,
@@ -1023,6 +1063,21 @@ def _reindex(dirs: list[Path]) -> list[str]:
         # геометрією. Заводити стор заради одного прогону — не наше рішення.
         return []
     return list(ST.ensure_all([d.name for d in dirs], force=True, optimize=False))
+
+
+def _thin_meta(dirs: list[Path]) -> dict[str, dict[str, int]]:
+    """Прогони пакета, де сторінок у меті менше, ніж `.txt`: {прогін: {txt, meta}}."""
+    out: dict[str, dict[str, int]] = {}
+    for d in dirs:
+        try:
+            meta = json.loads((d / bundle.META_NAME).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        txt = sum(1 for _ in d.glob("*.txt"))
+        have = len((meta.get("pages") or {}) if isinstance(meta, dict) else {})
+        if txt and have < txt:
+            out[d.name] = {"txt": txt, "meta": have}
+    return out
 
 
 def _rename_pages(run_dir: Path, names: dict[str, str]) -> dict[str, str]:

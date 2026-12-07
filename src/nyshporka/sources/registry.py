@@ -48,7 +48,9 @@ def _builtin(workspace: Path | None = None) -> list[Source]:
     після чого пошук чесно віддає нуль.
     """
     from nyshporka.archives import active
+    from nyshporka.sources.agad import AgadMetrykiSource, AgadOsobySource
     from nyshporka.sources.archium import ArchiumSource
+    from nyshporka.sources.arolsen import ArolsenSource
     from nyshporka.sources.babynyar import BabynYarSource
     from nyshporka.sources.catagrafii import CatagrafiiSource
     from nyshporka.sources.chtyvo import ChtyvoSource
@@ -137,6 +139,15 @@ def _builtin(workspace: Path | None = None) -> list[Source]:
     # Akamai — HTTP-шар вдає TLS Chrome (`sites.opysy.shield: tls`, `curl_cffi`).
     out += [cast("Source", OpysySource(workspace, site=site, repo=repo))
             for repo, site in active().sites("opysy")]
+    # 🇵🇱 AGAD: метричні книги парафій з-за Бугу — покажчик місцевостей 19
+    # зесполів (які книги села є і за які роки, з примітками інвентаря) та
+    # іменні покажчики парафій зесп. 301 (особи — лише `--source agad-osoby`).
+    out.append(cast("Source", AgadMetrykiSource(workspace)))
+    out.append(cast("Source", AgadOsobySource(workspace)))
+    # 🕯 Arolsen Archives: особи в документах примусової праці, таборів, DP і
+    # еміграції — дата й місце народження, родич, господар. База ОСІБ:
+    # лише `--source arolsen`.
+    out.append(cast("Source", ArolsenSource(workspace)))
     out.append(cast("Source", SksPlacesSource(workspace)))
     out.append(cast("Source", SksPersonsSource(workspace)))
     return out

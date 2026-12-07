@@ -678,3 +678,33 @@ def test_unknown_opys_is_written_as_underscore(text: str) -> None:
     assert (s.repo, s.fond, s.opys, s.spr) == ("DACHKO", "931", "_", "40")
     assert s.as_text() == "ДАЧкО 931-_-40"
     assert L._mk_key(s.repo, s.fond, s.spr, s.opys) == "DACHKO/931/_/40"
+
+
+# ── томи справи (відгук порталу №43) ─────────────────────────────────────────
+def test_volume_after_shifra_goes_to_its_own_field(space: Path) -> None:
+    """«… 2719 т. 3» — справа 2719, том 3 окремим полем; хвіст не губиться мовчки."""
+    sh = R.parse_shifra("ДАХмО 226-79-2719 т. 3")
+    assert (sh.fond, sh.opys, sh.spr) == ("226", "79", "2719")
+    assert R.volume_of_shifra("ДАХмО 226-79-2719 т.3") == 3
+    assert R.volume_of_shifra("ДАХмО 226-79-2719, том 4") == 4
+    assert R.volume_of_shifra("ДАХмО 226-79-2719") is None
+    out = R.describe(space, shifra="ДАХмО 226-79-2719 т. 3")
+    assert out["spr"] == "2719" and out["volumes"] == [3]
+    out = R.describe(space, shifra="ДАХмО 226-79-2719 т. 4")
+    assert out["volumes"] == [3, 4]
+
+
+def test_dash_tail_that_is_not_a_range_is_refused(space: Path) -> None:
+    with pytest.raises(R.RegisterError, match=r"т. 3"):
+        R.parse_shifra("ДАХмО 226-79-2719-3")
+    # діапазон справ — як і був
+    assert R.parse_shifra("RGIA 592-25-926-929").spr == "926"
+
+
+def test_commons_volume_marker_t_dot() -> None:
+    from nyshporka.fonds.merge.scans import is_volume, volume_number
+
+    name = "ДАХмО 226-79-2719. Ревізькі казки Литинського повіту. 1795 р. т. 3.pdf"
+    assert is_volume(name) and volume_number(name) == 3
+    assert volume_number("Справа. Том 2.pdf") == 2
+    assert not is_volume("Метрична книга, ст. 5 і 1795.pdf")

@@ -85,6 +85,10 @@ def index_cmd(
                                       help="прийняти чинний відбиток правил без перебудови"),
     fast: bool = typer.Option(False, "--fast",
                               help="зібрати або догнати швидкий індекс Tantivy (nyshporka[fast])"),
+    prune: bool = typer.Option(False, "--prune",
+                               help="прибрати рядки зниклих прогонів, навіть коли їх більшість"),
+    vacuum: bool = typer.Option(False, "--vacuum",
+                                help="стиснути файл стору після збірки (довго, місце зі стор)"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
     """Догнати стор по прогонах. Перша збірка корпусу — десятки хвилин, далі
@@ -92,12 +96,18 @@ def index_cmd(
     from nyshporka import ops as O
 
     env = O.call("text.index", {"case": _scope(case), "rebuild": rebuild,
-                                "accept_rules": accept_rules, "fast": fast})
+                                "accept_rules": accept_rules, "fast": fast,
+                                "prune": prune, "vacuum": vacuum})
     if _answer(env, as_json):
         return
     d = env.data
     console.print(f"пройдено прогонів {d['asked']}, у сторі свіжих {d['indexed']} із "
                   f"{d['runs']} · сторінок {d['pages']} · {_mb(d['bytes'])}")
+    if d.get("pruned_runs"):
+        console.print(f"🧹 прибрано зниклих прогонів: {d['pruned_runs']}")
+    if d.get("vacuum"):
+        v = d["vacuum"]
+        console.print(f"🗜 файл стору: {_mb(v['before'])} → {_mb(v['after'])}")
     fx = d.get("fast")
     if fx and not fx.get("busy") and not fx.get("error"):
         extra = f" (з них {fx['catchup']} — доганяння пропущених)" if fx.get("catchup") else ""
@@ -614,14 +624,17 @@ def near_cmd(
 def find_cmd(
     q: str = typer.Argument(..., help="прізвище або слово"),
     case: list[str] = typer.Option([], "--case",
-                                   help="справа, шифра або прогін; можна кілька разів або серію («RGIA 592-25»); "
-                                        "порожньо — усе"),
+                                   help="справа, шифра або прогін (тоді — уся його справа); можна "
+                                        "кілька разів або серію («RGIA 592-25»); порожньо — усе"),
+    run: str = typer.Option("", "--run",
+                            help="лише цей прогін (голос), без решти голосів справи"),
     year: str = typer.Option("", "--year",
                              help="рік «1858» або вікно «1795..1858» з опису справи; "
                                   "справа без року лишається"),
     archive: str = typer.Option("", "--archive", help="архів: «ДАХмО» чи «DAHMO»"),
     thresh: int = typer.Option(78, "--thresh", help="поріг схожості 50-100"),
-    limit: int = typer.Option(40, "--limit", help="скільки показати"),
+    limit: int = typer.Option(40, "--limit", help="скільки показати; 0 — усе, без стелі (кожен "
+                                                  "показаний хіт ~10 мс: 150 тис. — пів години)"),
     context: int = typer.Option(1, "--context", help="рядків сусідства"),
     family: str = typer.Option("", "--family",
                                help="чий рід: ім'я профілю (`nysh profile`); порожньо — "
@@ -631,15 +644,25 @@ def find_cmd(
                                               "прізвище поруч із прізвищем запиту; можна "
                                               "кілька разів. Запис, де зійшлись прізвище й "
                                               "ці слова, іде окремим блоком 🏠; потребує --case"),
+    since: str = typer.Option("", "--since",
+                              help="лише прочитане з дати «2026-11-30» (прогони, що лягли "
+                                   "в стор від неї); з --case — перетин"),
+    sweep: bool = typer.Option(False, "--sweep",
+                               help="дозволити повільний свіп, коли швидкий індекс відмовив "
+                                    "на великій області; без нього — відмова з причиною"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
-    """Знайти рід усіма каналами разом. Нуль друкується лише з журналом заходу."""
+    """Знайти рід усіма каналами разом. Нуль друкується лише з журналом заходу.
+
+    Перелік понад 60 справ (повторений --case, серія, --since) шукається одним
+    проходом каналом прізвища — журнал каже, які канали не ганялись."""
     from nyshporka import ops as O
 
     env = O.call("text.find", {"q": q, "case": _scope(case), "thresh": thresh, "limit": limit,
                                "context": context, "family": family,
-                               "with_terms": list(with_terms),
-                               "year": year, "archive": archive})
+                               "with_terms": list(with_terms), "run": run,
+                               "year": year, "archive": archive, "since": since,
+                               "sweep": sweep})
     if _answer(env, as_json):
         return
     d = env.data
@@ -756,7 +779,10 @@ def find_cmd(
 @app.command("sheet")
 def sheet_cmd(
     q: str = typer.Argument(..., help="прізвище або слово"),
-    case: str = typer.Option(..., "--case", help="справа, шифра або прогін"),
+    case: str = typer.Option("", "--case",
+                             help="справа, шифра або прогін (тоді — уся його справа, всі голоси)"),
+    run: str = typer.Option("", "--run",
+                            help="лише цей прогін (голос), без решти голосів справи"),
     thresh: int = typer.Option(78, "--thresh", help="поріг схожості 50-100"),
     limit: int = typer.Option(60, "--limit", help="кандидатів у гортачі"),
     crops: int = typer.Option(40, "--crops", help="скільком верхнім дати кроп"),
@@ -774,7 +800,8 @@ def sheet_cmd(
     """
     from nyshporka import ops as O
 
-    env = O.call("text.sheet", {"q": q, "case": case, "thresh": thresh, "limit": limit,
+    env = O.call("text.sheet", {"q": q, "case": case, "run": run, "thresh": thresh,
+                                "limit": limit,
                                 "crops": crops, "out": out, "serve_port": serve_port,
                                 "triage": not no_triage})
     if _answer(env, as_json):

@@ -2411,7 +2411,12 @@ class SearchArgs(BaseModel):
     context: int = Field(default=1, ge=0, le=3,
                          description="рядків сусідства до кожного хіта "
                                      "(0 — лише сам рядок)")
-    limit: int = Field(default=100, ge=1, le=500)
+    limit: int = Field(default=100, ge=0, le=500,
+                       description="скільки показати; 0 — усе, без стелі")
+    sweep: bool = Field(default=False,
+                        description="дозволити повільний свіп, коли швидкий індекс "
+                                    "відмовив на великій області. Без нього пошук "
+                                    "повертається з причиною й виходом")
     # 🗺 Вісь, а не булеве. Питання «хто з цього села трапляється в ЧУЖИХ
     # книгах» не є підмножиною прізвищевого: село стоїть в іншому полі й
     # приходить іншою формулою («мѣстечка Мястковки крестьянинъ»), тож хіт
@@ -2655,15 +2660,19 @@ def _search_run(a: SearchArgs) -> Envelope:
                     "село шукається звичайним запитом його назвою")
     if a.where == "decode":
         from nyshporka import htr_store
+        from nyshporka.search import store as ST
 
         try:
-            res = htr_store.search(a.q, name=a.case or None, thresh=a.thresh,
-                                   limit=a.limit, context=a.context,
-                                   given=a.given, folk=a.folk, rank=a.rank,
-                                   profile=a.profile, anchors=a.anchors,
-                                   family=a.family,
-                                   record=a.record or bool(a.with_terms),
-                                   with_terms=a.with_terms, narrow=nar)
+            with ST.allow_slow(a.sweep):
+                res = htr_store.search(a.q, name=a.case or None, thresh=a.thresh,
+                                       limit=a.limit or 10**9, context=a.context,
+                                       given=a.given, folk=a.folk, rank=a.rank,
+                                       profile=a.profile, anchors=a.anchors,
+                                       family=a.family,
+                                       record=a.record or bool(a.with_terms),
+                                       with_terms=a.with_terms, narrow=nar)
+        except ST.SlowRefused as exc:
+            return exc.envelope()
         except ValueError as exc:
             # Область пошуку не впізнано. Відмова тут нормативна (перелік
             # прийнятних форм), і вона краща за мовчазний пошук по всьому
@@ -2833,13 +2842,13 @@ def _search_run(a: SearchArgs) -> Envelope:
             return got is not False
     if a.where == "pages":
         res = query.grep_surnames(a.q, thresh=a.thresh, case_key=case_key,
-                                  places=by_place, limit=a.limit,
+                                  places=by_place, limit=a.limit or 10**9,
                                   given=a.given, folk=a.folk, rank_hits=a.rank,
                                   profile=a.profile, keep=keep)
     else:
         res = query.grep_records(a.q, thresh=a.thresh, case_key=case_key,
                                  role=a.role or None, rtype=a.rtype or None,
-                                 place=by_place, limit=a.limit,
+                                 place=by_place, limit=a.limit or 10**9,
                                  given=a.given, folk=a.folk, rank_hits=a.rank,
                                  profile=a.profile, keep=keep)
     # 🔴 Знаменник тут такий самий обов'язковий, як у пошуку по декоду, — і
@@ -3169,6 +3178,41 @@ def page_view(a: ViewArgs) -> Envelope:
     return env
 
 
+def _volume_note(env: Envelope, case_dir: str, sidecar: dict[str, Any], shifra: str) -> None:
+    """Том у шифрі (`… т. 3`) — сказати, що томи однієї справи живуть в одній теці.
+
+    🔴 Ключ справи у томів спільний, тож теки `…_t1 … _t6` реєстр зводить в
+    одну справу (решта — «додаткові теки»), облік сторінок плутає однакові
+    імена кадрів, черга бачить справу вже прочитаною (відгук порталу №43).
+    """
+    from nyshporka.cases.register import volume_of_shifra
+
+    vol = volume_of_shifra(shifra) if shifra else None
+    if vol is None:
+        return
+    from nyshporka.library import _mk_key, load_library
+
+    key = _mk_key(sidecar.get("repo"), sidecar.get("fond"), sidecar.get("spr"),
+                  sidecar.get("opys")) or ""
+    here = str(case_dir).replace("\\", "/").rstrip("/")
+    others: list[str] = []
+    try:
+        for e in load_library():
+            if isinstance(e, dict) and e.get("key") == key:
+                for p in (e.get("path"), *(e.get("extra_paths") or [])):
+                    if p and not here.endswith(str(p).replace("\\", "/").rstrip("/")):
+                        others.append(str(p))
+    except Exception:
+        others = []
+    tail = (f" Під цим ключем уже є: {', '.join(others[:6])} — складіть томи "
+            f"в одну теку (PDF томів поруч нумеруються наскрізно) і приберіть зайві."
+            if others else "")
+    env.warn("volume",
+             f"том {vol} записано окремим полем (volumes), ключ справи — спільний "
+             f"для всіх томів: {key}. Томи однієї справи читають і обліковують однією "
+             f"текою.{tail}")
+
+
 def _local_fs_copy(env: Envelope, case_dir: str, sidecar: dict[str, Any]) -> None:
     """Що лежить у теці, яку назвали локальною копією плівки FamilySearch.
 
@@ -3291,6 +3335,7 @@ def case_register(a: CaseRegisterArgs) -> Envelope:
     env = ok({"case_dir": a.case_dir, "sidecar": out,
               "key": _mk_key(out.get("repo"), out.get("fond"), out.get("spr"),
                              out.get("opys")) or ""})
+    _volume_note(env, a.case_dir, out, a.shifra)
     if out.get("private"):
         env.warn("private", "справа позначена private (нікуди з машини: Супряга, "
                             "відкритий сайт — лише рішенням автора). Зняти: "

@@ -60,3 +60,28 @@ def test_a_total_zero_names_each_meaning_once(plugins: None) -> None:
     assert res.exit_code == 0, res.stdout
     assert res.stdout.count("ZEROMEANS") == 1, (
         "на повний нуль сенс нуля стоїть у попередженні — рядок `0 · …` його дублював")
+
+
+class _Refuses:
+    id = "x-refuses"
+    label = "Відмова"
+    caps = frozenset({"search"})
+
+    def search(self, q: str, *, limit: int = 30) -> list[Any]:
+        from nyshporka.sources.base import SourceError
+
+        raise SourceError("REFUSEWHY: спитай латинкою")
+
+
+def test_a_refusal_is_printed_next_to_other_hits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 Відмову друкувало лише при повному нулі: поруч зі знахідками інших
+    джерел «спитай польською назвою» від AGAD зникало (07.12.2026)."""
+    from nyshporka.sources import registry
+
+    monkeypatch.setattr(registry, "_builtin", lambda workspace=None: [])
+    monkeypatch.setattr(registry, "_from_entry_points",
+                        lambda: ([_Brackets(), _Refuses()], []))
+    res = runner.invoke(app, ["find", "Креницька", "--text"])
+    assert res.exit_code == 0, res.stdout
+    assert "знайдено 1" in res.stdout
+    assert res.stdout.count("REFUSEWHY") == 1 and "не відповіло · x-refuses" in res.stdout

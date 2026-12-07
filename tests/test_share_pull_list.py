@@ -169,3 +169,38 @@ def test_druk_pull_take_slovnyk_i_spysok(monkeypatch: pytest.MonkeyPatch,
     assert ochikuiemo in res.output
     if isinstance(imported, list):
         assert "стор. 33" in res.output and "ANRM 134-2-229 · 2" in res.output
+
+
+def test_vymoha_pryviazky_vidkladaie_slabki_pakety_perelikom(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Відгук №42: серія з `--require exact` не бере text-only, а називає їх."""
+    from nyshporka import htr_store as S
+    from nyshporka import ops_share
+    from nyshporka.share import accept as A
+
+    taken: list[str] = []
+
+    def accept(url: str, sha256: str = "", replace: bool = False,
+               require: str = "") -> dict[str, Any]:
+        if url == "s436" and require == "exact":
+            raise A.BindingBelow("слабко", label="text-only", require=require)
+        taken.append(url)
+        return {"case_key": url, "pages": 10, "runs": [f"run_{url}"],
+                "alignment": {"label": "exact"}}
+
+    def search(q: str, base: str = "", *, limit: int = 50, offset: int = 0):
+        tail = q.split()[-1]
+        hits = [r for r in CATALOG if tail in f"{r.fond}-{r.opys}-{r.spr}"]
+        return hits[offset:offset + limit], len(hits), len(CATALOG)
+
+    monkeypatch.setattr(A, "accept", accept)
+    monkeypatch.setattr(C, "search", search)
+    monkeypatch.setattr(ops_share, "_index_taken", lambda env, runs: None)
+    monkeypatch.setattr(ops_share, "_library_knows", lambda env, keys: None)
+    monkeypatch.setattr(S, "local_reads", lambda: {})
+    env = ops_share.share_pull(ops_share.SharePullArgs(
+        take=True, shyfry=["ЦДІАК 127-1012-8", "ЦДІАК 57-1-436"], require="exact"))
+    assert env.ok, env
+    assert taken == ["s8"]
+    assert [b["alignment"] for b in (env.data or {})["skipped_binding"]] == ["text-only"]
+    assert any(w.code == "binding_below" for w in env.warnings)

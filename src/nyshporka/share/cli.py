@@ -471,6 +471,9 @@ def setup_cmd(
     geometry: bool | None = typer.Option(None, "--geometry/--no-geometry",
                                          help="геометрія рядків: тягнути при "
                                               "точній прив'язці й віддавати своєю"),
+    accept_min: str = typer.Option("", "--accept-min",
+                                   help="приймати з пулу лише пакети з прив'язкою не "
+                                        "слабшою: exact | by-name | by-position; «-» — будь-які"),
     show: bool = typer.Option(False, "--show", help="лише показати профіль"),
     yes: bool = typer.Option(False, "--yes", "-y", help="без питань"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
@@ -493,12 +496,14 @@ def setup_cmd(
         args["lookup"] = lookup
     if geometry is not None:
         args["geometry"] = geometry
+    if accept_min:
+        args["accept_min"] = accept_min
 
     # 🔴 Питання ставляться лише в діалозі й лише коли людина не задала
     # НІЧОГО. Будь-який прапорець — включно з `--no-lookup` і `--json` —
     # означає «зроби це й не питай»: доти `setup --no-lookup` у скрипті
     # закінчувався `Aborted`, і налаштування не зберігалось.
-    zadano = any([as_who, contact, site, license_, consent]) or \
+    zadano = any([as_who, contact, site, license_, consent, accept_min]) or \
         lookup is not None or geometry is not None
     if not (show or yes or as_json or zadano) and sys.stdin.isatty():
         bulo = P.load()
@@ -535,6 +540,7 @@ def setup_cmd(
     console.print(f"  згода: [bold]{_e(prof.get('consent'))}[/bold] — {_e(d.get('consent_text'))}")
     console.print(f"  питати пул перед прогоном: {'так' if prof.get('lookup') else 'ні'}"
                   f" · геометрія: {'так' if prof.get('geometry') else 'ні'}")
+    console.print(f"  приймати з пулу: {_e(prof.get('accept_min')) or 'будь-яку прив' + chr(39) + 'язку'}")
     _notes(env)
 
 
@@ -942,13 +948,16 @@ def import_cmd(
     sha256: str = typer.Option("", "--sha256",
                                help="очікуваний sha256 (з рядка каталогу): "
                                     "підмінений файл не приймається"),
+    require: str = typer.Option("", "--require",
+                                help="найслабша прив'язка, яку приймати: exact | by-name | "
+                                     "by-position | text-only; порожньо — з профілю"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
     """Прийняти чужий пакет: прогони лягають туди ж, де своє прочитане."""
     from nyshporka import ops as O
 
     env = O.call("share.import", {"src": src, "hash_frames": hash_frames,
-                                  "force": force, "sha256": sha256})
+                                  "force": force, "sha256": sha256, "require": require})
     if _answer(env, as_json):
         return
     d = env.data or {}
@@ -960,6 +969,38 @@ def import_cmd(
     if d.get("proof"):
         console.print(f"пакет збережено як доказ: {_e(d['proof'])}")
     console.print("[dim]щоб пошук побачив прийняте: nysh text index[/dim]")
+    _notes(env)
+
+
+@app.command("drop")
+def drop_cmd(
+    target: str = typer.Argument(..., help="справа, шифра або прогін (прогін — уся справа)"),
+    drop_inbox: bool = typer.Option(False, "--drop-inbox",
+                                    help="прибрати й пакет-доказ з data/share/inbox"),
+    confirm: bool = typer.Option(False, "--confirm", help="справді зняти; без нього — перегляд"),
+    as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
+) -> None:
+    """Зняти прийняте з Супряги: прогони пакета, текст у сторі, сліди в обліку.
+
+    Без --confirm лише показує, що буде прибрано. Власні прогони не чіпаються.
+    """
+    from nyshporka import ops as O
+
+    env = O.call("share.drop", {"target": target, "drop_inbox": drop_inbox,
+                                "confirm": confirm})
+    if _answer(env, as_json):
+        return
+    d = env.data or {}
+    verb = "знято" if d.get("dropped") else "буде знято"
+    console.print(f"{verb} прогонів [bold]{len(d.get('runs') or [])}[/bold]: "
+                  f"{_e(', '.join((d.get('runs') or [])[:8]))}")
+    for i in d.get("imports") or []:
+        console.print(f"  прийом {_e(i.get('at'))}: {_e(i.get('shifra'))} · "
+                      f"від {_e(i.get('publisher') or 'без імені')}")
+    if d.get("dropped"):
+        console.print(f"[dim]стор: −{d.get('store', 0)} прогонів · індекс декоду: "
+                      f"−{d.get('decode_index', 0)} · Бібліотека "
+                      f"{'перезібрана' if d.get('library') else 'без змін'}[/dim]")
     _notes(env)
 
 
@@ -1022,6 +1063,9 @@ def pull_cmd(
                                      "«ЦДІАК 127-1012-8» або серія «ЦДІАК 57-2» / "
                                      "«ЦДІАК 57»; # — коментар): знайти й з "
                                      "--take прийняти все одним процесом"),
+    require: str = typer.Option("", "--require",
+                                help="найслабша прив'язка, яку приймати: exact | by-name | "
+                                     "by-position | text-only; порожньо — з профілю"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
     """Знайти справу в каталозі пулу — і за потреби одразу прийняти.
@@ -1049,7 +1093,8 @@ def pull_cmd(
     env = O.call("share.pull", {"query": query, "base": base, "take": take,
                                 "vydannia": vydannia, "years": years, "force": force,
                                 "repo": repo, "fond": fond, "opys": opys,
-                                "segment": segment, "shyfry": shyfry})
+                                "segment": segment, "shyfry": shyfry,
+                                "require": require})
     if _answer(env, as_json):
         return
     d = env.data or {}

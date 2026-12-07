@@ -1525,6 +1525,32 @@ def runs_for_scope(scope: str | Sequence[str]) -> dict[str, Any]:
     return {"rows": mine, "kind": "case", "key": ref.key, "shifra": ref.shifra}
 
 
+def _trace_cases(scope: dict[str, Any], raw_hits: list[dict[str, Any]], *,
+                 q: str, thresh: int) -> None:
+    """Слід каналу прізвища в кожну справу переліку: хіти, сторінки й голоси — свої."""
+    from nyshporka.search import trace as TRACE
+
+    want = set(str(k) for k in scope.get("keys") or [])
+    by_case: dict[str, list[dict[str, Any]]] = {}
+    case_of: dict[str, str] = {}
+    for r in scope["rows"]:
+        k = str(r.get("case_canon") or "").strip()
+        if k in want:
+            by_case.setdefault(k, []).append(r)
+            case_of[str(r.get("name"))] = k
+    hits: dict[str, int] = {}
+    for h in raw_hits:
+        hk = case_of.get(str(h.get("name")))
+        if hk:
+            hits[hk] = hits.get(hk, 0) + 1
+    with TRACE.batch():
+        for k, rows in by_case.items():
+            TRACE.note(k, q=q, thresh=thresh, hits=hits.get(k, 0),
+                       pages=unique_pages(rows),
+                       models=[m for r in rows for m in (r.get("engine_ids") or [])],
+                       channels=["surname"])
+
+
 def _union_scope(wants: list[str]) -> dict[str, Any]:
     """Об'єднання кількох областей. Нерозпізнана — відмова з її ж текстом:
     мовчки пропустити одну з названих справ означало б нуль про неї без
@@ -1544,8 +1570,13 @@ def _union_scope(wants: list[str]) -> dict[str, Any]:
         parts.append({"scope": w, "kind": one["kind"], "key": one.get("key") or "",
                       "shifra": one.get("shifra") or "",
                       "runs": [r.get("name") for r in one["rows"]]})
+    # 🔴 Названа справа без жодного прогону в переліку — не тиха дірка: її
+    # нуль був би «шукали, немає» про текст, якого пошук не бачив (07.12.2026:
+    # шифри цілих плівок ANRM 211 розпізнавались справою з нулем прогонів).
+    empty = [p["scope"] for p in parts if not p["runs"]]
     return {"rows": list(rows.values()), "kind": "cases", "key": "",
-            "shifra": "; ".join(wants), "keys": sorted(keys), "parts": parts}
+            "shifra": "; ".join(wants), "keys": sorted(keys), "parts": parts,
+            "empty_parts": empty}
 
 
 def _canon_case_key(value: str) -> str:
@@ -1954,6 +1985,46 @@ def _image_size(path: Path) -> list[int] | None:
         return None
 
 
+def voice_base(name: str, meta: dict[str, Any] | None = None) -> str:
+    """Базовий прогін голосу (`спр.101-diak_v15` → `спр.101`) тієї самої справи; порожньо — немає.
+
+    Правило — як у рамок голосу (`search.store._geometry_for`): ім'я до
+    останнього дефісу, і лише коли справа та сама. Обрізання по дефісу саме
+    по собі з «met1863-904-25» давало іншу справу.
+    """
+    if "-" not in name:
+        return ""
+    base = name.rsplit("-", 1)[0]
+    if not base or _case_dir(base) is None:
+        return ""
+    meta = meta if meta is not None else (load_meta(name) or {})
+    other = load_meta(base) or {}
+    key = _canon_case_key(str(meta.get("case_key") or "").strip())
+    okey = _canon_case_key(str(other.get("case_key") or "").strip())
+    cd = str(meta.get("case_dir") or "").strip()
+    ocd = str(other.get("case_dir") or "").strip()
+    return base if (key and key == okey) or (cd and cd == ocd) else ""
+
+
+def stem_pages(name: str, meta: dict[str, Any] | None = None) -> dict[str, str]:
+    """Основа `.txt` → ім'я сторінки (кадру): з мети прогону, а чого там нема — з базового.
+
+    🔴 Мета голосу буває неповною: у пакеті ДАЧО 679-1-101 голос Дяка мав
+    1117 сторінок тексту і лише 183 записи в меті (відгук порталу №38,
+    05.12.2026). Сторінка без запису звалась основою чи «…_00299.txt», кадру
+    до неї не шукали, і гортач давав «кропу немає» на тексті, для якого і
+    кадр, і рамки є. Той самий кадр базовий прогін справи називає точно.
+    """
+    meta = meta if meta is not None else (load_meta(name) or {})
+    own = {Path(pg).stem: pg for pg in (meta.get("pages") or {})}
+    base = voice_base(name, meta)
+    if not base:
+        return own
+    got = {Path(pg).stem: pg for pg in ((load_meta(base) or {}).get("pages") or {})}
+    got.update(own)
+    return got
+
+
 def resolve_scan(name: str, page: str) -> tuple[Path, int] | None:
     """Оригінальний скан сторінки + кут повороту, яким користувався OCR."""
     got = resolve_scan_how(name, page)
@@ -1980,6 +2051,12 @@ def resolve_scan_how(name: str, page: str) -> tuple[Path, int, str] | None:
         return None
     info = (meta.get("pages") or {}).get(page)
     if info is None:
+        # Сторінка голосу без запису в його меті — кадр той самий, що в
+        # базового прогону справи (відгук №38): шукаємо там, під його іменем.
+        vbase = voice_base(name, meta)
+        if vbase:
+            bpage = stem_pages(vbase).get(Path(page).stem) or page
+            return resolve_scan_how(vbase, bpage)
         return None
     orient = int(info.get("orient") or 0)
     # junction-safe: див. `under_raw` — `.resolve()` тут відкидав увесь ф.196
@@ -2265,7 +2342,7 @@ def _case_index(name: str) -> list[Any]:
         _CACHE.move_to_end(name)
         return hit[1]
     meta = load_meta(name) or {}
-    stem2page = {Path(pg).stem: pg for pg in (meta.get("pages") or {})}
+    stem2page = stem_pages(name, meta)
     index = []
     for txt in txts:
         page = stem2page.get(txt.stem, txt.name)
@@ -2628,6 +2705,13 @@ def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
                        pages=unique_pages(rows), models=models,
                        channels=["surname"] + (["anchor"] if anchors else [])
                        + (["record"] if record else []))
+    elif scope.get("kind") == "cases" and scope.get("keys") and not got.get("cancelled"):
+        # 🧾 Перелік справ (повторений `--case`, відбір за роком чи архівом)
+        # прочесано каналом прізвища ЦІЛКОМ — кожна названа справа. Без сліду
+        # наступна сесія бачила їх «не шуканими» й шукала знову (07.12.2026:
+        # 767 справ тижня, `coverage` після проходу показував старі дати).
+        # Корпус (`kind="all"`) слід не пише: він не називав жодної справи.
+        _trace_cases(scope, raw_hits, q=q, thresh=thresh)
     # ⚓ Другий канал іде ОКРЕМИМ списком, а не домішується до першого. Прізвищний
     # нуль мусить лишитись прізвищним нулем: «не знайшлось прізвища, зате поруч
     # стоять наші імена» — це дві різні відповіді, і зливати їх означає втратити

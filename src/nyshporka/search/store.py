@@ -96,7 +96,10 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from nyshporka.core.envelope import Envelope
 
 FILE = "text_store.v4.sqlite"
 #: Файл стору до схеми 4. Чинний код його не читає; повна збірка
@@ -728,6 +731,114 @@ def rename_runs(pairs: list[tuple[str, str]]) -> int:
     return n
 
 
+# Скільки зниклих прогонів повна збірка прибирає сама. Більше — лише з явного
+# `text index --prune`: зник корінь прогонів, диск не змонтовано, простір не той.
+PRUNE_SAFE_SHARE = 0.5
+PRUNE_SAFE_MIN = 50
+
+
+def gone_runs(conn: sqlite3.Connection | None = None) -> list[str]:
+    """Прогони, що лежать у сторі, а теки з `_htr_meta.json` на диску вже немає.
+
+    🔴 Критерій — САМА тека, а не живий перелік `list_cases()`: прогін плівки,
+    чиї сторінки забрали справи, у живому переліку відсутній, а тека його ціла,
+    і його рядки стору — не сміття (відгук порталу №39, 05.12.2026).
+    """
+    from nyshporka.search import decode as D
+
+    own = conn is None
+    c: sqlite3.Connection = connect(readonly=True) if conn is None else conn
+    try:
+        names = [str(r) for (r,) in c.execute("select run from runs")]
+    finally:
+        if own:
+            c.close()
+    return [r for r in names if D._run_dir(r) is None]
+
+
+def prune_gone(*, allow_mass: bool = False) -> dict[str, Any]:
+    """Прибрати зі стору рядки прогонів, чиїх тек більше немає (відгук №39).
+
+    Пошук ці рядки й так не бачить (область будується від диска), але вони
+    займали місце, роздували «сторінок · рядків» у `text state` і вимикали
+    швидкі шляхи «вся область = весь стор». Разом прибирається й індекс
+    декоду (`decode_index/<прогін>.*`). Місце у файлі стору SQLite далі бере
+    під нові рядки; зменшити сам файл — `text index --vacuum`.
+
+    Запобіжник: коли кореня прогонів немає або зникла більша частина стору —
+    нічого не прибирається без `allow_mass`, лише `refused` у відповіді.
+    """
+    from nyshporka import htr_store as S
+    from nyshporka.search import decode as D
+
+    out: dict[str, Any] = {"gone": 0, "pruned": 0, "refused": "", "runs": []}
+    if not exists():
+        return out
+    if not S.htr_root().is_dir():
+        out["refused"] = f"теки прогонів немає: {S.htr_root()}"
+        return out
+    conn = connect(migrate=True)
+    try:
+        total = int(conn.execute("select count(*) from runs").fetchone()[0])
+        gone = gone_runs(conn)
+        out["gone"] = len(gone)
+        if not gone:
+            return out
+        if (not allow_mass and len(gone) > PRUNE_SAFE_MIN
+                and len(gone) > total * PRUNE_SAFE_SHARE):
+            out["refused"] = (f"зникли теки {len(gone)} з {total} прогонів стору — "
+                              f"це схоже на не той корінь чи незмонтований диск")
+            out["runs"] = gone[:20]
+            return out
+        _begin_write(conn, wait=INDEX_WAIT_SEC)
+        for run in gone:
+            for (run_id,) in conn.execute("select id from runs where run=?",
+                                          (run,)).fetchall():
+                _delete_run(conn, int(run_id))
+        conn.commit()
+        out["pruned"] = len(gone)
+        out["runs"] = gone[:20]
+    finally:
+        conn.close()
+    _drop_decode_indexes(set(gone), D.index_dir())
+    return out
+
+
+_DECODE_IDX_RE = re.compile(r"^(?P<run>.+)\.[0-9a-f]{12}\.v\d+\.idx\.gz$")
+
+
+def _drop_decode_indexes(runs: set[str], folder: Path) -> int:
+    """Прибрати файли індексу декоду цих прогонів. Скільки прибрано."""
+    if not runs or not folder.is_dir():
+        return 0
+    n = 0
+    for f in folder.iterdir():
+        m = _DECODE_IDX_RE.match(f.name)
+        if m and m["run"] in runs:
+            with contextlib.suppress(OSError):
+                f.unlink()
+                n += 1
+    return n
+
+
+def vacuum() -> dict[str, int]:
+    """Стиснути файл стору (`VACUUM`) — під замком на запис, на великому сторі довго.
+
+    🔴 Лише з явного прохання: потрібне вільне місце розміром зі стор, а
+    пошук і наглядачі хмари стоять, поки воно йде.
+    """
+    p = path()
+    before = p.stat().st_size if p.is_file() else 0
+    if not before:
+        return {"before": 0, "after": 0}
+    conn = connect(migrate=True)
+    try:
+        conn.execute("vacuum")
+    finally:
+        conn.close()
+    return {"before": before, "after": p.stat().st_size}
+
+
 def _locked_error(exc: sqlite3.OperationalError) -> bool:
     msg = str(exc).lower()
     return "locked" in msg or "busy" in msg
@@ -970,7 +1081,8 @@ def parse_pages(run: str, names: list[str]) -> list[ParsedPage]:
     key = f"{run}|{stamp_of(run)}"
     if _PARSE_META is None or _PARSE_META[0] != key:
         meta = S.load_meta(run) or {}
-        _PARSE_META = (key, meta, {Path(pg).stem: pg for pg in (meta.get("pages") or {})})
+        # Чого нема в меті голосу — ім'я кадру з базового прогону (відгук №38).
+        _PARSE_META = (key, meta, S.stem_pages(run, meta))
     _key, meta, stem2page = _PARSE_META
     pages: list[ParsedPage] = []
     for name in names:
@@ -2648,13 +2760,15 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
         fast_rows = 0
         fast_error = ""
         cancelled = False
+        todo_pages = 0
         if todo and _fast_wanted(fast):
             from nyshporka.search import fastidx as FX
 
             # Запит до індексу — 12–50 с незалежно від області; свіп малої
             # області дешевший. Індекс береться, коли область велика, коли
             # відповідь для цих стемів уже порахована, або коли його просили явно.
-            if fast or FX.known(stems) or _pages_of_runs(conn, todo) >= FAST_MIN_PAGES:
+            todo_pages = _pages_of_runs(conn, todo)
+            if fast or FX.known(stems) or todo_pages >= FAST_MIN_PAGES:
                 fast_runs = FX.covered(conn, todo)
         if fast_runs:
             try:
@@ -2668,12 +2782,21 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
             except Exception as exc:  # індекс лише прискорює
                 # Зіпсований чи зайнятий індекс не валить пошук: ті самі прогони
                 # іде прочесати точний шлях, триграми (рецензія 20.10.2026).
+                # 🔴 Але не мовчки й не сам. Індекс узяли, бо область велика, а
+                # свіп великої області — це десятки хвилин (07.12.2026: 767 справ,
+                # 30 хв, а людина чекала хвилини й не знала чому). Тож без
+                # дозволу на повільний шлях пошук повертається з причиною й
+                # виходом, а свіпом іде лише тоді, коли людина сказала «так».
                 fast_error = f"{type(exc).__name__}: {exc}"
+                if not slow_allowed():
+                    raise SlowRefused.from_fast(
+                        exc, pages=todo_pages or _pages_of_runs(conn, fast_runs),
+                        runs=len(fast_runs)) from exc
                 from nyshporka.search import fastidx as FX
 
                 why = ("заширокий для швидкого індексу" if isinstance(exc, FX.TooBroad)
                        else "швидкий індекс недоступний")
-                print(f"⚠ {why} ({exc}) — шукаю свіпом", file=sys.stderr)
+                print(f"⚠ {why} ({exc}) — шукаю свіпом, як просили", file=sys.stderr)
                 fast_runs = []
             else:
                 for lst in got_fast.values():
@@ -2742,10 +2865,110 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
 
 #: Змінна оточення: `0` — не брати передфільтр Tantivy, навіть якщо індекс є.
 FAST_ENV = "NYSH_FAST"
+
+#: Дозвіл на повільний шлях: свіп великої області, коли швидкий індекс відмовив.
+_SLOW_OK: ContextVar[bool] = ContextVar("nysh_slow_ok", default=False)
+
+
+def slow_allowed() -> bool:
+    """Чи дозволено в цьому запиті йти свіпом там, де відмовив швидкий індекс."""
+    return _SLOW_OK.get()
+
+
+@contextlib.contextmanager
+def allow_slow(on: bool = True) -> Iterator[None]:
+    """Дозволити (чи ні) повільний свіп у межах блока — `--sweep` команди пошуку."""
+    tok = _SLOW_OK.set(bool(on))
+    try:
+        yield
+    finally:
+        _SLOW_OK.reset(tok)
+
+
+def _gb(b: int) -> str:
+    return f"{b / 2**30:.1f} ГБ"
+
+
+class SlowRefused(Exception):
+    """Швидкий індекс відмовив на великій області, а свіпу ніхто не дозволяв.
+
+    🔴 Навмисно НЕ `RuntimeError`: `htr_store.search` ловить `RuntimeError` стору
+    й мовчки переходить на gzip-індекс — відмова мусить дійти до людини.
+    """
+
+    def __init__(self, text: str, *, reason: str, pages: int, runs: int,
+                 total: int = 0, limit: int = 0, need_bytes: int = 0,
+                 free_bytes: int | None = None) -> None:
+        super().__init__(text)
+        self.reason = reason
+        self.pages = pages
+        self.runs = runs
+        self.total = total
+        self.limit = limit
+        self.need_bytes = need_bytes
+        self.free_bytes = free_bytes
+
+    def envelope(self) -> Envelope:
+        """Відмова конвертом операції: текст причини й числа в `data.slow_refused`."""
+        from nyshporka.core.envelope import fail
+
+        env = fail(str(self))
+        env.data = {"slow_refused": self.as_dict()}
+        return env
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"reason": self.reason, "pages": self.pages, "runs": self.runs,
+                "rows": self.total, "limit": self.limit, "need_bytes": self.need_bytes,
+                "free_bytes": self.free_bytes, "text": str(self)}
+
+    @classmethod
+    def from_fast(cls, exc: BaseException, *, pages: int, runs: int) -> SlowRefused:
+        from nyshporka.search import fastidx as FX
+
+        area = f"{runs} прогонів, {pages:_} сторінок".replace("_", " ")
+        slow = ("Свіпом без індексу ця область іде довго (замір 07.12.2026: 493 тис. "
+                "сторінок — 30 хв). Іти свіпом — `--sweep`.")
+        if isinstance(exc, FX.TooBroad) and exc.by_memory:
+            free = _gb(exc.free_bytes) if exc.free_bytes is not None else "?"
+            text = (f"швидкому індексу бракує пам'яті: запит бере {exc.total:_} рядків "
+                    f"індексу, а вільної пам'яті ({free}) вистачає на {exc.limit or 0:_}. "
+                    f"Звільніть пам'ять до ~{_gb(exc.need_bytes)} вільної (закрийте важкі "
+                    f"процеси) і повторіть — тоді індекс знайде за хвилини. Область: {area}. "
+                    + slow).replace("_", " ")
+            return cls(text, reason="memory", pages=pages, runs=runs, total=exc.total,
+                       limit=exc.limit or 0, need_bytes=exc.need_bytes,
+                       free_bytes=exc.free_bytes)
+        if isinstance(exc, FX.TooBroad):
+            text = (f"запит заширокий для швидкого індексу на будь-якій машині: бере "
+                    f"{exc.total:_} рядків, стеля {FX.MAX_HITS:_}. Звузьте область "
+                    f"(--case, --year, --archive) або написання. Область: {area}. "
+                    + slow).replace("_", " ")
+            return cls(text, reason="too_broad", pages=pages, runs=runs, total=exc.total,
+                       limit=exc.limit or 0)
+        text = (f"швидкий індекс недоступний ({type(exc).__name__}: {exc}). "
+                f"Перевірте `nysh text state` / `nysh text index --fast`. Область: {area}. "
+                + slow)
+        return cls(text, reason="unavailable", pages=pages, runs=runs)
+
+
 #: Від скількох сторінок в області передфільтр Tantivy дешевший за свіп: свіп
 #: корпусу (3 млн стор.) — ~4,6 хв трьома воркерами, запит до індексу — 12–50 с
 #: плюс дооцінка рядків (заміри 20.10.2026).
 FAST_MIN_PAGES = 200_000
+
+
+def runs_indexed_since(day: str) -> list[str]:
+    """Імена прогонів, що лягли в стор (`indexed_at`) від дня `day` включно.
+
+    ⚠ Перечитаний чи переіндексований старий прогін теж «ліг» від цього дня:
+    для пошуку роду це правильно — його текст змінився.
+    """
+    conn = connect(readonly=True)
+    try:
+        return [str(r[0]) for r in conn.execute(
+            "select run from runs where indexed_at >= ? order by run", (day,))]
+    finally:
+        conn.close()
 
 
 def _pages_of_runs(conn: sqlite3.Connection, run_ids: list[int]) -> int:

@@ -876,7 +876,65 @@ def _query_is_profile(q: str, fam: Any = None) -> bool:
 
 def find(q: str, scope: str | Sequence[str] = "", *, thresh: int = 78, limit: int = 40,
          context: int = 1, family: str = "",
-         with_terms: Sequence[str] = (), narrow: Any = None) -> dict[str, Any]:
+         with_terms: Sequence[str] = (), narrow: Any = None,
+         run: str = "") -> dict[str, Any]:
+    """Пошук роду в області — див. `_find_dispatch`; тут лише те, що область
+    сама про себе каже журналу: названі справи без жодного прогону."""
+    from nyshporka import htr_store as S
+
+    with S.one_listing():
+        res = _find_dispatch(q, scope, thresh=thresh, limit=limit, context=context,
+                             family=family, with_terms=with_terms, narrow=narrow, run=run)
+        empty: list[str] = []
+        if not isinstance(scope, str) and scope and not run:
+            with contextlib.suppress(ValueError):
+                empty = list(S.runs_for_scope(scope).get("empty_parts") or [])
+    if empty and isinstance(res.get("ledger"), dict):
+        res["ledger"]["empty_parts"] = empty
+    return res
+
+
+def read_since(day: str, scope: str | Sequence[str] = "") -> list[str]:
+    """Справи (ключі), чиї прогони лягли в стор від дня `day` («2026-11-30»).
+
+    🔴 «Що я прочитав за тиждень» — найчастіше питання після хвилі прогонів, і
+    відповіді на нього не було: перелік збирали руками з бази стору, і він
+    губив прогони без ключа справи (07.12.2026). Прогін без ключа йде своїм
+    іменем — так само, як у серії. `scope` — перетин із названою областю.
+    ValueError — дата не в формі РРРР-ММ-ДД або за нею нічого не прочитано.
+    """
+    from datetime import date
+
+    from nyshporka import htr_store as S
+    from nyshporka.search import store as ST
+
+    try:
+        date.fromisoformat(day.strip())
+    except ValueError:
+        raise ValueError(f"--since: дата «{day}» — потрібна форма РРРР-ММ-ДД") from None
+    names = set(ST.runs_indexed_since(day.strip()))
+    if not names:
+        raise ValueError(f"від {day} у стор не лягло жодного прогону — шукати нема в чому")
+    sc = S.runs_for_scope(scope) if scope else S.runs_for_scope("")
+    out: list[str] = []
+    for r in sc["rows"]:
+        if str(r.get("name")) not in names:
+            continue
+        k = str(r.get("case_canon") or "").strip() or str(r.get("name"))
+        out.append(k)
+    got = list(dict.fromkeys(out))
+    if not got:
+        raise ValueError(f"від {day} прочитане є в сторі ({len(names)} прогонів), але жодного "
+                         f"з них немає в переліку прогонів"
+                         + (" названої області" if scope else "")
+                         + " — їхні теки зникли з диска (`nysh text state`)")
+    return got
+
+
+def _find_dispatch(q: str, scope: str | Sequence[str] = "", *, thresh: int = 78,
+                   limit: int = 40, context: int = 1, family: str = "",
+                   with_terms: Sequence[str] = (), narrow: Any = None,
+                   run: str = "") -> dict[str, Any]:
     """Пошук роду в області: одна справа, прогін, серія або кілька справ.
 
     `narrow` (`search.narrow.Narrow`) — рік і/або архів: область стає переліком
@@ -892,6 +950,10 @@ def find(q: str, scope: str | Sequence[str] = "", *, thresh: int = 78, limit: in
     `with_terms` (`--with`) — слова-ознаки для каналу запису: ім'я чи прізвище
     поруч із прізвищем запиту. Канал вмикається і там, де прізвище запиту не
     рід профілю, але потребує справи.
+
+    `run` (`--run`) — лише цей голос, без решти прогонів справи (відгук №40):
+    гортач з одного голосу, напр. того, що має рамки. Журнал тоді каже, що
+    область звужена до прогону, і нуль стосується лише його.
     """
     from nyshporka import htr_store as S
     from nyshporka.pagestore import query as PQ
@@ -905,6 +967,36 @@ def find(q: str, scope: str | Sequence[str] = "", *, thresh: int = 78, limit: in
     # коштувала в 8 разів більше за сам пошук (замір 19.10.2026).
     with (S.one_listing(), PQ.one_snapshot(), SC.one_snapshot(), TRACE.batch(),
           ST.one_stamps()):
+        if run:
+            try:
+                sc_run = S.runs_for_scope(run)
+            except ValueError:
+                sc_run = {"kind": ""}
+            if sc_run["kind"] != "run":
+                return {"error": f"прогону «{run}» немає — `--run` приймає ім'я теки "
+                                 f"прогону (`nysh text whatis <справа>` їх називає)"}
+            want = ""
+            if isinstance(scope, str) and scope:
+                want = str(S.runs_for_scope(scope).get("key") or "")
+            if want and sc_run.get("key") and str(sc_run["key"]) != want:
+                return {"error": f"прогін «{run}» належить справі {sc_run['key']}, "
+                                 f"а не {want}"}
+            return _find_one(q, run, thresh=thresh, limit=limit, context=context,
+                             family=family, with_terms=with_terms, one_run=True)
+        if narrow is None and scope:
+            sc0 = S.runs_for_scope(scope)
+            if sc0["kind"] == "cases":
+                from nyshporka.search import narrow as NR
+
+                n_items = len(sc0.get("keys") or []) + sum(
+                    1 for r in sc0["rows"] if not str(r.get("case_canon") or "").strip())
+                if n_items > NR.SERIES_MAX:
+                    # 🔴 Довгий перелік справ — одним проходом, як великий відбір за
+                    # роком чи архівом. Справа за справою всіма каналами це години:
+                    # 07.12.2026 перелік із 55 справ ANRM 211 ішов 9 хв, а тижневі
+                    # 767 справ — понад годину, і якорі з записом давали 200 тис.
+                    # хітів шуму. Журнал (`one_pass`) каже, які канали не ганяли.
+                    narrow = NR.Narrow()
         if narrow is not None:
             from nyshporka.search import narrow as NR
 
@@ -1111,7 +1203,8 @@ def _merge_finds(q: str, sc: dict[str, Any], one: list[tuple[str, dict[str, Any]
 def _find_one(q: str, scope: str = "", *, thresh: int = 78, limit: int = 40,
               context: int = 1, family: str = "",
               with_terms: Sequence[str] = (), narrow: Any = None,
-              scope_list: list[str] | None = None) -> dict[str, Any]:
+              scope_list: list[str] | None = None,
+              one_run: bool = False) -> dict[str, Any]:
     """Пошук усіма каналами пакета з журналом заходу.
 
     🔴 Журнал — не прикраса. «Шукай ще» доти означало імпровізацію, бо жоден
@@ -1161,7 +1254,7 @@ def _find_one(q: str, scope: str = "", *, thresh: int = 78, limit: int = 40,
         sc = NR.apply(S.runs_for_scope(search_scope or ""), narrow)
     elif scope:
         sc = S.runs_for_scope(scope)
-        if sc["kind"] == "run" and sc.get("key"):
+        if sc["kind"] == "run" and sc.get("key") and not one_run:
             with contextlib.suppress(ValueError):
                 sc = S.runs_for_scope(str(sc["key"]))
                 search_scope = str(sc["key"])
@@ -1301,6 +1394,8 @@ def _find_one(q: str, scope: str = "", *, thresh: int = 78, limit: int = 40,
               "short_stems": short,
               "pages_scoped": res.get("pages"), "channels": channels,
               "searched_before": TRACE.of(key) if key else []}
+    if one_run:
+        ledger["only_run"] = scope
     if sc["kind"] == "all":
         from nyshporka.search import reach as _R
 
@@ -1332,7 +1427,8 @@ def truncation_note(parts: Sequence[tuple[str, int, int]], limit: int, cap: int)
     want = min(max(total for _l, _s, total in cut), cap)
     return ("видачу обрізано за --limit " + str(limit) + ": "
             + "; ".join(f"{lab} — показано {shown} із {total}" for lab, shown, total in cut)
-            + f". Усе — `--limit {want}`" + (f" (стеля {cap})" if want == cap else ""))
+            + f". Більше — `--limit {want}`" + (f" (стеля {cap})" if want == cap else "")
+            + "; усе без стелі — `--limit 0`")
 
 
 def as_surname_note(words: Sequence[str]) -> str:
@@ -1638,7 +1734,7 @@ SERVE_PORT = 8788
 
 def sheet(q: str, scope: str, *, thresh: int = 78, limit: int = 60, crops: int = 40,
           out: str | Path | None = None, serve_port: int = SERVE_PORT,
-          triage: bool = True) -> dict[str, Any]:
+          triage: bool = True, run: str = "") -> dict[str, Any]:
     """HTML-гортач: кандидати з контекстом, другим голосом і кропом, поле вердикту.
 
     🔴 Вердикт виносить людина. Гортач не має кнопки «закрити все»: кожен рядок
@@ -1651,7 +1747,7 @@ def sheet(q: str, scope: str, *, thresh: int = 78, limit: int = 60, crops: int =
     два, а відоме й закрите лежать згорнутими з причиною й тим самим полем
     вердикту — людина бачить, що й чому відсіяно, і може не погодитись.
     """
-    got = find(q, scope, thresh=thresh, limit=limit, context=2 if triage else 1)
+    got = find(q, scope, thresh=thresh, limit=limit, context=2 if triage else 1, run=run)
     if got.get("error"):
         return {"error": str(got["error"])}
     key = str(got.get("case_key") or "")

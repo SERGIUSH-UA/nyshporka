@@ -305,7 +305,8 @@ def test_entries_with_the_rules_in_the_mark_stay_covered(space: Path) -> None:
 
 def test_a_broken_index_falls_back_to_the_sweep(space: Path,
                                                 monkeypatch: pytest.MonkeyPatch) -> None:
-    """Індекс лише прискорює: його збій не валить пошук, ті самі прогони йдуть свіпом."""
+    """Індекс лише прискорює: його збій не валить пошук, ті самі прогони йдуть свіпом —
+    але лише з дозволу. Без нього пошук повертається з причиною (07.12.2026)."""
     from nyshporka import htr_store as S
     from nyshporka.search import fastidx as FX
     from nyshporka.search import store as ST
@@ -317,7 +318,12 @@ def test_a_broken_index_falls_back_to_the_sweep(space: Path,
 
     monkeypatch.setattr(FX, "by_run", broken)
     stem = S._norm("Вербищинскій")
-    res = ST.sweep([stem], ["проба", "чужий"], fast=True)
+    with pytest.raises(ST.SlowRefused) as got:
+        ST.sweep([stem], ["проба", "чужий"], fast=True)
+    assert got.value.reason == "unavailable" and "індекс побито" in str(got.value)
+    assert "--sweep" in str(got.value)
+    with ST.allow_slow():
+        res = ST.sweep([stem], ["проба", "чужий"], fast=True)
     assert _lines(res) and res["fast_runs"] == 0
 
 
@@ -356,7 +362,12 @@ def test_a_too_broad_query_goes_by_the_sweep_before_collecting(
     with pytest.raises(FX.TooBroad):
         FX.by_run([stem])
     assert not counted, "заширокий запит перераховано вдруге"
-    res = ST.sweep([stem], ["проба", "чужий"], fast=True)
+    with pytest.raises(ST.SlowRefused) as refused:
+        ST.sweep([stem], ["проба", "чужий"], fast=True)
+    # Межа тут — сама стеля, тож пам'ять ні до чого: відмова «заширокий».
+    assert refused.value.reason == "too_broad"
+    with ST.allow_slow():
+        res = ST.sweep([stem], ["проба", "чужий"], fast=True)
     assert _lines(slow), "перевірка беззмістовна: свіп нічого не знайшов"
     assert _lines(res) == _lines(slow) and res["fast_runs"] == 0
     FX._BROAD.clear()
@@ -623,9 +634,16 @@ def test_free_memory_lowers_the_hit_limit(space: Path, monkeypatch: pytest.Monke
         conn.close()
     FX._ANSWERS.clear()
     FX._BROAD.clear()
-    with pytest.raises(FX.TooBroad):
+    with pytest.raises(FX.TooBroad) as broad:
         FX.by_run([stem])
-    res = ST.sweep([stem], ["проба", "чужий"], fast=True)
+    assert broad.value.by_memory, "межу дала пам'ять, а не ширина запиту"
+    # 🔴 Без дозволу — не мовчазний свіп, а відмова з причиною «пам'ять» і виходом.
+    with pytest.raises(ST.SlowRefused) as refused:
+        ST.sweep([stem], ["проба", "чужий"], fast=True)
+    assert refused.value.reason == "memory"
+    assert "пам'яті" in str(refused.value) and "--sweep" in str(refused.value)
+    with ST.allow_slow():
+        res = ST.sweep([stem], ["проба", "чужий"], fast=True)
     assert _lines(slow) and _lines(res) == _lines(slow) and res["fast_runs"] == 0
     # відмову дала пам'ять цього моменту — у кеш вона не лягає
     assert not FX._BROAD
