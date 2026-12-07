@@ -2081,7 +2081,8 @@ def _store_pages(runs_: Iterable[str]) -> dict[str, set[str]] | None:
     names = list(runs_)
     if not ST.exists():
         return None
-    # 🔴 `mode=ro`: аудит обіцяє нічого не писати — ні теки, ні `-wal`/`-shm`.
+    # 🔴 `mode=ro`: з даних простору аудит пише лише `owners_audit.json`;
+    # SQLite може лишити `-wal`/`-shm` поруч зі стором — слід читача, не запис.
     conn = ST.connect_ro()
     try:
         out: dict[str, set[str]] = {}

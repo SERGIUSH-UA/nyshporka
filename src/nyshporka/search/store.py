@@ -216,20 +216,17 @@ def connect_ro() -> sqlite3.Connection:
     """З'єднання ЛИШЕ для читання (`mode=ro`, `query_only`): без `mkdir`, без
     перемикання журналу (`pragma journal_mode=wal` — це запис) і без схеми.
 
-    Для звітів, що обіцяють нічого не писати (`cases owners --audit`): звичайне
-    `connect(readonly=True)` створює теку стору й файли `-wal`/`-shm`.
+    Для звітів, що не пишуть у дані простору (`cases owners --audit`): звичайне
+    `connect(readonly=True)` створює теку стору й перемикає журнал.
 
-    🔴 `mode=ro` на стор у WAL сам створює `-wal`/`-shm` і, бувши лише читачем,
-    не прибирає їх при закритті (рецензія 2: так лишились файли на живому). Тож
-    коли їх немає — стор цілком у головному файлі, ніхто його не тримає, — він
-    відкривається `immutable=1` (без замків і без файлів поруч). Є `-wal` чи
-    `-shm` — стор відкритий кимось або щойно писався: тоді `mode=ro`, файли
-    вже існують і нічого нового не з'являється."""
+    `-wal`/`-shm` поруч зі стором SQLite може лишити й тут — це нормальний слід
+    читача стору в WAL, не запис даних.
+    🔴 Без `immutable=1`: у стор постійно пишуть інші сесії, а `immutable` на
+    змінному файлі дає хибні читання (DEVIATIONS 31, рішення координатора)."""
     p = path()
     if not p.is_file():
         raise FileNotFoundError(str(p))
-    busy = Path(f"{p}-wal").exists() or Path(f"{p}-shm").exists()
-    uri = f"{p.resolve().as_uri()}?mode=ro" + ("" if busy else "&immutable=1")
+    uri = f"{p.resolve().as_uri()}?mode=ro"
     conn = sqlite3.connect(uri, uri=True, timeout=BUSY_TIMEOUT)
     conn.execute("pragma query_only=1")
     return conn

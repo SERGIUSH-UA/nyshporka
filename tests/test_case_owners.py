@@ -1347,8 +1347,8 @@ def _tree(root: Path) -> dict[str, tuple[int, int]]:
 
 def test_audyt_cherez_cli_pyshe_lyshe_pidsumok(space: Path, plivka: Path) -> None:
     """`nysh cases owners --audit` справжнім CLI: стор відкрито лише на читання
-    (`mode=ro`: ні `-wal`/`-shm`, ні теки), у просторі з'являється чи
-    змінюється лише `owners_audit.json` (рецензія 2, п. 9)."""
+    (`mode=ro`, без `immutable`), з даних простору з'являється чи змінюється
+    лише `owners_audit.json`; SQLite може лишити `-wal`/`-shm` (рецензія 2, п. 9)."""
     from typer.testing import CliRunner
 
     from nyshporka.cli import app
@@ -1380,16 +1380,18 @@ def test_audyt_cherez_cli_pyshe_lyshe_pidsumok(space: Path, plivka: Path) -> Non
         out = CliRunner().invoke(app, ["cases", "owners", "--audit"])
     assert out.exit_code == 0, out.output
     assert "котушок 1" in out.output
-    assert opened and all(x.endswith("?mode=ro&immutable=1") for x in opened), opened
+    assert opened and all(x.endswith("?mode=ro") for x in opened), opened
     after = _tree(space)
-    changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    trail = {os.path.relpath(f"{store}{s}", space) for s in ("-wal", "-shm")}
+    changed = sorted(k for k in set(before) | set(after)
+                     if before.get(k) != after.get(k) and k not in trail)
     audit = os.path.relpath(OW._derived() / OW.AUDIT_NAME, space)
     assert changed == [audit]
 
 
 def test_stor_lyshe_na_chytannia_koly_nym_khtos_pyshe(space: Path, plivka: Path) -> None:
     """Стор тримає інше з'єднання (є `-wal`/`-shm`): `connect_ro` — `mode=ro`
-    без `immutable` (бачить і недописане в WAL), нових файлів не з'являється."""
+    без `immutable` (бачить і недописане в WAL), запис відмовлено."""
     from nyshporka.search import store as ST
 
     list(ST.ensure_all(["film-005601612"], force=True))
