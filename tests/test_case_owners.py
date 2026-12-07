@@ -1041,6 +1041,109 @@ def test_rozkladka_toi_samoi_spravy_poperedzhaie(space: Path) -> None:
                         SPL.parse_part("12=0004.jpg..0004.jpg")])
 
 
+def test_kesh_skhovanoho_bachyt_kartky_bez_novykh_prohoniv(space: Path, plivka: Path) -> None:
+    """Карта карток з'явилась (жодного нового прогону, мети ті самі) — сховане
+    перераховується: тримається на відбитку котушки `_reel_fp` (проба P3)."""
+    _fresh()
+    assert OW.hidden("film-005601612") == frozenset()
+    cards = plivka / "_cards"
+    cards.mkdir()
+    (cards / "map.json").write_text(json.dumps([
+        {"spr": "-", "first": "0001.jpg", "last": "0002.jpg"},
+        {"spr": "211-3-50", "first": "0003.jpg", "last": "0006.jpg"}]), encoding="utf-8")
+    OW.touch("cards", folders=[plivka])
+    assert OW.hidden("film-005601612") == {"0001", "0002"}
+
+
+def test_kesh_skhovanoho_bachyt_novyi_prohin_spravy(space: Path, plivka: Path) -> None:
+    """Частину розкладено без прогону; прогін справи з'явився пізніше без нової
+    епохи — запис кешу звіряє набір залежностей (`_entry_fresh`, проба P4)."""
+    d = _part(space, plivka, "50", "0001.jpg", "0003.jpg")
+    _fresh()
+    assert OW.hidden("film-005601612") == frozenset()
+    _run(space, "op3-spr-50", d, ["0001.jpg", "0002.jpg"], key="ANRM/211/3/50")
+    S._RUNS_CACHE = None
+    S._META_MEMO.clear()
+    OW.forget()
+    assert OW.hidden("film-005601612") == {"0001", "0002"}
+
+
+def test_verify_index_torkaie_epokhu_za_pasportom_poza_yadrom(space: Path,
+                                                             plivka: Path) -> None:
+    """Паспорт частини дописано поза ядром: `verify_index` (`cases build`) не лише
+    бачить, а й торкає епоху — наступний процес бачить заяву (проба P5)."""
+    d = frames(space, "anrm_211/op3-spr-50", 0)
+    _side(d, shifra="ANRM 211-3-50")
+    _run(space, "op3-spr-50", d, ["0001.jpg", "0002.jpg"], key="ANRM/211/3/50")
+    _fresh()
+    assert OW.hidden("film-005601612") == frozenset()
+    _side(d, shifra="ANRM 211-3-50", dgs="005601612",
+          split_from={"dir": "data/raw/anrm_211/film-005601612", "first": "0001.jpg",
+                      "last": "0003.jpg"})
+    OW.forget()
+    assert len(OW.verify_index()) == 1
+    OW.forget()
+    assert OW.hidden("film-005601612") == {"0001", "0002"}
+
+
+def test_rozkladka_obirvana_za_pasportom_chastyny_vydna(space: Path, plivka: Path,
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    """Обрив розкладки одразу за паспортом частини: епоху вже торкнуто, тож
+    наступний процес бачить заяву частини (D3; мутація M18). Теку частини
+    описано заздалегідь тією самою шифрою — `nysh case` епохи не торкає, і
+    тримає лише дотик розкладки."""
+    from nyshporka.cases import register as REG
+    from nyshporka.cases import split as SPL
+
+    REG.describe(frames(space, "anrm_211/op3-spr-50", 0), shifra="ANRM 211-3-50")
+    _fresh()
+    OW.index()                                       # індекс до розкладки — на диску
+
+    def crash(*_a: object, **_k: object) -> None:
+        raise RuntimeError("обрив")
+
+    monkeypatch.setattr(SPL, "_fs_meta", crash)
+    with pytest.raises(RuntimeError, match="обрив"):
+        SPL.split(plivka, [SPL.parse_part("50=0001.jpg..0003.jpg"),
+                           SPL.parse_part("51=0004.jpg..0006.jpg")], rebuild=False)
+    # новий процес: пам'ять скинуто, епоху НЕ торкано (`_fresh` торкнув би)
+    S._RUNS_CACHE = None
+    S._META_MEMO.clear()
+    OW.forget()
+    part = plivka.parent / "op3-spr-50"
+    rec = OW.index().folder(OW.folder_of(str(part), OW.index()) or "")
+    assert rec is not None and rec["kind"] == OW.KIND_CASE
+
+
+def test_skleika_obirvana_za_pasportom_vydna(space: Path, plivka: Path,
+                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    """Обрив склейки одразу за паспортом справи (`join_from`): епоху вже
+    торкнуто, наступний процес бачить заяву (D3; мутація M19). Теку описано
+    заздалегідь тією самою шифрою — тримає лише дотик склейки."""
+    from nyshporka.cases import join as J
+    from nyshporka.cases import register as REG
+
+    REG.describe(frames(space, "anrm_211/op3-spr-90", 0), shifra="ANRM 211-3-90",
+                 one_case=True)
+    _fresh()
+    OW.index()
+
+    def crash(*_a: object, **_k: object) -> None:
+        raise RuntimeError("обрив")
+
+    monkeypatch.setattr(J, "_carry_runs", crash)
+    dest = plivka.parent / "op3-spr-90"
+    with pytest.raises(RuntimeError, match="обрив"):
+        J.join(dest, [J.Piece(plivka, "0002.jpg", "0004.jpg")], shifra="ANRM 211-3-90",
+               rebuild=False)
+    # новий процес: пам'ять скинуто, епоху НЕ торкано (`_fresh` торкнув би)
+    S._RUNS_CACHE = None
+    S._META_MEMO.clear()
+    OW.forget()
+    rec = OW.index().folder(OW.folder_of(str(dest), OW.index()) or "")
+    assert rec is not None and rec["kind"] == OW.KIND_CASE
+
+
 def test_nysh_case_torkaie_epokhu_lyshe_za_polem_kotushky(space: Path, plivka: Path) -> None:
     """`nysh case` міняє котушку чи заяви — нова епоха з журналом теки; назва — ні (I6)."""
     from nyshporka.cases import register as REG
