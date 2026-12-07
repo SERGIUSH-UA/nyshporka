@@ -371,10 +371,11 @@ def _pool_448(space: Path, model: str) -> None:
 
 
 def _declare_448(space: Path, prefer: str) -> None:
+    entry = {"dgs": "005783051", "from": 2, "to": 3, "key": "ANRM/134/2/448", "why": "map.json"}
+    if prefer:
+        entry["prefer"] = prefer
     decl = space / "d.json"
-    decl.write_text(json.dumps({"coverage": [{
-        "dgs": "005783051", "from": 2, "to": 3, "key": "ANRM/134/2/448", "why": "map.json",
-        "prefer": prefer}]}), encoding="utf-8")
+    decl.write_text(json.dumps({"coverage": [entry]}), encoding="utf-8")
     OW.declare(decl)
     _fresh()
 
@@ -393,6 +394,59 @@ def test_prefer_reader_khovaie_lyshe_rodyny_chytacha(space: Path) -> None:
     assert OW.hidden("f51") == {"0002", "0003"}
     assert OW.hidden("f51-logofet_ro_v11") == frozenset()
     assert OW.hidden("f51-diak_v16") == frozenset()
+
+
+@pytest.mark.parametrize(("superseded", "karta"), [(False, False), (True, False), (True, True)])
+def test_audyt_chytach_z_deklaratsii_ye_chytachem(space: Path, superseded: bool,
+                                                  karta: bool) -> None:
+    """Кадр, схований декларацією `coverage`, де читач має цю родину, — `odyn`
+    (лічильник `odyn_decl`), а не `zhodnoho_tekst_ye`; родина, якої читач не
+    має, лишається за плівкою (рецензія 3, п. 5). Шифра проміжку на тих самих
+    кадрах веде до того самого читача — він не рахується вдруге (`karta`)."""
+    film = frames(space, "anrm_134/film-005783051", 4)
+    _side(film, dgs="005783051", repo="ANRM", split_into=["ANRM/134/2/447"])
+    if karta:
+        (film / "_cards").mkdir()
+        (film / "_cards" / "map.json").write_text(json.dumps([
+            {"spr": "134-2-448", "first": "0002.jpg", "last": "0003.jpg"}]), encoding="utf-8")
+    _run(space, "f51", film, _names(4))
+    _run(space, "f51-diak_v16", film, _names(4), model="pysar_cyr_v31.pt+diak_v16")
+    if superseded:
+        _supersede(space, "f51")
+    _pool_448(space, "pysar_cyr_v31.pt")
+    if karta:                                   # повне читання проміжку з пулу
+        pool = space / "reports/htr/anrm_134_2_448"
+        (pool / "frame_0002.txt").write_text("x\n", encoding="utf-8")
+        meta = json.loads((pool / "_htr_meta.json").read_text(encoding="utf-8"))
+        meta["pages"]["frame_0002.jpg"] = {}
+        (pool / "_htr_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    _declare_448(space, "")
+    d = OW.audit()
+    # Писар 2–3 — читач декларації; Дяк 1–4 — плівка; Писар 1, 4 — плівка,
+    # якщо не superseded
+    assert d["side"]["odyn_decl"] == 2
+    assert d["classes"]["odyn"] == (8 if not superseded else 6)
+    assert d["classes"]["zhodnoho_tekst_ye"] == (0 if not superseded else 2)
+    assert d["classes"]["dva_plius"] == 0
+
+
+def test_audyt_deklaratsiia_ne_druhyi_chytach_kadru_spravy(space: Path) -> None:
+    """Кадр у проміжку декларації, який заявляє сторінка справи, має одного
+    читача — справу; декларація другим читачем його не рахує (рецензія 3, п. 5)."""
+    film = frames(space, "anrm_134/film-005783051", 4)
+    _side(film, dgs="005783051", split_into=["ANRM/134/2/448"])
+    _run(space, "f51", film, _names(4))
+    part = frames(space, "anrm_134/op2-spr-448", 0)
+    _side(part, shifra="ANRM 134-2-448", dgs="005783051",
+          split_from={"dir": str(film.relative_to(space)).replace("\\", "/"),
+                      "first": "0003.jpg", "last": "0003.jpg"})
+    _run(space, "p448", part, ["0003.jpg"], key="ANRM/134/2/448")
+    _pool_448(space, "pysar_cyr_v31.pt")
+    _declare_448(space, "")
+    assert OW.hidden("f51") == {"0002", "0003"}
+    d = OW.audit()
+    assert d["classes"]["dva_plius"] == 0
+    assert d["side"]["odyn_decl"] == 1 and d["side"]["odyn_sprava"] == 1
 
 
 def test_deklaratsiia_ne_bere_holosu_teky_na_tsii_kotushtsi(space: Path) -> None:

@@ -2124,6 +2124,7 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
     riven_unknown = 0
     riven_other = 0
     odyn_case = 0
+    odyn_decl = 0
     hidden_better = 0
     part_runs: set[str] = set()
     pairs: dict[tuple[str, ...], dict[str, Any]] = {}
@@ -2143,6 +2144,8 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
         # живі читання (кадр, родина) → [(прогін, тека, справа?)]
         live: dict[tuple[Any, str], list[tuple[str, str, bool | None]]] = {}
         has_text: dict[tuple[Any, str], bool] = {}
+        # (кадр, родина), сховані декларацією `coverage`, де читач має цю родину
+        decl_read: set[tuple[Any, str]] = set()
         card_frames: set[Any] = set()
         for f in idx.by_reel.get(r, []):
             rec = idx.folders[f]
@@ -2170,6 +2173,9 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                             older_runs.add(run)
                         if stem_of(page) not in hid:
                             live.setdefault(k, []).append((run, f, False))
+                        elif v not in data.cover.get(rf[1], set()) and _decl_hides(
+                                data, rf[1], v, info.voice):
+                            decl_read.add(k)
                         elif not info.superseded and v not in data.cover.get(rf[1], set()) \
                                 and not _decl_hides(data, rf[1], v, info.voice):
                             # сховане кращим читанням плівки (побічний лік)
@@ -2226,12 +2232,16 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
         for k in set(has_text) | set(live):
             if k[0] in card_frames:
                 continue
-            readers = live.get(k, [])
+            readers: list[tuple[str, str, bool | str | None]] = [*live.get(k, [])]
+            # Читач із декларації `coverage` — читач (рецензія 3): його кадр
+            # не «текст без живого читання».
+            if k in decl_read:
+                readers.append(("", "", "decl"))
             # Власний текст без живого читання лишається `zhodnoho_tekst_ye` і
             # тоді, коли шифра проміжку веде до справи без повного читання:
             # цей клас каже «текст є, а пошук його не бачить» (`--sync`).
             # `inshe_chytannia` — лише кадри без власного тексту (нижче).
-            if k[0] in gap and not any(c is True for _r, _f, c in readers):
+            if k[0] in gap and not any(c is True or c == "decl" for _r, _f, c in readers):
                 got_run = key_fam[gap[k[0]]].get(k[1])
                 if got_run:
                     readers = [*readers, (got_run, "", None)]
@@ -2255,6 +2265,8 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                 if readers[0][2] is None:
                     riven += 1
                     riven_unknown += prov.get(readers[0][0]) == PROV_NEVIDOMO
+                elif readers[0][2] == "decl":
+                    odyn_decl += 1
                 elif readers[0][2]:
                     odyn_case += 1
             elif has_text.get(k):
@@ -2300,6 +2312,8 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
         "sprava_starsha": {"pages": older_pages, "superseded": older_sup,
                            "film_runs": len(older_runs)},
         "side": {"odyn_sprava": odyn_case, "skhovano_krashchym": hidden_better,
+                 # з `odyn`: кадр схований декларацією `coverage`, читач має родину
+                 "odyn_decl": odyn_decl,
                  # з `riven_spravy`: читач без записаного походження (пул, `frame_NNNN`)
                  "riven_nevidomo": riven_unknown,
                  # читання справи за шифрою проміжку з ІНШОЇ котушки — не власник (N4)
