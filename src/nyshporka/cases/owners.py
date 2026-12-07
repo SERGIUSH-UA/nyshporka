@@ -1282,7 +1282,10 @@ def _compute_reel(reel: str, idx: Index, rs: Runs) -> _Reel:
             names: list[str] = []
             for run in rs.by_key.get(key, []):
                 info = rs.by_name[run]
-                if info.superseded:
+                # 🔴 Тека на цій самій котушці (частина розкладки під тим самим
+                # ключем) — не читач декларації: її кадри — справжня заява вище,
+                # а своєю родиною вона ховала б плівку в чужому проміжку (P3).
+                if info.superseded or info.folder in claimants or info.folder in folders:
                     continue
                 for v in info.families:
                     voices.setdefault(v, []).append(info.voice)

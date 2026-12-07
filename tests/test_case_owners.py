@@ -395,6 +395,26 @@ def test_prefer_reader_khovaie_lyshe_rodyny_chytacha(space: Path) -> None:
     assert OW.hidden("f51-diak_v16") == frozenset()
 
 
+def test_deklaratsiia_ne_bere_holosu_teky_na_tsii_kotushtsi(space: Path) -> None:
+    """Частина розкладки НА ЦІЙ котушці під задекларованим ключем, прочитана
+    Дяком (заявляє лише кадр 4), не додає Дяка в голоси декларації: читач із
+    пулу має лише Писаря, тож Дяк плівки в проміжку 2–3 живий (рецензія 3, P3)."""
+    film = frames(space, "anrm_134/film-005783051", 4)
+    _side(film, dgs="005783051", split_into=["ANRM/134/2/448"])
+    _run(space, "f51", film, _names(4))
+    _run(space, "f51-diak_v16", film, _names(4), model="pysar_cyr_v31.pt+diak_v16")
+    part = frames(space, "anrm_134/op2-spr-448", 0)
+    _side(part, shifra="ANRM 134-2-448", dgs="005783051",
+          split_from={"dir": str(film.relative_to(space)).replace("\\", "/"),
+                      "first": "0004.jpg", "last": "0004.jpg"})
+    _run(space, "p448-diak", part, ["0004.jpg"], model="pysar_cyr_v31.pt+diak_v16",
+         key="ANRM/134/2/448")
+    _pool_448(space, "pysar_cyr_v19.pt")
+    _declare_448(space, "reader")
+    assert OW.hidden("f51") == {"0002", "0003"}
+    assert OW.hidden("f51-diak_v16") == {"0004"}
+
+
 def test_kartky_ne_zhyvut_u_chytanni_plivky(space: Path, plivka: Path) -> None:
     cards = plivka / "_cards"
     cards.mkdir()
