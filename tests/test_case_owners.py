@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import time
 from pathlib import Path
 from typing import Any
@@ -1331,6 +1332,92 @@ def test_audyt_sprava_starsha_lyshe_storinky_z_tekstom(space: Path, plivka: Path
     meta.write_text(json.dumps(raw), encoding="utf-8")
     _fresh()
     assert OW.audit()["sprava_starsha"]["pages"] == 0
+
+
+def _tree(root: Path) -> dict[str, tuple[int, int]]:
+    out: dict[str, tuple[int, int]] = {}
+    for dirpath, _dirnames, filenames in os.walk(root):
+        out[os.path.relpath(dirpath, root) + os.sep] = (0, 0)
+        for n in filenames:
+            p = os.path.join(dirpath, n)
+            st = os.stat(p)
+            out[os.path.relpath(p, root)] = (st.st_size, st.st_mtime_ns)
+    return out
+
+
+def test_audyt_cherez_cli_pyshe_lyshe_pidsumok(space: Path, plivka: Path) -> None:
+    """`nysh cases owners --audit` справжнім CLI: стор відкрито лише на читання
+    (`mode=ro`: ні `-wal`/`-shm`, ні теки), у просторі з'являється чи
+    змінюється лише `owners_audit.json` (рецензія 2, п. 9)."""
+    from typer.testing import CliRunner
+
+    from nyshporka.cli import app
+    from nyshporka.search import store as ST
+
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=_names(3))
+    list(ST.ensure_all(["film-005601612", "op3-spr-50"], force=True))
+    _fresh()
+    OW.hidden("film-005601612")              # індекс і кеш сховного — на диску
+    store = ST.path()
+    assert store.is_file()
+    assert not Path(f"{store}-wal").exists() and not Path(f"{store}-shm").exists()
+    before = _tree(space)
+    OW.forget()
+    opened: list[str] = []
+    real_connect = sqlite3.connect
+
+    def spy(db: Any, *a: Any, **k: Any) -> Any:
+        if ST.FILE in str(db):
+            opened.append(str(db))
+        return real_connect(db, *a, **k)
+
+    def writable(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("аудит відкрив стор звичайним connect (mkdir, journal_mode=wal)")
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(sqlite3, "connect", spy)
+        mp.setattr(ST, "connect", writable)
+        out = CliRunner().invoke(app, ["cases", "owners", "--audit"])
+    assert out.exit_code == 0, out.output
+    assert "котушок 1" in out.output
+    assert opened and all(x.endswith("?mode=ro&immutable=1") for x in opened), opened
+    after = _tree(space)
+    changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    audit = os.path.relpath(OW._derived() / OW.AUDIT_NAME, space)
+    assert changed == [audit]
+
+
+def test_stor_lyshe_na_chytannia_koly_nym_khtos_pyshe(space: Path, plivka: Path) -> None:
+    """Стор тримає інше з'єднання (є `-wal`/`-shm`): `connect_ro` — `mode=ro`
+    без `immutable` (бачить і недописане в WAL), нових файлів не з'являється."""
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all(["film-005601612"], force=True))
+    holder = ST.connect()
+    try:
+        holder.execute("select count(*) from runs").fetchone()
+        assert Path(f"{ST.path()}-wal").exists()
+        files = set(os.listdir(ST.path().parent))
+        opened: list[str] = []
+        real_connect = sqlite3.connect
+
+        def spy(db: Any, *a: Any, **k: Any) -> Any:
+            opened.append(str(db))
+            return real_connect(db, *a, **k)
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(sqlite3, "connect", spy)
+            conn = ST.connect_ro()
+        try:
+            assert conn.execute("select count(*) from runs").fetchone()[0] == 1
+            with pytest.raises(sqlite3.OperationalError):
+                conn.execute("delete from runs")
+        finally:
+            conn.close()
+        assert opened and opened[0].endswith("?mode=ro")
+        assert set(os.listdir(ST.path().parent)) == files
+    finally:
+        holder.close()
 
 
 def test_audyt_vlasnyi_tekst_bez_zhyvoho_ne_inshe(space: Path) -> None:

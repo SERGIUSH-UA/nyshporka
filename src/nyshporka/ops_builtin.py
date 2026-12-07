@@ -3843,6 +3843,10 @@ class CasesOwnersArgs(BaseModel):
                                    "читано в іншій теці не на цій котушці (дубль під ключем)")
     dry_run: bool = Field(default=False, description="лише показати, що буде зроблено")
 
+    def only_shows(self) -> bool:
+        """Аудит (жодної дії) даних не міняє: пульс простору не б'ється."""
+        return not (self.sync or self.drop_run or self.declare)
+
 
 @op("cases.owners", summary="Власники кадрів котушок: хто з читань кадру живе в пошуку",
     args=CasesOwnersArgs, mutates=True, long=True,
