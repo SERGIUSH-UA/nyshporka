@@ -3124,11 +3124,12 @@ def sync(*, reel: str = "", series: str = "", dry_run: bool = False,
                            "held_same_key": same,
                            "held_same_key_frames": sum(s["frames"] for s in same)}
     if dry_run:
-        stored = _store_pages(film)
+        aligned = _align_on(idx, rs, reels, film)
+        stored = _store_pages(film + aligned)
         if stored is not None:
             out["store_rewrite"] = sum(
-                1 for n in film if set(stored.get(n, set())) != set(live_pages(n) or ())
-                or n in legacy)
+                1 for n in film + aligned
+                if set(stored.get(n, set())) != set(live_pages(n) or ()) or n in legacy)
         return out
     for run in legacy:
         f = S.htr_root() / run / META_NAME
@@ -3142,6 +3143,11 @@ def sync(*, reel: str = "", series: str = "", dry_run: bool = False,
     S._META_MEMO.clear()
     from nyshporka.search import store as ST
 
+    # крок Б: читачі й частини таблиць `align` цих котушок — їхні сховані сторінки
+    # залежать від позначок, щойно знятих, і від декларації (`--declare` стор не
+    # переписує), тож стор переписує й їх (за свіжим індексом після `touch`)
+    idx2 = index()
+    film = film + _align_on(idx2, runs(idx2), reels, film)
     if ST.exists() and film:
         # Лише застарілі (штамп разом із `|o:` не той, що в сторі): повтор
         # `--sync` після обриву не переписує вже покладене (рецензія 07.12).
@@ -3157,6 +3163,13 @@ def sync(*, reel: str = "", series: str = "", dry_run: bool = False,
         out["fresh"] = len(film) - len(stale)
         out["indexed"] = sum(1 for _ in ST.ensure_all(stale, optimize=False)) if stale else 0
     return out
+
+
+def _align_on(idx: Index, rs: Runs, reels: set[str], have: list[str]) -> list[str]:
+    """Прогони записів `align` (читачі й частини) на котушках `reels`, яких
+    немає в `have`."""
+    seen = set(have)
+    return sorted(n for n, rr in _align_roles(idx, rs).items() if rr & reels and n not in seen)
 
 
 def _held(r: _Reel, rs: Runs, no: Any, fam: str, voice: tuple[str, int | None]) -> bool:

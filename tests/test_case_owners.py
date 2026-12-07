@@ -2365,3 +2365,28 @@ def test_krok_b_add_part_tsei_samyi_kliuch_vidmova(space: Path) -> None:
     _fresh()
     with pytest.raises(SPL.SplitError, match="тим самим ключем"):
         SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))
+
+
+def test_krok_b_sync_pereindeksovuie_chytacha(space: Path) -> None:
+    """Порядок міграції: стор уже має читача цілим, потім `--declare` таблиці
+    `align` і частина — `--sync` переписує в сторі не лише плівку, а й читача
+    (інакше в пошуку лишився б дубль до наступного `text index`)."""
+    from nyshporka.search import store as ST
+
+    _krok_b(space)
+    decl = space / "d.json"
+    data = json.loads(decl.read_text(encoding="utf-8"))
+    bare = json.loads(json.dumps(data))
+    bare["coverage"][0].pop("align")
+    OW.reels_path().write_text(json.dumps(bare), encoding="utf-8")
+    _fresh()
+    list(ST.ensure_all(["anrm_134_2_448", "p448", "f51"]))
+    assert OW._store_pages(["anrm_134_2_448"])["anrm_134_2_448"] == {
+        f"frame_000{n}" for n in range(1, 6)}
+    OW.reels_path().write_text(json.dumps(data), encoding="utf-8")
+    _fresh()
+    out = OW.sync()
+    assert out["indexed"] >= 1
+    got = OW._store_pages(["anrm_134_2_448", "p448"])
+    assert got["anrm_134_2_448"] == {"frame_0001"}
+    assert got["p448"] == ALL_P
