@@ -171,3 +171,20 @@ def test_commons_spravu_v_dvokh_tomakh_kladut_v_odnu_teku(
     assert (m["frames_promised"], m["frames_got"]) == (2992, 2992)
     assert m["fetched_parts"] == [f"file:{n}" for n in pages]
     assert len(got.files) == 2
+
+
+def test_two_commons_volumes_into_one_folder_add_up(tmp_path: Path) -> None:
+    """Відгук №43: том 2 в ту саму теку не перетирає знаменник тому 1."""
+    from nyshporka.cases.acquire import record_fetch
+
+    _kadry(tmp_path, 2)
+    t1 = "file:ДАХмО 226-79-2719. Ревізькі казки. 1795 р. т. 1.pdf"
+    t2 = "file:ДАХмО 226-79-2719. Ревізькі казки. 1795 р. т. 2.pdf"
+    record_fetch(tmp_path, FetchResult(dest=tmp_path, frames=1), source="commons",
+                 ref=t1, want=300)
+    record_fetch(tmp_path, FetchResult(dest=tmp_path, frames=1), source="commons",
+                 ref=t2, want=250)
+    m = _meta(tmp_path)
+    assert m["volumes"] == [1, 2]
+    assert [p["volume"] for p in m["fetched_parts"]] == [1, 2]
+    assert m["frames_promised"] == 550

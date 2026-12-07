@@ -246,6 +246,26 @@ def record_fetch(case_dir: Path, res: Any, *, source: str, ref: str, url: str = 
         line = shifra_of_ref(source, ref)
         if line:
             passport.update({"shifra": line, "shifra_src": "назва файла Commons"})
+    # 📚 Том справи (Commons «… т. 3.pdf»): кілька томів в одну теку — кожен
+    # дописується, а не перетирає знаменник і посилання попереднього (відгук №43).
+    from nyshporka.fonds.merge.scans import volume_number
+
+    vol = volume_number(ref) if source == "commons" else None
+    if vol is not None:
+        from nyshporka.utils.atomic import read_json
+
+        got_old = read_json(case_dir / "meta.json", default={})
+        old = got_old if isinstance(got_old, dict) else {}
+        parts = [p for p in (old.get("fetched_parts") or []) if isinstance(p, dict)
+                 and p.get("ref") != ref]
+        parts.append({"ref": ref, "volume": vol, "promised": want, "got": verdict.got})
+        passport["fetched_parts"] = sorted(parts, key=lambda p: int(p.get("volume") or 0))
+        passport["volumes"] = sorted({int(p["volume"]) for p in parts if p.get("volume")})
+        if len(parts) > 1:
+            # Знаменник теки — сума томів, а не останній узятий.
+            proms = [p.get("promised") for p in parts]
+            if all(isinstance(x, int) for x in proms):
+                passport["frames_promised"] = sum(int(x) for x in proms)
     passport.update(extra or {})
     patch_meta(case_dir, passport)
     return verdict

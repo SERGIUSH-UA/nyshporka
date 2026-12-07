@@ -3169,6 +3169,41 @@ def page_view(a: ViewArgs) -> Envelope:
     return env
 
 
+def _volume_note(env: Envelope, case_dir: str, sidecar: dict[str, Any], shifra: str) -> None:
+    """Том у шифрі (`… т. 3`) — сказати, що томи однієї справи живуть в одній теці.
+
+    🔴 Ключ справи у томів спільний, тож теки `…_t1 … _t6` реєстр зводить в
+    одну справу (решта — «додаткові теки»), облік сторінок плутає однакові
+    імена кадрів, черга бачить справу вже прочитаною (відгук порталу №43).
+    """
+    from nyshporka.cases.register import volume_of_shifra
+
+    vol = volume_of_shifra(shifra) if shifra else None
+    if vol is None:
+        return
+    from nyshporka.library import _mk_key, load_library
+
+    key = _mk_key(sidecar.get("repo"), sidecar.get("fond"), sidecar.get("spr"),
+                  sidecar.get("opys")) or ""
+    here = str(case_dir).replace("\\", "/").rstrip("/")
+    others: list[str] = []
+    try:
+        for e in load_library():
+            if isinstance(e, dict) and e.get("key") == key:
+                for p in (e.get("path"), *(e.get("extra_paths") or [])):
+                    if p and not here.endswith(str(p).replace("\\", "/").rstrip("/")):
+                        others.append(str(p))
+    except Exception:
+        others = []
+    tail = (f" Під цим ключем уже є: {', '.join(others[:6])} — складіть томи "
+            f"в одну теку (PDF томів поруч нумеруються наскрізно) і приберіть зайві."
+            if others else "")
+    env.warn("volume",
+             f"том {vol} записано окремим полем (volumes), ключ справи — спільний "
+             f"для всіх томів: {key}. Томи однієї справи читають і обліковують однією "
+             f"текою.{tail}")
+
+
 def _local_fs_copy(env: Envelope, case_dir: str, sidecar: dict[str, Any]) -> None:
     """Що лежить у теці, яку назвали локальною копією плівки FamilySearch.
 
@@ -3291,6 +3326,7 @@ def case_register(a: CaseRegisterArgs) -> Envelope:
     env = ok({"case_dir": a.case_dir, "sidecar": out,
               "key": _mk_key(out.get("repo"), out.get("fond"), out.get("spr"),
                              out.get("opys")) or ""})
+    _volume_note(env, a.case_dir, out, a.shifra)
     if out.get("private"):
         env.warn("private", "справа позначена private (нікуди з машини: Супряга, "
                             "відкритий сайт — лише рішенням автора). Зняти: "

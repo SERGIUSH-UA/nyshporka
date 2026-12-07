@@ -180,6 +180,23 @@ def _no_repo_why(raw: str, word: str) -> str:
     return why
 
 
+#: Том після шифри: «… 2719 т. 3», «…, том 3», «… vol. 3» (відгук порталу №43).
+_VOLUME_TAIL_RE = re.compile(r"^\s*[,;]?\s*(?:т\.|том|vol\.?|tom)\s*(\d{1,3})(?!\d)",
+                             re.IGNORECASE)
+#: «-N» одразу після номера справи, що не є діапазоном («2719-3»).
+_DASH_TAIL_RE = re.compile(r"^\s*[-–]\s*(\d+)(?![\d-])")
+
+
+def volume_of_shifra(text: str) -> int | None:
+    """Номер тому, дописаний після шифри («ДАХмО 226-79-2719 т. 3»); немає — None."""
+    raw = T.strip_invisible(text or "").strip()
+    m = _SHIFRA_RE.search(raw)
+    if not m:
+        return None
+    v = _VOLUME_TAIL_RE.match(raw[m.end():])
+    return int(v.group(1)) if v else None
+
+
 def parse_shifra(text: str, *, repo_hint: str = "") -> Shifra:
     """Людський запис шифри → розібрана шифра, або зрозуміла відмова.
 
@@ -217,6 +234,17 @@ def parse_shifra(text: str, *, repo_hint: str = "") -> Shifra:
             f"після номера справи «{m.group('spr')}» стоїть «св.» з числом, а далі текст. "
             f"Якщо це зв'язка, напишіть її злито: «{m.group('spr')}св<номер>» "
             f"(«ГААО 687-1а-8св38»); якщо назва — відокремте шифру від назви.")
+    dash = _DASH_TAIL_RE.match(raw[m.end():])
+    if dash and m.group("spr").isdigit() and int(dash.group(1)) <= int(m.group("spr")):
+        # 🔴 «226-79-2719-3» доти мовчки ставало справою 2719: хвіст губився, і
+        # том 3 лягав у ключ тому 1 (відгук порталу №43). Діапазон справ
+        # («592-25-926-929») сюди не йде: там друге число більше.
+        n = dash.group(1)
+        raise RegisterError(
+            f"після номера справи «{m.group('spr')}» стоїть «-{n}» — це не діапазон "
+            f"справ. Якщо це том, напишіть «… {m.group('spr')} т. {n}»: томи однієї "
+            f"справи — одна справа, і їх кладуть в одну теку. Якщо це інша справа — "
+            f"шифру без хвоста.")
     word = (m.group("repo") or "").strip()
     repo = _repo_of_word(word) or _repo_of_word(repo_hint)
     if not repo:
@@ -490,6 +518,13 @@ def describe(case_dir: str | Path, *, shifra: str = "", title: str = "",
                 out[SP.SPR_TO] = str(got.spr_to)
             else:
                 out.pop(SP.SPR_TO, None)
+            # Том — окремим полем, а не частиною ключа: томи однієї справи ділять
+            # ключ і лежать в одній теці (`cases take`, кілька PDF нумеруються
+            # наскрізно). Доти «т. 3» просто зникав (відгук порталу №43).
+            vol = volume_of_shifra(shifra)
+            if vol is not None:
+                out["volumes"] = sorted({*[int(v) for v in out.get("volumes") or []
+                                           if str(v).isdigit()], vol})
     if one_case:
         from nyshporka.cases import span as SP
 
