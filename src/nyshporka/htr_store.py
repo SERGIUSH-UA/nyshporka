@@ -889,6 +889,7 @@ def _mark_film(rows: list[dict[str, Any]], *, all_runs: bool) -> list[dict[str, 
 
         stamps = {name: f"{ms.st_mtime_ns:x}-{ms.st_size:x}" for name, ms in _scan()[1]}
         hid = OW.hidden_bulk([str(r.get("name") or "") for r in rows], stamps)
+        film = OW.film_names()
     except Exception:
         return rows
     out: list[dict[str, Any]] = []
@@ -899,7 +900,10 @@ def _mark_film(rows: list[dict[str, Any]], *, all_runs: bool) -> list[dict[str, 
             continue
         total = int(r.get("pages_done") or 0)
         live = max(0, total - len(h))
-        r["plivka"] = True
+        if r.get("name") in film:
+            # Зведена справа (частина, яку забрала склейка) лишається справою:
+            # під своїм ключем іде рештою сторінок; `plivka` — лише плівка.
+            r["plivka"] = True
         r["pages_all"] = total
         r["pages_live"] = live
         r["pages_done"] = live
@@ -939,7 +943,10 @@ def _raw_rows() -> list[dict[str, Any]]:
         seen.add(name)
         mstamp = f"{ms.st_mtime_ns:x}-{ms.st_size:x}"
         hit = entries.get(name)
-        if hit and hit.get("stamp") == mstamp and isinstance(hit.get("row"), dict):
+        # Заглушка старої версії (`{"name", "superseded"}` без `case_dir`) —
+        # промах: рядок перечитується повним. Схема та сама (8), тож стара й нова
+        # версії не перебудовують кеш одна одній (рецензія 07.12: 48,5 тис. мет).
+        if hit and hit.get("stamp") == mstamp and isinstance(hit.get("row"), dict)                 and "case_dir" in hit["row"]:
             row = hit["row"]
             if hit.get("lib") != lib:
                 # 🔴 Змінилась бібліотека, а не мета: з неї в рядку лише шифра,
@@ -1137,9 +1144,11 @@ def _runs_cache_path() -> Path:
 #: 6 — `case_canon` у формі ключа з описом (0.22).
 #: 7 — `shared_shifra` і штамп бібліотеки на рядок, а не на файл (0.29).
 #: 8 — `project`: хто замовив прогін.
-#: 9 — повний рядок і для прогону із застарілим `superseded` (облік власників
-#:     кадрів: живість — фільтр ПІСЛЯ кешу, а не заглушка в ньому).
-ROW_SCHEMA = 9
+#: Повний рядок для прогону із застарілим `superseded` (облік власників кадрів:
+#: живість — фільтр ПІСЛЯ кешу) схеми не міняє: заглушка старої версії без
+#: `case_dir` — промах кешу, а повний рядок стара версія сама відсіює за
+#: `superseded`. Нова схема змусила б перечитати всі ~48,5 тис. мет.
+ROW_SCHEMA = 8
 
 
 def _runs_cache_read(lib: str = "") -> dict[str, dict[str, Any]]:
@@ -1157,17 +1166,42 @@ def _runs_cache_read(lib: str = "") -> dict[str, dict[str, Any]]:
     return {str(k): v for k, v in ent.items() if isinstance(v, dict)} if isinstance(ent, dict) else {}
 
 
+#: Чужий `runs_cache.<pid>.tmp`, старший за це (секунд), — недописаний
+#: процесом, що впав: запис кешу триває секунди, не години.
+RUNS_CACHE_TMP_MAX_AGE = 6 * 3600
+
+
 def _runs_cache_write(entries: dict[str, dict[str, Any]], lib: str = "") -> None:
     p = _runs_cache_path()
+    tmp = p.with_suffix(f".{os.getpid()}.tmp")
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(f".{os.getpid()}.tmp")
         tmp.write_text(json.dumps({"lib": lib, "row_schema": ROW_SCHEMA,
                                    "entries": entries}, ensure_ascii=False),
                        encoding="utf-8")
         tmp.replace(p)
     except OSError:
-        pass  # кеш — зручність, не умова роботи
+        # кеш — зручність, не умова роботи; але недописаний файл — свій, прибрати
+        # (рецензія 07.12: на живому 45 таких по ~30 МБ від 06.10)
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+    _runs_cache_sweep_tmp(p)
+
+
+def _runs_cache_sweep_tmp(p: Path) -> None:
+    """Прибрати чужі `runs_cache.<pid>.tmp`, старші за `RUNS_CACHE_TMP_MAX_AGE`."""
+    rx = re.compile(rf"^{re.escape(p.stem)}\.\d+\.tmp$")
+    now = time.time()
+    try:
+        entries = list(os.scandir(p.parent))
+    except OSError:
+        return
+    for e in entries:
+        if not rx.match(e.name):
+            continue
+        with contextlib.suppress(OSError):
+            if now - e.stat().st_mtime > RUNS_CACHE_TMP_MAX_AGE:
+                os.unlink(e.path)
 
 
 def runs_by_case_dir(*, all_runs: bool = False) -> dict[str, list[dict[str, Any]]]:

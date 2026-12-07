@@ -691,7 +691,52 @@ def _in(first: str, last: str, name: str) -> bool:
     return (not first or first <= name) and (not last or name <= last)
 
 
-def claim_of(idx: Index, real: str, name: str) -> tuple[str, Any] | None:
+def _src_coord(idx: Index, src: str, name: str, depth: int = 0) -> tuple[str, Any]:
+    """Кадр котушки для кадру `name` теки-джерела склейки.
+
+    Джерело — тека справи (частина розкладки, зведена в більшу справу) — кадр
+    іде крізь ЇЇ заяву до котушки плівки (транзитивно): інакше склейка частини
+    без власного DGS забирала б кадри в просторі `DIR:<частина>`, а плівка,
+    з якої частину розкладено, лишалась би живою поруч зі склейкою."""
+    rec = idx.folders.get(src) or {}
+    if rec.get("kind") in (KIND_CASE, KIND_REELCASE) and depth < _CHAIN_MAX:
+        got = claim_of(idx, src, name, _depth=depth + 1)
+        if got is not None:
+            return got
+    return to_reel(idx, src, name)
+
+
+#: Найдовший ланцюг заяв (плівка → частина → склейка → …), який іде транзитивно.
+_CHAIN_MAX = 6
+
+
+def _closure(idx: Index, start: Iterable[str]) -> set[str]:
+    """Теки, що забирають кадри зі `start` — прямо чи через проміжну справу."""
+    out: set[str] = set()
+    todo = list(start)
+    seen = set(todo)
+    while todo:
+        f = todo.pop()
+        for c in idx.claimants_of.get(f, []):
+            if c not in out:
+                out.add(c)
+            if c not in seen:
+                seen.add(c)
+                todo.append(c)
+    return out
+
+
+def is_joined_case(idx: Index, real: str | None) -> bool:
+    """Тека справи, з якої кадри забрала інша справа (частина розкладки,
+    зведена склейкою, цілою чи шматком). Її читання живі там, де склейка кадру
+    не несе (рецензія 07.12, B2); справою вона лишається — ключ і решта сторінок."""
+    if not real:
+        return False
+    rec = idx.folders.get(real) or {}
+    return rec.get("kind") in (KIND_CASE, KIND_REELCASE) and bool(idx.claimants_of.get(real))
+
+
+def claim_of(idx: Index, real: str, name: str, *, _depth: int = 0) -> tuple[str, Any] | None:
     """Кадр котушки, який забирає кадр `name` теки справи `real`; `None` — не заява."""
     rec = idx.folders.get(real) or {}
     kind = rec.get("kind")
@@ -706,7 +751,7 @@ def claim_of(idx: Index, real: str, name: str) -> tuple[str, Any] | None:
                 continue
             src = m.group(1)
             if jf.get("real") in idx.folders and _in(jf["first"], jf["last"], src):
-                return to_reel(idx, jf["real"], src)
+                return _src_coord(idx, jf["real"], src, _depth)
         if rec.get("reel") and not sf and not rec.get("join_from"):
             return to_reel(idx, real, name)
         if sf and sf.get("real") not in idx.folders and rec.get("reel"):
@@ -804,7 +849,10 @@ class _Reel:
     """Розрахунок однієї котушки: хто читає кожен кадр."""
 
     cover: dict[Any, set[str]] = field(default_factory=dict)        # кадр → родини справ
-    case_runs: dict[Any, list[str]] = field(default_factory=dict)   # кадр → прогони справ
+    #: кадр → [(прогін справи, основа сторінки)]
+    case_runs: dict[Any, list[tuple[str, str]]] = field(default_factory=dict)
+    #: (кадр, родина) → теки справ, що його несуть
+    cover_by: dict[tuple[Any, str], set[str]] = field(default_factory=dict)
     film: dict[tuple[Any, str], tuple[Any, ...]] = field(default_factory=dict)  # (кадр,родина)→кращий
     deps: dict[str, str] = field(default_factory=dict)
     film_runs: list[str] = field(default_factory=list)
@@ -817,13 +865,8 @@ def _updated_ts(info: RunInfo) -> str:
 
 def _compute_reel(reel: str, idx: Index, rs: Runs) -> _Reel:
     out = _Reel()
-    folders = idx.by_reel.get(reel, [])
-    claimants: set[str] = set()
-    for f in folders:
-        rec = idx.folders[f]
-        if rec.get("kind") in (KIND_CASE, KIND_REELCASE):
-            claimants.add(f)
-        claimants |= set(idx.claimants_of.get(f, []))
+    folders = _reel_folders(idx, reel)
+    claimants = _reel_claimants(idx, reel)
     # справи, що забирають кадри котушки
     for c in sorted(claimants):
         for run in rs.by_folder.get(c, []):
@@ -836,7 +879,9 @@ def _compute_reel(reel: str, idx: Index, rs: Runs) -> _Reel:
                 if rf is None or rf[0] != reel:
                     continue
                 out.cover.setdefault(rf[1], set()).update(info.families)
-                out.case_runs.setdefault(rf[1], []).append(run)
+                out.case_runs.setdefault(rf[1], []).append((run, stem_of(page)))
+                for v in info.families:
+                    out.cover_by.setdefault((rf[1], v), set()).add(c)
     # покриття рівня справи — лише декларацією (D2)
     if reel.startswith("DGS:"):
         for c in idx.reels.get("coverage") or []:
@@ -880,6 +925,47 @@ def _compute_reel(reel: str, idx: Index, rs: Runs) -> _Reel:
     return out
 
 
+def _reel_folders(idx: Index, reel: str) -> list[str]:
+    got = idx.by_reel.get(reel)
+    if got:
+        return got
+    if reel.startswith("DIR:") and reel[4:] in idx.folders:
+        return [reel[4:]]
+    return []
+
+
+def _reel_claimants(idx: Index, reel: str) -> set[str]:
+    """Теки справ, що можуть забрати кадри котушки: справи на ній самій і всі,
+    хто забирає з її тек — прямо чи через проміжну справу (склейка частини)."""
+    folders = _reel_folders(idx, reel)
+    out = {f for f in folders
+           if (idx.folders.get(f) or {}).get("kind") in (KIND_CASE, KIND_REELCASE)}
+    return out | _closure(idx, list(folders) + sorted(out))
+
+
+def _run_reels(idx: Index, real: str) -> set[str]:
+    """Котушки, від яких залежить живість прогонів теки (без читання мет):
+    своя й дзеркала; для справи — ще котушки джерел її заяв (транзитивно)."""
+    out: set[str] = set()
+    todo, seen = [real], {real}
+    while todo:
+        f = todo.pop()
+        rec = idx.folders.get(f) or {}
+        out |= {str(rec.get("reel_key") or "")} | {m["dgs"] for m in rec.get("mirror") or []}
+        if rec.get("kind") in (KIND_CASE, KIND_REELCASE):
+            if rec.get("reel"):
+                out.add(str(rec["reel"]))
+            srcs = [(rec.get("split_from") or {}).get("real")]
+            srcs += [jf.get("real") for jf in rec.get("join_from") or []]
+            for s in srcs:
+                if s and s in idx.folders and s not in seen:
+                    seen.add(s)
+                    todo.append(s)
+            if not rec.get("reel"):
+                out.add("DIR:" + f)
+    return out - {""}
+
+
 def _neg(s: str) -> tuple[int, ...]:
     """Новіше — менше: для сортування «новіше першим» рядком дати ISO."""
     return tuple(-ord(ch) for ch in s)
@@ -897,23 +983,24 @@ def _decl_cover(r: _Reel, no: Any) -> set[str]:
 
 def _hidden_of(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
                ) -> tuple[frozenset[str], dict[str, str]] | None:
-    """(сховані основи сторінок, залежності) прогону плівки; `None` — не прогін плівки."""
+    """(сховані основи сторінок, залежності) прогону плівки чи зведеної справи;
+    `None` — прогін, чиї сторінки живі завжди."""
     info = rs.by_name.get(run)
     if info is None or not info.folder:
         return None
     rec = idx.folders.get(info.folder) or {}
-    if rec.get("kind") != KIND_FILM:
+    joined = is_joined_case(idx, info.folder)
+    if rec.get("kind") != KIND_FILM and not joined:
         return None
-    reels = {str(rec.get("reel_key") or "")} | {m["dgs"] for m in rec.get("mirror") or []}
+    reels = _run_reels(idx, info.folder)
     for reel in reels:
-        if reel and reel not in cache:
+        if reel not in cache:
             cache[reel] = _compute_reel(reel, idx, rs)
-    cards = set(rec.get("cards") or [])
+    cards = set(rec.get("cards") or []) if not joined else set()
     hidden: set[str] = set()
     deps: dict[str, str] = {run: _meta_stamp(run)}
     for reel in reels:
-        if reel:
-            deps.update(cache[reel].deps)
+        deps.update(cache[reel].deps)
     if info.superseded:
         # Застаріла позначка `superseded` (до обліку власників) ховає прогін
         # цілим, доки `nysh cases owners --sync` її не зніме: до декларацій
@@ -925,6 +1012,19 @@ def _hidden_of(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
         if d is not None:
             stems |= {t.stem for t in d.glob("*.txt")}
         return frozenset(stems), deps
+    if joined:
+        # Читання справи, з якої кадри забрала інша справа: сторінка ховається
+        # лише там, де кадр (цієї родини) несе справа, що забрала саме з неї.
+        down = _closure(idx, [info.folder])
+        for page in _pages(run):
+            rf = claim_of(idx, info.folder, page) or to_reel(idx, info.folder, page)
+            r = cache.get(rf[0])
+            if r is None:
+                r = cache[rf[0]] = _compute_reel(rf[0], idx, rs)
+                deps.update(r.deps)
+            if all(r.cover_by.get((rf[1], v), set()) & down for v in info.families):
+                hidden.add(stem_of(page))
+        return frozenset(hidden), deps
     rank = (rec.get("rank", 1), _neg(_updated_ts(info)), run)
     for page in _pages(run):
         if page in cards:
@@ -1008,15 +1108,16 @@ def _refresh(data: dict[str, Any], idx: Index, *, only: Iterable[str] | None = N
              stamps: dict[str, str] | None = None) -> bool:
     """Звірити записи з переліком прогонів і порахувати застарілі. → чи змінилось."""
     rs = runs(idx)
-    film = sorted(n for n, i in rs.by_name.items()
-                  if i.folder and (idx.folders.get(i.folder) or {}).get("kind") == KIND_FILM)
-    changed = data.get("film") != film
+    film, parts = _hidable(idx, rs)
+    changed = data.get("film") != film or data.get("parts") != parts
     data["film"] = film
+    data["parts"] = parts
     ents: dict[str, Any] = data.setdefault("runs", {})
     for gone in [n for n in ents if n not in rs.by_name]:
         ents.pop(gone)
         changed = True
-    want = film if only is None else [n for n in only if n in set(film)]
+    every = set(film) | set(parts)
+    want = sorted(every) if only is None else [n for n in only if n in every]
     cache: dict[str, _Reel] = {}
     for run in want:
         ent = ents.get(run)
@@ -1036,28 +1137,32 @@ def _refresh(data: dict[str, Any], idx: Index, *, only: Iterable[str] | None = N
     return changed
 
 
+def _hidable(idx: Index, rs: Runs) -> tuple[list[str], list[str]]:
+    """(прогони плівок, прогони зведених справ) — ті, чиї сторінки ховаються."""
+    film: list[str] = []
+    parts: list[str] = []
+    for n, i in rs.by_name.items():
+        if not i.folder:
+            continue
+        if (idx.folders.get(i.folder) or {}).get("kind") == KIND_FILM:
+            film.append(n)
+        elif is_joined_case(idx, i.folder):
+            parts.append(n)
+    return sorted(film), sorted(parts)
+
+
 def _deps_only(run: str, idx: Index, rs: Runs) -> dict[str, None] | None:
     """Імена залежностей прогону плівки без читання мет (для звірки набору)."""
     info = rs.by_name.get(run)
     if info is None or not info.folder:
         return None
-    rec = idx.folders.get(info.folder) or {}
-    reels = {str(rec.get("reel_key") or "")} | {m["dgs"] for m in rec.get("mirror") or []}
     out: dict[str, None] = {run: None}
-    for reel in reels:
-        if not reel:
-            continue
-        folders = idx.by_reel.get(reel, [])
-        claimants: set[str] = set()
-        for f in folders:
-            r = idx.folders[f]
-            if r.get("kind") in (KIND_CASE, KIND_REELCASE):
-                claimants.add(f)
-            claimants |= set(idx.claimants_of.get(f, []))
-            if r.get("kind") == KIND_FILM:
+    for reel in sorted(_run_reels(idx, info.folder)):
+        for f in _reel_folders(idx, reel):
+            if (idx.folders.get(f) or {}).get("kind") == KIND_FILM:
                 for n in rs.by_folder.get(f, []):
                     out[n] = None
-        for c in claimants:
+        for c in _reel_claimants(idx, reel):
             for n in rs.by_folder.get(c, []):
                 if not rs.by_name[n].superseded:
                     out[n] = None
@@ -1087,7 +1192,7 @@ def _state(*, runs_hint: Iterable[str] | None = None,
         _live_save(data)
         return data
     if runs_hint is not None:
-        film = set(data.get("film") or [])
+        film = _every(data)
         todo = [r for r in runs_hint if r in film]
         stale = [r for r in todo
                  if r not in data["runs"] or not _entry_valid(data["runs"][r], stamps)]
@@ -1115,9 +1220,22 @@ def hidden(run: str) -> frozenset[str] | None:
     except Exception:
         return None
     ent = (data.get("runs") or {}).get(run)
-    if run not in set(data.get("film") or []) or ent is None:
+    if run not in _every(data) or ent is None:
         return None
     return frozenset(ent.get("hidden") or [])
+
+
+def _every(data: dict[str, Any]) -> set[str]:
+    """Прогони, чиї сторінки ховаються: плівки й зведені справи."""
+    return set(data.get("film") or []) | set(data.get("parts") or [])
+
+
+def film_names() -> set[str]:
+    """Прогони плівок (без зведених справ) — з того самого стану, що `hidden_bulk`."""
+    try:
+        return set(_state().get("film") or [])
+    except Exception:
+        return set()
 
 
 def hidden_bulk(names: Iterable[str], stamps: dict[str, str] | None = None
@@ -1128,7 +1246,7 @@ def hidden_bulk(names: Iterable[str], stamps: dict[str, str] | None = None
         data = _state(runs_hint=names, stamps=stamps)
     except Exception:
         return {}
-    film = set(data.get("film") or [])
+    film = _every(data)
     ents = data.get("runs") or {}
     return {n: frozenset(ents[n].get("hidden") or []) for n in names
             if n in film and n in ents}
@@ -1180,18 +1298,15 @@ def claims_on(folder: str | Path, names: list[str], *, exclude: Iterable[str] = 
     want: dict[Any, list[str]] = {}
     reel_of_name: dict[str, tuple[str, Any]] = {}
     for n in names:
-        rf = to_reel(idx, real, n)
+        # кадр теки справи — крізь її заяву до котушки (частина розкладки)
+        rf = _src_coord(idx, real, n)
         reel_of_name[n] = rf
         want.setdefault(rf, []).append(n)
     reels = {rf[0] for rf in want}
     claimants: set[str] = set()
     for reel in reels:
-        for f in idx.by_reel.get(reel, []) or ([real] if reel == "DIR:" + real else []):
-            r = idx.folders[f]
-            if r.get("kind") in (KIND_CASE, KIND_REELCASE) and f != real:
-                claimants.add(f)
-            claimants |= set(idx.claimants_of.get(f, []))
-    claimants |= set(idx.claimants_of.get(real, []))
+        claimants |= _reel_claimants(idx, reel)
+    claimants |= _closure(idx, [real])
     claimants -= skip | {real}
     out: dict[str, list[dict[str, Any]]] = {}
     for c in sorted(claimants):
@@ -1205,13 +1320,15 @@ def claims_on(folder: str | Path, names: list[str], *, exclude: Iterable[str] = 
         for p, rlist in pages.items():
             claim = claim_of(idx, c, p)
             for n in want.get(claim, []) if claim is not None else []:
-                out.setdefault(n, []).append({"dir": crec.get("path") or c, "runs": rlist})
+                out.setdefault(n, []).append({"dir": crec.get("path") or c, "runs": rlist,
+                                              "real": c})
         # заява без прогону — теж заява (для `rest_only`): кадри за межами
         for n, rf in reel_of_name.items():
             if n in out and any(x["dir"] == (crec.get("path") or c) for x in out[n]):
                 continue
             if _claims_frame(idx, c, rf):
-                out.setdefault(n, []).append({"dir": crec.get("path") or c, "runs": []})
+                out.setdefault(n, []).append({"dir": crec.get("path") or c, "runs": [],
+                                              "real": c})
     return out
 
 
@@ -1226,7 +1343,8 @@ def _claims_frame(idx: Index, c: str, rf: tuple[str, Any]) -> bool:
             return _between(a[1], rf[1], b[1])
     for jf in rec.get("join_from") or []:
         if jf.get("real") in idx.folders and jf["first"] and jf["last"]:
-            a, b = to_reel(idx, jf["real"], jf["first"]), to_reel(idx, jf["real"], jf["last"])
+            a = _src_coord(idx, jf["real"], jf["first"])
+            b = _src_coord(idx, jf["real"], jf["last"])
             if a[0] == rf[0] == b[0] and _between(a[1], rf[1], b[1]):
                 return True
     return False
@@ -1247,20 +1365,22 @@ def claimed_names(folder: str | Path, names: list[str]) -> set[str]:
 def touched_runs(*folders: str | Path) -> list[str]:
     """Прогони, чия живість могла змінитись від заяв на кадри цих тек.
 
-    Прогони самих тек і прогони плівок тих самих котушок (інша тека того самого
-    DGS, задеклароване дзеркало): їх стор переписує цілими (`ensure_all(force)`)."""
+    Прогони самих тек, прогони плівок тих самих котушок (інша тека того самого
+    DGS, задеклароване дзеркало) і зведених справ на них (частина, яку забрала
+    склейка): їх стор переписує цілими (`ensure_all(force)`)."""
     idx = index()
     rs = runs(idx)
     out: set[str] = set()
     for f in folders:
         real = folder_of(str(f), idx) or _real(f)
-        rec = idx.folders.get(real) or {}
         out |= set(rs.by_folder.get(real, []))
-        reels = {str(rec.get("reel_key") or "")} | {m["dgs"] for m in rec.get("mirror") or []}
-        for reel in reels - {""}:
-            for x in idx.by_reel.get(reel, []):
+        for reel in _run_reels(idx, real):
+            for x in _reel_folders(idx, reel):
                 if (idx.folders.get(x) or {}).get("kind") == KIND_FILM:
                     out |= set(rs.by_folder.get(x, []))
+            for c in _reel_claimants(idx, reel):
+                if is_joined_case(idx, c):
+                    out |= set(rs.by_folder.get(c, []))
     return sorted(out)
 
 
@@ -1427,12 +1547,17 @@ def audit(*, reel: str = "", series: str = "", examples: int = 20) -> dict[str, 
                             # текст без живого читання, `zhodnoho_tekst_ye`)
                             counts[A_OTHER] += 1
         for no, case_runs in data.case_runs.items():
-            for run in case_runs:
+            for run, stem in case_runs:
                 info = rs.by_name[run]
+                if run not in hidden_of and is_joined_case(idx, info.folder):
+                    got = _hidden_of(run, idx, rs, cache)
+                    hidden_of[run] = got[0] if got is not None else frozenset()
+                live_here = stem not in hidden_of.get(run, frozenset())
                 for v in info.families:
                     k = (no, v)
                     has_text[k] = True
-                    live.setdefault(k, []).append((run, info.folder or "", True))
+                    if live_here:
+                        live.setdefault(k, []).append((run, info.folder or "", True))
         counts[A_CARD] += len(card_frames)
         for k in set(has_text) | set(live):
             if k[0] in card_frames:
@@ -1531,8 +1656,9 @@ def health() -> dict[str, Any]:
 
     idx = index()
     rs = runs(idx)
-    film = sorted(film_runs())
-    out: dict[str, Any] = {"film_runs": len(film)}
+    film_l, parts_l = _hidable(idx, rs)
+    film = sorted(set(film_l) | set(parts_l))
+    out: dict[str, Any] = {"film_runs": len(film_l), "joined_case_runs": len(parts_l)}
     if ST.exists() and film:
         conn = ST.connect(readonly=True)
         try:
@@ -1569,14 +1695,10 @@ def sync(*, reel: str = "", series: str = "", dry_run: bool = False) -> dict[str
     idx = index(fresh=True)
     rs = runs(idx)
     reels = set(_reels_of(idx, reel=reel, series=series))
-    film: list[str] = []
-    for real, rec in idx.folders.items():
-        if rec.get("kind") != KIND_FILM:
-            continue
-        mine = {str(rec.get("reel_key") or "")} | {m["dgs"] for m in rec.get("mirror") or []}
-        if mine & reels:
-            film += rs.by_folder.get(real, [])
-    film = sorted(set(film))
+    film_l, parts_l = _hidable(idx, rs)
+    # прогони плівок і зведених справ (частин, які забрала склейка) цих котушок
+    film = sorted(n for n in set(film_l) | set(parts_l)
+                  if _run_reels(idx, rs.by_name[n].folder or "") & reels)
     legacy = [n for n in film if rs.by_name[n].superseded]
     out: dict[str, Any] = {"dry_run": dry_run, "reels": len(reels), "film_runs": len(film),
                            "superseded_stripped": len(legacy), "indexed": 0,
@@ -1601,7 +1723,19 @@ def sync(*, reel: str = "", series: str = "", dry_run: bool = False) -> dict[str
     from nyshporka.search import store as ST
 
     if ST.exists() and film:
-        out["indexed"] = sum(1 for _ in ST.ensure_all(film, force=True, optimize=False))
+        # Лише застарілі (штамп разом із `|o:` не той, що в сторі): повтор
+        # `--sync` після обриву не переписує вже покладене (рецензія 07.12).
+        from nyshporka.search import decode as D
+
+        conn = ST.connect(readonly=True)
+        try:
+            known = ST.stamps(conn)
+        finally:
+            conn.close()
+        now = D.stamps_of(film)
+        stale = [n for n in film if not now.get(n) or known.get(n) != now[n]]
+        out["fresh"] = len(film) - len(stale)
+        out["indexed"] = sum(1 for _ in ST.ensure_all(stale, optimize=False)) if stale else 0
     return out
 
 
@@ -1645,7 +1779,7 @@ def drop_run(run: str, *, dry_run: bool = False) -> dict[str, Any]:
         if rf[0] not in cache:
             cache[rf[0]] = _compute_reel(rf[0], idx, rs)
         r = cache[rf[0]]
-        alive = [c for c in r.case_runs.get(rf[1], []) if (S.htr_root() / c).is_dir()]
+        alive = [c for c, _stem in r.case_runs.get(rf[1], []) if (S.htr_root() / c).is_dir()]
         if not alive and not _decl_cover(r, rf[1]):
             bare.append(stem)
     if bare:

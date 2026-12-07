@@ -72,10 +72,11 @@ def plivka(space: Path) -> Path:
 
 
 def _part(space: Path, film: Path, spr: str, first: str, last: str, *,
-          read: list[str] | None = None, model: str = "pysar_cyr_v31.pt") -> Path:
+          read: list[str] | None = None, model: str = "pysar_cyr_v31.pt",
+          own_dgs: bool = True) -> Path:
     d = frames(space, f"anrm_211/op3-spr-{spr}", 0)
     dgs = json.loads((film / "_source.json").read_text(encoding="utf-8")).get("dgs") or ""
-    _side(d, shifra=f"ANRM 211-3-{spr}", dgs=dgs,
+    _side(d, shifra=f"ANRM 211-3-{spr}", **({"dgs": dgs} if own_dgs else {}),
           split_from={"dir": str(film.relative_to(space)).replace("\\", "/"),
                       "first": first, "last": last})
     if read is not None:
@@ -515,19 +516,49 @@ def test_viddacha_i_zbirka_ne_berut_plivku_za_spravu(space: Path, plivka: Path) 
     assert "op3-spr-50" in names and "film-005601612" not in names
 
 
-def test_row_schema_kesh_pereibudovuietsia(space: Path, plivka: Path) -> None:
-    """Кеш рядків старої схеми (заглушка `superseded`) — перечитується, а не
-    віддається як є (ROW_SCHEMA 9)."""
+def test_zahlushka_staroi_versii_promakh_keshu(space: Path, plivka: Path) -> None:
+    """Заглушка `{"name", "superseded"}` старої версії (без `case_dir`) — промах
+    кешу: рядок перечитується повним. Схема лишається 8, тож стара й нова версії
+    не перебудовують кеш одна одній."""
+    S.list_cases()
     p = S._runs_cache_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"lib": "", "row_schema": 8, "entries": {
-        "film-005601612": {"stamp": "x", "lib": "", "row": {"name": "film-005601612",
-                                                         "superseded": True}}}}),
-        encoding="utf-8")
+    data = json.loads(p.read_text(encoding="utf-8"))
+    assert data["row_schema"] == S.ROW_SCHEMA == 8
+    ent = data["entries"]["film-005601612"]
+    ent["row"] = {"name": "film-005601612", "superseded": True}   # штамп і lib — справжні
+    p.write_text(json.dumps(data), encoding="utf-8")
     S._RUNS_CACHE = None
     rows = {r["name"]: r for r in S.list_cases()}
     assert rows["film-005601612"]["pages_done"] == 6
-    assert json.loads(p.read_text(encoding="utf-8"))["row_schema"] == S.ROW_SCHEMA == 9
+    row = json.loads(p.read_text(encoding="utf-8"))["entries"]["film-005601612"]["row"]
+    assert row["case_dir"] and row["superseded"] is False
+
+
+def test_runs_cache_tmp_prybyraie_staryi_chuzhyi(space: Path, plivka: Path,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    S.list_cases()
+    p = S._runs_cache_path()
+    old = p.with_name("runs_cache.4242.tmp")
+    young = p.with_name("runs_cache.4343.tmp")
+    other = p.with_name("runs_cache_x.4242.tmp")
+    for f in (old, young, other):
+        f.write_text("{", encoding="utf-8")
+    past = time.time() - S.RUNS_CACHE_TMP_MAX_AGE - 60
+    os.utime(old, (past, past))
+    os.utime(other, (past, past))
+    S._runs_cache_write({}, "")
+    assert not old.exists() and young.exists() and other.exists()
+    # свій недописаний — прибирається при помилці запису
+    mine = p.with_suffix(f".{os.getpid()}.tmp")
+
+    def boom(self: Path, target: Any) -> None:
+        raise OSError("диск зайнятий")
+
+    monkeypatch.setattr(Path, "replace", boom)
+    S._runs_cache_write({}, "")
+    assert not mine.exists()
 
 
 # ── операція ─────────────────────────────────────────────────────────────────
@@ -558,6 +589,48 @@ def test_audyt_klasy_i_sprava_sprava(space: Path, plivka: Path) -> None:
     assert d["store_mismatch"] == 0 or not d["store"]
     # червоний рядок `cases build` бачить пару з цього аудиту
     assert OW.health()["sprava_sprava_pairs"] == 1
+
+
+@pytest.mark.parametrize("own_dgs", [True, False])
+def test_chastyna_zvedena_v_bilshu_spravu_ne_dubliuie(space: Path, plivka: Path,
+                                                      own_dgs: bool) -> None:
+    # Рецензія 07.12 (B2): частину розкладки звели в більшу справу цілою —
+    # дубль op3-spr-50 + op3-spr-530 на тих самих кадрах. Частина без власного
+    # DGS (own_dgs=False): заява склейки йде крізь її split_from до плівки.
+    p50 = _part(space, plivka, "50", "0001.jpg", "0003.jpg",
+                read=["0001.jpg", "0002.jpg", "0003.jpg"], own_dgs=own_dgs)
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg",
+          read=["0001.jpg", "0002.jpg", "0003.jpg"], model="pysar_cyr_v31.pt+diak_v16",
+          own_dgs=own_dgs)
+    dest = frames(space, "anrm_211/op3-spr-530", 0)
+    joined = [f"{i:04d}_s50_{i:04d}.jpg" for i in (1, 2, 3)]
+    for n in joined:
+        (dest / n).write_bytes(b"x")
+    _side(dest, shifra="ANRM 211-3-530",
+          join_from=[{"dir": "data/raw/anrm_211/op3-spr-50", "film": "s50",
+                      "first": "0001.jpg", "last": "0003.jpg"}])
+    _run(space, "op3-spr-530", dest, joined[:2], key="ANRM/211/3/530")
+    side = json.loads((p50 / "_source.json").read_text(encoding="utf-8"))
+    side["joined_into"] = "ANRM/211/3/530"
+    (p50 / "_source.json").write_text(json.dumps(side), encoding="utf-8")
+    _fresh()
+
+    # Писаря частини забрала склейка там, де несе кадр (0001–0002); 0003 — живе
+    assert OW.hidden("op3-spr-50") == {"0001", "0002"}
+    # Дяка склейка не несе — живий цілим (D9)
+    assert OW.hidden("op3-spr-50-diak_v16") == frozenset()
+    # плівка схована на всіх трьох: їх несе частина чи склейка
+    assert OW.hidden("film-005601612") == {"0001", "0002", "0003"}
+    assert OW.hidden("film-005601612-diak_v16") == {"0001", "0002", "0003"}
+    # частина лишається справою: не `plivka`, ключ свій
+    rows = {r["name"]: r for r in S.list_cases()}
+    assert not rows["op3-spr-50"].get("plivka") and rows["op3-spr-50"]["pages_live"] == 1
+    assert S.run_key(rows["op3-spr-50"]) == "ANRM/211/3/50"
+    assert "op3-spr-50" in OW.touched_runs(dest)
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all([r["name"] for r in S.list_cases()]))
+    assert _store_rows("op3-spr-50") == ({"0003"}, 0)
 
 
 def test_drop_run_vidmovliaie(space: Path, plivka: Path) -> None:
