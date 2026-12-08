@@ -3083,7 +3083,7 @@ def test_skleika_bez_shyfry_ne_bere_zaiavu_z_zhurnalu(space: Path, plivka: Path)
     тека не стає справою з заявою на кадри плівки (тільки стара склейка з шифрою)."""
     dest = frames(space, "anrm_211/zbirka", 0)
     (dest / "_join.json").write_text(json.dumps({"frames": 2, "pieces": [
-        {"src": "data\raw\anrm_211\film-005601612", "first": "0001.jpg",
+        {"src": "data\\raw\\anrm_211\\film-005601612", "first": "0001.jpg",
          "last": "0002.jpg", "label": "005601612"}]}), encoding="utf-8")
     _run(space, "zbirka", dest, ["0001_005601612_0001.jpg", "0002_005601612_0002.jpg"])
     _fresh()
@@ -3145,3 +3145,53 @@ def test_kesh_zahlushky_z_kliuchem_ne_pererakhovuietsia(space: Path, plivka: Pat
          key="ANRM/211/3/film005601612")
     _fresh()
     _povtor_bez_pererakhunku(["be-film-005601612", "film-005601612", "op3-spr-50"])
+
+
+def test_bind_z_inshoho_protsesu_ne_zapechatuie_staryi_kliuch(space: Path, plivka: Path) -> None:
+    """Рецензія 08.12, коло 2, п. 1: довгий процес уже прочитав прив'язки, інший
+    процес робить `cases bind`. Кеш прив'язок тримався за шлях — новий штамп
+    `overrides.json` лягав на диск зі старим схованим."""
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    _dosylka(space, "50", ["0002.jpg", "0003.jpg"])
+    _fresh()
+    assert OW.hidden("sektor-50") == {"0002"}
+    from nyshporka.cases import resolve as R
+
+    R.run_binds()
+    p = R.overrides_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+    data.setdefault("runs", {})["sektor-50"] = {"key": "ANRM/211/3/77"}
+    p.write_text(json.dumps(data), encoding="utf-8")   # «інший процес»
+    OW.forget()
+    S._RUNS_CACHE = None
+    OW.hidden("sektor-50")                              # довгий процес
+    R.load_overrides.cache_clear()                      # новий процес
+    R._run_overrides.cache_clear()
+    OW.forget()
+    S._RUNS_CACHE = None
+    S._META_MEMO.clear()
+    new_proc = OW.hidden("sektor-50")
+    OW.touch("тест")
+    OW.forget()
+    assert new_proc == OW.hidden("sektor-50")
+
+
+def test_zahlushka_holos_bez_kliucha_zakhyshchenyi_za_shyfroiu(space: Path, plivka: Path) -> None:
+    """Рецензія 08.12, коло 2, п. 2: голос заглушки без `case_key` у меті —
+    захист за шифрою теки, як і в голосу з ключем."""
+    _part(space, plivka, "50", "0001.jpg", "0002.jpg", read=["0001.jpg", "0002.jpg"])
+    whole = frames(space, "bess_early/anrm_211/film-005601612", 4)
+    _side(whole, dgs="005601612", shifra="ANRM 211-3-film005601612")
+    _run(space, "be-film-005601612", whole, _names(4), model="pysar_cyr_v29.pt")
+    _fresh()
+    key = OW._stub_key(OW.runs().by_name["be-film-005601612"],
+                       OW.index().folders[OW.folder_of(str(whole), OW.index())])
+    assert key
+    assert "0001" in (OW.hidden("be-film-005601612") or set())
+    pf = OW._pagestore_file(key)
+    pf.parent.mkdir(parents=True, exist_ok=True)
+    pf.write_text(json.dumps({"key": key, "pages": {"0001.jpg": {"surnames": ["Петров"]}}}),
+                  encoding="utf-8")
+    _fresh()
+    assert "0001" not in (OW.hidden("be-film-005601612") or set())

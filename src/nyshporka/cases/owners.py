@@ -1904,6 +1904,12 @@ def _align_reel(reel: str, out: _Reel, idx: Index, rs: Runs) -> None:
                     out.align_off[(f, v)] = out.align_off.get((f, v), True) and hide
 
 
+def _stub_key(info: RunInfo, rec: dict[str, Any]) -> str:
+    """Ключ заглушки для захисту: ключ прогону, а без нього — з шифри теки
+    (голос без `case_key` у меті — та сама тека, той самий захист)."""
+    return info.key or (_canon_key(str(rec.get("shifra") or "")) if rec.get("shifra") else "")
+
+
 def _cover_not_older(r: _Reel, no: Any, info: RunInfo, rs: Runs) -> set[str]:
     """Родини кадру, які несе читання справи не старше за голос плівки `info`
     (та сама лінія, версія ≥) — для плівки-заглушки (`stub_film`)."""
@@ -1999,10 +2005,11 @@ def _hidden_base(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
     rank = (rec.get("rank", 1), _neg(_updated_ts(info)), run)
     stub = bool(rec.get("stub_film"))
     prot: set[str] = set()
-    if stub and info.key:
+    skey = _stub_key(info, rec) if stub else ""
+    if skey:
         # Заглушка була досилкою й жила цілою: сторінка, про яку щось знає
         # сховище сторінок чи канон під її ключем, не ховається (`_protected`).
-        prot, pdeps = _protected(info.key)
+        prot, pdeps = _protected(skey)
         deps.update(pdeps)
     for page in _pages(run):
         if page in cards:
@@ -2069,11 +2076,25 @@ def _reel_fp(idx: Index, reel: str) -> str:
     return got
 
 
-def _ovr_sig() -> str:
-    """Штамп ручних прив'язок (`overrides.json`): `cases bind` міняє ключ прогону."""
-    from nyshporka.cases.resolve import overrides_path
+#: Останній штамп `overrides.json`, який бачив цей процес.
+_OVR_SEEN: str | None = None
 
-    return _file_sig(overrides_path())
+
+def _ovr_sig() -> str:
+    """Штамп ручних прив'язок (`overrides.json`): `cases bind` міняє ключ прогону.
+
+    Файл змінився (зокрема `cases bind` з ІНШОГО процесу) — кеші прив'язок цього
+    процесу скидаються: вони тримаються за шлях, не за вміст, і `runs()` узяв би
+    старі ключі під новим штампом (рецензія 08.12, коло 2, п. 1)."""
+    global _OVR_SEEN
+    from nyshporka.cases import resolve as R
+
+    sig = _file_sig(R.overrides_path())
+    if _OVR_SEEN is not None and sig != _OVR_SEEN:
+        R.load_overrides.cache_clear()
+        R._run_overrides.cache_clear()
+    _OVR_SEEN = sig
+    return sig
 
 
 def _root_sig() -> str:
@@ -2249,9 +2270,12 @@ def _deps_only(run: str, idx: Index, rs: Runs) -> dict[str, None] | None:
     if not reels:
         return None
     out: dict[str, None] = {run: None}
-    if info.folder and (idx.folders.get(info.folder) or {}).get("stub_film") and info.key             and not info.superseded:
-        for dn in _protected_dep_names(info.key):
-            out[dn] = None
+    frec = (idx.folders.get(info.folder) or {}) if info.folder else {}
+    if frec.get("stub_film") and not info.superseded:
+        skey = _stub_key(info, frec)
+        if skey:
+            for dn in _protected_dep_names(skey):
+                out[dn] = None
     for reel in sorted(reels):
         for f in _reel_folders(idx, reel):
             if (idx.folders.get(f) or {}).get("kind") == KIND_FILM:
