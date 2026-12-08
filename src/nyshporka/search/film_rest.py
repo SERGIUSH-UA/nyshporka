@@ -24,8 +24,21 @@ import contextlib
 import re
 from typing import Any
 
-#: «211-1-29», «211-1/33 (cont.)» — шифра групи каталогу FS без архіву.
-_REF_RE = re.compile(r"^\s*(\d+[a-zа-я]?)[-/](\w+)[-/](\w+)")
+#: «211-1-29», «211-1/33 (cont.)», «Volume 211-1-43» — шифра групи каталогу FS без
+#: архіву. Префікс «Volume» каталог ставить частині груп ANRM (211-1-43 на плівці
+#: 005598042): без нього група випадала, і справа здавалась удвічі меншою.
+_REF_RE = re.compile(r"^\s*(?:vol(?:ume)?\.?\s*)?(\d+[a-zа-я]?)[-/](\w+)[-/](\w+)", re.I)
+
+
+#: група на кілька томів: «Volume 211-1/37 (cont.)-39», «211-1-65-66_1835-1837» — хвіст
+#: після шифри першого тому.
+_MULTI_RE = re.compile(r"^\s*(?:\(cont\.?\)?)?\s*-\s*\d", re.I)
+
+
+def multi_volume(ref: str) -> bool:
+    """Група каталогу охоплює кілька томів: її розмір першому тому не належить."""
+    m = _REF_RE.match(ref or "")
+    return bool(m and _MULTI_RE.match((ref or "")[m.end():]))
 
 
 def _ref_key(repo: str, ref: str) -> str:

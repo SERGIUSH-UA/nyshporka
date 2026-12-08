@@ -529,6 +529,8 @@ def text_grep(a: TextGrepArgs) -> Envelope:
         with S.one_listing():
             scope = T.scope_runs(a.case)
             rest = FR.film_rest(scope)
+            # ✂ Вирізки: справа прочитана не цілком за розміром на FS (`povnota`).
+            pv = _povnota(scope)
     except ValueError as exc:
         return fail(str(exc))
     runs = [r["name"] for r in scope["rows"]]
@@ -587,6 +589,7 @@ def text_grep(a: TextGrepArgs) -> Envelope:
                         a.case, zero=zero)
     if rest:
         env.warn("film_rest", FR.note(rest), level=ALERT)
+    _warn_povnota(env, pv, a.case, data["coverage"])
     if skipped_layers:
         env.warn("layers_first_page", "шари файлів (канон, описи, нотатки) показано лише на "
                                       "першій сторінці видачі — тут гортається декод")
@@ -806,7 +809,33 @@ def text_voices(a: TextVoicesArgs) -> Envelope:
 class TextCoverageArgs(BaseModel):
     case: str = Field(default="", description="справа, фонд («DAHMO/230») або порожньо — усе")
     unsearched: bool = Field(default=False, description="лише прочитані, але ще не шукані")
+    vyrizky: bool = Field(default=False, description="лише справи, прочитані не цілком за "
+                          "розміром справи на FS (вирізки)")
     limit: int = Field(default=300, ge=1, le=5000)
+
+
+def _povnota(scope: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Повнота справ області; помилка — порожньо (пересторога не валить пошук)."""
+    from nyshporka.search import povnota as PV
+
+    try:
+        return PV.for_scope(scope)
+    except Exception:
+        return {}
+
+
+def _warn_povnota(env: Envelope, pv: dict[str, dict[str, Any]], case: str,
+                  cov: dict[str, Any] | None) -> None:
+    """Один червоний рядок, лише коли в області є вирізки (`povnota.note`)."""
+    from nyshporka.search import povnota as PV
+
+    part = {k: v for k, v in pv.items() if v.get("state") == "part"}
+    if cov is not None and pv:
+        cov["povnota"] = {"part": part,
+                          "unknown": sorted(k for k, v in pv.items() if v.get("state") == "unknown")}
+    msg = PV.note(part, case)
+    if msg:
+        env.warn("vyrizky", msg, level=ALERT)
 
 
 @op("text.coverage", summary="Кадри → прочитано → у сторі → чим шукали → скільки бачило око",
@@ -817,7 +846,7 @@ def text_coverage(a: TextCoverageArgs) -> Envelope:
     from nyshporka.search import textops as T
     from nyshporka.search import trace as TRACE
 
-    res = T.coverage(a.case, unsearched=a.unsearched, limit=a.limit)
+    res = T.coverage(a.case, unsearched=a.unsearched, vyrizky=a.vyrizky, limit=a.limit)
     env = ok(res)
     if TRACE._own_path() is None:
         # 🔴 Слід пошуку — властивість роду й лежить у проєкті. З кореня Майстерні
@@ -1059,6 +1088,8 @@ def text_find(a: TextFindArgs) -> Envelope:
         from nyshporka.search import film_rest as FR
 
         env.warn("film_rest", FR.note(list(led["film_rest"])), level=ALERT)
+    if led.get("povnota"):
+        _warn_povnota(env, dict(led["povnota"]), scope if isinstance(scope, str) else "", None)
     if a.since:
         env.warn("since_scope",
                  f"область — прочитане від {a.since}: справ {len(scope) if isinstance(scope, list) else 1}",

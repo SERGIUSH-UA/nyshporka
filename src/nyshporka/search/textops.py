@@ -663,8 +663,8 @@ def voices(scope: str, page: str, *, lines: tuple[int, int] | None = None
 
 
 # ── покриття ─────────────────────────────────────────────────────────────────
-def coverage(scope: str = "", *, unsearched: bool = False, limit: int = 300
-             ) -> dict[str, Any]:
+def coverage(scope: str = "", *, unsearched: bool = False, vyrizky: bool = False,
+             limit: int = 300) -> dict[str, Any]:
     """Кадри → прочитано → у сторі → чим шукали → скільки бачило око.
 
     🔴 П'ять чисел, і всі з різних джерел: кадри й прочитане — з реєстру справ,
@@ -729,13 +729,31 @@ def coverage(scope: str = "", *, unsearched: bool = False, limit: int = 300
         if unsearched and (not runs or searched or item["fuzzy_stage"] not in ("", "none")):
             continue
         out.append(item)
+    # ✂ Розмір справи на FS (`povnota`): «прочитано» вище міряє від наших кадрів, і
+    # вирізка сіл виглядає там цілою справою. Лише для прочитаних — непрочитане й
+    # так видно; без області — лише з `--vyrizky` (весь реєстр — тисячі ключів).
+    if scope or vyrizky:
+        from nyshporka.search import povnota as PV
+
+        pv: dict[str, dict[str, Any]] = {}
+        with contextlib.suppress(Exception):
+            pv = PV.povnota([x["key"] for x in out if x["runs"]],
+                            {x["key"]: x["decoded"] for x in out})
+        from nyshporka.search import film_rest as FR
+
+        for x in out:
+            x["fs"] = pv.get(FR._norm_key(x["key"])) if x["key"] else None
+        if vyrizky:
+            out = [x for x in out if (x.get("fs") or {}).get("state") == "part"]
     total = {"cases": len(out), "frames": sum(x["frames"] for x in out),
              "decoded": sum(x["decoded"] for x in out),
              "with_runs": sum(1 for x in out if x["runs"]),
              "in_store": sum(1 for x in out if x["runs"] and x["in_store"] == x["runs"]),
              "searched": sum(1 for x in out if x["searched"] or x["fuzzy_stage"] not in ("", "none")),
-             "eye_touched": sum(1 for x in out if x["eye_noted"])}
-    return {"scope": scope, "unsearched": unsearched, "total": total,
+             "eye_touched": sum(1 for x in out if x["eye_noted"]),
+             "vyrizky": sum(1 for x in out if (x.get("fs") or {}).get("state") == "part"),
+             "fs_unknown": sum(1 for x in out if (x.get("fs") or {}).get("state") == "unknown")}
+    return {"scope": scope, "unsearched": unsearched, "vyrizky": vyrizky, "total": total,
             "cases": out[:limit], "truncated": max(0, len(out) - limit)}
 
 
@@ -887,6 +905,7 @@ def find(q: str, scope: str | Sequence[str] = "", *, thresh: int = 78, limit: in
                              family=family, with_terms=with_terms, narrow=narrow, run=run)
         empty: list[str] = []
         rest: list[dict[str, Any]] = []
+        pv: dict[str, dict[str, Any]] = {}
         if scope and not run:
             from nyshporka.search import film_rest as FR
 
@@ -895,11 +914,17 @@ def find(q: str, scope: str | Sequence[str] = "", *, thresh: int = 78, limit: in
                 if not isinstance(scope, str):
                     empty = list(sc.get("empty_parts") or [])
                 rest = FR.film_rest(sc)
+                with contextlib.suppress(Exception):
+                    from nyshporka.search import povnota as PV
+
+                    pv = {k: v for k, v in PV.for_scope(sc).items() if v.get("state") == "part"}
     if isinstance(res.get("ledger"), dict):
         if empty:
             res["ledger"]["empty_parts"] = empty
         if rest:
             res["ledger"]["film_rest"] = rest
+        if pv:
+            res["ledger"]["povnota"] = pv
     return res
 
 

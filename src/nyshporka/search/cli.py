@@ -467,24 +467,35 @@ def voices_cmd(
 def coverage_cmd(
     case: str = typer.Option("", "--case", help="справа, фонд або порожньо — усе"),
     unsearched: bool = typer.Option(False, "--unsearched", help="лише прочитані, але не шукані"),
+    vyrizky: bool = typer.Option(False, "--vyrizky",
+                                 help="лише вирізки: прочитано не цілком за розміром справи на FS"),
     limit: int = typer.Option(300, "--limit", help="скільки показати"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
-    """Кадри → прочитано → у сторі → чим шукали → скільки бачило око."""
+    """Кадри → прочитано → у сторі → чим шукали → скільки бачило око.
+
+    Колонка «за FS» — прочитано з розміру справи на FamilySearch (реєстр опису,
+    знімок каталогу простору, групи на плівках): ✂ — вирізка, «?» — розміру не знає
+    жодне джерело."""
     from rich.table import Table
 
     from nyshporka import ops as O
 
-    env = O.call("text.coverage", {"case": case, "unsearched": unsearched, "limit": limit})
+    env = O.call("text.coverage", {"case": case, "unsearched": unsearched, "vyrizky": vyrizky,
+                                    "limit": limit})
     if _answer(env, as_json):
         return
     d = env.data
     t = Table(show_header=True, header_style="bold")
-    for col in ("справа", "кадрів", "прочитано", "у сторі", "шукали", "око"):
+    for col in ("справа", "кадрів", "прочитано", "за FS", "у сторі", "шукали", "око"):
         t.add_column(col, justify="right" if col != "справа" else "left")
+
+    from nyshporka.search.povnota import cell as fs_cell
+
     for c in d["cases"]:
         searched = c["searched"][0]["when"] if c["searched"] else (c["fuzzy_stage"] or "—")
         t.add_row(c["shifra"] or c["key"], str(c["frames"]), str(c["decoded"]),
+                  fs_cell(c.get("fs")),
                   f"{c['in_store']}/{c['runs']}", str(searched),
                   f"{c['eye_noted']}" + (f" ({c['eye_full']} повн.)" if c["eye_full"] else ""))
     console.print(t)
@@ -492,7 +503,9 @@ def coverage_cmd(
     console.print(f"[muted]справ {tot['cases']} · кадрів {tot['frames']} · прочитано "
                   f"{tot['decoded']} стор. · з прогонами {tot['with_runs']} · у сторі повністю "
                   f"{tot['in_store']} · шукали {tot['searched']} · око торкалось "
-                  f"{tot['eye_touched']}[/muted]")
+                  f"{tot['eye_touched']}"
+                  + (f" · ✂ вирізок {tot['vyrizky']} · розмір на FS невідомий {tot['fs_unknown']}"
+                     if (tot.get("vyrizky") or tot.get("fs_unknown")) else "") + "[/muted]")
     _notes(env)
 
 
