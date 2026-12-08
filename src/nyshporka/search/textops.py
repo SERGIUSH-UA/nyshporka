@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from nyshporka.search import store as ST
-from nyshporka.utils.exif import is_upside_down, upright
+from nyshporka.utils.exif import engine_base
 
 _DIGITS = re.compile(r"\d+")
 
@@ -331,11 +331,12 @@ def engine_frame(run: str, page: str, *, online: bool = False) -> dict[str, Any]
         src, orient, frame_source = got
         frame = str(src)
         with Image.open(src) as raw:
-            # 🔴 Кадр із міткою «догори ногами» рушій бачив повернутим (так його
-            # готує стискач хмари, `utils.exif`), і рамки лежать у координатах
+            # 🔴 Кадр із міткою EXIF рушій бачив повернутим (так його готує
+            # стискач хмари, `utils.exif`), і рамки лежать у координатах
             # повернутого. Сирий кадр давав кроп із протилежного кута аркуша.
-            flip = is_upside_down(raw)
-            base = upright(raw.convert("RGB"), flip)
+            # Мітку «на боці» (5–8) старі прогони читали сирою — вирішує
+            # геометрія рушія (`engine_base`).
+            base = engine_base(raw, int(orient or 0), size)
     else:
         # 🔴 Справа-PDF: хмарний прогін розгортав PDF у кадри на орендованому
         # боксі, тож кадрів на диску немає, а `page.view` ту саму сторінку

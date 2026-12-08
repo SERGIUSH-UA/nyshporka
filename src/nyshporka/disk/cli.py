@@ -89,12 +89,16 @@ def offload_cmd(
     case: str = typer.Argument(..., help="тека справи (або шифра, якщо тека в неї одна)"),
     restore: str = typer.Option(..., "--restore", help="де лежить копія кадрів"),
     apply: bool = typer.Option(False, "--apply", help="справді зняти"),
+    z_dzherela: bool = typer.Option(False, "--z-dzherela",
+                                    help="копія — саме джерело (--restore перекачає кадри з FS, "
+                                         "архіву чи Commons): знімати й теку за лінком"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
     """Зняти прочитані кадри справи: лише ті, що прочитав власний прогін цієї теки."""
     from nyshporka import ops as O
 
-    env = O.call("disk.offload", {"case": case, "restore": restore, "apply": apply})
+    env = O.call("disk.offload", {"case": case, "restore": restore, "apply": apply,
+                                  "z_dzherela": z_dzherela})
     if _answer(env, as_json):
         return
     d = env.data or {}

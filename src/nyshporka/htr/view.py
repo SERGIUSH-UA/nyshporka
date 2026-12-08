@@ -96,18 +96,19 @@ def _open_rotated(src: Path, orient: int) -> Any:
     return im
 
 
-def _open_run_scan(src: Path, orient: int) -> Any:
+def _open_run_scan(src: Path, orient: int, size: Any = None) -> Any:
     """Скан сторінки прогону, повернутий так, як його читав раннер.
 
-    Кадр із міткою «догори ногами» спершу повертається на 180° — так його
-    бачив рушій (`utils.exif`), і в тих координатах лежать рамки.
+    Кадр із міткою «догори ногами» спершу повертається на 180°, «на боці» —
+    за міткою, якщо так його бачив рушій (`utils.exif.engine_base`, вирішує
+    геометрія `size`), і в тих координатах лежать рамки.
     """
     from PIL import Image
 
-    from nyshporka.utils.exif import is_upside_down, upright
+    from nyshporka.utils.exif import engine_base
 
     with Image.open(src) as raw:
-        im = upright(raw.convert("RGB"), is_upside_down(raw))
+        im = engine_base(raw, int(orient or 0), size)
     return turn(im, orient)
 
 
@@ -176,8 +177,10 @@ def _page_image(run: str, page: str) -> Any:
 
     got = S.resolve_scan(run, page)
     if got is not None:
+        from nyshporka.search.textops import _geometry_size
+
         src, orient = got
-        return _open_run_scan(src, orient)
+        return _open_run_scan(src, orient, _geometry_size(run, page))
     im, orient, _pdf, _index = pdf_page(run, page)
     return turn(im, orient)
 

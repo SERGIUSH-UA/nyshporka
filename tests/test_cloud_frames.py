@@ -455,7 +455,7 @@ def test_upside_down_frames_are_named_and_want_a_copy_even_when_light(tmp_path: 
     assert rep.as_dict()["upside_down_count"] == 1
     plain = tmp_path / "plain"
     plain.mkdir()
-    _upside_jpeg(plain / "0001.jpg", exif=6)          # 90° — справа рушія, не наша
+    _jpeg(plain / "0001.jpg")
     assert F.check_frames(plain).upside_down == [] and not F.check_frames(plain).heavy
 
 
@@ -486,6 +486,101 @@ def test_a_cache_shrunk_without_the_turn_is_rebuilt(tmp_path: Path) -> None:
     again = F.shrink(src, dst, target_h=60, on_line=lines.append)
     assert (again.done, again.skipped, again.flipped) == (1, 0, 1)
     assert _dark_at_bottom(dst / "0001.jpg")
-    assert any("догори ногами" in s for s in lines), lines
+    assert any("неповернутими" in s for s in lines), lines
     # повторний виклик кеш уже приймає
     assert F.shrink(src, dst, target_h=60).skipped == 1
+
+
+# ── кадри на боці (мітка EXIF Orientation = 5–8) ─────────────────────────────
+# ДАВіО ф.480, 08.12.2026: рушій без `--orient-check` читає кадр як лежить, і
+# кадр із міткою 6/8 давав ПОРОЖНЮ сторінку — 5 346 із 32 066 сторінок.
+def _corner(path: Path) -> tuple[int, int]:
+    """Де темний квадрат-маркер: (0|1 по ширині, 0|1 по висоті)."""
+    with Image.open(path) as im:
+        g = im.convert("L")
+        w, h = g.size
+        pts = {(x, y): g.getpixel((2 + x * (w - 5), 2 + y * (h - 5))) for x in (0, 1) for y in (0, 1)}
+    dark = [k for k, v in pts.items() if v < 80]
+    assert len(dark) == 1, pts
+    return dark[0]
+
+
+def _marked(path: Path, tag: int) -> Path:
+    """Книжковий аркуш із маркером угорі ліворуч, знятий так, що переглядач за
+    міткою `tag` показує його рівно: пікселі — аркуш, повернутий назад."""
+    from PIL import ImageDraw
+
+    from nyshporka.utils.exif import turn_by_tag
+
+    page = Image.new("RGB", (60, 90), "white")
+    ImageDraw.Draw(page).rectangle([0, 0, 14, 14], fill="black")
+    inverse = {3: 3, 6: 8, 8: 6}[tag]        # пікселі = аркуш, повернутий навпаки
+    raw = turn_by_tag(page, inverse)
+    tags = Image.Exif()
+    tags[0x0112] = tag
+    raw.save(path, "JPEG", quality=95, exif=tags)
+    _age(path, 3600)
+    return path
+
+
+@pytest.mark.parametrize("tag", [6, 8])
+def test_sideways_frames_are_named_and_want_a_copy_even_when_light(tmp_path: Path, tag: int) -> None:
+    _jpeg(tmp_path / "0001.jpg")
+    _marked(tmp_path / "0002.jpg", tag)
+    rep = F.check_frames(tmp_path)
+    assert rep.sideways == ["0002.jpg"] and rep.upside_down == [] and rep.bad == []
+    assert rep.heavy, "легка справа з кадром на боці мусить їхати копією"
+    assert rep.as_dict()["sideways_count"] == 1
+
+
+@pytest.mark.parametrize("tag", [3, 6, 8])
+def test_shrink_turns_tagged_frames_upright(tmp_path: Path, tag: int) -> None:
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir()
+    _marked(src / "0001.jpg", tag)
+    _jpeg(src / "0002.jpg")
+    got = F.shrink(src, dst, target_h=90)
+    assert (got.flipped, got.turned) == ((1, 0) if tag == 3 else (0, 1))
+    assert got.landscape == 0, "кадр на боці за міткою — не ландшафт"
+    with Image.open(dst / "0001.jpg") as out:
+        assert out.height > out.width
+        assert int(out.getexif().get(0x0112, 1) or 1) == 1, "копія без мітки"
+    assert _corner(dst / "0001.jpg") == (0, 0), "маркер мав бути вгорі ліворуч"
+    fp = json.loads((dst / F.FINGERPRINT_FILE).read_text(encoding="utf-8"))
+    assert fp.get("upright") == F.UPRIGHT_MARK
+
+
+def test_rotate_landscape_does_not_turn_a_sideways_tagged_frame_twice(tmp_path: Path) -> None:
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir()
+    _marked(src / "0001.jpg", 8)
+    got = F.shrink(src, dst, target_h=90, rotate_landscape=True)
+    assert (got.turned, got.rotated) == (1, 0)
+    assert _corner(dst / "0001.jpg") == (0, 0)
+
+
+def test_a_cache_turned_only_upside_down_is_rebuilt_for_sideways(tmp_path: Path) -> None:
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir()
+    _marked(src / "0001.jpg", 6)
+    F.shrink(src, dst, target_h=90)
+    # кеш до 08.12.2026: позначка 1 («лише догори ногами»), кадр на боці сирий
+    with Image.open(src / "0001.jpg") as raw:
+        raw.convert("L").save(dst / "0001.jpg", "JPEG")
+    fp = json.loads((dst / F.FINGERPRINT_FILE).read_text(encoding="utf-8"))
+    fp["upright"] = F.UPRIGHT_MARK_FLIP_ONLY
+    (dst / F.FINGERPRINT_FILE).write_text(json.dumps(fp), encoding="utf-8")
+    again = F.shrink(src, dst, target_h=90)
+    assert (again.done, again.turned) == (1, 1)
+    assert _corner(dst / "0001.jpg") == (0, 0)
+
+
+def test_an_upside_down_only_cache_from_before_is_still_accepted(tmp_path: Path) -> None:
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir()
+    _marked(src / "0001.jpg", 3)
+    F.shrink(src, dst, target_h=90)
+    fp = json.loads((dst / F.FINGERPRINT_FILE).read_text(encoding="utf-8"))
+    fp["upright"] = F.UPRIGHT_MARK_FLIP_ONLY
+    (dst / F.FINGERPRINT_FILE).write_text(json.dumps(fp), encoding="utf-8")
+    assert F.shrink(src, dst, target_h=90).skipped == 1
