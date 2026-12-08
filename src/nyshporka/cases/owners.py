@@ -1653,7 +1653,8 @@ def _align_reel(reel: str, out: _Reel, idx: Index, rs: Runs) -> None:
     (`NOT_POORER`) і про сторінку читача сховище сторінок нічого не знає
     (`AL_READER`). Інакше:
     - запис із `prefer: "reader"` (до кроку Б плівку тут ховав читач): ховається
-      сторінка P (`AL_PART`), крім сторінки з записом сховища — тоді обидві;
+      сторінка P (`AL_PART`), крім сторінки з власним записом сховища (ім'я,
+      якого немає в читача) — тоді обидві;
     - запис без `prefer` (під ключем уже жила частина): живуть обидві (`AL_BOTH`).
     Нерозібрана версія — обидві (`AL_UNPARSED`); інші лінії не чіпаються.
 
@@ -1674,6 +1675,14 @@ def _align_reel(reel: str, out: _Reel, idx: Index, rs: Runs) -> None:
             out.deps[n] = _meta_stamp(n)
         pset = set(parts)
         rpages = {n: {stem_of(p) for p in _pages(n)} for n in readers}
+        # Запис сховища — за іменем сторінки під ключем справи. Читач і частина
+        # під тим самим ключем часто мають ті самі імена («0434»): такий запис
+        # не розрізняє сторінок і належить читачеві (він жив тут до частини).
+        # Частину він не захищає (рецензія кроку Б, п. 2: 005783105 ↔ 134/2/745).
+        rst = {x.casefold() for n in readers for x in rpages[n]}
+
+        def part_prot(st: str) -> bool:
+            return st.casefold() in prot and st.casefold() not in rst
         for f, s in sorted(rec.table.items()):
             cands = [(p, st) for p, st in out.case_runs.get(f, []) if p in pset]
             for r in readers:
@@ -1692,7 +1701,7 @@ def _align_reel(reel: str, out: _Reel, idx: Index, rs: Runs) -> None:
                 if vp > vr and s.casefold() not in prot and not_poorer(tp, tr):
                     verdict = AL_READER
                     out.align_hide.add((r, s))
-                elif rec.prefer and pst.casefold() not in prot:
+                elif rec.prefer and not part_prot(pst):
                     verdict = AL_PART
                     out.align_hide.add((p, pst))
                 else:
@@ -1711,7 +1720,7 @@ def _align_reel(reel: str, out: _Reel, idx: Index, rs: Runs) -> None:
                 fams = rs.by_name[p].families & rfam
                 if not fams:
                     continue
-                hide = rec.prefer and pst.casefold() not in prot
+                hide = rec.prefer and not part_prot(pst)
                 if hide:
                     out.align_hide.add((p, pst))
                 for v in fams:

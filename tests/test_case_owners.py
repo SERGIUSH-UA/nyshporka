@@ -2688,3 +2688,32 @@ def test_krok_b_chastyna_poza_promizhkom_dubl_z_shyfroiu(space: Path) -> None:
     d = OW.audit()
     assert d["classes"][OW.A_TWO] == 2                # к.3, к.4: частина + читач
     assert d["classes"][OW.A_ODYN] == 2               # к.1, к.2: частина (читача сховано)
+
+
+
+@pytest.mark.parametrize("reader_has_name", [False, True])
+def test_krok_b_zapys_skhovyshcha_spilnoho_imeni_nalezhyt_chytachevi(
+        space: Path, reader_has_name: bool) -> None:
+    """Рецензія кроку Б, п. 2 (005783105 ↔ 134/2/745): запис сховища — за іменем
+    сторінки під ключем справи. Коли читач має сторінку з тим самим ім'ям, що й
+    частина («0002»), запис належить читачеві: частину він не захищає — вона
+    ховається і на кадрі таблиці (к.2), і поза таблицею (к.4). Ім'я лише частини —
+    її власний запис: тоді частина жива."""
+    _krok_b(space, reader_model="pysar_cyr_v31.pt",
+            align={"1": "frame_0002", "2": "frame_0003", "3": "frame_0004"})
+    if reader_has_name:
+        out = space / "reports/htr/anrm_134_2_448"
+        meta = json.loads((out / "_htr_meta.json").read_text(encoding="utf-8"))
+        for st in ("0002", "0004"):
+            _txt(space, "anrm_134_2_448", st, 10)
+            meta["pages"][f"{st}.jpg"] = {"lines": 1}
+        (out / "_htr_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    pf = OW._pagestore_file(K448)
+    pf.parent.mkdir(parents=True, exist_ok=True)
+    pf.write_text(json.dumps({"key": K448, "pages": {}, "records": [
+        {"scans": ["0002.jpg"]}, {"scans": ["0004.jpg"]}]}), encoding="utf-8")
+    _fresh()
+    if reader_has_name:
+        assert OW.hidden("p448") == ALL_P
+    else:
+        assert OW.hidden("p448") == {"0001", "0003"}
