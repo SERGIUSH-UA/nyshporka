@@ -2986,3 +2986,35 @@ def test_storinka_z_kropom_kanonu_ne_khovaietsia(space: Path, plivka: Path) -> N
         ensure_ascii=False), encoding="utf-8")
     _fresh()
     assert OW.hidden("sektor-50") == {"0002"}
+
+
+def test_pokhodzhennia_z_mikrofilma_ne_inshyi_rolyk(space: Path, plivka: Path) -> None:
+    """Аудит 08.12: справа, склеєна з мікрофільма (MF, 7 цифр), для котушки DGS —
+    походження невідоме, а не «інший ролик»: мікрофільм буває тією самою плівкою
+    за давньою нумерацією FS. Справа з іншої DGS-котушки — «інший ролик», як було."""
+    mf = frames(space, "anrm_211/fsfilm_2328630", 3)
+    _side(mf, film="2328630")
+    d = frames(space, "anrm_211/op19-spr-16", 0)
+    _side(d, shifra="ANRM 211-19-16",
+          join_from=[{"dir": "data/raw/anrm_211/fsfilm_2328630", "film": "2328630",
+                      "first": "0001.jpg", "last": "0003.jpg"}])
+    names = [f"{i:04d}_2328630_{i:04d}.jpg" for i in (1, 2, 3)]
+    for n in names:
+        (d / n).write_bytes(b"x")
+    _run(space, "op19-spr-16", d, names, key="ANRM/211/19/16")
+    other = frames(space, "anrm_211/film-005601613", 3)
+    _side(other, dgs="005601613", shifra="ANRM 211-3-film005601613")
+    d2 = frames(space, "anrm_211/op3-spr-90", 0)
+    _side(d2, shifra="ANRM 211-3-90",
+          join_from=[{"dir": "data/raw/anrm_211/film-005601613", "film": "005601613",
+                      "first": "0001.jpg", "last": "0003.jpg"}])
+    names2 = [f"{i:04d}_005601613_{i:04d}.jpg" for i in (1, 2, 3)]
+    for n in names2:
+        (d2 / n).write_bytes(b"x")
+    _run(space, "op3-spr-90", d2, names2, key="ANRM/211/3/90")
+    _fresh()
+    idx = OW.index()
+    rs = OW.runs(idx)
+    assert OW._provenance(idx, rs, "op19-spr-16", "DGS:005601612") == OW.PROV_NEVIDOMO
+    assert OW._provenance(idx, rs, "op3-spr-90", "DGS:005601612") == OW.PROV_INSHYI
+    assert OW._provenance(idx, rs, "op19-spr-16", "MF:2328630") == OW.PROV_TSEI

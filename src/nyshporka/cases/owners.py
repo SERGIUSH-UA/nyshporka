@@ -2697,6 +2697,13 @@ def _provenance(idx: Index, rs: Runs, run: str, reel: str) -> str:
         got = {x for x in _run_reels(idx, info.folder) if not x.startswith("DIR:")}
         if reel in got:
             return PROV_TSEI
+        if got and reel.startswith("DGS:") and all(x.startswith("MF:") for x in got):
+            # Котушка мікрофільма (7 цифр) — часто та сама плівка за давньою
+            # нумерацією FS (Молдова: 2328630 ↔ 005610498): без декларації
+            # дзеркала «інший ролик» не доведено. Аудит 08.12: склейки
+            # `op19-spr-*` з мікрофільмів, щойно отримавши заяву, зникли з дублів
+            # (2 649 кадрів 005610498), хоча обидва читання в пошуку живі.
+            return PROV_NEVIDOMO
         if got:
             return PROV_INSHYI
     named = {f"DGS:{m}" for p in _pages(run) for m in _DGS_IN_NAME.findall(p)}
