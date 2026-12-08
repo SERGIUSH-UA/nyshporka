@@ -1531,6 +1531,47 @@ def kraken_decode_crops(voice: tuple, crops: list, batch: int = 1) -> list[str]:
 #: 0 — вимкнено, кроп тотожний попередньому.
 PP_LINE_LIFT = [0.0]
 
+#: 🔢 Вузький рядок (рамка вища за ширину): ширина кропа, у висотах рамки (`--narrow-widen`).
+#: 0 — вимкнено. Рамка «вузька», коли ширина / висота < `NARROW_RATIO`.
+#:
+#: Навіщо. На цифровій графі таблиці (вік, лічильник сповідки, номер двору) `blla` дає
+#: рамку вужчу за саму цифру: пляма під однією цифрою коротка, і полігон обтискає її
+#: смужкою. Модель отримує половину знака. Замір на золоті сповідки 1886 (ДАХмО ф.18
+#: спр.800, 1167 чисел, звірених двома розмітниками, Писар v31): вузьку рамку мають
+#: 74 % однозначних чисел і 23 % двозначних; вірно з бойовою рамкою 64 % і 83 %, з
+#: кропом завширшки з висоту рамки — 86 % і 94 %; разом 88.5 % → 92.9 %. Кроп ширший
+#: (1.3) дає менше (92.1 %): у нього заходить лінійка графи. Розширювати ВСІ рамки
+#: однаковим запасом гірше — нормальні двозначні падають 96 → 93 %.
+#: Текстовий рядок завжди ширший за висоту, тож правило його не зачіпає.
+#: Геометрія рядка (рамка, полігон у `.lines.json`) лишається вихідною — як із `lift`.
+NARROW_WIDEN = [1.0]
+NARROW_RATIO = 0.8
+
+
+def _widen_narrow(im: Image.Image, box: list | None) -> Image.Image | None:
+    """Кроп вузького рядка — прямокутником завширшки `NARROW_WIDEN` висот рамки, по центру.
+
+    None — рядок не вузький (або правило вимкнене), і кроп лишається з полігона.
+    🔴 Кличеться ДО фільтра `PARSEQ_MIN_CROP_W`: полігон одиниці буває вужчий за 8 px,
+    і без цього порядку саме найвужчі цифри відсіювались би раніше, ніж їх розширено.
+    """
+    k = float(NARROW_WIDEN[0] or 0)
+    if k <= 0 or not box:
+        return None
+    x0, y0, x1, y1 = box
+    w, h = x1 - x0, y1 - y0
+    if h <= 0 or w / h >= NARROW_RATIO:
+        return None
+    W, H = im.size
+    nw = max(w, k * h)
+    cx = (x0 + x1) / 2
+    r = (max(0, round(cx - nw / 2)), max(0, int(y0)),
+         min(W, round(cx + nw / 2)), min(H, int(y1)))
+    if r[2] <= r[0] or r[3] <= r[1]:
+        return None
+    PAGE_LINES["widened"] = PAGE_LINES.get("widened", 0) + 1
+    return im.crop(r)
+
 
 def _lift_lines(seg, lift: float):
     """Сегментація, у якій межа кожного рядка піднята вгору на `lift` медіанної висоти рядка.
@@ -1670,6 +1711,8 @@ def _line_crops(im: Image.Image, seg, lift: float = 0.0) -> list:
 
     _reset()
     cut = _lift_lines(seg, lift) if lift > 0 else seg     # ріжемо з `cut`, геометрію беремо з `seg`
+    # лічильник розширених — на цю нарізку (пробні повороти сторінки не накопичуються)
+    PAGE_LINES["widened"] = 0
     try:
         crops = []
         # 🔴 `strict=False` тут свідомий, а не забутий. `extract_polygons` —
@@ -1684,12 +1727,14 @@ def _line_crops(im: Image.Image, seg, lift: float = 0.0) -> list:
                   f"{len(seg.lines)} рядків — прив'язка геометрії на цій "
                   f"сторінці ненадійна", flush=True)
         for (c, _), ln in zip(_polys, seg.lines, strict=False):
+            c = _widen_narrow(im, _geom(ln)[0]) or c
             if c.width >= PARSEQ_MIN_CROP_W:
                 crops.append(c)
                 _add(ln)
         return crops
     except Exception:
-        pass
+        # лічильник розширених — лише зі шляху, що дав кропи
+        PAGE_LINES["widened"] = 0
     crops = []
     _reset()
     for ln, cln in zip(seg.lines, cut.lines, strict=True):
@@ -1698,6 +1743,7 @@ def _line_crops(im: Image.Image, seg, lift: float = 0.0) -> list:
             crop, _ = next(extract_polygons(im, one))
         except Exception:
             continue
+        crop = _widen_narrow(im, _geom(ln)[0]) or crop
         if crop.width >= PARSEQ_MIN_CROP_W:
             crops.append(crop)
             _add(ln)
@@ -3773,6 +3819,8 @@ def page_memory(device: str) -> dict[str, int]:
     if PAGE_LINES:
         out["line_wmax_px"] = PAGE_LINES.get("wmax", 0)
         out["line_hmax_px"] = PAGE_LINES.get("hmax", 0)
+        if PAGE_LINES.get("widened"):
+            out["widened"] = PAGE_LINES["widened"]
     rss, peak = _rss_mb()
     if rss is not None:
         out["rss_mb"] = int(rss)
@@ -4388,6 +4436,10 @@ def main() -> int:
     ap.add_argument("--pp-line-lift", type=float, default=0.0,
                     help="запас угору для кропів PP-моделей, частка висоти рядка "
                          "(0.1 для Регента: виносні літери; 0 = вимкнено)")
+    ap.add_argument("--narrow-widen", type=float, default=NARROW_WIDEN[0],
+                    help="кроп рядка, вищого за ширину (цифрова графа таблиці), — "
+                         "прямокутником завширшки стільки висот рамки (0 = вимкнено; "
+                         "див. NARROW_WIDEN)")
     ap.add_argument("--ceiling-retry", type=int, default=1600,
                     help="якщо стеля різала — перепустити саме ЦЮ сторінку з "
                          "такою стелею (0 = не перепускати)")
@@ -4478,6 +4530,7 @@ def main() -> int:
                          "може дописуватись під час роботи")
     args = ap.parse_args()
     PP_LINE_LIFT[0] = max(0.0, float(args.pp_line_lift))
+    NARROW_WIDEN[0] = max(0.0, float(args.narrow_widen))
     if PP_LINE_LIFT[0]:
         print(f"[htr-run] кропи PP-моделей із запасом угору {PP_LINE_LIFT[0]:.0%} висоти рядка", flush=True)
 
@@ -4715,6 +4768,11 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
               f"рушіїв на місці: `nysh htr install`", flush=True)
         return 2
     engine = detect_engine(args.model)
+    # 🔢 Розширення вузьких рядків живе в `_line_crops`, тобто лише на шляху Писаря й PP-основи.
+    # kraken-основа ріже рядки сама, `--whole-line` рядків не має: там правило не діє, і мета
+    # не має казати, що діяло.
+    if engine not in ("parseq", "ppocr") or getattr(args, "whole_line", False):
+        NARROW_WIDEN[0] = 0.0
     script = args.script if args.script != "auto" else model_script(args.model, engine)
     if args.min_conf is None:
         args.min_conf = DEF_MIN_CONF_PARSEQ if engine == "parseq" else DEF_MIN_CONF
@@ -4815,6 +4873,8 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
                                          "vtol": args.merge_vtol,
                                          "aspect": args.merge_max_aspect}
                                         if args.merge_split_lines else None),
+                  # 🔢 кроп вузьких рядків міняє текст цифрових граф — та сама причина
+                  "narrow_widen": NARROW_WIDEN[0] or None,
                   "started": datetime.now().isoformat(timespec="seconds"),
                   "done": False, "failed": [], "pages": {}}
     old_meta: dict = {}
@@ -4826,6 +4886,23 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
             meta["started"] = old_meta.get("started") or meta["started"]
         except (json.JSONDecodeError, OSError):
             old_meta = {}
+    # 🔢 Дочитування прогону — з тим самим правилом кропів вузьких рядків, з яким його почато.
+    # Інакше сторінки однієї теки різали б цифрові графи по-різному, а мета казала б одне на
+    # всіх. Прогін до правила (поля немає) дочитується без нього.
+    resumed: dict = old_meta
+    if not old_meta.get("pages") and shard_n > 1 and (out_dir / "_htr_meta.json").is_file():
+        # свіжий парт шарду: прогін міг бути почато раніше без шардів
+        try:
+            resumed = json.loads((out_dir / "_htr_meta.json").read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            resumed = {}
+    if isinstance(resumed, dict) and resumed.get("pages"):
+        was = float(resumed.get("narrow_widen") or 0.0)
+        if was != float(NARROW_WIDEN[0] or 0.0):
+            print(f"[htr-run] 🔢 прогін почато з кропом вузьких рядків {was or 'вимкнено'} — "
+                  f"так і дочитую (запитано {NARROW_WIDEN[0] or 'вимкнено'})", flush=True)
+            NARROW_WIDEN[0] = was
+            meta["narrow_widen"] = was or None
     # resume дивиться ширше за власний парт: сторінку міг зробити прогін до
     # шардингу або воркер з іншою розкладкою k/n
     already = known_pages(out_dir) if shard_n > 1 else set(meta["pages"])
@@ -4837,7 +4914,8 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
     meta_base = {k: v for k, v in meta.items()
                  if k in ("version", "case_dir", "case_key", "frames_total",
                           "model", "device", "engine", "script", "enhance",
-                          "voice_batch", "merge_split_lines", "pp_fp16", "pp_bucket")}
+                          "voice_batch", "merge_split_lines", "pp_fp16", "pp_bucket",
+                          "narrow_widen")}
     saves = 0
     # стан гарда переживає рестарт: без цього кожен запуск (×N шардів) починав
     # 15 очних ставок наново — на 5 рестартах це дало 60% гардованих сторінок
@@ -5762,6 +5840,8 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
             "pp_fp16": pp_fp16_wanted(args.pp_precision, device)[0],
             "pp_bucket": (max(0, int(args.pp_bucket))
                           if pp_fp16_wanted(args.pp_precision, device)[0] else 0),
+            # голос читає ті самі кропи, тож і розширення вузьких — його властивість
+            "narrow_widen": NARROW_WIDEN[0] or None,
             "updated": datetime.now().isoformat(timespec="seconds"),
             "pages": pages_meta, "done": len(pages_meta), "failed": []},
             ensure_ascii=False, indent=1))
