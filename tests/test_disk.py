@@ -660,6 +660,45 @@ def test_link_z_dzherela_znimaie_fizychni_kadry(ws: W.Workspace, svit: dict[str,
     assert marker["z_dzherela"] is True and "arkhivnyi_dysk" in marker["physical"]
 
 
+def test_link_prohin_za_fizychnym_shliakhom_rakhuietsia(ws: W.Workspace, svit: dict[str, Any],
+                                                       tmp_path: Path) -> None:
+    """Прогін читав фізичну теку на архівному диску, а знімають через лінк у data/raw:
+    це ті самі файли."""
+    from nyshporka import htr_store as S
+
+    arkhiv = tmp_path / "arkhivnyi_dysk"
+    _link(ws.root / "data" / "raw" / "dahmo", arkhiv)
+    d = _sprava(ws.root)
+    fiz = arkhiv / "f315-8433"
+    if not S.frames_dir_key(str(fiz)):
+        pytest.skip("тека поза простором не має ключа — нема що звіряти")
+    _prohin(svit, fiz, VSI)
+    out = D.offload(str(d), restore="nysh get familysearch 1 --out x", apply=False, z_dzherela=True)
+    assert out["frames"] == 3
+
+
+def test_zhyvyi_zakhid_za_fizychnym_shliakhom_berezhe(ws: W.Workspace, svit: dict[str, Any],
+                                                     tmp_path: Path,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 Живий захід читає фізичну теку — зняття через лінк її не чіпає."""
+    from types import SimpleNamespace
+
+    from nyshporka import htr_store as S
+
+    arkhiv = tmp_path / "arkhivnyi_dysk"
+    _link(ws.root / "data" / "raw" / "dahmo", arkhiv)
+    d = _sprava(ws.root)
+    fiz = arkhiv / "f315-8433"
+    if not S.frames_dir_key(str(fiz)):
+        pytest.skip("тека поза простором не має ключа — нема що звіряти")
+    _prohin(svit, d, VSI)
+    monkeypatch.setattr(D, "_live_runs", lambda: [SimpleNamespace(
+        run_id="z1", case_dir=str(fiz), source_dir="")])
+    with pytest.raises(D.DiskError, match="живий захід"):
+        D.offload(str(d), restore="nysh get familysearch 1 --out x", apply=True, z_dzherela=True)
+    assert len(list(fiz.glob("*.jpg"))) == 3
+
+
 def test_link_z_dzherela_adresa_na_samu_teku_vidmova(ws: W.Workspace, svit: dict[str, Any],
                                                      tmp_path: Path) -> None:
     """🔴 «Копія — у фізичній теці» з прапорцем джерела: це те саме, що знімається."""

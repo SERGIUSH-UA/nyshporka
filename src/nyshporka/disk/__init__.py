@@ -433,6 +433,15 @@ def clean(*, apply: bool = False) -> dict[str, Any]:
 
 # ── кадри справи ─────────────────────────────────────────────────────────────
 
+def _kliuchi_teky(d: Path) -> set[str]:
+    """Ключі теки кадрів за обома шляхами: як її названо і де вона фізично лежить.
+    Прогін, що читав `T:/…/архів/справа`, і тека `data/raw/…/справа`, яка веде туди лінком, —
+    ті самі файли; за одним шляхом прогін не бачили (08.12.2026: 421 справа «нічия»)."""
+    from nyshporka import htr_store as S
+
+    return {S.frames_dir_key(str(d)), S.frames_dir_key(os.path.realpath(d))} - {""}
+
+
 def _read_frames(d: Path, key: str) -> tuple[dict[str, float], list[str]]:
     """Кадри теки `d`, прочитані ВЛАСНИМ прогоном цієї теки й цієї справи:
     `{ім'я: коли прочитано (epoch)}` і імена прогонів.
@@ -451,7 +460,7 @@ def _read_frames(d: Path, key: str) -> tuple[dict[str, float], list[str]]:
     from nyshporka import htr_store as S
     from nyshporka.core.casekey import parse
 
-    mine = S.frames_dir_key(str(d))
+    mine = _kliuchi_teky(d)
     kk = parse(key)
     if not mine or kk is None or not kk.opys_known:
         return {}, []
@@ -466,10 +475,10 @@ def _read_frames(d: Path, key: str) -> tuple[dict[str, float], list[str]]:
         # КОЖНУ справу, і масове зняття стояло годинами (08.12.2026). Рядок без ключа
         # (старий кеш) іде повним шляхом; рішення однаково за метою нижче.
         fk = row.get("frames_key")
-        if fk is not None and fk != mine:
+        if fk is not None and fk not in mine:
             continue
         meta = S.load_meta(str(row.get("name") or "")) or {}
-        if S.frames_dir_key(str(meta.get("case_dir") or "")) != mine:
+        if S.frames_dir_key(str(meta.get("case_dir") or "")) not in mine:
             continue
         # Ключ — те саме рішення, що й реєстр (`run_key`): ручна прив'язка, далі ключ,
         # доведений текою (мета й бібліотека розходяться лише описом), далі мета. Сирий ключ
@@ -668,10 +677,10 @@ def _u_zhyvomu_zakhodi(d: Path) -> str:
     live = _live_runs()
     if live is None:
         return "стан хмарних заходів не прочитався"
-    mine = S.frames_dir_key(str(d))
+    mine = _kliuchi_teky(d)
     for s in live:
         for p in (s.case_dir, s.source_dir):
-            if p and S.frames_dir_key(str(p)) == mine:
+            if p and S.frames_dir_key(str(p)) in mine:
                 return f"справу читає живий захід {s.run_id}"
     return ""
 
