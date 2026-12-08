@@ -2940,3 +2940,49 @@ def test_audyt_chytach_zaminenyi_na_inshii_numeratsii_kotushky(space: Path) -> N
     d = env.data
     assert d["classes"]["zhodnoho_tekst_ye"] == 0
     assert d["side"]["odyn_zamina"] == 4
+
+
+def _povtor_bez_pererakhunku(names: list[str]) -> None:
+    """Нова епоха без змін на цих котушках — записи з кешу: їхні залежності
+    збігаються з `_deps_only` (інакше кожна епоха — кожен `cases build`, кожна
+    розкладка — перераховує ці котушки)."""
+    first = OW.hidden_bulk(names)
+    OW.touch("тест")
+    before = dict(OW.STATS)
+    again = OW.hidden_bulk(names)
+    assert again == first
+    assert OW.STATS["compute_reel"] - before.get("compute_reel", 0) == 0
+
+
+def test_kesh_spirnykh_sprav_i_kroku_b_ne_pererakhovuietsia(space: Path, plivka: Path) -> None:
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    _dosylka(space, "50", ["0002.jpg", "0003.jpg"])
+    _fresh()
+    _povtor_bez_pererakhunku(["film-005601612", "op3-spr-50", "sektor-50"])
+
+
+def test_kesh_kroku_b_ne_pererakhovuietsia(space: Path) -> None:
+    _krok_b(space)
+    _povtor_bez_pererakhunku(["f51", "p448", "anrm_134_2_448"])
+
+
+def test_storinka_z_kropom_kanonu_ne_khovaietsia(space: Path, plivka: Path) -> None:
+    """Сторінка, з якої вирізано кроп канону (`evidence add --from`, картка на
+    нього посилається), не ховається: пошук позначає рядок «уже в каноні»."""
+    from nyshporka.core import workspace as W
+
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    _dosylka(space, "50", ["0002.jpg", "0003.jpg"])
+    man = W.workspace().citations / "MANIFEST_citations.json"
+    man.parent.mkdir(parents=True, exist_ok=True)
+    man.write_text(json.dumps({"x.jpg": {
+        "origin": {"case": "ANRM 211-3-50", "page": "0002.jpg", "line": 3},
+        "cited_by": ["persons/test-osoba.md"]}}, ensure_ascii=False), encoding="utf-8")
+    _fresh()
+    assert OW.hidden("sektor-50") == frozenset()
+    # кроп без картки (`cited_by` порожній) — ще не канон
+    man.write_text(json.dumps({"x.jpg": {
+        "origin": {"case": "ANRM 211-3-50", "page": "0002.jpg", "line": 3}}},
+        ensure_ascii=False), encoding="utf-8")
+    _fresh()
+    assert OW.hidden("sektor-50") == {"0002"}

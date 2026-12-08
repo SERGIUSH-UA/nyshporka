@@ -1383,7 +1383,7 @@ def _compute_reel(reel: str, idx: Index, rs: Runs) -> _Reel:
                 out.case_runs.setdefault(rf[1], []).append((run, stem_of(page)))
                 for v in info.families:
                     out.cover_by.setdefault((rf[1], v), set()).add(c)
-    out.case_hide = _case_contest(out, idx, rs)
+    out.case_hide = _case_contest(out, idx, rs, claimants)
     # покриття рівня справи — лише декларацією (D2)
     if reel.startswith("DGS:"):
         for c in idx.reels.get("coverage") or []:
@@ -1449,7 +1449,7 @@ def _contest_rank(run: str, idx: Index, rs: Runs) -> tuple[Any, ...]:
     return (info.voice[1] or -1, 1 if kind == KIND_CASE else 0, len(_pages(run)), run)
 
 
-def _case_contest(r: _Reel, idx: Index, rs: Runs) -> set[tuple[str, str]]:
+def _case_contest(r: _Reel, idx: Index, rs: Runs, claimants: set[str]) -> set[tuple[str, str]]:
     """Дві й більше тек ОДНІЄЇ справи (той самий ключ) читають той самий кадр
     котушки тією самою лінією моделі (аудит 08.12: вирізки обходу Фузовки
     `sektor_fuz1831` поруч зі справами, розкладеними з плівки; двійники
@@ -1465,7 +1465,13 @@ def _case_contest(r: _Reel, idx: Index, rs: Runs) -> set[tuple[str, str]]:
     забрала склейка (її розводить правило склейки). Різні лінії однієї родини
     (Писар x18 і cyr — голоси за рішенням 18.11) не змагаються."""
     hide: set[tuple[str, str]] = set()
+    # Захист — наперед, на всі ключі спірних тек котушки: залежності кешу мусять
+    # збігатися з `_contest_dep_names` (інакше запис кешу щоразу невалідний).
     prot_of: dict[str, set[str]] = {}
+    for k in _contest_keys(idx, rs, claimants):
+        names, pdeps = _protected(k)
+        prot_of[k] = names
+        r.deps.update(pdeps)
     joined: dict[str, bool] = {}
     for _f, crs in r.case_runs.items():
         if len({rs.by_name[n].folder for n, _st in crs}) < 2:
@@ -1491,16 +1497,25 @@ def _case_contest(r: _Reel, idx: Index, rs: Runs) -> set[tuple[str, str]]:
                 info = rs.by_name[n]
                 if info.folder == wfol:
                     continue
-                if info.key not in prot_of:
-                    names, (pdep, psig) = _protected(info.key)
-                    prot_of[info.key] = names
-                    r.deps[pdep] = psig
-                if st.casefold() in prot_of[info.key]:
+                if st.casefold() in prot_of.get(info.key, set()):
                     continue
                 if not not_poorer(tw, _tokens(n, st)):
                     continue
                 hide.add((n, st))
     return hide
+
+
+def _contest_keys(idx: Index, rs: Runs, claimants: set[str]) -> list[str]:
+    """Ключі справ спірних тек серед заявників котушки (`_contested`)."""
+    cont = _contested(idx, rs)
+    return sorted({rs.by_name[n].key for c in claimants & cont for n in rs.by_folder.get(c, [])
+                   if not rs.by_name[n].superseded and rs.by_name[n].key})
+
+
+def _protected_dep_names(key: str) -> list[str]:
+    """Імена залежностей `_protected(key)` без читання файлів (для `_deps_only`)."""
+    pf = _pagestore_file(key)
+    return [f"file:{pf}" if pf is not None else "file:-", _canon_pages()[1][0]]
 
 
 def _contested(idx: Index, rs: Runs) -> set[str]:
@@ -1726,16 +1741,47 @@ def _pagestore_file(key: str) -> Path | None:
         return None
 
 
-def _protected(key: str) -> tuple[set[str], tuple[str, str]]:
+#: Кропи канону з походженням: (файл маніфесту, підпис) → ключ справи → основи сторінок.
+_CANON_MEMO: tuple[str, str, dict[str, set[str]]] | None = None
+
+
+def _canon_pages() -> tuple[dict[str, set[str]], tuple[str, str]]:
+    """Сторінки, з яких вирізано кроп канону з походженням (`evidence add --from`,
+    картка на нього посилається): ключ справи → основи сторінок; залежність кешу."""
+    global _CANON_MEMO
+    try:
+        from nyshporka.canon import evidence as E
+        from nyshporka.core import workspace as W
+
+        man = W.workspace().citations / "MANIFEST_citations.json"
+    except Exception:
+        return {}, ("file:-canon", "-")
+    sig = _file_sig(man)
+    if _CANON_MEMO is not None and _CANON_MEMO[0] == str(man) and _CANON_MEMO[1] == sig:
+        return _CANON_MEMO[2], (f"file:{man}", sig)
+    got: dict[str, set[str]] = {}
+    try:
+        for (case, page, _line) in E.origins(man):
+            got.setdefault(_canon_key(case), set()).add(page)
+    except Exception:
+        got = {}
+    _CANON_MEMO = (str(man), sig, got)
+    return got, (f"file:{man}", sig)
+
+
+def _protected(key: str) -> tuple[set[str], dict[str, str]]:
     """Основи сторінок, про які сховище сторінок справи щось знає (сторінка,
-    запис, читання рядка — сюди ж лягають вердикти гортача), і залежність кешу.
+    запис, читання рядка — сюди ж лягають вердикти гортача) або з яких вирізано
+    кроп канону (`evidence add --from`), і залежності кешу.
 
     🔴 Сторінка з таким записом не ховається НІКОЛИ, з будь-якого боку: робота
     лишається на своїх координатах. Імена порівнюються основою без регістру —
     у пулі й у частині вони можуть збігтися (`0181.jpg`): тоді живуть обидві."""
+    canon, (cdep, csig) = _canon_pages()
+    cited = set(canon.get(_canon_key(key), set()))
     p = _pagestore_file(key)
     if p is None:
-        return set(), ("file:-", "-")
+        return cited, {"file:-": "-", cdep: csig}
     raw = _read_json(p)
     names: set[str] = set()
     for k in (raw.get("pages") or {}):
@@ -1746,7 +1792,7 @@ def _protected(key: str) -> tuple[set[str], tuple[str, str]]:
     for n in raw.get("notes") or []:
         if isinstance(n, dict) and n.get("page"):
             names.add(stem_of(str(n["page"])).casefold())
-    return names, (f"file:{p}", _file_sig(p))
+    return names | cited, {f"file:{p}": _file_sig(p), cdep: csig}
 
 
 def _tokens(run: str, stem: str) -> int:
@@ -1790,8 +1836,8 @@ def _align_reel(reel: str, out: _Reel, idx: Index, rs: Runs) -> None:
         readers, parts = _align_runs(rec, idx, rs)
         if not readers:
             continue
-        prot, (pdep, psig) = _protected(rec.key)
-        out.deps[pdep] = psig
+        prot, pdeps = _protected(rec.key)
+        out.deps.update(pdeps)
         for n in readers + parts:
             out.deps[n] = _meta_stamp(n)
         pset = set(parts)
@@ -2147,10 +2193,14 @@ def _deps_only(run: str, idx: Index, rs: Runs) -> dict[str, None] | None:
             if (idx.folders.get(f) or {}).get("kind") == KIND_FILM:
                 for n in rs.by_folder.get(f, []):
                     out[n] = None
-        for c in _reel_claimants(idx, reel):
+        cl = _reel_claimants(idx, reel)
+        for c in cl:
             for n in rs.by_folder.get(c, []):
                 if not rs.by_name[n].superseded:
                     out[n] = None
+        for k in _contest_keys(idx, rs, cl):
+            for dn in _protected_dep_names(k):
+                out[dn] = None
         if reel.startswith("DGS:"):
             for c in idx.reels.get("coverage") or []:
                 if f"DGS:{c.get('dgs')}" == reel and not c.get("align"):
@@ -2162,8 +2212,8 @@ def _deps_only(run: str, idx: Index, rs: Runs) -> dict[str, None] | None:
                     continue
                 readers, parts = _align_runs(rec, idx, rs)
                 if readers:
-                    pf = _pagestore_file(rec.key)
-                    out[f"file:{pf}" if pf is not None else "file:-"] = None
+                    for dn in _protected_dep_names(rec.key):
+                        out[dn] = None
                     for n in readers + parts:
                         out[n] = None
     return out
