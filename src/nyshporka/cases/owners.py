@@ -1681,7 +1681,8 @@ def _align_reel(reel: str, out: _Reel, idx: Index, rs: Runs) -> None:
         # Частину він не захищає (рецензія кроку Б, п. 2: 005783105 ↔ 134/2/745).
         rst = {x.casefold() for n in readers for x in rpages[n]}
 
-        def part_prot(st: str) -> bool:
+        def part_prot(st: str, prot: frozenset[str] | set[str] = prot,
+                      rst: set[str] = rst) -> bool:
             return st.casefold() in prot and st.casefold() not in rst
         for f, s in sorted(rec.table.items()):
             cands = [(p, st) for p, st in out.case_runs.get(f, []) if p in pset]
