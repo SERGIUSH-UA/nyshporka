@@ -143,8 +143,12 @@ def test_touch_teky_za_hlybokym_junction_ne_vykydaie_yii(space: Path, tmp_path: 
     _fresh()
     n = len(OW.index().folders)
     assert OW.folder_of(str(link), OW.index()) is not None
-    for given in (Path(os.path.realpath(link)), link):
+    OW.touch("журнал", folders=[Path(os.path.realpath(link))])
+    tail = OW.dirty_path().read_text(encoding="utf-8").splitlines()[-1]
+    assert os.path.normcase(tail) == os.path.normcase(os.path.abspath(link))   # лексичний
+    for given in (Path(os.path.realpath(link)), link, Path(os.path.realpath(link))):
         OW.touch("частина", folders=[given])
+        OW.touch("частина ще раз", folders=[given])
         _fresh()
         idx = OW.index()
         assert len(idx.folders) == n

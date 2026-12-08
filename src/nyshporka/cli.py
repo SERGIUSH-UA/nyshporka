@@ -2669,6 +2669,39 @@ def cases_owners_cmd(
     notes(env)
 
 
+@cases_app.command("refresh")
+def cases_refresh_cmd(
+    reel: str = typer.Option("", "--reel", help="лише ця котушка (DGS)"),
+    series: str = typer.Option("", "--series", help="лише ця серія"),
+    key: list[str] = typer.Option([], "--key", help="лише ці ключі справ"),
+    apply: bool = typer.Option(False, "--apply", help="застосувати (без нього — лише план)"),
+    as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
+) -> None:
+    """Новіше читання плівки, сховане під старшим читанням справи, — під ключ справи.
+
+    Без --apply лише план. Нічого не стирається: кожну частину знімає
+    nysh cases split <плівка> --undo-part <ключ>.
+    """
+    from rich.markup import escape as _e
+
+    from nyshporka import ops as O
+    from nyshporka.cli_emit import answer, notes
+
+    env = O.call("cases.refresh", {"reel": reel, "series": series, "keys": key,
+                                   "dry_run": not apply})
+    if answer(env, as_json):
+        return
+    d = env.data or {}
+    head = "план" if d.get("dry_run") else "зроблено"
+    console.print(f"{head}: пар {d.get('pairs', 0)}, проходять {d.get('ok', 0)} "
+                  f"({d.get('frames_ok', 0)} кадрів)")
+    for r in d.get("rows") or []:
+        mark = "[ok]✓[/ok]" if r.get("ok") else "[warn]✗[/warn]"
+        tail = _e(str(r.get("dir") or "")) if r.get("ok") else _e(str(r.get("error") or "")[:160])
+        console.print(f"  {mark} {_e(r['key'])} · {r.get('frames')} кадр. · {tail}")
+    notes(env)
+
+
 @cases_app.command("split")
 def cases_split_cmd(
     case_dir: str = typer.Argument(..., help="збірна тека — кадри кількох справ"),

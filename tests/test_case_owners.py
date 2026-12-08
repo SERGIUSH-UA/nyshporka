@@ -1665,8 +1665,11 @@ def test_audyt_sprava_starsha_za_plivku(space: Path, plivka: Path, model: str,
     _fresh()
     assert OW.hidden("film-005601612") == {"0001", "0002", "0003"}
     d = OW.audit()
-    assert d["sprava_starsha"] == {"pages": older, "superseded": 0,
-                                   "film_runs": 1 if older else 0}
+    st = dict(d["sprava_starsha"])
+    pary = st.pop("pary")
+    assert st == {"pages": older, "superseded": 0, "film_runs": 1 if older else 0}
+    # попарно — для `cases refresh`: плівка → ключ справи, сторінки
+    assert [(e["key"], e["frames"]) for e in pary] == ([("ANRM/211/3/50", older)] if older else [])
 
 
 def test_audyt_sprava_starsha_i_zastarilyi_prohin(space: Path, plivka: Path) -> None:
@@ -1678,7 +1681,8 @@ def test_audyt_sprava_starsha_i_zastarilyi_prohin(space: Path, plivka: Path) -> 
     meta.write_text(json.dumps(raw), encoding="utf-8")
     _fresh()
     d = OW.audit()
-    assert d["sprava_starsha"] == {"pages": 2, "superseded": 2, "film_runs": 1}
+    st = {k: v for k, v in d["sprava_starsha"].items() if k != "pary"}
+    assert st == {"pages": 2, "superseded": 2, "film_runs": 1}
 
 
 def test_audyt_sprava_starsha_lyshe_storinky_z_tekstom(space: Path, plivka: Path) -> None:
@@ -2798,6 +2802,86 @@ def test_add_part_pretendent_inshyi_kliuch_vidmova(space: Path, kliuch: str) -> 
         SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))
 
 
+def test_refresh_osvizhuie_parу_z_audytu(space: Path) -> None:
+    """`cases refresh` (08.12): аудит бачить новіше читання плівки, сховане під
+    старшою частиною (`sprava_starsha`), план називає пару, застосування кладе
+    частину поряд — після нього клас порожній, старе сховано, нове живе."""
+    from nyshporka.cases import split as SPL
+
+    _starsha_chastyna(space)
+    aud = OW.audit()
+    st = aud["sprava_starsha"]
+    assert st["pages"] > 0 and [e["key"] for e in st["pary"]] == [K448]
+    plan = SPL.refresh(dry_run=True)
+    assert plan["ok"] == 1 and plan["rows"][0]["first"] == "0001.jpg"         and plan["rows"][0]["last"] == "0004.jpg"
+    assert not (space / "reports/htr/op2-spr-448_f005783051").exists()   # план не пише
+    got = SPL.refresh(dry_run=False)
+    assert [d["key"] for d in got["done"]] == [K448]
+    _fresh()
+    assert OW.hidden("op2-spr-448") == ALL_P
+    assert not (OW.hidden("op2-spr-448_f005783051") or set())
+    assert OW.audit()["sprava_starsha"]["pages"] == 0
+    again = SPL.refresh(dry_run=True)
+    assert again["pairs"] == 0
+
+
+def test_auto_refresh_pislia_indeksu_plivky(space: Path) -> None:
+    """Автоматика (08.12): індекс прогону плівки сам освіжає частини її котушки;
+    прогін не плівки — нічого не робить."""
+    from nyshporka.ops_text import auto_refresh
+
+    _starsha_chastyna(space)
+    assert auto_refresh(["op2-spr-448"]) == {"reels": 0}
+    got = auto_refresh(["f51"])
+    assert got["done"] == [K448] and got["refused"] == 0
+    _fresh()
+    assert OW.hidden("op2-spr-448") == ALL_P
+    assert auto_refresh(["f51"])["done"] == []           # повтор — нічого
+
+
+def test_refresh_zhyvyi_kadr_mizh_shmatkamy_vidmova(space: Path) -> None:
+    """Рецензія 08.12: склейка з двох шматків однієї плівки (1–2 і 5–6), кадри 3–4
+    живі й нічиї. Частина 1..6 забрала б їх під ключ — `refresh` відмовляє, нічого
+    не пише, плівка 3–4 лишається живою."""
+    from nyshporka.cases import split as SPL
+
+    film = frames(space, "anrm_134/film-005783051", 6)
+    _side(film, dgs="005783051", shifra="ANRM 134-2-film005783051")
+    _run(space, "f51", film, _names(6))
+    for n in range(1, 7):
+        _txt(space, "f51", f"{n:04d}", 10)
+    old = frames(space, "anrm_134/op2-spr-448-joined", 0)
+    names = ["0001_005783051_0001.jpg", "0002_005783051_0002.jpg",
+             "0003_005783051_0005.jpg", "0004_005783051_0006.jpg"]
+    for n in names:
+        (old / n).write_bytes(b"x")
+    _side(old, shifra="ANRM 134-2-448",
+          join_from=[{"dir": "data/raw/anrm_134/film-005783051", "film": "005783051",
+                      "first": "0001.jpg", "last": "0002.jpg"},
+                     {"dir": "data/raw/anrm_134/film-005783051", "film": "005783051",
+                      "first": "0005.jpg", "last": "0006.jpg"}])
+    _run(space, "op2-spr-448-joined", old, names, key=K448, model="pysar_cyr_v29.pt",
+         updated="2026-11-01")
+    for n in names:
+        _txt(space, "op2-spr-448-joined", Path(n).stem, 10)
+    _fresh()
+    assert OW.hidden("f51") == {"0001", "0002", "0005", "0006"}
+    plan = SPL.refresh(dry_run=False)
+    assert plan["ok"] == 0 and "живих кадрів" in plan["rows"][0]["error"]
+    assert not plan.get("done")
+    _fresh()
+    assert OW.hidden("f51") == {"0001", "0002", "0005", "0006"}
+
+
+def test_refresh_rivna_versiia_lyshaietsia_u_zvit(space: Path) -> None:
+    """Рівна версія (той самий текст) — `refresh` не пише, пара у звіті з причиною."""
+    from nyshporka.cases import split as SPL
+
+    _starsha_chastyna(space, old_model="pysar_cyr_v31.pt")
+    plan = SPL.refresh(dry_run=False)
+    assert plan["ok"] == 0 and not plan.get("done")
+
+
 def test_add_part_rivna_versiia_vidmova(space: Path) -> None:
     """Та сама версія — той самий текст двічі: відмова, як до варіанта «А»."""
     from nyshporka.cases import split as SPL
@@ -2807,13 +2891,49 @@ def test_add_part_rivna_versiia_vidmova(space: Path) -> None:
         SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))
 
 
-def test_add_part_skleika_vidmova(space: Path) -> None:
-    """Старша склейка під тим самим ключем: змагання тек її не розводить — відмова."""
+def test_add_part_starsha_skleika_khovaietsia_pokadrovo(space: Path) -> None:
+    """Склейка 08.12: старша склейка (v29) з двох котушок; новіше читання є лише на
+    одній (v31). Частина з цієї плівки лягає під ключ — склейку сховано на її
+    кадрах, на кадрах другої котушки склейка жива; плівку сховано, нічого не стерто."""
     from nyshporka.cases import split as SPL
 
-    film = _starsha_chastyna(space, join=True)
-    with pytest.raises(SPL.SplitError, match="склейка"):
-        SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))
+    film = frames(space, "anrm_134/film-005783051", 4)
+    _side(film, dgs="005783051", shifra="ANRM 134-2-film005783051")
+    _run(space, "f51", film, _names(4))
+    other = frames(space, "anrm_134/film-005783052", 2)
+    _side(other, dgs="005783052", shifra="ANRM 134-2-film005783052")
+    old = frames(space, "anrm_134/op2-spr-448-joined", 0)
+    names = [*(f"{i:04d}_005783051_{i:04d}.jpg" for i in range(1, 5)),
+             *(f"{i + 4:04d}_005783052_{i:04d}.jpg" for i in range(1, 3))]
+    for n in names:
+        (old / n).write_bytes(b"x")
+    _side(old, shifra="ANRM 134-2-448",
+          join_from=[{"dir": "data/raw/anrm_134/film-005783051", "film": "005783051",
+                      "first": "0001.jpg", "last": "0004.jpg"},
+                     {"dir": "data/raw/anrm_134/film-005783052", "film": "005783052",
+                      "first": "0001.jpg", "last": "0002.jpg"}])
+    _run(space, "op2-spr-448-joined", old, names, key=K448, model="pysar_cyr_v29.pt",
+         updated="2026-11-01")
+    for n in [*_names(4)]:
+        _txt(space, "f51", Path(n).stem, 10)
+    for n in names:
+        _txt(space, "op2-spr-448-joined", Path(n).stem, 10)
+    _fresh()
+    assert OW.hidden("f51") == ALL_P
+    assert not (OW.hidden("op2-spr-448-joined") or set())
+    plan = SPL.refresh(dry_run=True)
+    assert plan["ok"] == 1 and plan["rows"][0]["key"] == K448
+    SPL.refresh(dry_run=False)
+    _fresh()
+    new = [n for n in os.listdir(space / "reports/htr") if n.startswith("op2-spr-448_f") or
+           n == "op2-spr-448"]
+    assert new, os.listdir(space / "reports/htr")
+    base = sorted(new)[0]
+    assert not (OW.hidden(base) or set())
+    gone = OW.hidden("op2-spr-448-joined") or set()
+    assert gone == {Path(n).stem for n in names[:4]}          # лише кадри котушки 051
+    assert OW.audit()["sprava_starsha"]["pages"] == 0
+    assert (space / "reports/htr/op2-spr-448-joined").is_dir()
 
 
 def test_krok_b_sync_pereindeksovuie_chytacha(space: Path) -> None:

@@ -89,15 +89,19 @@ def index_cmd(
                                help="прибрати рядки зниклих прогонів, навіть коли їх більшість"),
     vacuum: bool = typer.Option(False, "--vacuum",
                                 help="стиснути файл стору після збірки (довго, місце зі стор)"),
+    no_refresh: bool = typer.Option(False, "--no-refresh",
+                                    help="з --case: не освіжати частини (новіше читання плівки "
+                                         "під старшою справою лишиться схованим)"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
     """Догнати стор по прогонах. Перша збірка корпусу — десятки хвилин, далі
-    лише те, що перечитали."""
+    лише те, що перечитали. З --case новіше читання плівки, сховане під старшою
+    частиною чи склейкою, одразу лягає під ключ справи (nysh cases refresh)."""
     from nyshporka import ops as O
 
     env = O.call("text.index", {"case": _scope(case), "rebuild": rebuild,
                                 "accept_rules": accept_rules, "fast": fast,
-                                "prune": prune, "vacuum": vacuum})
+                                "prune": prune, "vacuum": vacuum, "refresh": not no_refresh})
     if _answer(env, as_json):
         return
     d = env.data
@@ -108,6 +112,9 @@ def index_cmd(
     if d.get("vacuum"):
         v = d["vacuum"]
         console.print(f"🗜 файл стору: {_mb(v['before'])} → {_mb(v['after'])}")
+    rf = d.get("refresh") or {}
+    if rf.get("done"):
+        console.print(f"🔄 новіше читання плівки — під ключ справи: {', '.join(rf['done'])}")
     fx = d.get("fast")
     if fx and not fx.get("busy") and not fx.get("error"):
         extra = f" (з них {fx['catchup']} — доганяння пропущених)" if fx.get("catchup") else ""

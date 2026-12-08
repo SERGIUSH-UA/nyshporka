@@ -3711,6 +3711,37 @@ def cases_split(a: CasesSplitArgs) -> Envelope:
     return env
 
 
+class CasesRefreshArgs(BaseModel):
+    reel: str = Field(default="", description="лише ця котушка (DGS чи MF)")
+    series: str = Field(default="", description="лише ця серія (архів/фонд/опис)")
+    keys: list[str] = Field(default_factory=list, description="лише ці ключі справ")
+    dry_run: bool = Field(default=True, description="лише план (типово); false — застосувати")
+
+
+@op("cases.refresh", summary="Новіше читання плівки — під ключ справи, де справа читана старшою версією",
+    args=CasesRefreshArgs, mutates=True,
+    when="cases build: «новіше читання плівки сховане під старшим»; перечитана розкладена плівка")
+def cases_refresh(a: CasesRefreshArgs) -> Envelope:
+    """Освіжити частини (`split.refresh`): плівку перечитали новішою моделлю, а її
+    кадри заявляє справа зі старшим читанням тієї самої лінії — новий текст
+    лежить схованим, пошук бачить старий. Кожна пара — `add_part` поряд зі
+    старшою текою; змагання тек справи ховає старше. Нічого не стирається."""
+    from nyshporka.cases import split as SPL
+
+    try:
+        got = SPL.refresh(reel=a.reel, series=a.series, dry_run=a.dry_run, only=a.keys or None)
+    except SPL.SplitError as exc:
+        return fail(str(exc))
+    env = ok(got)
+    bad = [r for r in got.get("rows") or [] if not r.get("ok")]
+    if bad:
+        env.warn("not_refreshed", f"{len(bad)} пар не освіжено — причина в rows[].error "
+                                  f"(склейка, рівна версія, кадри іншої справи): рішення людини")
+    for n in got.get("notes") or []:
+        env.warn("index", n)
+    return env
+
+
 class CasesCardsArgs(BaseModel):
     case_dir: str = Field(description="тека плівки: кадри кількох справ підряд")
     sheet_dir: str = Field(default="", description="куди покласти листи карток на око; "

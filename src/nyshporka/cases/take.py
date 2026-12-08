@@ -351,22 +351,21 @@ def take(key: str, *, force: bool = False, reindex: bool = True,
     # у реєстрі опису оновиться лише наступним злиттям, тож перевірка по ньому
     # завжди кричала б «не видима» одразу після завантаження.
     from nyshporka.cases import db
-    from nyshporka.library import build_library, write_library
+    from nyshporka.library import load_library
 
-    entries = build_library()
-    write_library(entries)
-    db.build_index()
+    db.rebuild()          # черга збірки: одночасні запити сесій — одна збірка
+    entries = load_library()
     out["reindexed"] = True
     # 🔴 Порівняння — у каноні письма (`casekey`): бібліотека дає `5a`, план —
     # `5а`, і пряма рівність казала «не видима» про кожну справу з літерою.
     from nyshporka.core.casekey import norm_part
 
     mine = [e for e in entries
-            if str(e.fond) == fond and norm_part(e.spr) == norm_part(spr)
-            and (not e.opys or norm_part(e.opys) == norm_part(opys))
-            and (e.repo or "").upper() == repo]
+            if str(e.get("fond")) == fond and norm_part(e.get("spr") or "") == norm_part(spr)
+            and (not e.get("opys") or norm_part(e["opys"]) == norm_part(opys))
+            and (e.get("repo") or "").upper() == repo]
     out["in_library"] = bool(mine)
     # Письмо — лише з паспорта справи (`script`/`langs`), не з жанру й років:
     # підказка «далі» інакше радила б рушій навмання.
-    out["script"] = next((e.script for e in mine if e.script), "")
+    out["script"] = next((e.get("script") for e in mine if e.get("script")), "")
     return out

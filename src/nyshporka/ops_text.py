@@ -207,6 +207,37 @@ class TextIndexArgs(BaseModel):
                          description="після збірки стиснути файл стору (VACUUM): "
                                      "потрібне вільне місце розміром зі стор, пошук "
                                      "чекає, поки йде")
+    refresh: bool = Field(default=True,
+                          description="з --case: прогони плівки, чиї кадри заявляють справи "
+                                      "зі СТАРШИМ читанням тієї самої лінії, — одразу під "
+                                      "ключ справи (`cases refresh` по їхніх котушках); "
+                                      "false — лише індекс")
+
+
+def auto_refresh(runs: list[str]) -> dict[str, Any]:
+    """Після індексу: котушки прогонів плівки серед `runs` — `split.refresh` з
+    застосуванням (лише пари, які `add_plan` пускає: строго старше читання справи).
+    Прогонів плівки немає — нічого не робить і аудиту не кличе."""
+    from nyshporka.cases import owners as OW
+    from nyshporka.cases import split as SPL
+
+    film = OW.film_runs()
+    mine = [r for r in runs if r in film]
+    if not mine:
+        return {"reels": 0}
+    idx = OW.index()
+    rs = OW.runs(idx)
+    reels = sorted({str((idx.folders.get(rs.by_name[r].folder or "") or {}).get("reel_key") or "")
+                    for r in mine if r in rs.by_name} - {""})
+    out: dict[str, Any] = {"reels": len(reels), "done": [], "refused": 0, "refused_examples": []}
+    for reel in reels:
+        got = SPL.refresh(reel=reel, dry_run=False)
+        out["done"] += [d["key"] for d in got.get("done") or []]
+        bad = [r for r in got.get("rows") or [] if not r.get("ok")]
+        out["refused"] += len(bad)
+        out["refused_examples"] += [f"{r['key']}: {str(r.get('error'))[:80]}" for r in bad][:3]
+    out["refused_examples"] = out["refused_examples"][:3]
+    return out
 
 
 @op("text.index", summary="Зібрати текстовий стор — один раз довго, далі швидко",
@@ -269,6 +300,22 @@ def text_index(a: TextIndexArgs) -> Envelope:
     if isinstance(fast, Envelope):
         return fast
     env = ok({"built": built, "asked": len(runs), **st, "fast": fast})
+    if a.case and a.refresh:
+        # 🔴 Новіше читання плівки, сховане під старшою частиною чи склейкою (08.12.2026:
+        # 7,7 тис. сторінок тижнями): щойно текст плівки ліг у стор — під ключ справи.
+        try:
+            rf = auto_refresh(runs)
+        except Exception as exc:          # освіження не валить індекс — лише кричить
+            rf = {"error": str(exc)}
+        env.data["refresh"] = rf
+        if rf.get("error"):
+            env.warn("refresh_failed", f"освіження частин не вдалося ({rf['error']}) — "
+                                       f"nysh cases refresh", level=ALERT)
+        if rf.get("refused"):
+            env.warn("not_refreshed",
+                     f"новіше читання плівки лишилось схованим під старшим читанням справи: "
+                     f"{rf['refused']} пар ({'; '.join(rf.get('refused_examples') or [])}) — "
+                     f"рішення людини: nysh cases refresh", level=ALERT)
     if pruned.get("refused"):
         env.warn("prune_refused",
                  f"рядків зниклих прогонів НЕ прибрано: {pruned['refused']}; якщо так і "

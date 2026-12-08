@@ -803,8 +803,12 @@ def _older_claimant_lines(claimants: list[str], film_runs: set[str], key: str
         real = OW.folder_of(c, idx) or c
         rec = idx.folders.get(real) or {}
         name = Path(c).name
-        if rec.get("join_from") or OW.is_joined_case(idx, real):
-            return f"{name} — склейка (змагання тек її не розводить)", {}
+        # Склейка — тека справи, як і частина: змагання (та сама справа, та сама
+        # лінія) розводить її покадрово — на кадрах цієї плівки старше ховається,
+        # на кадрах інших котушок склейка лишається живою. Тека, з якої кадри
+        # ЗАБРАЛА склейка, у змаганні не бере участі — відмова.
+        if OW.is_joined_case(idx, real):
+            return f"{name} — її кадри забрала склейка (змагання її не розводить)", {}
         if OW._NAME_SPAN.search(Path(real).name):
             return f"{name} — проміжок кадрів у назві теки (змагання його не бере)", {}
         live = [n for n in rs.by_folder.get(real, []) if not rs.by_name[n].superseded]
@@ -812,7 +816,9 @@ def _older_claimant_lines(claimants: list[str], film_runs: set[str], key: str
             info = rs.by_name[n]
             if info.voice[1] is None:
                 return f"{name}: версію моделі прогону {n} не розібрано", {}
-            if OW._canon_key(info.key or "") != ck:
+            # Змагання групує за ключем прогону як записано: та сама справа іншим
+            # написанням ключа частину не побачить — обидва читання лишились би живими.
+            if OW._canon_key(info.key or "") != ck or (info.key or "") != key:
                 return (f"{name}: прогін {n} під ключем «{info.key or '—'}», а не {key} "
                         f"(змагання тек справи його не побачить)"), {}
             old[info.voice[0]] = max(old.get(info.voice[0], -1), int(info.voice[1]))
@@ -1049,6 +1055,107 @@ def undo_part(case_dir: str | Path, what: str, *, dry_run: bool = False,
     sync_store(gone_runs, sorted(fresh - set(gone_runs)), index)
     return {"case_dir": _rel(d, root), "undo_part": key, "runs_removed": gone_runs,
             "kept": kept, "notes": index["notes"]}
+
+
+def _live_text(runs: list[str] | set[str], stem: str) -> bool:
+    """Сторінка `stem` має текст хоч в одному прогоні плівки і там не схована."""
+    from nyshporka import htr_store as S
+    from nyshporka.cases import owners as OW
+
+    root = S.htr_root()
+    for r in runs:
+        if (root / r / f"{stem}.txt").is_file() and stem not in (OW.hidden(r) or frozenset()):
+            return True
+    return False
+
+
+def refresh(*, reel: str = "", series: str = "", dry_run: bool = True,
+            only: list[str] | None = None) -> dict[str, Any]:
+    """Освіжити частини: новіше читання плівки, сховане під СТРОГО старшим читанням
+    справи (клас аудиту `sprava_starsha`), — під ключ справи частиною `add_part`.
+
+    Пари бере свіжий аудит власників (`owners.audit`, лише читання); межі частини —
+    перша й остання сховані сторінки плівки цієї справи. Що `add_plan` не пускає
+    (склейка, рівна версія, кадри іншої справи між межами, зайняте ім'я), лишається
+    у звіті з причиною — нічого не пишеться. `dry_run` (типово) — лише план.
+    Застосування — однією пачкою (`batch`): стор у кінці, каталог — `nysh cases build`.
+    Нічого не стирається: кожну додану частину знімає `--undo-part` (08.12.2026:
+    варіант «А» однозначності стору — 7 691 сторінка новішого тексту лежала схованою)."""
+    from nyshporka.cases import owners as OW
+    from nyshporka.core.workspace import workspace
+
+    aud = OW.audit(reel=reel, series=series, examples=0)
+    pairs = list((aud.get("sprava_starsha") or {}).get("pary") or [])
+    if only:
+        want = {OW._canon_key(k) for k in only}
+        pairs = [e for e in pairs if OW._canon_key(e["key"]) in want]
+    idx = OW.index()
+    rows: list[dict[str, Any]] = []
+    for e in pairs:
+        film = str(e.get("path") or e["film"])        # лексичний шлях (журнал власників)
+        rec = idx.folders.get(e["film"]) or {}
+        names = {Path(n).stem: Path(n).name for n in OW._frame_names(e["film"])}
+        got = sorted(names[Path(pg).stem] for pg in e["pages"] if Path(pg).stem in names)
+        row: dict[str, Any] = {"film": film, "key": e["key"], "reel": e.get("reel"),
+                               "frames": int(e.get("frames") or len(got)),
+                               "case_dirs": e.get("case_dirs") or []}
+        if not got:
+            rows.append({**row, "ok": False, "error": "сторінок плівки серед кадрів теки немає"})
+            continue
+        parts = e["key"].split("/")
+        what = f"{parts[0]} {'-'.join(parts[1:])}" if len(parts) == 4 else e["key"]
+        spec = (what, got[0], got[-1])
+        row.update(first=got[0], last=got[-1], spec=f"{what}={got[0]}..{got[-1]}")
+        # Між першою й останньою схованою сторінкою — живий кадр плівки з текстом
+        # (справа його не заявляє: склейка з кількох шматків однієї плівки) —
+        # частина забрала б його під чужий ключ (рецензія 08.12). Відмова.
+        order = [Path(n).stem for n in sorted(names.values())]
+        a, b = order.index(Path(got[0]).stem), order.index(Path(got[-1]).stem)
+        mine = {Path(pg).stem for pg in e["pages"]}
+        gap = [st for st in order[a:b + 1] if st not in mine and _live_text(e.get("runs") or [], st)]
+        if gap:
+            rows.append({**row, "ok": False,
+                         "error": f"між межами {len(gap)} живих кадрів плівки поза справою "
+                                  f"(напр. {gap[0]}) — частина забрала б їх під ключ; "
+                                  f"розкласти шматками: nysh cases split <плівка> --add-part"})
+            continue
+        try:
+            pl = add_plan(film, spec)
+            p = pl.parts[0]
+            if OW._canon_key(p.key) != OW._canon_key(e["key"]):
+                raise SplitError(f"ключ частини {p.key} ≠ {e['key']}")
+            row.update(ok=True, dir=_rel(p.dir, workspace().hub) if p.dir else "",
+                       names=len(p.names), runs=dict(p.runs),
+                       warnings=[c for c, _t in pl.warnings])
+        except SplitError as exc:
+            row.update(ok=False, error=str(exc))
+        rows.append(row)
+    out: dict[str, Any] = {"dry_run": dry_run, "pairs": len(rows),
+                           "ok": sum(1 for r in rows if r.get("ok")),
+                           "frames_ok": sum(r["frames"] for r in rows if r.get("ok")),
+                           "rows": rows}
+    if dry_run:
+        return out
+    done: list[dict[str, Any]] = []
+    with batch(rebuild=False) as summary:
+        for r in rows:
+            if not r.get("ok"):
+                continue
+            parts = r["spec"].rsplit("=", 1)
+            first, last = parts[1].split("..")
+            try:
+                # план ще раз: попередня частина пачки могла змінити картину
+                pl = add_plan(r["film"], (parts[0], first, last))
+                if dict(pl.parts[0].runs) != r["runs"]:
+                    raise SplitError("план розійшовся з пробою — пропускаю")
+                add_part(r["film"], (parts[0], first, last), rebuild=False)
+                done.append({"key": r["key"], "dir": r["dir"]})
+            except SplitError as exc:
+                r.update(ok=False, error=str(exc))
+    out.update(done=done, store=summary)
+    out["notes"] = ["каталог справ не перебудовано — nysh cases build; потім "
+                    "nysh cases owners --audit (клас sprava_starsha має зменшитись)"]
+    return out
 
 
 def _case_of(case_dir: str | Path) -> Path:

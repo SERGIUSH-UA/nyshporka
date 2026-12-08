@@ -83,6 +83,12 @@ def print_owners(h: dict[str, Any]) -> None:
                 f"прогонів плівок чи заяв кадрів")
         console.print(f"[err]🔴 {what} — дублів і тексту без живого читання не видно. "
                       f"nysh cases owners --audit[/err]")
+    if h.get("sprava_starsha"):
+        ex = "; ".join(h.get("sprava_starsha_pryklady") or [])
+        console.print(f"[err]🔴 новіше читання плівки сховане під старшим читанням справи: "
+                      f"{h['sprava_starsha']} стор. у {h.get('sprava_starsha_pary', 0)} парах "
+                      f"(напр. {ex}) — пошук бачить старший текст. Освіжити: "
+                      f"nysh cases refresh (план), тоді nysh cases refresh --apply[/err]")
     if h.get("sprava_sprava_pairs"):
         console.print(f"[err]🔴 дві справи на тих самих кадрах: {h['sprava_sprava_pairs']} пар — "
                       f"хіт іде двічі під двома шифрами; вирішує людина "
@@ -140,21 +146,27 @@ def _years(row: dict[str, Any]) -> str:
 
 @app.command("build")
 def cmd_build(
-    rescan: bool = typer.Option(False, "--rescan",
-                                help="Перебудувати ще й опис справ (скан диска)"),
+    rescan: bool = typer.Option(True, "--rescan/--no-rescan",
+                                help="Повна збірка (типово, як і `nysh cases build`): "
+                                     "опис справ на диску, тоді реєстр. Прапорець лишено "
+                                     "для сумісності — збірка завжди повна"),
 ) -> None:
-    """Зібрати реєстр у `data/derived/case_index.sqlite`."""
-    if rescan:
-        from nyshporka.library import build_library, write_library
+    """Зібрати реєстр у `data/derived/case_index.sqlite`.
 
-        entries = build_library()
-        write_library(entries)
-        console.print(f"[muted]бібліотеку перебудовано: {len(entries)} справ[/muted]")
-        from nyshporka.library import renamed_report
+    🔴 Через `db.rebuild` — ту саму чергу, що й `nysh cases build`: одночасні
+    запити кількох сесій зливаються в одну збірку (09.12.2026: два виклики цієї
+    команди з різницею 37 с і `nysh cases build` ішли разом по ~5 хв, бо цей
+    виклик бив у `build_index` напряму, повз чергу й замок)."""
+    from nyshporka.library import renamed_report
 
-        for line in renamed_report():
-            console.print(f"[warn]{line}[/warn]")
-    res = db.build_index()
+    res = db.rebuild()
+    if res.get("coalesced"):
+        console.print("[muted]реєстр зібрав інший процес уже після цього запиту — "
+                      "своєї збірки не запускали[/muted]")
+    elif res.get("entries"):
+        console.print(f"[muted]бібліотеку перебудовано: {res['entries']} справ[/muted]")
+    for line in renamed_report():
+        console.print(f"[warn]{line}[/warn]")
     tail = (f" · свідомо нічиїх: {res['decided']}" if res.get("decided") else "")
     bad = res.get("unreadable") or []
     mark = "⚠" if bad else "✅"

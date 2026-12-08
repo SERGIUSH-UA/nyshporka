@@ -266,10 +266,9 @@ def test_a_letter_case_is_seen_in_the_library_after_take(space, monkeypatch, let
     monkeypatch.setattr(F, "live_on_disk", lambda repo, fond: {})
     monkeypatch.setattr(A, "from_commons", lambda case_dir, *a, **k: SimpleNamespace(
         pages=1, bytes=1, case_dir=case_dir, files=[], skipped=0))
-    seen = [SimpleNamespace(fond="230", spr=lib_spr, opys="2", repo="DAHMO", script="")]
-    monkeypatch.setattr(L, "build_library", lambda: seen)
-    monkeypatch.setattr(L, "write_library", lambda e: None)
-    monkeypatch.setattr(db, "build_index", lambda: None)
+    seen = [{"fond": "230", "spr": lib_spr, "opys": "2", "repo": "DAHMO", "script": ""}]
+    monkeypatch.setattr(L, "load_library", lambda: seen)
+    monkeypatch.setattr(db, "rebuild", lambda **k: {})
     assert T.take("DAHMO/230/2/5а")["in_library"] is True
-    seen[0].opys = "3"          # інший опис — інша книга
+    seen[0]["opys"] = "3"       # інший опис — інша книга
     assert T.take("DAHMO/230/2/5а")["in_library"] is False

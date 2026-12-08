@@ -201,7 +201,7 @@ def _mark_dirty(folders: Iterable[str | Path] | None) -> None:
     lines = []
     for f in folders:
         with contextlib.suppress(OSError, ValueError):
-            lines.append(os.path.abspath(str(f)))
+            lines.append(_journal_path(f))
     if not lines:
         return
     head, size = _dirty_state()
@@ -210,6 +210,30 @@ def _mark_dirty(folders: Iterable[str | Path] | None) -> None:
         return
     with open(dirty_path(), "a", encoding="utf-8") as fh:
         fh.write("".join(x + "\n" for x in lines))
+
+
+def _journal_path(f: str | Path) -> str:
+    """Шлях теки для журналу `owners.dirty` — лексичний під `data/raw`.
+
+    `_lexical` розгортає лише junction верхнього рівня (`data/raw/<архів>`);
+    тека за глибшим (`data/raw/anrm/f205_films/<плівка>` → T:), названа
+    справжнім шляхом, лишалась поза `data/raw`, і будь-який процес — і зі
+    старим ядром — викидав її з індексу до повного обходу (08.12.2026: друга
+    `--add-part` у пачці не бачила плівки). Лексичний шлях знає запис індексу."""
+    from nyshporka import library as L
+
+    raw = Path(L.raw_dir())
+    lex = _lexical(raw, Path(f))
+    if lex is not None:
+        return os.path.abspath(str(lex))
+    real = os.path.normcase(os.path.realpath(str(f)))
+    rec = (_INDEX.folders.get(real) if _INDEX is not None else None) or {}
+    if not rec.get("path"):
+        rec = (_read_json(_derived() / INDEX_NAME).get("folders") or {}).get(real) or {}
+    got = str(rec.get("path") or "")
+    if got and _lexical(raw, Path(got)) is not None:
+        return os.path.abspath(got)
+    return os.path.abspath(str(f))
 
 
 def _file_sig(p: Path) -> str:
@@ -2888,6 +2912,9 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
     riven = 0
     older_pages = older_sup = 0
     older_runs: set[str] = set()
+    #: (тека плівки, ключ справи) → сторінки плівки, сховані під старшим читанням
+    #: цієї справи (`sprava_starsha` попарно: робота для `cases split --refresh`)
+    older_pairs: dict[tuple[str, str], dict[str, Any]] = {}
     texts: dict[str, set[str]] = {}
     riven_unknown = 0
     riven_other = 0
@@ -2948,6 +2975,17 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                             older_pages += 1
                             older_sup += info.superseded
                             older_runs.add(run)
+                            for c, _s in data.case_runs.get(rf[1], []):
+                                ci = rs.by_name.get(c)
+                                if ci is None or v not in ci.families or not ci.key:
+                                    continue
+                                ent = older_pairs.setdefault((f, ci.key), {
+                                    "film": f, "path": str(rec.get("path") or f),
+                                    "key": ci.key, "reel": r, "pages": set(),
+                                    "runs": set(), "case_dirs": set()})
+                                ent["pages"].add(page)
+                                ent["runs"].add(run)
+                                ent["case_dirs"].add(ci.folder or "")
                         if stem_of(page) not in hid:
                             live.setdefault(k, []).append((run, f, False))
                         elif v not in data.cover.get(rf[1], set()) and _decl_hides(
@@ -3178,7 +3216,15 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
         # самої лінії старіше за плівку (R4). Ядро їх не відкриває: лікування — даними
         # (перечитати справу чи зняти розкладку), не правилом власника.
         "sprava_starsha": {"pages": older_pages, "superseded": older_sup,
-                           "film_runs": len(older_runs)},
+                           "film_runs": len(older_runs),
+                           "pary": [{**{k: v for k, v in e.items()
+                                        if k not in ("pages", "runs", "case_dirs")},
+                                     "frames": len(e["pages"]),
+                                     "pages": sorted(e["pages"]),
+                                     "runs": sorted(e["runs"]),
+                                     "case_dirs": sorted(x for x in e["case_dirs"] if x)}
+                                    for e in sorted(older_pairs.values(),
+                                                    key=lambda e: (-len(e["pages"]), e["key"]))]},
         "side": {"odyn_sprava": odyn_case, "skhovano_krashchym": hidden_better,
                  # з `odyn`: кадр схований декларацією `coverage`, читач має родину
                  "odyn_decl": odyn_decl, "odyn_zamina": odyn_zamina,
@@ -3212,6 +3258,11 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
             atomic_write_text(_derived() / AUDIT_NAME, json.dumps(
                 {**{k: out[k] for k in ("sig", "sprava_sprava_pairs", "classes",
                                         "store_mismatch", "legacy_superseded")},
+                 # новіше читання плівки, сховане під старшим читанням справи
+                 "sprava_starsha": {"pages": older_pages, "pary": len(older_pairs),
+                                    "pryklady": [f"{e['key']} ← {Path(e['path']).name}"
+                                                 for e in sorted(older_pairs.values(),
+                                                                 key=lambda e: -len(e["pages"]))[:5]]},
                  # набір, про який цей аудит (`health` порівнює його, а не епоху),
                  # і пари шифри проміжку, які він бачив (нові — червоний рядок)
                  "shape": shape(idx, rs), "gap_pairs": [list(p) for p in gap_pairs(idx, rs)],
@@ -3391,6 +3442,10 @@ def health(*, verify: bool = False) -> dict[str, Any]:
                  or (last.get("shape") and last.get("shape") == shape(idx, rs))):
         out["audit"] = "fresh"
         out["sprava_sprava_pairs"] = int(last.get("sprava_sprava_pairs") or 0)
+        st = last.get("sprava_starsha") if isinstance(last.get("sprava_starsha"), dict) else {}
+        out["sprava_starsha"] = int(st.get("pages") or 0)
+        out["sprava_starsha_pary"] = int(st.get("pary") or 0)
+        out["sprava_starsha_pryklady"] = list(st.get("pryklady") or [])
         out["dva_plius"] = int(classes.get(A_TWO) or 0)
         out["zhodnoho_tekst_ye"] = int(classes.get(A_NONE) or 0)
         out[A_POZA] = int(classes.get(A_POZA) or 0)

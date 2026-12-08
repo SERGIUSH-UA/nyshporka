@@ -618,7 +618,9 @@ def apply(pl: Plan | None = None) -> dict[str, Any]:
                          f"як був (архів {_rel(root, backup)}).") from exc
     from nyshporka.cases import db
 
-    db.build_index()
+    # Напряму, не чергою `db.rebuild`: перенос іде при зупинених сесіях під власним
+    # замком, а файли замків черги його ж перевірка «хтось пише» сприйняла б як зайнятість.
+    db.build_index()  # noqa: build-queue
     after = _census(root, ws.pages)
     problems = verify(before, after, overlap)
     written = sorted({m.dst for m in pl.pages} | set(pl.stores) | {_rel(root, mv_path)}
