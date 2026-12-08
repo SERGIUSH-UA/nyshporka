@@ -69,7 +69,11 @@ FILE_VERSION = 2
 _STATUS_RANK = {"unreadable": 0, "skipped": 0, "partial": 1, "full": 2}
 
 # «архів 123-1-456» / «dahmo 315-1-8433» / «315-1-8433» (без архіву — помилка)
-_SHIFRA_RE = re.compile(r"^(?:(\S+)\s+)?(\d+)\s*[-–]\s*(\d+)\s*[-–]\s*(\w+)$")
+#: Опис буває невідомий: обхід плівок FS пише шифру «ДАЧвО 1245-_-film007810493»
+#: («_», як і в ключі; «?» — так шифра друкується для людини). Без цього мета
+#: 16 плівок обходу (08.12.2026) не зводилась до ключа, і `--case` по ключу
+#: відповідав «жодного прогону» на прочитаній плівці.
+_SHIFRA_RE = re.compile(r"^(?:(\S+)\s+)?(\d+)\s*[-–]\s*(\d+|[_?])\s*[-–]\s*(\w+)$")
 #: 🔴 Зводиться до канонічного коду, а не до першого-ліпшого. Один архів
 #: буває підписаний двома кодами (`DAVO` і `DAVIO` — це ДАВіО), і без зведення
 #: те, під яким кодом опиниться сторінка, вирішував би порядок словника: та
@@ -281,7 +285,8 @@ def resolve_case(value: str) -> CaseRef:
             if not repo:
                 raise ValueError(
                     f"невідомий архів «{label}» (знаю: {', '.join(sorted(_REPO_LABEL.values()))})")
-            parsed = (repo, str(_norm_spr(fond)), _norm_spr(opys), str(_norm_spr(spr)))
+            opys_n = None if opys in (casekey.UNKNOWN, "?") else _norm_spr(opys)
+            parsed = (repo, str(_norm_spr(fond)), opys_n, str(_norm_spr(spr)))
     if parsed is None and v.startswith("S_"):
         parsed = parse_source_id(v)
     if parsed is None:

@@ -1734,7 +1734,15 @@ def _canon_stamp_now() -> tuple[str, str]:
     with contextlib.suppress(Exception):
         st = (case_base() / legacy_key.MOVES).stat()
         mv = f"{st.st_mtime_ns:x}-{st.st_size:x}"
-    return (_library_stamp(), mv)
+    return (_library_stamp(), f"{mv}|r{_CANON_RULES}")
+
+
+#: Версія правил розбору ключа (`pagestore.store.resolve_case`). Канонічний ключ
+#: рядка лежить у кеші прогонів на диску, і без неї нове правило не діяло б
+#: доти, доки не перебудують бібліотеку: 08.12.2026 шифра «ДАЧвО 1245-_-film…»
+#: уже розбиралась, а рядки 16 плівок і далі несли сирий ключ мети.
+#: 2 — шифра з невідомим описом («_», «?»).
+_CANON_RULES = "2"
 
 
 @functools.lru_cache(maxsize=16384)

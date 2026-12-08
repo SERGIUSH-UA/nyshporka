@@ -199,6 +199,27 @@ def test_no_opys_anywhere_is_an_unknown_key(space: Path) -> None:
     assert [e.key for e in entries] == ["DAOO/37/_/1235"]
 
 
+@pytest.mark.parametrize(("shifra", "key"), [
+    ("ДАОО 37-_-1235", "DAOO/37/_/1235"), ("ДАОО 37-?-1235", "DAOO/37/_/1235"),
+    ("ДАОО 37-_-film007810493", "DAOO/37/_/film007810493"),
+])
+def test_a_shifra_with_unknown_opys_is_the_unknown_key(space: Path, shifra: str, key: str) -> None:
+    """Шифра з невідомим описом зводиться до ключа з `_`.
+
+    08.12.2026 обхід плівок FS писав у мету прогону «ДАЧвО 1245-_-film007810493»:
+    резолвер такої шифри не знав, і `--case DACHVO/1245/_/film007810493`
+    відповідав «жодного прогону» на прочитаних 16 плівках. «?» — та сама шифра,
+    як її друкує картка справи.
+    """
+    from nyshporka.pagestore import store as S
+
+    _folder(space, "daoo_37/spr-1235")
+    _rebuild()
+    ref = S.resolve_case(shifra)
+    assert ref.key == key
+    assert ref.opys is None
+
+
 # ── старі ключі ──────────────────────────────────────────────────────────────
 
 def test_an_old_key_leads_to_the_book_it_meant(space: Path) -> None:
