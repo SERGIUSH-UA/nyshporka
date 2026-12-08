@@ -185,17 +185,25 @@ def film_rest(scope: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def note(rest: list[dict[str, Any]], *, limit: int = 6) -> str:
-    """Червоний рядок журналу: скільки сторінок плівок пошук обминув і де."""
+    """Червоний рядок журналу: скільки сторінок плівок пошук обминув і де.
+
+    Названо найповніший прогін плівки: на ф.205 Писар лишив на плівці 15 сторінок,
+    а Логофет — 1010, і ім'я Писаря поруч із числом 1010 вводило б в оману. Не
+    «без власника»: кадри голосу, читаного після розбивки, власника мають — текст
+    лише лежить не під ключем справи.
+    """
     if not rest:
         return ""
     total = sum(int(x["pages"]) for x in rest)
     parts = []
     for x in rest[:limit]:
-        main = min((r["name"] for r in x["runs"]), key=len)
-        voices = len(x["runs"]) - 1
-        parts.append(f"{main} ({x['pages']} стор."
-                     + (f", ще голосів {voices}" if voices > 0 else "") + f"; {x['why']})")
+        top = max(x["runs"], key=lambda r: (int(r["pages"]), -len(str(r["name"]))))
+        others = len(x["runs"]) - 1
+        parts.append(f"{top['name']} ({x['pages']} стор."
+                     + (f", ще прогонів плівки {others}" if others > 0 else "")
+                     + f"; {x['why']})")
     more = f" … ще плівок {len(rest) - limit}" if len(rest) > limit else ""
-    return (f"на плівках цих справ {total} стор. без власника-справи — у пошук і знаменник "
-            f"не увійшли (плівок {len(rest)}): " + "; ".join(parts) + more
-            + ". Шукати: `--case <прогін плівки>` (бере й голоси) або без `--case`")
+    return (f"текст плівок поза областю: {total} стор. на плівках цих справ лежить не під "
+            f"ключем справи — у пошук і знаменник не увійшов (плівок {len(rest)}): "
+            + "; ".join(parts) + more
+            + ". Шукати: `nysh text grep … --case <прогін плівки>` (бере й голоси) або без `--case`")

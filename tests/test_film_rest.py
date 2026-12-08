@@ -128,8 +128,13 @@ def test_note_names_pages_runs_and_the_way_out() -> None:
              "pages": 346, "runs": [{"name": "film-005598036", "pages": 346},
                                     {"name": "film-005598036-diak_v12", "pages": 346}]}]
     text = FR.note(rest)
-    assert "346 стор." in text and "film-005598036 (" in text and "голосів 1" in text
+    assert "346 стор." in text and "film-005598036 (" in text and "прогонів плівки 1" in text
     assert "--case <прогін плівки>" in text
+    # названо найповніший прогін, а не найкоротше ім'я (ф.205: Писар 15, Логофет 1010)
+    f205 = [{"dir": "d", "film": "007785400", "why": "w", "pages": 1010,
+             "runs": [{"name": "spr3610", "pages": 15},
+                      {"name": "spr3610-logofet_ro_v11", "pages": 1010}]}]
+    assert "spr3610-logofet_ro_v11 (1010 стор." in FR.note(f205)
     assert FR.note([]) == ""
 
 
