@@ -2777,7 +2777,8 @@ def test_add_part_osvizhennia_nese_lyshe_novishe(space: Path) -> None:
     assert not (OW.hidden("op2-spr-448") or set())
 
 
-def test_add_part_pretendent_inshyi_kliuch_vidmova(space: Path) -> None:
+@pytest.mark.parametrize("kliuch", ["", "ANRM/134/2/film005783051"])
+def test_add_part_pretendent_inshyi_kliuch_vidmova(space: Path, kliuch: str) -> None:
     """Рецензія 08.12, п. 3: тека справи заявляє кадри, але її прогін без ключа —
     змагання тек справи його не побачить, отже додавати не можна."""
     from nyshporka.cases import split as SPL
@@ -2791,9 +2792,9 @@ def test_add_part_pretendent_inshyi_kliuch_vidmova(space: Path) -> None:
     _side(old, shifra="ANRM 134-2-448", dgs="005783051",
           split_from={"dir": "data/raw/anrm_134/film-005783051",
                       "first": "0001.jpg", "last": "0004.jpg"})
-    _run(space, "op2-spr-448", old, _names(4), key="", model="pysar_cyr_v29.pt")
+    _run(space, "op2-spr-448", old, _names(4), key=kliuch, model="pysar_cyr_v29.pt")
     _fresh()
-    with pytest.raises(SPL.SplitError):
+    with pytest.raises(SPL.SplitError, match="змагання тек справи його не побачить"):
         SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))
 
 
