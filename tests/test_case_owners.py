@@ -2911,3 +2911,32 @@ def test_krok_b_undo_part_novyi_zhurnal_ne_rukhaie_notatky(space: Path) -> None:
     film_pf = OW._pagestore_file("ANRM/134/2/film005783051")
     assert not film_pf.is_file() or not json.loads(
         film_pf.read_text(encoding="utf-8")).get("pages")
+
+
+
+def test_audyt_chytach_zaminenyi_na_inshii_numeratsii_kotushky(space: Path) -> None:
+    """Аудит 08.12 (справи `op19-spr-*`, склеєні з мікрофільмів): читач кроку Б
+    сам стоїть на котушці (склейка з іншої нумерації тієї самої плівки), його
+    сторінки сховано, бо їх заміняє новіша частина під DGS. Кадр «іншої
+    нумерації» — не «текст без живого читання»: текст живий під DGS."""
+    _krok_b(space)
+    film2 = frames(space, "anrm_134/film-005783999", 5)
+    _side(film2, dgs="005783999", shifra="ANRM 134-2-film005783999")
+    rd = frames(space, "anrm_134/op2-spr-448-mf", 0)
+    _side(rd, shifra="ANRM 134-2-448",
+          join_from=[{"dir": "data/raw/anrm_134/film-005783999", "film": "frame",
+                      "first": "0001.jpg", "last": "0005.jpg"}])
+    meta = space / "reports" / "htr" / "anrm_134_2_448" / "_htr_meta.json"
+    m = json.loads(meta.read_text(encoding="utf-8"))
+    m["case_dir"] = str(rd)
+    meta.write_text(json.dumps(m), encoding="utf-8")
+    _fresh()
+    assert OW.hidden("anrm_134_2_448") == {"frame_0002", "frame_0003", "frame_0004",
+                                           "frame_0005"}
+    from nyshporka import ops as O
+
+    env = O.call("cases.owners", {"audit": True, "reel": "005783999"})
+    assert env.ok, env.error
+    d = env.data
+    assert d["classes"]["zhodnoho_tekst_ye"] == 0
+    assert d["side"]["odyn_zamina"] == 4

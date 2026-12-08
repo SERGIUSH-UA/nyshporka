@@ -2719,6 +2719,7 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
     riven_other = 0
     odyn_case = 0
     odyn_decl = 0
+    odyn_zamina = 0
     hidden_better = 0
     part_runs: set[str] = set()
     pairs: dict[tuple[str, ...], dict[str, Any]] = {}
@@ -2781,6 +2782,10 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                                 and not _decl_hides(data, rf[1], v, info.voice):
                             # сховане кращим читанням плівки (побічний лік)
                             hidden_better += 1
+        # (кадр, родина), де сторінку читача кроку Б сховано, бо її заміняє частина
+        # на ІНШІЙ нумерації тієї самої котушки (MF ↔ DGS, аудит 08.12: справи
+        # `op19-spr-*`, склеєні з мікрофільмів): текст живий, лише під DGS
+        zamina: set[tuple[Any, str]] = set()
         for no, case_runs in data.case_runs.items():
             for run, stem in case_runs:
                 info = rs.by_name[run]
@@ -2797,11 +2802,16 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                     hidden_of[run] = got[0] if got is not None else frozenset()
                     part_runs.add(run)
                 live_here = stem not in hidden_of.get(run, frozenset())
+                replaced = not live_here and any(
+                    (run, stem) in cache[ar].align_hide
+                    for ar in _align_roles(idx, rs).get(run, ()) if ar != r and ar in cache)
                 for v in info.families:
                     k = (no, v)
                     has_text[k] = True
                     if live_here:
                         live.setdefault(k, []).append((run, info.folder or "", True))
+                    elif replaced:
+                        zamina.add(k)
         # Крок Б: читач під ключем справи на кадрі таблиці `align` — читання
         # цього кадру (живе чи сховане частиною). Позначка "align": не тека
         # справи, тож дубль читач+частина — `dva_plius`, не `sprava_sprava`.
@@ -2948,6 +2958,9 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                     odyn_decl += 1
                 elif readers[0][2]:
                     odyn_case += 1
+            elif has_text.get(k) and k in zamina:
+                counts[A_ODYN] += 1
+                odyn_zamina += 1
             elif has_text.get(k):
                 counts[A_NONE] += 1
                 if len(none_ex) < examples:
@@ -2993,7 +3006,7 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                            "film_runs": len(older_runs)},
         "side": {"odyn_sprava": odyn_case, "skhovano_krashchym": hidden_better,
                  # з `odyn`: кадр схований декларацією `coverage`, читач має родину
-                 "odyn_decl": odyn_decl,
+                 "odyn_decl": odyn_decl, "odyn_zamina": odyn_zamina,
                  # з `riven_spravy`: читач без записаного походження (пул, `frame_NNNN`)
                  "riven_nevidomo": riven_unknown,
                  # читання справи за шифрою проміжку з ІНШОЇ котушки — не власник (N4)
