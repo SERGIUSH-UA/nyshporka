@@ -687,8 +687,9 @@ def add_plan(case_dir: str | Path, spec: tuple[str, str, str]) -> Plan:
     if refresh and not have:
         raise SplitError(f"справа {p.key} уже серед частин цієї теки (split_into) — "
                          f"другу частину того самого ключа не додаю")
+    carry: dict[str, int] = {}
     if have:
-        why = _not_older_claimant(have, allruns)
+        why, carry = _older_claimant_lines(have, allruns, p.key)
         if why and refresh:
             raise SplitError(f"справа {p.key} уже серед частин цієї теки (split_into) — "
                              f"другу частину того самого ключа не додаю: {why}")
@@ -697,8 +698,10 @@ def add_plan(case_dir: str | Path, spec: tuple[str, str, str]) -> Plan:
                              f"{why} — друга частина дала б той самий текст двічі. Якщо її "
                              f"прогони з позначкою superseded — nysh cases owners --sync")
         pl.warnings.append(("older_reading", "кадри заявляє старше читання тієї самої справи ("
-                            + ", ".join(Path(c).name for c in have) + ") — його сторінки "
-                            "сховає змагання тек справи, нічого не стираючи"))
+                            + ", ".join(Path(c).name for c in have) + ") — частина понесе "
+                            "лінії " + ", ".join(sorted(carry)) + "; на них змагання тек "
+                            "справи ховає старше, крім сторінок зі сховища сторінок і тих, де "
+                            "нове читання бідніше; нічого не стирається"))
     try:
         same = OW.refuse_overlap(d, p.names, exclude=[p.dir, *have],
                                  key_of={n: p.key for n in p.names})
@@ -716,6 +719,10 @@ def add_plan(case_dir: str | Path, spec: tuple[str, str, str]) -> Plan:
             p.dir = p.dir.with_name(f"{p.dir.name}_f{dgs}")
             if p.dir.is_dir() and not _ours(p, pl):
                 raise SplitError(f"тека частини «{p.spr}» зайнята: {p.dir}")
+        olds_all = {*(x.resolve() for x in olds), *(Path(c).resolve() for c in have)}
+        if p.dir.resolve() in olds_all:
+            raise SplitError(f"тека частини «{p.spr}» — {p.dir} — це тека старшого читання "
+                             f"тієї самої справи: друге освіження туди не кладу")
         alt = run_name(p.dir, p.key)
         if alt == new_base or _foreign_run(alt, allruns):
             raise SplitError(f"прогін «{new_base}» уже має старше читання тієї самої справи, "
@@ -723,9 +730,26 @@ def add_plan(case_dir: str | Path, spec: tuple[str, str, str]) -> Plan:
         pl.warnings.append(("run_suffix", f"прогін «{new_base}» уже має старше читання — "
                                           f"частина ляже текою {p.dir.name}, прогоном «{alt}»"))
         new_base = alt
+    keep = allruns
+    if have:
+        # лише прогони, строго новіші за старше читання на своїй лінії: рівна версія —
+        # той самий текст, лишається за старшою текою (рецензія 08.12, п. 4)
+        from nyshporka.cases import owners as _OW
+
+        _rs = _OW.runs(_OW.index())
+
+        def _newer(r: str) -> bool:
+            v = _rs.by_name[r].voice if r in _rs.by_name else ("?", None)
+            return v[0] in carry and v[1] is not None and int(v[1]) > carry[v[0]]
+
+        keep = {r for r in allruns if _newer(r)}
+        bases = [b for b in bases if b in keep]
+        if not bases:
+            raise SplitError(f"жоден основний прогін плівки не новіший за старше читання "
+                             f"справи {p.key} — частина без основного голосу не складається")
     for i, base_run in enumerate(bases):
         target = new_base if i == 0 else f"{new_base}-{base_run}"
-        for run in sorted(allruns):
+        for run in sorted(keep):
             if run == base_run:
                 p.runs[run] = target
             elif run.startswith(base_run + "-"):
@@ -736,8 +760,8 @@ def add_plan(case_dir: str | Path, spec: tuple[str, str, str]) -> Plan:
     _describe_from_registry(p)
     for old, new in p.runs.items():
         rdir = workspace().htr_reports / new
-        if rdir.is_dir() and _read_json(rdir / "_htr_meta.json").get(
-                "split_from", {}).get("run") != old:
+        if rdir.is_dir() and (_read_json(rdir / "_htr_meta.json").get(
+                "split_from") or {}).get("run") != old:
             raise SplitError(f"прогін «{new}» уже існує й не походить із цієї розбивки — "
                              f"частина «{p.spr}» лягла б поверх чужого тексту")
     _count_notes(pl)
@@ -748,44 +772,55 @@ def add_plan(case_dir: str | Path, spec: tuple[str, str, str]) -> Plan:
     return pl
 
 
-def _not_older_claimant(claimants: list[str], film_runs: set[str]) -> str:
-    """Чому тека справи під тим самим ключем, що вже заявляє кадри, НЕ поступиться
-    частині (порожньо — поступиться: її сховає змагання тек справи).
+def _older_claimant_lines(claimants: list[str], film_runs: set[str], key: str
+                          ) -> tuple[str, dict[str, int]]:
+    """Тека справи під тим самим ключем уже заявляє кадри: (чому відмова, лінії моделі,
+    які частина понесе). Порожня причина — частина лягає поряд, змагання тек справи
+    (`owners._case_contest`: та сама справа, та сама лінія, новіша версія) ховає
+    старше читання на лініях, які несе частина.
 
-    Поступається лише читання, СТРОГО старше за плівку на кожній лінії, яку має й
-    плівка: тоді в змаганні (`owners._case_contest`, та сама справа, та сама лінія,
-    новіша версія) живе частина. Той самий текст (частина тієї самої плівки, рівна
-    версія) — дубль, як і раніше. Склейку й теку з непевною нумерацією змагання не
-    розводить — відмова (варіант «А» однозначності стору, 08.12)."""
+    Повертає {лінія: найновіша версія претендентів (-1 — лінії в них немає)} для ліній,
+    де плівка СТРОГО новіша. Частина несе лише прогони плівки, новіші за це число: рівна
+    версія — той самий текст двічі, тож така лінія лишається за претендентом (плівку
+    на кадрах частини однаково ховає заява). Відмова: склейка й тека з проміжком
+    кадрів у назві (змагання їх не розводить), прогін претендента з нерозібраною
+    версією чи під іншим ключем (змагання групує за ключем прогону), жодної новішої
+    лінії (варіант «А» однозначності стору, 08.12)."""
     from nyshporka.cases import owners as OW
 
     idx = OW.index()
     rs = OW.runs(idx)
+    ck = OW._canon_key(key)
     best: dict[str, int] = {}
     for n in film_runs:
         info = rs.by_name.get(n)
-        if info is None or info.voice[1] is None:
+        if info is None or info.superseded or info.voice[1] is None:
             continue
         line, ver = info.voice[0], int(info.voice[1])
         best[line] = max(best.get(line, ver), ver)
+    old: dict[str, int] = {}
     for c in claimants:
         real = OW.folder_of(c, idx) or c
         rec = idx.folders.get(real) or {}
         name = Path(c).name
         if rec.get("join_from") or OW.is_joined_case(idx, real):
-            return f"{name} — склейка (змагання тек її не розводить)"
+            return f"{name} — склейка (змагання тек її не розводить)", {}
         if OW._NAME_SPAN.search(Path(real).name):
-            return f"{name} — проміжок кадрів у назві теки (змагання його не бере)"
-        for n in rs.by_folder.get(real, []):
-            v = rs.by_name[n].voice
-            if v[1] is None:
-                return f"{name}: версію моделі прогону {n} не розібрано"
-            b = best.get(v[0])
-            if b is not None and not b > int(v[1]):
-                return f"{name}: прогін {n} ({v[0]} v{v[1]}) не старший за плівку"
-        if not any(rs.by_name[n].voice[0] in best for n in rs.by_folder.get(real, [])):
-            return f"{name}: жодної спільної з плівкою лінії моделі"
-    return ""
+            return f"{name} — проміжок кадрів у назві теки (змагання його не бере)", {}
+        live = [n for n in rs.by_folder.get(real, []) if not rs.by_name[n].superseded]
+        for n in live:
+            info = rs.by_name[n]
+            if info.voice[1] is None:
+                return f"{name}: версію моделі прогону {n} не розібрано", {}
+            if OW._canon_key(info.key or "") != ck:
+                return (f"{name}: прогін {n} під ключем «{info.key or '—'}», а не {key} "
+                        f"(змагання тек справи його не побачить)"), {}
+            old[info.voice[0]] = max(old.get(info.voice[0], -1), int(info.voice[1]))
+    carry = {line: old.get(line, -1) for line, ver in best.items() if ver > old.get(line, -1)}
+    if not carry or not any(line in old for line in carry):
+        shown = ", ".join(f"{k} v{v}" for k, v in sorted(old.items())) or "—"
+        return f"читання претендентів ({shown}) не старше за плівку на жодній спільній лінії", {}
+    return "", carry
 
 
 def _foreign_run(name: str, allruns: set[str]) -> bool:
@@ -795,7 +830,7 @@ def _foreign_run(name: str, allruns: set[str]) -> bool:
     rdir = workspace().htr_reports / name
     if not rdir.is_dir():
         return False
-    return _read_json(rdir / "_htr_meta.json").get("split_from", {}).get("run") not in allruns
+    return (_read_json(rdir / "_htr_meta.json").get("split_from") or {}).get("run") not in allruns
 
 
 def add_part(case_dir: str | Path, spec: tuple[str, str, str], *, copy: bool = False,
@@ -969,6 +1004,9 @@ def undo_part(case_dir: str | Path, what: str, *, dry_run: bool = False,
     if not hits:
         raise SplitError(f"доданої частини «{what}» у журналі немає (--undo-part знімає лише "
                          f"частини, додані --add-part)")
+    if len(hits) > 1 and len({str(e.get("key") or "") for e in hits}) == 1:
+        # освіження: кілька доданих частин одного ключа — знімається новіша
+        hits = [max(hits, key=lambda e: (str(e.get(ADDED) or ""), parts.index(e)))]
     if len(hits) > 1:
         raise SplitError(f"«{what}» підходить кільком доданим частинам — назвіть ключ справи")
     e = hits[0]

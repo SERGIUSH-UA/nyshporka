@@ -2734,12 +2734,75 @@ def test_add_part_tsia_sama_chastyna_bez_starshoho_vidmova(space: Path) -> None:
         SPL.add_plan(film, ("448", "0001.jpg", "0002.jpg"))
 
 
+def test_add_part_druhe_osvizhennia_ne_v_teku_starshoho(space: Path) -> None:
+    """Рецензія 08.12, п. 1: після доданої `…_f<котушка>` плівка дістає v32 —
+    друге освіження не кладе прогін у теку першої доданої частини."""
+    from nyshporka.cases import split as SPL
+
+    film = _starsha_chastyna(space)
+    SPL.add_part(film, ("448", "0001.jpg", "0004.jpg"), rebuild=False)
+    _run(space, "f51b", film, _names(4), model="pysar_cyr_v32.pt")
+    _fresh()
+    with pytest.raises(SPL.SplitError, match="старшого читання"):
+        SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))
+
+
+def test_add_part_osvizhennia_nese_lyshe_novishe(space: Path) -> None:
+    """Рецензія 08.12, п. 4 і 2: додана частина канонічною текою (v31), плівка дістає
+    v32 — освіження несе лише v32 (не друга копія v31) у `…_f<котушка>`; `--undo-part`
+    з двома доданими частинами одного ключа знімає новішу."""
+    from nyshporka.cases import split as SPL
+
+    film = frames(space, "anrm_134/film-005783051", 4)
+    _side(film, dgs="005783051", shifra="ANRM 134-2-film005783051")
+    _run(space, "f51", film, _names(4))
+    _fresh()
+    SPL.add_part(film, ("448", "0001.jpg", "0004.jpg"), rebuild=False)
+    first = space / "data/raw/anrm_134/op2-spr-448"
+    assert first.is_dir()
+    _run(space, "f51b", film, _names(4), model="pysar_cyr_v32.pt")
+    _fresh()
+    pl = SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))
+    assert set(pl.parts[0].runs) == {"f51b"}
+    assert pl.parts[0].dir is not None and pl.parts[0].dir != first
+    SPL.add_part(film, ("448", "0001.jpg", "0004.jpg"), rebuild=False)
+    _fresh()
+    new = pl.parts[0].runs["f51b"]
+    assert not (OW.hidden(new) or set())
+    assert OW.hidden("op2-spr-448") == ALL_P
+    SPL.undo_part(film, K448, rebuild=False)
+    _fresh()
+    assert not (space / "reports/htr" / new).exists()
+    assert (space / "reports/htr/op2-spr-448").is_dir() and first.is_dir()
+    assert not (OW.hidden("op2-spr-448") or set())
+
+
+def test_add_part_pretendent_inshyi_kliuch_vidmova(space: Path) -> None:
+    """Рецензія 08.12, п. 3: тека справи заявляє кадри, але її прогін без ключа —
+    змагання тек справи його не побачить, отже додавати не можна."""
+    from nyshporka.cases import split as SPL
+
+    film = frames(space, "anrm_134/film-005783051", 4)
+    _side(film, dgs="005783051", shifra="ANRM 134-2-film005783051")
+    _run(space, "f51", film, _names(4))
+    old = frames(space, "bess/anrm_134/op2-spr-448", 0)
+    for n in _names(4):
+        (old / n).write_bytes(b"x")
+    _side(old, shifra="ANRM 134-2-448", dgs="005783051",
+          split_from={"dir": "data/raw/anrm_134/film-005783051",
+                      "first": "0001.jpg", "last": "0004.jpg"})
+    _run(space, "op2-spr-448", old, _names(4), key="", model="pysar_cyr_v29.pt")
+    _fresh()
+    with pytest.raises(SPL.SplitError):
+        SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))
+
+
 def test_add_part_rivna_versiia_vidmova(space: Path) -> None:
     """Та сама версія — той самий текст двічі: відмова, як до варіанта «А»."""
     from nyshporka.cases import split as SPL
 
     film = _starsha_chastyna(space, old_model="pysar_cyr_v31.pt")
-    with pytest.raises(SPL.SplitError, match="не старший за плівку"):
+    with pytest.raises(SPL.SplitError, match="не старше за плівку"):
         SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))
 
 
