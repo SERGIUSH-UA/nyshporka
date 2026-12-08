@@ -121,3 +121,31 @@ def test_verify_index_za_junction_ne_zatsykliuietsia(space: Path,
     _fresh()
     assert OW.verify_index() == []          # журнал не загубив теку — звіряти нічого
     assert OW.verify_index() == []
+
+
+def test_touch_teky_za_hlybokym_junction_ne_vykydaie_yii(space: Path, tmp_path: Path) -> None:
+    """08.12: `data/raw/anrm/f205_films/<плівка>` — junction третього рівня (на T:).
+    `touch` справжнім шляхом (так його дає індекс прогонів) викидав плівку з
+    індексу до повного обходу: друга `--add-part` у пачці не бачила плівки."""
+    from nyshporka.cases import owners as OW
+
+    target = tmp_path / "archive" / "film-007785404"
+    target.mkdir(parents=True)
+    for i in range(1, 4):
+        (target / f"{i:04d}.jpg").write_bytes(b"x")
+    _side(target, dgs="007785404", shifra="ANRM 205-1-film007785404")
+    films = space / "data" / "raw" / "anrm" / "f205_films"
+    films.mkdir(parents=True)
+    link = films / "film-007785404"
+    _link(link, target)
+    _run(space, "film-007785404", link, [f"{i:04d}.jpg" for i in range(1, 4)])
+    OW.touch("тест")
+    _fresh()
+    n = len(OW.index().folders)
+    assert OW.folder_of(str(link), OW.index()) is not None
+    for given in (Path(os.path.realpath(link)), link):
+        OW.touch("частина", folders=[given])
+        _fresh()
+        idx = OW.index()
+        assert len(idx.folders) == n
+        assert OW.folder_of(str(given), idx) is not None

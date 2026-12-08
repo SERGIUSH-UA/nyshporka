@@ -883,6 +883,15 @@ def _apply_dirty(data: dict[str, Any], off: int, size: int) -> None:
             real = os.path.normcase(os.path.realpath(d))
         except OSError:
             continue
+        if lex is None:
+            # junction глибше за `data/raw/<архів>` (`anrm/f205_films/<плівка>` → T:):
+            # `_lexical` його не розгортає — лексичний шлях знає попередній запис
+            # індексу; без цього тека випадала з індексу до повного обходу (08.12)
+            prev = str((folders.get(real) or {}).get("path") or "")
+            if prev:
+                lex = _lexical(raw, Path(prev))
+                if lex is not None:
+                    d = lex
         folders.pop(real, None)
         for k in [k for k, v in aliases.items() if v == real]:
             aliases.pop(k)
