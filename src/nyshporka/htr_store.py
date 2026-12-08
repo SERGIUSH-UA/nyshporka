@@ -1666,6 +1666,26 @@ _SERIES_RE = re.compile(r"(\d+(?:[-/]\d+[a-zа-я]?)*)\s*$")
 _LETTERS_ONLY = re.compile(r"^[^\W\d_]+$")
 
 
+def _series_match(text: str) -> re.Match[str] | None:
+    """Числовий хвіст запиту як серія «фонд[-опис…]»; None — це не серія.
+
+    🔴 Цифри, приклеєні до слова, — не фонд. «film-004058959-logofet_ro_v11»
+    розбиралось як серія «11» без архіву (префікс не з самих літер, тож архів
+    не обмежував), і `text index --case` прогону, схованого обліком власників,
+    підставляло 22 прогони ЦДІАК ф.11 (міграція кроку Б, 08.12.2026). Так само
+    повелися б «-diak_v10», «-diak_v16», щойно в просторі з'явиться фонд 10 чи 16.
+    Серія відділена від префікса пробілом, «/», «-» чи «.» («ДАХмО 315-1»,
+    «IRNBUV/1», «ф.315 оп.1»), а не стоїть упритул до літери чи «_».
+    """
+    m = _SERIES_RE.search(text)
+    if not m:
+        return None
+    before = text[m.start() - 1] if m.start() else ""
+    if before.isalpha() or before == "_":
+        return None
+    return m
+
+
 def _series_rows(rows: list[dict[str, Any]], want: str) -> list[dict[str, Any]]:
     """Прогони справ, чия шифра починається з фонду/опису запиту.
 
@@ -1681,7 +1701,7 @@ def _series_rows(rows: list[dict[str, Any]], want: str) -> list[dict[str, Any]]:
     Префікс без архіву («904-24», «ф.315 оп.1») поводиться як досі.
     """
     text = want.replace("\\", "/").strip()
-    m = _SERIES_RE.search(text)
+    m = _series_match(text)
     if not m:
         return []
     head = m.group(1).replace("/", "-")
@@ -1779,7 +1799,7 @@ def _series_head(want: str) -> tuple[str, list[str]]:
     from nyshporka.archives import active
 
     text = want.replace("\\", "/").strip()
-    m = _SERIES_RE.search(text)
+    m = _series_match(text)
     if not m:
         return "", []
     word = text[:m.start()].strip(" /-_.,:;")

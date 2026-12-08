@@ -862,6 +862,33 @@ def test_series_keeps_to_the_archive_named_in_the_query() -> None:
     assert names("НЕВІДОМИЙ 1") == []                    # невідомий архів — не «будь-який»
 
 
+def test_version_suffix_of_a_run_name_is_not_a_fond() -> None:
+    """🔴 «…_v11» у імені прогону — версія моделі, а не фонд 11.
+
+    08.12.2026 `text index --case film-004058959-logofet_ro_v11` (прогін, схований
+    обліком власників, тож за точним іменем його не видно) розібрався як серія
+    «11» без архіву й підставив 22 прогони ЦДІАК ф.11. Серія з роздільником
+    («ЦДІАК 11», «11», «ф.315 оп.1») — як і була.
+    """
+    from nyshporka import htr_store as S
+
+    rows = [
+        {"name": "a", "shifra": "ЦДІАК 11-1-15", "case_key": "CDIAK/11/1/15"},
+        {"name": "b", "shifra": "ЦДІАК 10-2-3", "case_key": "CDIAK/10/2/3"},
+    ]
+
+    def names(want: str) -> list[str]:
+        return [r["name"] for r in S._series_rows(rows, want)]
+
+    for run in ("film-004058959-logofet_ro_v11", "film-005598060-diak_v10",
+                "op3-spr-214_f11", "anrm_134-op2-spr-119-diak_v10"):
+        assert names(run) == [], run
+        assert S._series_head(run) == ("", []), run
+    assert names("ЦДІАК 11") == ["a"]
+    assert names("11") == ["a"]
+    assert names("10-2") == ["b"]
+
+
 def test_series_with_archive_takes_cases_with_worded_shifra(case_space: Path) -> None:
     """🔴 Серія «архів + фонд + опис» береться за ключем справи, а не за хвостом шифри.
 
