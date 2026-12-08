@@ -845,6 +845,43 @@ def test_chastyna_joined_into_a_skleika_vziala_kadry_z_plivky(space: Path,
     assert OW.hidden("film-005601612") == {"0001", "0002", "0003"}
 
 
+def test_stara_skleika_bez_join_from_bere_kadry_svoiei_plivky(space: Path,
+                                                             plivka: Path) -> None:
+    """Аудит 08.12: склейка до 0.37.x (ANRM 205-1-4422 — 007785400 к.884–1007 +
+    007785403 к.5–303) лишила лише журнал `_join.json`, а паспорт — з DGS першої
+    плівки й без `join_from`. Хвіст `0004_005601613_0001` лягав на кадр 1 ПЕРШОЇ
+    плівки: хибна пара з частиною op3-spr-50 і сховане чуже читання плівки."""
+    _part(space, plivka, "50", "0001.jpg", "0002.jpg", read=["0001.jpg", "0002.jpg"])
+    other = frames(space, "anrm_211/film-005601613", 3)
+    _side(other, dgs="005601613", shifra="ANRM 211-3-film005601613",
+          joined_parts=[{"key": "ANRM/211/3/77"}])
+    _run(space, "film-005601613", other, _names(3))
+    dest = frames(space, "anrm_211/op3-spr-77", 0)
+    joined = ["0001_005601612_0004.jpg", "0002_005601612_0005.jpg",
+              "0003_005601612_0006.jpg", "0004_005601613_0001.jpg", "0005_005601613_0002.jpg"]
+    _side(dest, dgs="005601612", shifra="ANRM 211-3-77")       # без join_from
+    (dest / "_join.json").write_text(json.dumps({"frames": 5, "pieces": [
+        {"src": "data\\raw\\anrm_211\\film-005601612", "first": "0004.jpg",
+         "last": "0006.jpg", "label": "005601612"},
+        {"src": "data\\raw\\anrm_211\\film-005601613", "first": "0001.jpg",
+         "last": "0002.jpg", "label": "005601613"}]}), encoding="utf-8")
+    _run(space, "op3-spr-77", dest, joined, key="ANRM/211/3/77")
+    _fresh()
+
+    idx = OW.index()
+    rec = idx.folders[OW.folder_of(str(dest), idx)]
+    assert rec["kind"] == OW.KIND_CASE
+    assert OW.claim_of(idx, OW.folder_of(str(dest), idx), joined[3]) == ("DGS:005601613", 1)
+    # частина 50 і склейка — на різних кадрах: пари «справа + справа» немає
+    assert OW.hidden("film-005601612") == {"0001", "0002", "0004", "0005", "0006"}
+    assert OW.hidden("film-005601613") == {"0001", "0002"}
+    from nyshporka import ops as O
+
+    env = O.call("cases.owners", {"audit": True})
+    assert env.ok, env.error
+    assert env.data["classes"]["sprava_sprava"] == 0
+
+
 def test_zaiava_kadru_lyshe_storinka_z_tekstom(space: Path, plivka: Path) -> None:
     """Рецензія 2, N3: прогін справи, що впав на сторінці, лишає її в меті без
     тексту — така сторінка не ховає непорожню сторінку плівки."""

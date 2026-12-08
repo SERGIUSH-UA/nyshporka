@@ -83,7 +83,8 @@ def read_only() -> Iterator[None]:
 
 
 #: Версія формату індексу: змінилась — індекс перебудовується.
-INDEX_VERSION = 5
+#: 6 — заява старої склейки (без `join_from` у паспорті) з журналу `_join.json`.
+INDEX_VERSION = 6
 #: Версія кешу сховного: змінились правила — відповіді рахуються наново.
 #: 4 — заява кадру лише сторінкою з текстом (N3) і `coverage` за лінією
 #: моделі (крок А): відбитки котушок і мети тих самих прогонів не змінились,
@@ -655,6 +656,19 @@ def _folder_record(d: Path) -> dict[str, Any] | None:
                        "first": str(p.get("first") or ""), "last": str(p.get("last") or ""),
                        "dir": str(p.get("dir") or "")}
                       for p in split_j["parts"] if isinstance(p, dict)]}
+    if join_j.get("pieces") and not rec.get("join_from"):
+        # 🔴 Склейка до 0.37.x (до 29.10.2026) писала лише журнал: паспорт без
+        # `join_from`, і тека ставала досилкою котушки з паспорта. Сторінка
+        # `0420_007785403_0300` хвоста з другої плівки тоді лягала на кадр 300
+        # ПЕРШОЇ плівки — чужа заява (ANRM 205-1-4422 проти 4025: хибна пара
+        # «справа + справа» й сховане читання плівки; аудит 08.12, 6 тек). Заява
+        # береться з журналу: ті самі шматки, що поклала склейка.
+        got = [{"dir": str(p.get("src") or ""), "film": str(p.get("label") or ""),
+                "first": str(p.get("first") or ""), "last": str(p.get("last") or "")}
+               for p in join_j["pieces"]
+               if isinstance(p, dict) and p.get("src") and p.get("label")]
+        if got:
+            rec["join_from"] = got
     if join_j.get("pieces"):
         rec["join_journal"] = {
             "key": str(join_j.get("key") or ""),
