@@ -130,7 +130,8 @@ def test_find_searches_only_the_selected_cases(lib: None,
     monkeypatch.setattr(S, "runs_for_scope", scope)
     monkeypatch.setattr(T, "_find_one", one)
     got = T.find("Ковальський", "315-1", narrow=NR.Narrow(years=(1850, 1865)))
-    assert asked_scope == ["315-1"], "фільтр — перетин із --case, а не заміна"
+    # Область питають і вдруге — за плівками поруч (`film_rest`), але лише ту саму.
+    assert set(asked_scope) == {"315-1"}, "фільтр — перетин із --case, а не заміна"
     assert sorted(asked) == ["DAHMO/315/1/2", "DAHMO/315/1/3", "DAHMO/315/1/4"]
     assert got["ledger"]["narrow"]["year_unknown"] == 1
 

@@ -519,8 +519,16 @@ def text_grep(a: TextGrepArgs) -> Envelope:
         env = fail("текстового стору ще немає")
         env.suggest("text.index", "зібрати стор по прочитаному")
         return env
+    from nyshporka.search import film_rest as FR
+
     try:
-        scope = S.runs_for_scope(a.case)
+        # 🔴 Названий прогін — разом із голосами (`textops.scope_runs`): доти
+        # `--case film-005598036` брав лише Писаря, а Дяк і Логофет тієї самої
+        # плівки в пошук не йшли (08.12.2026). Плівки поруч з областю
+        # (`film_rest`) — тим самим переліком прогонів, без другого обходу.
+        with S.one_listing():
+            scope = T.scope_runs(a.case)
+            rest = FR.film_rest(scope)
     except ValueError as exc:
         return fail(str(exc))
     runs = [r["name"] for r in scope["rows"]]
@@ -560,6 +568,8 @@ def text_grep(a: TextGrepArgs) -> Envelope:
                      "stopped_at": res["stopped_at"]}}
     if sink is not None:
         data["streamed"] = res["returned"]
+    if rest:
+        data["coverage"]["film_rest"] = rest
     zero = res["total"] == 0
     if scope["kind"] == "all" or zero:
         from nyshporka import htr_store as _S
@@ -575,6 +585,8 @@ def text_grep(a: TextGrepArgs) -> Envelope:
         _peek_elsewhere(env, a.pattern, layers, a.ignore_case)
     partial_store_alert(env, int(res["unindexed"] or 0), int(res.get("runs_asked") or 0),
                         a.case, zero=zero)
+    if rest:
+        env.warn("film_rest", FR.note(rest), level=ALERT)
     if skipped_layers:
         env.warn("layers_first_page", "шари файлів (канон, описи, нотатки) показано лише на "
                                       "першій сторінці видачі — тут гортається декод")
@@ -1043,6 +1055,10 @@ def text_find(a: TextFindArgs) -> Envelope:
                  f"названі справи без жодного прогону в переліку — у пошук і знаменник не "
                  f"увійшли ({len(miss)}): " + ", ".join(miss[:10])
                  + (" …" if len(miss) > 10 else ""), level=ALERT)
+    if led.get("film_rest"):
+        from nyshporka.search import film_rest as FR
+
+        env.warn("film_rest", FR.note(list(led["film_rest"])), level=ALERT)
     if a.since:
         env.warn("since_scope",
                  f"область — прочитане від {a.since}: справ {len(scope) if isinstance(scope, list) else 1}",

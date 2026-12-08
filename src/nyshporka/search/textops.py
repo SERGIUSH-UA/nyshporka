@@ -59,7 +59,7 @@ def _page_key(name: str) -> tuple[int, str] | None:
     return (int(m.group(1)), m.group(2).lower()) if m else None
 
 
-def scope_runs(scope: str) -> dict[str, Any]:
+def scope_runs(scope: str | Sequence[str]) -> dict[str, Any]:
     """Прогони області: справа, прогін або порожньо. ValueError — не впізнано.
 
     🔴 Названий прогін розширюється до всіх голосів тієї самої справи. Людина
@@ -886,11 +886,20 @@ def find(q: str, scope: str | Sequence[str] = "", *, thresh: int = 78, limit: in
         res = _find_dispatch(q, scope, thresh=thresh, limit=limit, context=context,
                              family=family, with_terms=with_terms, narrow=narrow, run=run)
         empty: list[str] = []
-        if not isinstance(scope, str) and scope and not run:
+        rest: list[dict[str, Any]] = []
+        if scope and not run:
+            from nyshporka.search import film_rest as FR
+
             with contextlib.suppress(ValueError):
-                empty = list(S.runs_for_scope(scope).get("empty_parts") or [])
-    if empty and isinstance(res.get("ledger"), dict):
-        res["ledger"]["empty_parts"] = empty
+                sc = S.runs_for_scope(scope)
+                if not isinstance(scope, str):
+                    empty = list(sc.get("empty_parts") or [])
+                rest = FR.film_rest(sc)
+    if isinstance(res.get("ledger"), dict):
+        if empty:
+            res["ledger"]["empty_parts"] = empty
+        if rest:
+            res["ledger"]["film_rest"] = rest
     return res
 
 
