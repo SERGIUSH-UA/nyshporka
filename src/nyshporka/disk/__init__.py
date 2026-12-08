@@ -457,6 +457,7 @@ def _read_frames(d: Path, key: str) -> tuple[dict[str, float], list[str]]:
         return {}, []
     read: dict[str, float] = {}
     runs: list[str] = []
+    bound = S._bound_runs()
     for row in S.list_cases():
         if row.get("shared"):
             continue
@@ -470,7 +471,13 @@ def _read_frames(d: Path, key: str) -> tuple[dict[str, float], list[str]]:
         meta = S.load_meta(str(row.get("name") or "")) or {}
         if S.frames_dir_key(str(meta.get("case_dir") or "")) != mine:
             continue
-        rk = parse(S._canon_case_key(str(meta.get("case_key") or "").strip()))
+        # Ключ — те саме рішення, що й реєстр (`run_key`): ручна прив'язка, далі ключ,
+        # доведений текою (мета й бібліотека розходяться лише описом), далі мета. Сирий ключ
+        # мети без опису (`IRNBUV/1/2459`) лишав справу незнімною і після `cases bind`.
+        name_run = str(row.get("name") or "")
+        if name_run in bound and not bound[name_run]:
+            continue   # людина зробила прогін нічиїм — у жодну справу він не йде
+        rk = parse(S.run_key(row, bound) or S._canon_case_key(str(meta.get("case_key") or "").strip()))
         if rk is None or not rk.opys_known or rk != kk:
             continue
         failed = {str(x) for x in meta.get("failed") or []}
@@ -554,7 +561,7 @@ def _vseredyni(p: str, base: str) -> bool:
         return False
 
 
-def _folder(case: str) -> tuple[str, Path]:
+def _folder(case: str, *, z_dzherela: bool = False) -> tuple[str, Path]:
     """Тека справи — лише однозначна, абсолютна, справжня й своя.
 
     🔴 Кожна перевірка — закрита знахідка рев'ю:
@@ -602,9 +609,10 @@ def _folder(case: str) -> tuple[str, Path]:
     d = _teka_kadriv(d)
     if not d.is_dir():
         raise DiskError(f"{key}: {d} — не тека кадрів (файл або немає на диску)")
-    if _real(d) != _norm(d):
+    if _real(d) != _norm(d) and not z_dzherela:
         raise DiskError(f"{key}: тека {d} фізично лежить у {os.path.realpath(d)} (лінк на "
-                        f"шляху). Кадри там — це і є копія; тут місця не звільнити")
+                        f"шляху). Кадри там — це і є копія; тут місця не звільнити. Якщо "
+                        f"кадри перекачуються з джерела (FS, архів, Commons) — --z-dzherela")
     roots, bounds = _korinni()
     if _norm(d) in roots:
         raise DiskError(f"{d} — корінь, а не тека справи")
@@ -693,19 +701,30 @@ def _marker(d: Path) -> dict[str, Any]:
     return znaideni[0][1] if znaideni else {}
 
 
-def offload(case: str, *, restore: str, apply: bool = False) -> dict[str, Any]:
+def offload(case: str, *, restore: str, apply: bool = False,
+            z_dzherela: bool = False) -> dict[str, Any]:
     """Зняти з диска прочитані кадри справи, лишивши паспорт і адресу копії.
 
     Кадр видаляється, лише якщо його ім'я — серед прочитаних сторінок власного
     прогону цієї теки й цієї справи, і файл не змінювався після прочитання.
     Ім'я звіряється й за основою, коли розширення різне (`_za_osnovoiu`).
     Решта лишається й називається у відповіді. Обходу перевірок немає свідомо.
+
+    `z_dzherela` — копія кадрів це саме джерело (`restore` — команда, що перекачає їх з
+    FS, архіву чи Commons), а не інший диск. Лише тоді теку за лінком (data/raw → архівний
+    диск) знято: кадри на тому диску — не копія, а ще один примірник того, що є в джерелі.
+    Адреса копії, що веде на саму фізичну теку, — відмова.
     """
     restore = " ".join(str(restore or "").split())
     if not restore:
         raise DiskError("назвіть, де лежить копія кадрів (--restore «зовнішній диск …»): "
                         "без адреси справу не повернути")
-    key, d = _folder(case)
+    key, d = _folder(case, z_dzherela=z_dzherela)
+    fizychna = _real(d)
+    za_linkom = fizychna != _norm(d)
+    if za_linkom and fizychna.rstrip("\\/") in os.path.normcase(restore):
+        raise DiskError(f"{key}: адреса копії веде на саму теку кадрів ({os.path.realpath(d)}) "
+                        f"— це не копія, а те, що знімається")
     staryi = _marker(d)
     if staryi.get("restore") and staryi["restore"] != restore:
         raise DiskError(f"{key}: копію цієї теки вже названо — «{staryi['restore']}». Друга "
@@ -755,6 +774,8 @@ def offload(case: str, *, restore: str, apply: bool = False) -> dict[str, Any]:
         "frames": poperedni, "bytes": int(staryi.get("bytes") or 0),
         "runs": sorted(set(staryi.get("runs") or []) | set(runs)),
         "by": "nysh disk offload", "in_progress": True}
+    if za_linkom:
+        marker.update(z_dzherela=True, physical=os.path.realpath(d))
     # Позначка — ДО видалення (обрив лишає адресу копії), підсумок — ПІСЛЯ:
     # число в ній мусить бути знятим, а не задуманим.
     _write_marker(d, marker)

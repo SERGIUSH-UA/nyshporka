@@ -67,6 +67,9 @@ class DiskOffloadArgs(BaseModel):
                                      "посилання на FamilySearch тощо")
     apply: bool = Field(default=False, description="справді зняти; без цього — лише "
                                                    "що й скільки")
+    z_dzherela: bool = Field(default=False, description="копія — саме джерело: restore "
+                             "перекачає кадри з FS, архіву чи Commons. Лише тоді знімається й "
+                             "тека за лінком (data/raw → архівний диск)")
 
 
 @op("disk.offload", summary="Зняти з диска прочитані кадри справи: паспорт і адреса "
@@ -77,7 +80,7 @@ def disk_offload(a: DiskOffloadArgs) -> Envelope:
     from nyshporka import disk as D
 
     try:
-        got = D.offload(a.case, restore=a.restore, apply=a.apply)
+        got = D.offload(a.case, restore=a.restore, apply=a.apply, z_dzherela=a.z_dzherela)
     except D.DiskError as exc:
         return fail(str(exc))
     env = ok(got)

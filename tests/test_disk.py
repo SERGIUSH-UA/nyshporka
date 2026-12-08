@@ -444,6 +444,29 @@ def test_prohin_z_nevidomym_opysom_ne_rakhuietsia(ws: W.Workspace, svit: dict[st
         D.offload(str(d), restore="диск", apply=True)
 
 
+def test_kliuch_dovedenyi_tekoiu_rakhuietsia(ws: W.Workspace, svit: dict[str, Any]) -> None:
+    """Мета без опису, а реєстр довів ключ текою (`case_canon`) — це та сама справа:
+    рішення те саме, що в реєстрі, інакше справа незнімна й після `cases bind`."""
+    d = _sprava(ws.root)
+    _prohin(svit, d, VSI, key="DAHMO/315/_/8433")
+    svit["runs"][0]["case_canon"] = KEY
+    out = D.offload(str(d), restore="диск", apply=False)
+    assert out["frames"] == 3
+
+
+def test_prohin_zroblenyi_nichyim_ne_rakhuietsia(ws: W.Workspace, svit: dict[str, Any],
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 Людина зробила прогін нічиїм (`cases bind … null`) — ключ мети його не повертає."""
+    from nyshporka import htr_store as S
+
+    d = _sprava(ws.root)
+    _prohin(svit, d, VSI)
+    monkeypatch.setattr(S, "_bound_runs", lambda: {"run1": None})
+    with pytest.raises(D.DiskError, match="жоден власний прогін"):
+        D.offload(str(d), restore="диск", apply=True)
+    assert len(list(d.glob("*.jpg"))) == 3
+
+
 def test_novyi_fail_zi_staroiu_datoiu_lyshaietsia(ws: W.Workspace, svit: dict[str, Any]) -> None:
     """Кадр замінили розпаковкою архіву: дата зміни стара, файл — новий."""
     d = _sprava(ws.root)
@@ -617,6 +640,35 @@ def test_link_vyshche_teky_spravy_vidmova(ws: W.Workspace, svit: dict[str, Any],
     _prohin(svit, d, VSI)
     with pytest.raises(D.DiskError, match="фізично лежить"):
         D.offload(str(d), restore="архівний диск", apply=True)
+    assert len(list((arkhiv / "f315-8433").glob("*.jpg"))) == 3
+
+
+def test_link_z_dzherela_znimaie_fizychni_kadry(ws: W.Workspace, svit: dict[str, Any],
+                                               tmp_path: Path) -> None:
+    """Копія — саме джерело (команда перекачування): тека за лінком знімається там,
+    де кадри фізично лежать, а позначка називає й фізичну теку."""
+    arkhiv = tmp_path / "arkhivnyi_dysk"
+    _link(ws.root / "data" / "raw" / "dahmo", arkhiv)
+    d = _sprava(ws.root)
+    _prohin(svit, d, VSI)
+    out = D.offload(str(d), restore="nysh get familysearch 004348706 --out data/raw/dahmo/f315-8433",
+                    apply=True, z_dzherela=True)
+    assert out["frames"] == 3
+    assert not list((arkhiv / "f315-8433").glob("*.jpg"))
+    assert (arkhiv / "f315-8433" / "_source.json").exists()
+    marker = json.loads((arkhiv / "f315-8433" / D.OFFLOAD_MARKER).read_text(encoding="utf-8"))
+    assert marker["z_dzherela"] is True and "arkhivnyi_dysk" in marker["physical"]
+
+
+def test_link_z_dzherela_adresa_na_samu_teku_vidmova(ws: W.Workspace, svit: dict[str, Any],
+                                                     tmp_path: Path) -> None:
+    """🔴 «Копія — у фізичній теці» з прапорцем джерела: це те саме, що знімається."""
+    arkhiv = tmp_path / "arkhivnyi_dysk"
+    _link(ws.root / "data" / "raw" / "dahmo", arkhiv)
+    d = _sprava(ws.root)
+    _prohin(svit, d, VSI)
+    with pytest.raises(D.DiskError, match="на саму теку кадрів"):
+        D.offload(str(d), restore=f"копія: {arkhiv / 'f315-8433'}", apply=True, z_dzherela=True)
     assert len(list((arkhiv / "f315-8433").glob("*.jpg"))) == 3
 
 
