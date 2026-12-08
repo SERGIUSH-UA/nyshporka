@@ -2747,3 +2747,36 @@ def test_krok_b_undo_part_ne_rukhaie_notatky_chytacha(space: Path) -> None:
     film_pf = OW._pagestore_file("ANRM/134/2/film005783051")
     assert not film_pf.is_file() or not json.loads(
         film_pf.read_text(encoding="utf-8")).get("pages")
+
+
+
+def test_krok_b_undo_part_novyi_zhurnal_ne_rukhaie_notatky(space: Path) -> None:
+    """Те саме, коли журнал завела сама додана частина (плівка не розкладена):
+    `--undo-part` іде повним `undo` — нотатки читача під ключем справи лишаються."""
+    from nyshporka.cases import split as SPL
+
+    film = frames(space, "anrm_134/film-005783051", 4)
+    _side(film, dgs="005783051", shifra="ANRM 134-2-film005783051")
+    _run(space, "f51", film, _names(4))
+    for n in range(1, 5):
+        _txt(space, "f51", f"{n:04d}", 10)
+    _fresh()
+    pf = OW._pagestore_file(K448)
+    pf.parent.mkdir(parents=True, exist_ok=True)
+    pages = {"0002.jpg": {"scan": "0002.jpg", "page_type": "revision", "surnames": [],
+                          "places": [], "years": [], "sheet": "", "status": "partial",
+                          "method": "visual", "comment": "", "agent": "", "noted": "2026-10-16"}}
+    pf.write_text(json.dumps({"version": 1, "key": K448, "repo": "ANRM", "fond": "134",
+                              "opys": "2", "spr": "448", "shifra": "ANRM 134-2-448",
+                              "title": "", "path": "", "pages": pages, "records": []}),
+                  encoding="utf-8")
+    SPL.add_part(film, ("448", "0001.jpg", "0004.jpg"), rebuild=False)
+    _fresh()
+    got = SPL.undo_part(film, "448", rebuild=False)
+    _fresh()
+    assert got["undo_part"] == K448
+    assert not (film / "_split.json").exists()
+    assert json.loads(pf.read_text(encoding="utf-8"))["pages"] == pages
+    film_pf = OW._pagestore_file("ANRM/134/2/film005783051")
+    assert not film_pf.is_file() or not json.loads(
+        film_pf.read_text(encoding="utf-8")).get("pages")
