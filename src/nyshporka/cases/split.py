@@ -811,7 +811,12 @@ def _carve_rest(parts: list[dict[str, Any]], p: Part, names: list[str]
 def _remove_part(part: dict[str, Any], d: Path, root: Path, frames_dir: Path,
                  src_ref: Any, kept: list[str], gone_runs: list[str]) -> None:
     """Прибрати одну частину журналу: її прогони (лише дослівні вибірки), кадри
-    й паспорт у її теці; нотатки сховища — назад під ключ теки (`undo`)."""
+    й паспорт у її теці; нотатки сховища — назад під ключ теки (`undo`).
+
+    🔴 Додана частина (`--add-part`) нотаток при додаванні не забирала: під
+    ключем справи лежать нотатки ЧИТАЧА, часто з тими самими іменами сторінок
+    («0434.jpg», 005783105 ↔ 134/2/745). Їх не рухати — інакше зняття частини
+    переносить записи читача під ключ плівки (проба живої міграції 08.12)."""
     from nyshporka import htr_store as S
     from nyshporka.cases import owners as OW
     from nyshporka.cloud.verify import META_NAME, REMOTE_FRAMES
@@ -829,7 +834,7 @@ def _remove_part(part: dict[str, Any], d: Path, root: Path, frames_dir: Path,
             continue
         shutil.rmtree(run_dir)
         gone_runs.append(str(new))
-    if src_ref is not None and part.get("shifra"):
+    if src_ref is not None and part.get("shifra") and not part.get(ADDED):
         dst_ref = _pagestore_ref(str(part["shifra"]))
         if dst_ref is not None and pdir.is_dir():
             names = [x.name for x in align.frames_sorted(pdir)] or [

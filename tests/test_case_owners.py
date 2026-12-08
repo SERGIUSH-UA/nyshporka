@@ -2717,3 +2717,33 @@ def test_krok_b_zapys_skhovyshcha_spilnoho_imeni_nalezhyt_chytachevi(
         assert OW.hidden("p448") == ALL_P
     else:
         assert OW.hidden("p448") == {"0001", "0003"}
+
+
+
+def test_krok_b_undo_part_ne_rukhaie_notatky_chytacha(space: Path) -> None:
+    """Проба живої міграції (005783105 ↔ 134/2/745): під ключем справи лежать
+    нотатки сховища ЧИТАЧА з тими самими іменами, що й кадри частини. `--add-part`
+    їх не чіпає, і `--undo-part` теж: після зняття вони там самі, під ключем
+    плівки нічого не з'явилось."""
+    from nyshporka.cases import split as SPL
+
+    film, _old, _runs = _rozkladena_plivka(space)
+    pf = OW._pagestore_file(K448)
+    pf.parent.mkdir(parents=True, exist_ok=True)
+    before = {"version": 1, "key": K448, "repo": "ANRM", "fond": "134", "opys": "2",
+              "spr": "448", "shifra": "ANRM 134-2-448", "title": "", "path": "",
+              "pages": {"0002.jpg": {"scan": "0002.jpg", "page_type": "revision",
+                                     "surnames": [], "places": [], "years": [], "sheet": "",
+                                     "status": "partial", "method": "visual", "comment": "",
+                                     "agent": "", "noted": "2026-10-16"}},
+              "records": []}
+    pf.write_text(json.dumps(before), encoding="utf-8")
+    SPL.add_part(film, ("448", "0001.jpg", "0004.jpg"), rebuild=False)
+    _fresh()
+    assert json.loads(pf.read_text(encoding="utf-8"))["pages"] == before["pages"]
+    SPL.undo_part(film, "448", rebuild=False)
+    _fresh()
+    assert json.loads(pf.read_text(encoding="utf-8"))["pages"] == before["pages"]
+    film_pf = OW._pagestore_file("ANRM/134/2/film005783051")
+    assert not film_pf.is_file() or not json.loads(
+        film_pf.read_text(encoding="utf-8")).get("pages")
