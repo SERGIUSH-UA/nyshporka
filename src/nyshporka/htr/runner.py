@@ -1548,12 +1548,16 @@ NARROW_WIDEN = [1.0]
 NARROW_RATIO = 0.8
 
 
-def _widen_narrow(im: Image.Image, box: list | None) -> Image.Image | None:
+def _widen_narrow(im: Image.Image, box: list | None,
+                  top: int | None = None) -> Image.Image | None:
     """Кроп вузького рядка — прямокутником завширшки `NARROW_WIDEN` висот рамки, по центру.
 
     None — рядок не вузький (або правило вимкнене), і кроп лишається з полігона.
     🔴 Кличеться ДО фільтра `PARSEQ_MIN_CROP_W`: полігон одиниці буває вужчий за 8 px,
     і без цього порядку саме найвужчі цифри відсіювались би раніше, ніж їх розширено.
+    `top` — верх кропу з межі, піднятої `PP_LINE_LIFT` (Регент): без нього розширений кроп
+    різав би по сирій рамці й губив запас угору, який дають усім іншим рядкам. Чи рядок
+    вузький і яка ширина — рахується за вихідною рамкою, щоб запас не міняв саме рішення.
     """
     k = float(NARROW_WIDEN[0] or 0)
     if k <= 0 or not box:
@@ -1565,7 +1569,7 @@ def _widen_narrow(im: Image.Image, box: list | None) -> Image.Image | None:
     W, H = im.size
     nw = max(w, k * h)
     cx = (x0 + x1) / 2
-    r = (max(0, round(cx - nw / 2)), max(0, int(y0)),
+    r = (max(0, round(cx - nw / 2)), max(0, int(min(y0, top) if top is not None else y0)),
          min(W, round(cx + nw / 2)), min(H, int(y1)))
     if r[2] <= r[0] or r[3] <= r[1]:
         return None
@@ -1700,6 +1704,11 @@ def _line_crops(im: Image.Image, seg, lift: float = 0.0) -> list:
         return ([int(min(xs)), int(min(ys)), int(max(xs)), int(max(ys))],
                 [[int(x), int(y)] for x, y in pts])
 
+    def _top(cln):
+        # верх піднятої межі; без запасу `cut` — це сам `seg`, і верх той самий
+        b = _geom(cln)[0] if lift > 0 else None
+        return b[1] if b else None
+
     def _reset():
         _line_crops.boxes = []
         _line_crops.polys = []
@@ -1726,8 +1735,8 @@ def _line_crops(im: Image.Image, seg, lift: float = 0.0) -> list:
             print(f"[htr-run] ⚠ сегментація віддала {len(_polys)} вирізок на "
                   f"{len(seg.lines)} рядків — прив'язка геометрії на цій "
                   f"сторінці ненадійна", flush=True)
-        for (c, _), ln in zip(_polys, seg.lines, strict=False):
-            c = _widen_narrow(im, _geom(ln)[0]) or c
+        for (c, _), ln, cln in zip(_polys, seg.lines, cut.lines, strict=False):
+            c = _widen_narrow(im, _geom(ln)[0], _top(cln)) or c
             if c.width >= PARSEQ_MIN_CROP_W:
                 crops.append(c)
                 _add(ln)
@@ -1743,7 +1752,7 @@ def _line_crops(im: Image.Image, seg, lift: float = 0.0) -> list:
             crop, _ = next(extract_polygons(im, one))
         except Exception:
             continue
-        crop = _widen_narrow(im, _geom(ln)[0]) or crop
+        crop = _widen_narrow(im, _geom(ln)[0], _top(cln)) or crop
         if crop.width >= PARSEQ_MIN_CROP_W:
             crops.append(crop)
             _add(ln)

@@ -62,10 +62,18 @@ def test_crop_is_clamped_to_the_page():
     assert crop is not None and crop.size == (55, 100)              # центр 5, пів ширини 50
 
 
+def test_lifted_top_raises_the_crop_but_not_the_decision():
+    """Регент: верх кропу — з піднятої межі, а «вузький чи ні» й ширина — з вихідної рамки."""
+    ns = _ns()
+    crop = ns["_widen_narrow"](_page(), [90, 20, 110, 80], 14)      # запас 6 px угору
+    assert crop is not None and crop.size == (60, 66)               # ширина за висотою 60, не 66
+    assert ns["_widen_narrow"](_page(), [80, 20, 130, 80], 5) is None   # 50/60 ≥ 0.8 і з запасом
+
+
 def test_widening_goes_before_the_min_width_filter_on_both_paths():
     """Полігон одиниці буває вужчий за 8 px: розширювати треба ДО відсіву за шириною."""
     body = TEXT[TEXT.index("def _line_crops("):TEXT.index("#: 🔴 Поріг якоря 82")]
-    loops = re.findall(r"_widen_narrow\(im, _geom\(ln\)\[0\]\) or \w+\n\s+if \w+\.width >= PARSEQ_MIN_CROP_W",
+    loops = re.findall(r"_widen_narrow\(im, _geom\(ln\)\[0\], _top\(cln\)\) or \w+\n\s+if \w+\.width >= PARSEQ_MIN_CROP_W",
                        body)
     assert len(loops) == 2
 
