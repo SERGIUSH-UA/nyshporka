@@ -1464,3 +1464,29 @@ def test_engine_frame_turns_an_upside_down_frame_like_the_cloud_copy(space: Path
     assert g.getpixel((5990, 8990)) < 80, "темний кут мав перейти в правий низ"
     assert g.getpixel((10, 10)) > 200
     assert got["k"] == 2.0
+
+
+@pytest.mark.parametrize("tag", [6, 8])
+def test_engine_frame_turns_a_sideways_frame_like_the_cloud_copy(space: Path, tag: int) -> None:
+    """Кадр із міткою «на боці» (5–8): з 08.12.2026 стискач хмари повертає його за
+    міткою, і геометрія рушія книжкова — кроп ріже так само повернутий кадр. Сліпий
+    поворот за годинниковою (запасний шлях кропа) давав мітці 8 аркуш догори
+    ногами (ДАВіО ф.480)."""
+    from PIL import Image, ImageDraw
+
+    from nyshporka.search import textops as T
+    from nyshporka.utils.exif import turn_by_tag
+
+    frame = space / "data" / "raw" / "проба" / "spr-1" / "0004.jpg"
+    page = Image.new("RGB", (6000, 9000), "white")
+    ImageDraw.Draw(page).rectangle([0, 0, 600, 900], fill="black")  # лівий верх аркуша
+    raw = turn_by_tag(page, {6: 8, 8: 6}[tag])                      # знято на боці
+    tags = Image.Exif()
+    tags[0x0112] = tag
+    raw.save(frame, "JPEG", quality=50, exif=tags)
+    got = T.engine_frame("проба", "0004.jpg")
+    g = got["image"].convert("L")
+    assert g.size == (6000, 9000)
+    assert g.getpixel((10, 10)) < 80, "темний кут мав лишитись лівим верхом аркуша"
+    assert g.getpixel((5990, 8990)) > 200
+    assert got["k"] == 2.0

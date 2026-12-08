@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from nyshporka.cloud.base import CloudError
-from nyshporka.utils.exif import is_upside_down, upright
+from nyshporka.utils.exif import SIDEWAYS, TURNED, orientation, turn_by_tag
 
 #: Тека, у яку писали пізніше за стільки секунд тому, — ще качається.
 STILL_WRITING_SEC = 300
@@ -113,10 +113,14 @@ class FramesReport:
     #: потрібна за будь-якої ваги кадрів: без неї рушій читає пікселі як лежать
     #: і дає сміття без жодної помилки (ЦДІАК 442-300-2, 24.11.2026).
     upside_down: list[str] = field(default_factory=list)
+    #: Кадри з міткою EXIF «на боці» (5–8, `utils.exif`). 🔴 Так само потрібна
+    #: копія за будь-якої ваги: рушій без `--orient-check` читає кадр як лежить,
+    #: і сторінка виходить ПОРОЖНЬОЮ (ДАВіО ф.480: 5 346 із 32 066 стор.).
+    sideways: list[str] = field(default_factory=list)
 
     @property
     def heavy(self) -> bool:
-        if self.alien or self.upside_down:
+        if self.alien or self.upside_down or self.sideways:
             return True
         if self.median_mb <= SHRINK_MEDIAN_MB:
             return False
@@ -132,6 +136,8 @@ class FramesReport:
                 "alien": self.alien[:50], "alien_count": len(self.alien),
                 "upside_down": self.upside_down[:50],
                 "upside_down_count": len(self.upside_down),
+                "sideways": self.sideways[:50],
+                "sideways_count": len(self.sideways),
                 "over_height": self.over_height, "heavy": self.heavy}
 
 
@@ -191,6 +197,7 @@ def check_frames(case_dir: Path | str, *, now: float | None = None) -> FramesRep
     sizes: list[int] = []
     over_height = 0
     upside: list[str] = []
+    sideways: list[str] = []
     newest = 0.0
     for f in frames:
         stem_bytes = len(f.stem.encode("utf-8"))
@@ -229,8 +236,11 @@ def check_frames(case_dir: Path | str, *, now: float | None = None) -> FramesRep
             # Мітку — окремим відкриттям: на PNG `getexif()` дочитує файл, і
             # `verify()` після нього бракує цілий кадр.
             with image.open(f) as im:
-                if is_upside_down(im):
+                tag = orientation(im)
+                if tag == 3:
                     upside.append(f.name)
+                elif tag in SIDEWAYS:
+                    sideways.append(f.name)
         except Exception as exc:    # будь-яка відмова розбору = битий кадр
             bad.append(f"{f.name}: не розбирається ({type(exc).__name__})")
     alien = [f.name for f in frames if f.suffix.lower() not in CLOUD_READY_EXT]
@@ -246,7 +256,7 @@ def check_frames(case_dir: Path | str, *, now: float | None = None) -> FramesRep
                         median_mb=round(median, 2), bad=bad,
                         still_writing_min=writing, alien=alien,
                         over_height=over_height, declared=declared,
-                        upside_down=upside)
+                        upside_down=upside, sideways=sideways)
 
 
 def _declared_frames(d: Path, sidecar: dict[str, dict[str, Any]]) -> int:
@@ -285,6 +295,8 @@ class ShrinkResult:
     failed: list[str] = field(default_factory=list)
     #: Скільки кадрів повернуто на 180° за міткою EXIF «догори ногами».
     flipped: int = 0
+    #: Скільки кадрів повернуто за міткою EXIF «на боці» (5–8).
+    turned: int = 0
 
     @property
     def ratio(self) -> float:
@@ -318,8 +330,12 @@ CLAIM_FILE = "_from.txt"
 #: видання беруть його цілком як шлях), і старі кеші мають лише його.
 FINGERPRINT_FILE = "_from.json"
 
-#: Позначка у відбитку: кадри з міткою «догори ногами» в цій копії повернуті.
-UPRIGHT_MARK = 1
+#: Позначка у відбитку: кадри з міткою EXIF у цій копії повернуті. `1` —
+#: лише «догори ногами» (3), з 24.11.2026; `2` — ще й «на боці» (5–8), з
+#: 08.12.2026. Кеш із меншою позначкою, ніж потрібно теці, недійсний.
+UPRIGHT_MARK = 2
+#: Позначка, якої досить теці, де є лише кадри догори ногами.
+UPRIGHT_MARK_FLIP_ONLY = 1
 
 
 def source_fingerprint(files: list[Path]) -> dict[str, Any]:
@@ -389,7 +405,8 @@ def drop_cache(name: str) -> int:
 
 def _claim_dir(dst_dir: Path, src_dir: Path,
                files: list[Path] | None = None, *,
-               on_line: Any = None, flips: bool = False) -> None:
+               on_line: Any = None, flips: bool = False,
+               sideways: bool = False) -> None:
     """Записати, чию копію тут складено, — або відмовити, якщо вона чужа.
 
     🔴 Ім'я теки справи унікальним не буває: `pages`, `spr-1`, `probe` з різних
@@ -421,10 +438,11 @@ def _claim_dir(dst_dir: Path, src_dir: Path,
     і воно просто починається наново (дорожче, зате без чужої книги). Збіг
     кількості приймається, відбиток дописується.
 
-    🔴 `flips` — в оригіналі є кадри догори ногами (`utils.exif`). Копія таких
-    кадрів має бути повернутою, і відбиток це засвідчує позначкою `upright`.
-    Кеш без позначки складено до повороту (або руками) — недійсний: ім'я й
-    розмір оригіналу ті самі, а пікселі в кеші лежать догори ногами.
+    🔴 `flips` — в оригіналі є кадри догори ногами (`utils.exif`), `sideways` —
+    на боці (мітка 5–8). Копія таких кадрів має бути повернутою, і відбиток це
+    засвідчує позначкою `upright`. Кеш без позначки (чи з позначкою `1`, коли
+    є кадри на боці) складено до повороту — недійсний: ім'я й розмір оригіналу
+    ті самі, а пікселі в кеші лежать неповернуті.
     """
     claim = dst_dir / CLAIM_FILE
     mine = str(src_dir.resolve())
@@ -443,7 +461,8 @@ def _claim_dir(dst_dir: Path, src_dir: Path,
     if files is None:
         return
     now = source_fingerprint(files)
-    if flips:
+    need = UPRIGHT_MARK if sideways else (UPRIGHT_MARK_FLIP_ONLY if flips else 0)
+    if need:
         now["upright"] = UPRIGHT_MARK
     have = _read_fingerprint(dst_dir)
     if theirs:      # копія з підписом-шляхом — наша; чию тека без підпису, невідомо
@@ -453,14 +472,14 @@ def _claim_dir(dst_dir: Path, src_dir: Path,
         if have is not None:
             same = have.get("sig") == now["sig"] and have.get("n") == now["n"]
             why = "вміст оригіналу змінився під тим самим шляхом"
-            if same and flips and have.get("upright") != UPRIGHT_MARK:
+            if same and need and int(have.get("upright") or 0) < need:
                 same = False
-                why = "кадри догори ногами лежать у кеші неповернутими"
+                why = "кадри з міткою EXIF лежать у кеші неповернутими"
         else:
-            same = cached == 0 or (cached == now["n"] and not flips)
+            same = cached == 0 or (cached == now["n"] and not need)
             why = (f"старий кеш без відбитка: у ньому {cached} кадрів, а в "
                    f"оригіналі {now['n']}"
-                   + ("; кадри догори ногами в ньому не повернуті" if flips else ""))
+                   + ("; кадри з міткою EXIF у ньому не повернуті" if need else ""))
         if not same:
             gone = _purge_cache(dst_dir)
             if on_line:
@@ -502,11 +521,11 @@ def shrink(src: Path | str, dst: Path | str, *, target_h: int = TARGET_HEIGHT,
     по короткій стороні: висота рядка падає вдвічі, і рушій розсипається ще до
     сегментації. На замовній телефонній зйомці це норма, а не виняток (706
     кадрів із 711 в одній партії). Правило повороту одне й перевірене оком:
-    ширина більша за висоту → 90° за годинниковою. EXIF не питаємо — на тому ж
-    матеріалі він був виставлений на восьми кадрах із 711. Виняток — мітка
-    «догори ногами» (`Orientation = 3`): такий кадр повертається на 180°
-    завжди, бо його не виправить ні форма кадру, ні перебір кута в рушії
-    (`utils.exif`; ЦДІАК 442-300-2, 24.11.2026).
+    ширина більша за висоту → 90° за годинниковою. Мітки EXIF для цього
+    правила не досить — на тому ж матеріалі вона стояла на восьми кадрах із 711.
+    Але де мітка Є, кадр повертається за нею завжди і ПЕРШИМ: «догори ногами»
+    (`3`) — на 180°, «на боці» (`5–8`) — як показує переглядач
+    (`utils.exif`; ЦДІАК 442-300-2, 24.11.2026; ДАВіО ф.480, 08.12.2026).
 
     🔴 Але безумовно крутити НЕ МОЖНА: є законно-ландшафтний матеріал —
     кадр-розворот, два аркуші в одному. Тихий поворот таких кадрів був би тією
@@ -535,19 +554,25 @@ def shrink(src: Path | str, dst: Path | str, *, target_h: int = TARGET_HEIGHT,
     # Передпрохід ДО захоплення теки: кадри догори ногами вирішують, чи
     # придатний уже складений кеш (`_claim_dir(flips=…)`).
     landscape = 0
-    upside: set[str] = set()
+    tags: dict[str, int] = {}       # ім'я → мітка EXIF, за якою кадр повертається
     for p in files:
         try:
             with image.open(p) as probe:
-                if probe.width > probe.height:
+                tag = orientation(probe)
+                w, h = probe.width, probe.height
+                if tag in SIDEWAYS:
+                    w, h = h, w         # ландшафт міряється ПІСЛЯ повороту за міткою
+                if w > h:
                     landscape += 1
-                if is_upside_down(probe):
-                    upside.add(p.name)
+                if tag in TURNED:
+                    tags[p.name] = tag
         except Exception:
             pass        # битий кадр назве основний прохід, не передпрохід
 
     dst_dir.mkdir(parents=True, exist_ok=True)
-    _claim_dir(dst_dir, src_dir, files, on_line=say, flips=bool(upside))
+    _claim_dir(dst_dir, src_dir, files, on_line=say,
+               flips=any(v == 3 for v in tags.values()),
+               sideways=any(v in SIDEWAYS for v in tags.values()))
     stale = sorted(q.name for q in frames_in(dst_dir) if q.stem not in stems)
     if stale:
         # Не видаляємо: тека з таким іменем могла лишитись від ІНШОЇ справи з
@@ -558,7 +583,7 @@ def shrink(src: Path | str, dst: Path | str, *, target_h: int = TARGET_HEIGHT,
             f"стиснута копія іншої теки з тим самим іменем. Приберіть її й "
             f"повторіть.")
 
-    done = skipped = rotated = flipped = 0
+    done = skipped = rotated = flipped = turned = 0
     src_bytes = dst_bytes = 0
     failed: list[str] = []
     lock = threading.Lock()
@@ -567,7 +592,7 @@ def shrink(src: Path | str, dst: Path | str, *, target_h: int = TARGET_HEIGHT,
         """Один кадр. 🔴 Усе, що вирішує долю ПАКЕТА, лишилось у батька:
         захоплення теки, чужі кадри в цілі, збіг імен, приймач по числу кадрів
         і перевірка ландшафту. Тут — рівно робота над файлом."""
-        nonlocal done, skipped, rotated, flipped, src_bytes, dst_bytes
+        nonlocal done, skipped, rotated, flipped, turned, src_bytes, dst_bytes
         out = dst_dir / (p.stem + ".jpg")
         if out.exists():
             with lock:
@@ -587,13 +612,19 @@ def shrink(src: Path | str, dst: Path | str, *, target_h: int = TARGET_HEIGHT,
             # винятку й без рядка в лозі (тека на 942 кадри падала на 700–870-му).
             with image.open(p) as opened:
                 im = opened
-                # 🔴 Мітка «догори ногами» при збереженні губиться (копія йде без
-                # EXIF), тож пікселі повертаються тут — інакше рушій прочитає
-                # кадр догори ногами й дасть сміття без помилки (`utils.exif`).
-                if p.name in upside:
-                    im = upright(im, True)
+                # 🔴 Мітка EXIF при збереженні губиться (копія йде без EXIF),
+                # тож пікселі повертаються тут — інакше рушій прочитає кадр
+                # догори ногами (сміття) чи боком (порожня сторінка) без жодної
+                # помилки (`utils.exif`). 🔴 ДО повороту ландшафту: кадр на боці
+                # за міткою після неї вже книжковий.
+                tag = tags.get(p.name, 1)
+                if tag in TURNED:
+                    im = turn_by_tag(im, tag)
                     with lock:
-                        flipped += 1
+                        if tag == 3:
+                            flipped += 1
+                        else:
+                            turned += 1
                 # 🔴 Поворот СТРОГО ПЕРЕД зменшенням: `target_h` міряє довгу
                 # сторону аркуша, а на кадрі, покладеному на бік, довга сторона
                 # — це ширина.
@@ -666,7 +697,8 @@ def shrink(src: Path | str, dst: Path | str, *, target_h: int = TARGET_HEIGHT,
                 f"{', '.join(left[:5])}{' …' if len(left) > 5 else ''}")
     return ShrinkResult(dst=dst_dir, total=len(files), done=done, skipped=skipped,
                         rotated=rotated, landscape=landscape,
-                        src_bytes=src_bytes, dst_bytes=dst_bytes, flipped=flipped)
+                        src_bytes=src_bytes, dst_bytes=dst_bytes, flipped=flipped,
+                        turned=turned)
 
 
 # ── щільність письма ─────────────────────────────────────────────────────────
