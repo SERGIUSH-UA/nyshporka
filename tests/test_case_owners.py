@@ -2602,6 +2602,102 @@ def test_krok_b_add_part_tsei_samyi_kliuch_vidmova(space: Path) -> None:
         SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))
 
 
+def _starsha_chastyna(space: Path, *, old_model: str = "pysar_cyr_v29.pt",
+                      join: bool = False) -> Path:
+    """Плівка 005783051 (Писар v31, 4 кадри) і СТАРША частина тієї самої справи
+    448 з іншої розкладки (`bess/…/op2-spr-448`, прогін `op2-spr-448`, v29)."""
+    film = frames(space, "anrm_134/film-005783051", 4)
+    _side(film, dgs="005783051", shifra="ANRM 134-2-film005783051")
+    _run(space, "f51", film, _names(4))
+    for n in range(1, 5):
+        _txt(space, "f51", f"{n:04d}", 10)
+    old = frames(space, "bess/anrm_134/op2-spr-448", 0)
+    if join:
+        names = [f"{i:04d}_005783051_{i:04d}.jpg" for i in range(1, 5)]
+        for n in names:
+            (old / n).write_bytes(b"x")
+        _side(old, shifra="ANRM 134-2-448",
+              join_from=[{"dir": "data/raw/anrm_134/film-005783051", "film": "005783051",
+                          "first": "0001.jpg", "last": "0004.jpg"}])
+    else:
+        names = _names(4)
+        _side(old, shifra="ANRM 134-2-448", dgs="005783051",
+              split_from={"dir": "data/raw/anrm_134/film-005783051",
+                          "first": "0001.jpg", "last": "0004.jpg"})
+    _run(space, "op2-spr-448", old, names, key=K448, model=old_model, updated="2026-11-01")
+    for n in names:
+        _txt(space, "op2-spr-448", Path(n).stem, 10)
+    _fresh()
+    return film
+
+
+def test_add_part_starsha_chastyna_postupaietsia(space: Path) -> None:
+    """Варіант «А» (08.12): кадри справи вже заявляє частина СТАРШОЇ розкладки (v29),
+    а плівка новіша (v31). Частина лягає під ключ справи прогоном з хвостом котушки
+    (канонічне ім'я зайняте старшим читанням), змагання тек справи ховає старшу —
+    в пошуку одне, новіше читання; нічого не стерто."""
+    from nyshporka.cases import split as SPL
+
+    film = _starsha_chastyna(space)
+    pl = SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))
+    codes = {c for c, _t in pl.warnings}
+    assert {"older_reading", "run_suffix"} <= codes
+    new = pl.parts[0].runs["f51"]
+    assert new == "op2-spr-448_f005783051" and pl.parts[0].dir is not None
+    assert pl.parts[0].dir.name == "op2-spr-448_f005783051"
+    SPL.add_part(film, ("448", "0001.jpg", "0004.jpg"), rebuild=False)
+    _fresh()
+    assert OW.hidden("op2-spr-448") == ALL_P
+    assert not (OW.hidden(new) or set())
+    assert OW.hidden("f51") == ALL_P
+    assert (space / "reports/htr/op2-spr-448/0001.txt").is_file()
+
+
+def test_add_part_starsha_vyrizka_obkhodu_khovaietsia(space: Path) -> None:
+    """Вирізка обходу тієї самої справи (тека-котушка `sektor/…_d2-448`, v29, без
+    заяви розкладки): частина лягає, змагання тек справи ховає вирізку."""
+    from nyshporka.cases import split as SPL
+
+    film = frames(space, "anrm_134/film-005783051", 4)
+    _side(film, dgs="005783051", shifra="ANRM 134-2-film005783051")
+    _run(space, "f51", film, _names(4))
+    for n in range(1, 5):
+        _txt(space, "f51", f"{n:04d}", 10)
+    vyr = frames(space, "sektor/2233033_d2-448", 0)
+    for n in ("0002.jpg", "0003.jpg"):
+        (vyr / n).write_bytes(b"x")
+    _side(vyr, shifra="ANRM 134-2-448", dgs="005783051")
+    _run(space, "2233033_d2-448", vyr, ["0002.jpg", "0003.jpg"], key=K448,
+         model="pysar_cyr_v29.pt", updated="2026-11-01")
+    for n in ("0002", "0003"):
+        _txt(space, "2233033_d2-448", n, 10)
+    _fresh()
+    pl = SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))
+    new = pl.parts[0].runs["f51"]
+    SPL.add_part(film, ("448", "0001.jpg", "0004.jpg"), rebuild=False)
+    _fresh()
+    assert OW.hidden("2233033_d2-448") == {"0002", "0003"}
+    assert not (OW.hidden(new) or set())
+
+
+def test_add_part_rivna_versiia_vidmova(space: Path) -> None:
+    """Та сама версія — той самий текст двічі: відмова, як до варіанта «А»."""
+    from nyshporka.cases import split as SPL
+
+    film = _starsha_chastyna(space, old_model="pysar_cyr_v31.pt")
+    with pytest.raises(SPL.SplitError, match="не старший за плівку"):
+        SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))
+
+
+def test_add_part_skleika_vidmova(space: Path) -> None:
+    """Старша склейка під тим самим ключем: змагання тек її не розводить — відмова."""
+    from nyshporka.cases import split as SPL
+
+    film = _starsha_chastyna(space, join=True)
+    with pytest.raises(SPL.SplitError, match="склейка"):
+        SPL.add_plan(film, ("448", "0001.jpg", "0004.jpg"))
+
+
 def test_krok_b_sync_pereindeksovuie_chytacha(space: Path) -> None:
     """Порядок міграції: стор уже має читача цілим, потім `--declare` таблиці
     `align` і частина — `--sync` переписує в сторі не лише плівку, а й читача

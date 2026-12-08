@@ -666,16 +666,6 @@ def add_plan(case_dir: str | Path, spec: tuple[str, str, str]) -> Plan:
 
     have = [c for c in OW.same_key_claimants(d, p.names, p.key)
             if p.dir is None or os.path.normcase(c) != os.path.normcase(str(p.dir))]
-    if have:
-        raise SplitError(f"кадри вже заявляє тека справи під тим самим ключем {p.key}: "
-                         f"{have[0]} — друга частина дала б той самий текст двічі. Якщо її "
-                         f"прогони з позначкою superseded — nysh cases owners --sync")
-    try:
-        same = OW.refuse_overlap(d, p.names, exclude=[p.dir],
-                                 key_of={n: p.key for n in p.names})
-    except OW.OwnersError as exc:
-        raise SplitError(str(exc)) from None
-    pl.warnings += [("same_case_reading", w) for w in same]
     by_dir = S.runs_by_case_dir(all_runs=True)
     mains = {str(r.get("name") or "") for key in _dir_keys(frames_dir, d)
              for r in by_dir.get(key) or []} - {""}
@@ -685,7 +675,39 @@ def add_plan(case_dir: str | Path, spec: tuple[str, str, str]) -> Plan:
     pl.runs = sorted(allruns)
     bases = sorted(n for n in allruns
                    if not any(n != o and n.startswith(o + "-") for o in allruns))
+    if have:
+        why = _not_older_claimant(have, allruns)
+        if why:
+            raise SplitError(f"кадри вже заявляє тека справи під тим самим ключем {p.key}: "
+                             f"{why} — друга частина дала б той самий текст двічі. Якщо її "
+                             f"прогони з позначкою superseded — nysh cases owners --sync")
+        pl.warnings.append(("older_reading", "кадри заявляє старше читання тієї самої справи ("
+                            + ", ".join(Path(c).name for c in have) + ") — його сторінки "
+                            "сховає змагання тек справи, нічого не стираючи"))
+    try:
+        same = OW.refuse_overlap(d, p.names, exclude=[p.dir, *have],
+                                 key_of={n: p.key for n in p.names})
+    except OW.OwnersError as exc:
+        raise SplitError(str(exc)) from None
+    pl.warnings += [("same_case_reading", w) for w in same]
     new_base = run_name(p.dir, p.key)
+    if have and p.dir is not None and _foreign_run(new_base, allruns):
+        # Канонічне ім'я прогону має старше читання тієї самої справи (`op3-spr-311`
+        # з іншої розкладки) — частина бере ім'я своєї теки (`…_f<dgs>`).
+        if p.dir.name == new_base:
+            if not dgs:
+                raise SplitError(f"прогін «{new_base}» уже має старше читання тієї самої справи, "
+                                 f"а котушки в паспорті плівки немає — назвіть іншу теку")
+            p.dir = p.dir.with_name(f"{p.dir.name}_f{dgs}")
+            if p.dir.is_dir() and not _ours(p, pl):
+                raise SplitError(f"тека частини «{p.spr}» зайнята: {p.dir}")
+        alt = run_name(p.dir, p.key)
+        if alt == new_base or _foreign_run(alt, allruns):
+            raise SplitError(f"прогін «{new_base}» уже має старше читання тієї самої справи, "
+                             f"а запасне ім'я «{alt}» теж зайняте")
+        pl.warnings.append(("run_suffix", f"прогін «{new_base}» уже має старше читання — "
+                                          f"частина ляже текою {p.dir.name}, прогоном «{alt}»"))
+        new_base = alt
     for i, base_run in enumerate(bases):
         target = new_base if i == 0 else f"{new_base}-{base_run}"
         for run in sorted(allruns):
@@ -709,6 +731,56 @@ def add_plan(case_dir: str | Path, spec: tuple[str, str, str]) -> Plan:
                                           f"сторінок під ключем теки ({pl.old_key}) — вони "
                                           f"лишаються там (додана частина їх не переносить)"))
     return pl
+
+
+def _not_older_claimant(claimants: list[str], film_runs: set[str]) -> str:
+    """Чому тека справи під тим самим ключем, що вже заявляє кадри, НЕ поступиться
+    частині (порожньо — поступиться: її сховає змагання тек справи).
+
+    Поступається лише читання, СТРОГО старше за плівку на кожній лінії, яку має й
+    плівка: тоді в змаганні (`owners._case_contest`, та сама справа, та сама лінія,
+    новіша версія) живе частина. Той самий текст (частина тієї самої плівки, рівна
+    версія) — дубль, як і раніше. Склейку й теку з непевною нумерацією змагання не
+    розводить — відмова (варіант «А» однозначності стору, 08.12)."""
+    from nyshporka.cases import owners as OW
+
+    idx = OW.index()
+    rs = OW.runs(idx)
+    best: dict[str, int] = {}
+    for n in film_runs:
+        info = rs.by_name.get(n)
+        if info is None or info.voice[1] is None:
+            continue
+        line, ver = info.voice[0], int(info.voice[1])
+        best[line] = max(best.get(line, ver), ver)
+    for c in claimants:
+        real = OW.folder_of(c, idx) or c
+        rec = idx.folders.get(real) or {}
+        name = Path(c).name
+        if rec.get("join_from") or OW.is_joined_case(idx, real):
+            return f"{name} — склейка (змагання тек її не розводить)"
+        if OW._NAME_SPAN.search(Path(real).name):
+            return f"{name} — проміжок кадрів у назві теки (змагання його не бере)"
+        for n in rs.by_folder.get(real, []):
+            v = rs.by_name[n].voice
+            if v[1] is None:
+                return f"{name}: версію моделі прогону {n} не розібрано"
+            b = best.get(v[0])
+            if b is not None and not b > int(v[1]):
+                return f"{name}: прогін {n} ({v[0]} v{v[1]}) не старший за плівку"
+        if not any(rs.by_name[n].voice[0] in best for n in rs.by_folder.get(real, [])):
+            return f"{name}: жодної спільної з плівкою лінії моделі"
+    return ""
+
+
+def _foreign_run(name: str, allruns: set[str]) -> bool:
+    """Тека прогону `name` є й походить не з цієї плівки (`split_from`)."""
+    from nyshporka.core.workspace import workspace
+
+    rdir = workspace().htr_reports / name
+    if not rdir.is_dir():
+        return False
+    return _read_json(rdir / "_htr_meta.json").get("split_from", {}).get("run") not in allruns
 
 
 def add_part(case_dir: str | Path, spec: tuple[str, str, str], *, copy: bool = False,
