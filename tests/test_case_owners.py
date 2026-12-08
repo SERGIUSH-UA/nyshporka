@@ -3040,3 +3040,82 @@ def test_zahlushka_novisha_za_spravu_ne_khovaietsia(space: Path) -> None:
     assert OW.hidden("film-110580211") == frozenset()
     # Дяк: справа v16 = плівка v16 на 0001–0002 — там плівку сховано
     assert OW.hidden("film-110580211-diak_v16") == {"0001", "0002"}
+
+
+def test_zahlushka_novisha_za_starshu_plivku_ne_khovaietsia(space: Path) -> None:
+    """Рецензія 08.12, п. 1: ранг плівок версії не знає. Заглушка v31 поруч із
+    плівкою-джерелом розкладки v28 ховалась під нею цілою — новіший текст зникав."""
+    film = frames(space, "anrm_211/film-005601612", 4)
+    _side(film, dgs="005601612", split_into=["ANRM/211/3/50"])
+    _run(space, "film-005601612", film, _names(4), model="pysar_cyr_v28.pt", updated="2026-12-05")
+    _part(space, film, "50", "0001.jpg", "0004.jpg", read=["0001.jpg", "0002.jpg"],
+          model="pysar_cyr_v28.pt")
+    stub = frames(space, "bess_early/anrm_211/film-005601612", 4)
+    _side(stub, dgs="005601612", shifra="ANRM 211-3-film005601612")
+    _run(space, "be-film-005601612", stub, _names(4), model="pysar_cyr_v31.pt",
+         updated="2026-12-01")
+    _fresh()
+    assert not (OW.hidden("be-film-005601612") or set())
+
+
+def test_zahlushka_storinka_zi_skhovyshcha_ne_khovaietsia(space: Path, plivka: Path) -> None:
+    """Рецензія 08.12, п. 2: заглушка була досилкою й жила цілою; сторінка, про
+    яку знає сховище сторінок її ключа, лишається живою й під справою."""
+    _part(space, plivka, "50", "0001.jpg", "0002.jpg", read=["0001.jpg", "0002.jpg"])
+    whole = frames(space, "bess_early/anrm_211/film-005601612", 4)
+    _side(whole, dgs="005601612", shifra="ANRM 211-3-film005601612")
+    _run(space, "be-film-005601612", whole, _names(4), model="pysar_cyr_v29.pt",
+         key="ANRM/211/3/film005601612")
+    _fresh()
+    before = OW.hidden("be-film-005601612") or set()
+    assert "0001" in before   # без запису — під справою
+    pf = OW._pagestore_file("ANRM/211/3/film005601612")
+    pf.parent.mkdir(parents=True, exist_ok=True)
+    pf.write_text(json.dumps({"key": "ANRM/211/3/film005601612",
+                              "pages": {"0001.jpg": {"surnames": ["Петров"]}}}), encoding="utf-8")
+    _fresh()
+    after = OW.hidden("be-film-005601612") or set()
+    assert "0001" not in after and "0002" in after
+
+
+def test_skleika_bez_shyfry_ne_bere_zaiavu_z_zhurnalu(space: Path, plivka: Path) -> None:
+    """Рецензія 08.12, п. 4: сучасна склейка без шифри пише самий журнал — її
+    тека не стає справою з заявою на кадри плівки (тільки стара склейка з шифрою)."""
+    dest = frames(space, "anrm_211/zbirka", 0)
+    (dest / "_join.json").write_text(json.dumps({"frames": 2, "pieces": [
+        {"src": "data\raw\anrm_211\film-005601612", "first": "0001.jpg",
+         "last": "0002.jpg", "label": "005601612"}]}), encoding="utf-8")
+    _run(space, "zbirka", dest, ["0001_005601612_0001.jpg", "0002_005601612_0002.jpg"])
+    _fresh()
+    idx = OW.index()
+    assert not idx.folders[OW.folder_of(str(dest), idx)].get("join_from")
+    assert not (OW.hidden("film-005601612") or set()) & {"0001", "0002"}
+
+
+def test_spirna_sprava_rakhuie_zaminy(space: Path, plivka: Path) -> None:
+    """Рецензія 08.12, п. 5: сторінка досилки, схована змаганням, — заміна (жива
+    сторінка тієї самої лінії й ключа на тому самому кадрі), знаменник не падає."""
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    _dosylka(space, "50", ["0002.jpg", "0003.jpg"])
+    _fresh()
+    assert OW.hidden("sektor-50") == {"0002"}
+    assert OW.replaced_bulk(["sektor-50"]) == {"sektor-50": 1}
+
+
+def test_bind_skydaie_kesh_zmahannia(space: Path, plivka: Path) -> None:
+    """Рецензія 08.12, п. 3: `cases bind` міняє ключ без зміни мети й епохи —
+    кеш змагання за ключем мусить це побачити."""
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    _dosylka(space, "50", ["0002.jpg", "0003.jpg"])
+    _fresh()
+    assert OW.hidden("sektor-50") == {"0002"}
+    from nyshporka.cases import resolve as R
+
+    R.bind_run("sektor-50", "ANRM/211/3/77", "проба", force=True)
+    OW.forget()
+    S._RUNS_CACHE = None
+    S._META_MEMO.clear()
+    stale = OW.hidden("sektor-50")
+    OW.touch("тест")
+    OW.forget()
+    assert stale == OW.hidden("sektor-50")

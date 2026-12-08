@@ -85,7 +85,8 @@ def read_only() -> Iterator[None]:
 #: Версія формату індексу: змінилась — індекс перебудовується.
 #: 6 — заява старої склейки (без `join_from` у паспорті) з журналу `_join.json`;
 #: тека з шифрою-заглушкою цілої плівки (`…-film005601999`) — плівка, не досилка.
-INDEX_VERSION = 6
+#: 7 — заява з журналу лише за шифри в паспорті (склейка без шифри — як була).
+INDEX_VERSION = 7
 #: Шифра-заглушка цілої плівки: «ANRM 211-5-film005601999», «ДАЧвО 605-1-film110580211».
 _FILM_SHIFRA = re.compile(r"-film\s*\d{6,}", re.IGNORECASE)
 #: Версія кешу сховного: змінились правила — відповіді рахуються наново.
@@ -97,7 +98,9 @@ _FILM_SHIFRA = re.compile(r"-film\s*\d{6,}", re.IGNORECASE)
 #: 6 — `align` + `prefer: reader`: частина поступається читачеві поза таблицею
 #: й там, де не доведена (рецензія кроку Б, 08.12).
 #: 7 — дві справи на тих самих кадрах: лишається одне читання лінії (аудит 08.12).
-LIVE_VERSION = 7
+#: 8 — відбиток ключів залежностей (`kfp`), штамп `overrides.json` в епосі,
+#: заміни спірної справи в `replaced`, захист і версія плівки-заглушки.
+LIVE_VERSION = 8
 #: Глибина обходу `data/raw`: `bess_early/anrm_88/film-…`, `anrm/f205_films/…`.
 DEPTH = 3
 
@@ -660,13 +663,15 @@ def _folder_record(d: Path) -> dict[str, Any] | None:
                        "first": str(p.get("first") or ""), "last": str(p.get("last") or ""),
                        "dir": str(p.get("dir") or "")}
                       for p in split_j["parts"] if isinstance(p, dict)]}
-    if join_j.get("pieces") and not rec.get("join_from"):
+    if join_j.get("pieces") and not rec.get("join_from") and rec.get("shifra"):
         # 🔴 Склейка до 0.37.x (до 29.10.2026) писала лише журнал: паспорт без
         # `join_from`, і тека ставала досилкою котушки з паспорта. Сторінка
         # `0420_007785403_0300` хвоста з другої плівки тоді лягала на кадр 300
         # ПЕРШОЇ плівки — чужа заява (ANRM 205-1-4422 проти 4025: хибна пара
         # «справа + справа» й сховане читання плівки; аудит 08.12, 6 тек). Заява
         # береться з журналу: ті самі шматки, що поклала склейка.
+        # Лише з шифрою в паспорті: сучасна склейка БЕЗ шифри теж пише самий
+        # журнал (`join.py`), і її тека лишається, як була (рецензія 08.12, п. 4).
         got = [{"dir": str(p.get("src") or ""), "film": str(p.get("label") or ""),
                 "first": str(p.get("first") or ""), "last": str(p.get("last") or "")}
                for p in join_j["pieces"]
@@ -1287,7 +1292,7 @@ def runs(idx: Index | None = None) -> Runs:
     idx = idx or index()
     # Маркер — штамп обходу кореня прогонів (без епохи) і епоха індексу, а не
     # `id(rows)`: адресу звільненого списку CPython видає повторно.
-    marker = (S.raw_stamp(*S._scan()), idx.sig, id(idx))
+    marker = (S.raw_stamp(*S._scan()), idx.sig, id(idx), _ovr_sig())
     if _RUNS is not None and _RUNS.marker == marker:
         return _RUNS
     _RUNS = _runs_from_rows(S.raw_rows(), idx, marker)
@@ -1993,9 +1998,17 @@ def _hidden_base(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
         return frozenset(hidden), deps, used
     rank = (rec.get("rank", 1), _neg(_updated_ts(info)), run)
     stub = bool(rec.get("stub_film"))
+    prot: set[str] = set()
+    if stub and info.key:
+        # Заглушка була досилкою й жила цілою: сторінка, про яку щось знає
+        # сховище сторінок чи канон під її ключем, не ховається (`_protected`).
+        prot, pdeps = _protected(info.key)
+        deps.update(pdeps)
     for page in _pages(run):
         if page in cards:
             hidden.add(stem_of(page))
+            continue
+        if stub and stem_of(page).casefold() in prot:
             continue
         rf = to_reel(idx, info.folder, page)
         r = cache.get(rf[0])
@@ -2010,6 +2023,11 @@ def _hidden_base(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
                 continue
             best = r.film.get((rf[1], v))
             if best is None or best == rank:
+                live = True
+                break
+            if stub and not not_older(rs.by_name[best[2]].voice, info.voice):
+                # Заглушка не поступається старшій плівці тієї самої котушки:
+                # ранг плівок версії не знає (рецензія 08.12, п. 1) — живуть обидві.
                 live = True
                 break
         if not live:
@@ -2046,6 +2064,13 @@ def _reel_fp(idx: Index, reel: str) -> str:
                           .encode("utf-8"), digest_size=8).hexdigest()
     memo[reel] = got
     return got
+
+
+def _ovr_sig() -> str:
+    """Штамп ручних прив'язок (`overrides.json`): `cases bind` міняє ключ прогону."""
+    from nyshporka.cases.resolve import overrides_path
+
+    return _file_sig(overrides_path())
 
 
 def _root_sig() -> str:
@@ -2150,10 +2175,23 @@ def _refresh(data: dict[str, Any], idx: Index, *, only: Iterable[str] | None = N
         repl = {st for reel in _align_roles(idx, rs).get(run, set())
                 for n, st in cache[reel].align_hide if n == run} if run in _align_roles(
                     idx, rs) else set()
+        # спірна справа (`_case_contest`): сторінку заміняє жива сторінка тієї
+        # самої лінії й того самого ключа на тому самому кадрі — так само
+        # (рецензія 08.12, п. 5: інакше знаменник справи падав)
+        repl |= {st for reel in used for n, st in cache[reel].case_hide if n == run}
         if repl:
             ents[run]["replaced"] = len(repl)
+        ents[run]["kfp"] = _keys_fp(deps, rs)
         changed = True
     return changed
+
+
+def _keys_fp(deps: Iterable[str], rs: Runs) -> str:
+    """Відбиток ключів справ прогонів-залежностей: ключ міняє `cases bind`
+    (`overrides.json`) без жодної зміни мети, а за ключем змагаються справи
+    й розводить крок Б (рецензія 08.12, п. 3)."""
+    rows = sorted(f"{d}\t{rs.by_name[d].key}" for d in deps if d in rs.by_name)
+    return hashlib.blake2b("\n".join(rows).encode("utf-8"), digest_size=6).hexdigest()
 
 
 def _entry_fresh(ent: dict[str, Any], run: str, idx: Index, rs: Runs,
@@ -2173,7 +2211,9 @@ def _entry_fresh(ent: dict[str, Any], run: str, idx: Index, rs: Runs,
     if not _entry_valid(ent, stamps):
         return False
     got_deps = _deps_only(run, idx, rs)
-    return got_deps is not None and set(got_deps) == set(ent.get("deps") or {})
+    if got_deps is None or set(got_deps) != set(ent.get("deps") or {}):
+        return False
+    return ent.get("kfp") == _keys_fp(got_deps, rs)
 
 
 def _hidable(idx: Index, rs: Runs) -> tuple[list[str], list[str]]:
@@ -2206,6 +2246,9 @@ def _deps_only(run: str, idx: Index, rs: Runs) -> dict[str, None] | None:
     if not reels:
         return None
     out: dict[str, None] = {run: None}
+    if info.folder and (idx.folders.get(info.folder) or {}).get("stub_film") and info.key             and not info.superseded:
+        for dn in _protected_dep_names(info.key):
+            out[dn] = None
     for reel in sorted(reels):
         for f in _reel_folders(idx, reel):
             if (idx.folders.get(f) or {}).get("kind") == KIND_FILM:
@@ -2254,7 +2297,8 @@ def _state_in(*, runs_hint: Iterable[str] | None = None,
     idx = index()
     data = _live_load()
     root = _root_sig()
-    if data.get("root") != root or data.get("sig") != idx.sig:
+    ovr = _ovr_sig()
+    if data.get("root") != root or data.get("sig") != idx.sig or data.get("ovr") != ovr:
         # Нова епоха чи тека прогону з'явилась/зникла: перелік плівок і записи
         # звіряються наново, а перераховуються лише ті, чиї котушки чи
         # залежності змінились. Штампи мет — з того самого обходу кореня.
@@ -2263,6 +2307,7 @@ def _state_in(*, runs_hint: Iterable[str] | None = None,
         _refresh(data, idx, stamps=stamps)
         data["root"] = root
         data["sig"] = idx.sig
+        data["ovr"] = ovr
         _live_save(data)
         return data
     if runs_hint is not None:
