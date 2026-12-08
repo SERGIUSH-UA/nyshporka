@@ -1493,6 +1493,11 @@ def _case_contest(r: _Reel, idx: Index, rs: Runs, claimants: set[str]) -> set[tu
                 joined[fol] = is_joined_case(idx, fol)
             if joined[fol] or not info.key:
                 continue
+            if isinstance(_f, int) and not _in_name_span(fol, _f):
+                # Кадр, якого назва теки не обіцяє (`…_0020-0026` зі сторінками
+                # 0001–0003): номер сторінки — не номер кадру котушки, заява
+                # непевна — у змаганні не бере участі (рецензія 08.12, п. 6).
+                continue
             by_line.setdefault(f"{info.voice[0]}|{info.key}", []).append((n, st))
         for ents in by_line.values():
             if len({rs.by_name[n].folder for n, _st in ents}) < 2:
@@ -1512,6 +1517,19 @@ def _case_contest(r: _Reel, idx: Index, rs: Runs, claimants: set[str]) -> set[tu
                     continue
                 hide.add((n, st))
     return hide
+
+
+_NAME_SPAN = re.compile(r"_(\d{3,5})-(\d{3,5})$")
+
+
+def _in_name_span(folder: str, frame: int) -> bool:
+    """Чи кадр котушки лежить у проміжку кадрів з назви теки (`<плівка>_<a>-<b>`).
+    Теки без такого проміжку в назві — так."""
+    m = _NAME_SPAN.search(Path(folder).name)
+    if not m:
+        return True
+    a, b = int(m.group(1)), int(m.group(2))
+    return a <= frame <= b if a <= b else True
 
 
 def _contest_keys(idx: Index, rs: Runs, claimants: set[str]) -> list[str]:

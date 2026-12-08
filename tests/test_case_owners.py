@@ -3195,3 +3195,15 @@ def test_zahlushka_holos_bez_kliucha_zakhyshchenyi_za_shyfroiu(space: Path, pliv
                   encoding="utf-8")
     _fresh()
     assert "0001" not in (OW.hidden("be-film-005601612") or set())
+
+
+def test_vyrizka_z_nevirnoiu_numeratsiieiu_ne_zmahaietsia(space: Path, plivka: Path) -> None:
+    """Рецензія 08.12, п. 6: тека `<плівка>_0020-0026` зі сторінками 0001–0003 —
+    номер сторінки не номер кадру. Змагання за кадрами 1–3 сховало б інше село
+    зведеної книги; така тека в змаганні не бере участі."""
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg", "0003.jpg"])
+    d = frames(space, "sektor/005601612_0020-0026", 3)
+    _side(d, dgs="005601612", shifra="ANRM 211-3-50")
+    _run(space, "vyrizka-50", d, _names(3), model="pysar_cyr_v17.pt", key="ANRM/211/3/50")
+    _fresh()
+    assert not (OW.hidden("vyrizka-50") or set())
