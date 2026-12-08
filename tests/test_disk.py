@@ -129,6 +129,40 @@ def test_nechytnyi_stan_zakhodiv_berezhe_khmarni_teky(ws: W.Workspace,
     assert any("не прочитався" in k["why"] for k in got["kept"])
 
 
+def test_zhyvi_zakhody_perechytuiutsia_lyshe_pry_zmini_teky(
+        ws: W.Workspace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Перелік заходів читається знову лише тоді, коли змінилась тека станів: новий
+    захід посеред масового зняття видно на наступній же справі."""
+    from types import SimpleNamespace
+
+    from nyshporka.cloud import state as ST
+
+    runs = ws.root / "runs_kesh"
+    runs.mkdir()
+    (runs / "a.json").write_text("{}", encoding="utf-8")
+    stany = [SimpleNamespace(run_id="a", phase="done", needs_release=False)]
+    vyklyky: list[int] = []
+
+    def _all() -> list[Any]:
+        vyklyky.append(1)
+        return list(stany)
+
+    monkeypatch.setattr(ST, "runs_dir", lambda: runs)
+    monkeypatch.setattr(ST, "all_runs", _all)
+    monkeypatch.setattr(D, "_live_runs", SPRAVZHNI_LIVE_RUNS)
+    monkeypatch.setattr(D, "_LIVE_CACHE", None)
+    assert D._live_runs() == [] and D._live_runs() == []
+    assert len(vyklyky) == 1
+    (runs / "b.json").write_text("{}", encoding="utf-8")
+    stany.append(SimpleNamespace(run_id="b", phase="running", needs_release=False))
+    assert [s.run_id for s in D._live_runs() or []] == ["b"]
+    assert len(vyklyky) == 2
+    stany[1].phase = "done"
+    (runs / "b.json").write_text('{"phase": "done"}', encoding="utf-8")
+    assert D._live_runs() == []
+    assert len(vyklyky) == 3
+
+
 def test_slovo_outbox_u_shliakhu_prostoru_ne_minaie_khmari(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Простір у `X:/outbox/prostir`: тип пункту — полем, а не частиною шляху."""
@@ -356,6 +390,39 @@ def test_teka_z_meti_a_ne_z_pereliku(ws: W.Workspace, svit: dict[str, Any]) -> N
     _prohin(svit, insha, VSI, row_dir=d)   # перелік каже d, мета — іншу теку
     with pytest.raises(D.DiskError, match="жоден власний прогін"):
         D.offload(str(d), restore="диск", apply=True)
+
+
+def test_chuzha_teka_za_kliuchem_riadka_metu_ne_chytaie(
+        ws: W.Workspace, svit: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Мета чужої теки не читається: рядок переліку вже несе її ключ теки. Інакше
+    кожна справа перечитувала всі мети стору (хвилини на справу, 08.12.2026)."""
+    from nyshporka import htr_store as S
+
+    d = _sprava(ws.root, ("0001.jpg", "0002.jpg"))
+    insha = _sprava(ws.root, rel=Path("data/raw/archium/f315-8433"))
+    _prohin(svit, insha, VSI, name="chuzhyi")
+    _prohin(svit, d, ("0001.jpg", "0002.jpg"), name="svii")
+    for r in svit["runs"]:
+        r["frames_key"] = S.frames_dir_key(r["case_dir"])
+    chytano: list[str] = []
+    monkeypatch.setattr(S, "load_meta", lambda name: chytano.append(name) or svit["metas"].get(name))
+    out = D.offload(str(d), restore="диск", apply=False)
+    assert out["frames"] == 2 and out["runs"] == ["svii"]
+    assert chytano == ["svii"]
+
+
+def test_zastarilyi_kliuch_riadka_lyshaie_kadry(ws: W.Workspace, svit: dict[str, Any]) -> None:
+    """Ключ у рядку розійшовся з метою — прогін не рахується, кадри лишаються
+    (помилка в безпечний бік, а не зняття за переліком)."""
+    from nyshporka import htr_store as S
+
+    d = _sprava(ws.root)
+    insha = _sprava(ws.root, rel=Path("data/raw/archium/f315-8433"))
+    _prohin(svit, d, VSI)
+    svit["runs"][0]["frames_key"] = S.frames_dir_key(str(insha))
+    with pytest.raises(D.DiskError, match="жоден власний прогін"):
+        D.offload(str(d), restore="диск", apply=True)
+    assert len(list(d.glob("*.jpg"))) == 3
 
 
 def test_teka_pid_inshoiu_spravoiu_ne_rakhuietsia(ws: W.Workspace,

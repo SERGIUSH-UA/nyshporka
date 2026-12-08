@@ -315,20 +315,39 @@ def report(*, full: bool = False) -> dict[str, Any]:
     }
 
 
+#: Живі заходи за відбитком теки станів: (тека, [(ім'я, mtime_ns, розмір)]) → перелік.
+#: `all_runs` віддає глибокі копії всіх заходів історії (13 тис. — 4,6 с на виклик,
+#: замір 08.12.2026), а масове зняття питає перед кожною справою. Відбиток точний:
+#: новий, змінений чи зниклий файл стану — промах і повне читання.
+_LIVE_CACHE: tuple[Any, list[Any]] | None = None
+
+
 def _live_runs() -> list[Any] | None:
     """Живі хмарні заходи. `None` — стан не прочитався, і тоді живими
     вважаються всі: закритий при збої, а не відкритий."""
+    global _LIVE_CACHE
     from nyshporka.cloud import state as ST
 
     try:
         d = ST.runs_dir()
-        files = list(d.glob("*.json")) if d.is_dir() else []
+        entries: list[tuple[str, int, int]] = []
+        if d.is_dir():
+            with os.scandir(d) as it:
+                for e in it:
+                    if e.name.endswith(".json"):
+                        st = e.stat()
+                        entries.append((e.name, st.st_mtime_ns, st.st_size))
+        vidbytok = (str(d), tuple(sorted(entries)))
+        if _LIVE_CACHE is not None and _LIVE_CACHE[0] == vidbytok:
+            return list(_LIVE_CACHE[1])
         runs = ST.all_runs()
     except Exception:
         return None
-    if len(runs) != len(files):
+    if len(runs) != len(entries):
         return None  # якийсь стан не прочитався — про нього нічого не знаємо
-    return [s for s in runs if s.phase not in ("done", "failed") or s.needs_release]
+    live = [s for s in runs if s.phase not in ("done", "failed") or s.needs_release]
+    _LIVE_CACHE = (vidbytok, live)
+    return list(live)
 
 
 # ── чистка ───────────────────────────────────────────────────────────────────
@@ -440,6 +459,13 @@ def _read_frames(d: Path, key: str) -> tuple[dict[str, float], list[str]]:
     runs: list[str] = []
     for row in S.list_cases():
         if row.get("shared"):
+            continue
+        # Рядок переліку несе ключ теки з тієї самої мети (кеш за її штампом): чужу теку
+        # відсіяти без читання мети. Повний обхід мегабайтних мет коштував хвилини на
+        # КОЖНУ справу, і масове зняття стояло годинами (08.12.2026). Рядок без ключа
+        # (старий кеш) іде повним шляхом; рішення однаково за метою нижче.
+        fk = row.get("frames_key")
+        if fk is not None and fk != mine:
             continue
         meta = S.load_meta(str(row.get("name") or "")) or {}
         if S.frames_dir_key(str(meta.get("case_dir") or "")) != mine:
