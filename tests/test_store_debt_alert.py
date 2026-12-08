@@ -124,3 +124,26 @@ def test_fully_hidden_run_outside_the_store_is_no_debt(monkeypatch) -> None:
     debt = db.store_debt([SimpleNamespace(shifra="X 1-1-1", htr_runs=["a", "full"]),
                           SimpleNamespace(shifra="Y 2-2-2", htr_runs=["half", "c"])])
     assert debt["runs"] == 2 and debt["cases"] == 1 and debt["examples"] == ["Y 2-2-2"]
+
+
+def test_run_without_any_text_outside_the_store_is_no_debt(monkeypatch, tmp_path) -> None:
+    """08.12.2026: п'ять порожніх заготовок розкладки (ЦДІАК 127-1012-952…956, у теці
+    лише `_htr_meta.json`) тримали червоний рядок `cases build`. Стор таких тек не
+    кладе за задумом, `nysh text index` рядка не знімав би ніколи. Борг — лише
+    тека з текстом, якого в сторі немає."""
+    from nyshporka.search import decode as D
+    from nyshporka.search import store as ST
+
+    dirs = {}
+    for name, files in {"empty": ["_htr_meta.json"], "read": ["_htr_meta.json", "0001.txt"]}.items():
+        d = tmp_path / name
+        d.mkdir()
+        for f in files:
+            (d / f).write_text("x", encoding="utf-8")
+        dirs[name] = d
+    _fake_store(monkeypatch, {"a": "s1"}, {"a": "s1"})
+    monkeypatch.setattr(D, "_run_dir", lambda run: dirs.get(run))
+    assert ST.textless(["empty", "read", "nowhere"]) == {"empty"}
+    debt = db.store_debt([SimpleNamespace(shifra="X 1-1-1", htr_runs=["a", "empty"]),
+                          SimpleNamespace(shifra="Y 2-2-2", htr_runs=["read"])])
+    assert debt["runs"] == 1 and debt["examples"] == ["Y 2-2-2"]

@@ -251,6 +251,14 @@ def store_debt(rows: list[Any]) -> dict[str, Any]:
             empty = {n for n, h in hid.items() if h and OW.live_pages(n) == frozenset()}
         except Exception:     # облік власників недоступний — борг лишається боргом
             empty = set()
+        # Тека без жодного `.txt` у стор не лягає за задумом (`ST.textless`):
+        # шукати в ній нічого, і `nysh text index` рядка не зніме (08.12.2026).
+        try:
+            from nyshporka.search import store as ST
+
+            empty |= ST.textless(sorted(absent - empty))
+        except Exception:
+            pass
     runs = stale = 0
     cases: list[tuple[str, int]] = []
     for r, names in per_row:

@@ -1945,6 +1945,38 @@ def match_expr(stems: list[str], *, wide: bool = False) -> str:
     return " OR ".join(sorted(terms))
 
 
+def textless(runs: list[str]) -> set[str]:
+    """Прогони, у теці яких немає жодного `.txt`, — шукати там нічого.
+
+    Стор їх свідомо не кладе (`_write_parsed`: рядок `runs` без сторінок роздував
+    би знаменник). Тож у борг стору реєстру (`cases.db.store_debt`) вони не йдуть:
+    порада «догнати: nysh text index» такого рядка не зніме ніколи.
+    ⚠ Пошук (`sweep`, `grep`) їх і далі лічить «поза стором»: порожня тека буває
+    недочитаним прогоном (хмара, `done: false`), і тоді нуль по справі справді
+    нічого не доводить (`test_a_run_without_texts_is_not_counted_as_covered`).
+    🔴 08.12.2026: п'ять порожніх заготовок розкладки (ЦДІАК 127-1012-952…956,
+    лише `_htr_meta.json`) тримали червоний рядок `cases build`, хоча текст
+    цих справ лежав у сторі трьома голосами.
+
+    Один перелік теки на прогін і лише по тих, що вже поза стором, — їх
+    одиниці; тека без мети сюди не йде (вона й не прогін для стору).
+    """
+    from nyshporka.search import decode as D
+
+    out: set[str] = set()
+    for r in runs:
+        d = D._run_dir(r)
+        if d is None:
+            continue
+        try:
+            with os.scandir(d) as it:
+                if not any(e.name.endswith(".txt") for e in it):
+                    out.add(r)
+        except OSError:
+            continue
+    return out
+
+
 def _run_ids(conn: sqlite3.Connection, runs: list[str], *, fresh_only: bool = False,
              stamps: dict[str, str] | None = None) -> dict[str, int]:
     """run → id. `fresh_only` бере лише прогони зі свіжим штампом: дочитана
