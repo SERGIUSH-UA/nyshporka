@@ -882,6 +882,32 @@ def test_stara_skleika_bez_join_from_bere_kadry_svoiei_plivky(space: Path,
     assert env.data["classes"]["sprava_sprava"] == 0
 
 
+def test_shyfra_zahlushka_tsiloi_plivky_tse_plivka(space: Path, plivka: Path) -> None:
+    """Аудит 08.12: тека цілої плівки з шифрою-заглушкою (`…-film005601999`)
+    жила досилкою поруч зі справами, розкладеними з іншої теки тієї самої
+    котушки, — пара «справа + справа» замість читання плівки під справами."""
+    _part(space, plivka, "50", "0001.jpg", "0002.jpg", read=["0001.jpg", "0002.jpg"])
+    whole = frames(space, "bess_early/anrm_211/film-005601612", 6)
+    _side(whole, dgs="005601612", shifra="ANRM 211-3-film005601612")
+    _run(space, "be-film-005601612", whole, _names(6), model="pysar_cyr_v29.pt")
+    # шифра-заглушка без сусідів на котушці — живе цілим, як і була
+    lone = frames(space, "bess_early/anrm_211/film-005601699", 3)
+    _side(lone, dgs="005601699", shifra="ANRM 211-3-film005601699")
+    _run(space, "be-film-005601699", lone, _names(3))
+    _fresh()
+
+    idx = OW.index()
+    assert idx.folders[OW.folder_of(str(whole), idx)]["kind"] == OW.KIND_FILM
+    assert idx.folders[OW.folder_of(str(lone), idx)]["kind"] == ""
+    assert OW.hidden("be-film-005601612") >= {"0001", "0002"}
+    assert OW.hidden("be-film-005601699") is None
+    from nyshporka import ops as O
+
+    env = O.call("cases.owners", {"audit": True})
+    assert env.ok, env.error
+    assert env.data["classes"]["sprava_sprava"] == 0
+
+
 def test_zaiava_kadru_lyshe_storinka_z_tekstom(space: Path, plivka: Path) -> None:
     """Рецензія 2, N3: прогін справи, що впав на сторінці, лишає її в меті без
     тексту — така сторінка не ховає непорожню сторінку плівки."""
