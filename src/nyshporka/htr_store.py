@@ -1532,7 +1532,118 @@ def runs_for_scope(scope: str | Sequence[str]) -> dict[str, Any]:
         # рішення сильніше за шлях у меті — так само, як у резолвері.
         mine = [r for r in find_runs_for_case(ref.path)
                 if bound.get(str(r.get("name")), ref.key) == ref.key]
-    return {"rows": mine, "kind": "case", "key": ref.key, "shifra": ref.shifra}
+    out = {"rows": mine, "kind": "case", "key": ref.key, "shifra": ref.shifra}
+    film_path = ref.path or _split_film_dir(ref)
+    if film_path:
+        _add_film_parts(out, film_path, rows, bound)
+    return out
+
+
+_FILM_SPR = re.compile(r"^film0*(\d{6,})$", re.I)
+
+
+def _split_film_dir(ref: Any) -> str:
+    """Тека розкладеної плівки за ключем `…/film<DGS>`.
+
+    Бібліотека після розкладки плівки справою її не тримає (`split_into` — «не
+    справа»), тож `resolve_case` дає порожній шлях. Теку знає облік власників:
+    котушка з тим самим номером і `split_into`; архів і фонд — із шифри теки.
+    """
+    m = _FILM_SPR.match(str(getattr(ref, "spr", "") or ""))
+    if not m:
+        return ""
+    reel = m.group(1).lstrip("0")
+    try:
+        from nyshporka.cases import owners as OW
+
+        idx = OW.index()
+    except Exception:
+        return ""
+    want = f"{ref.repo} {ref.fond}-".casefold()
+    hits = []
+    for real, rec in idx.folders.items():
+        if not rec.get("split_into") or re.sub(r"\D", "", str(rec.get("reel") or "")).lstrip("0") != reel:
+            continue
+        shifra = str(rec.get("shifra") or "").casefold()
+        if shifra and not shifra.startswith(want):
+            continue
+        hits.append(str(rec.get("path") or real))
+    return hits[0] if len(hits) == 1 else ""
+
+
+def _abs_case_dir(path: str) -> str:
+    p = Path(path)
+    return os.path.normcase(os.path.abspath(p if p.is_absolute() else case_base() / p))
+
+
+def _add_film_parts(out: dict[str, Any], film_path: str, rows: list[dict[str, Any]],
+                    bound: dict[str, str | None]) -> None:
+    """Плівка, розкладена на справи: її текст живе в прогонах частин.
+
+    🔴 Розкладка (`cases split`) переносить прогони плівки в прогони справ, і
+    `--case <плівка>` після неї відповідав «0 прогонів» — плівки ніби й не
+    читали (08.12.2026: `text grep --case ANRM/211/19/film005610744` порожньо при
+    справах 211-19-42/43, розрізаних з неї). Зв'язок записаний з обох боків:
+    `split_into` у паспорті плівки і `split_from.dir` у паспорті частини, — тож
+    область плівки = її власні прогони (шматки поза справами) + прогони частин.
+
+    Частина береться лише тоді, коли її `split_from.dir` — саме ця тека: справа,
+    СКЛЕЄНА з кількох плівок (`join_from`), несе й чужі кадри з тими самими
+    номерами, тож у область плівки не йде — її названо в `film_parts_skipped`.
+    Номери сторінок частин — кадри плівки (розкладка їх не перейменовує).
+    """
+    film_dir = _abs_case_dir(film_path)
+    side = _read_json_quiet(Path(film_dir) / "_source.json")
+    keys = [str(k) for k in side.get("split_into") or [] if k]
+    if not keys:
+        return
+    have = {str(r.get("name")) for r in out["rows"]}
+    # Власні прогони плівки — кадри, яких жодна справа не забрала (частина «-»).
+    # ⚠ Тека кадрів часто — з'єднання (`data/raw/…` → тека архіву на іншому диску), і
+    # мета прогону пише будь-який з двох шляхів: звіряти справжні шляхи, а
+    # кандидатів брати за іменем теки — `realpath` на кожен прогін простору дорогий.
+    film_real = os.path.normcase(os.path.realpath(film_dir))
+    base = Path(film_dir).name.casefold()
+    own = [r for r in rows
+           if str(r.get("name")) not in have and bound.get(str(r.get("name"))) is None
+           and r.get("case_dir")
+           and Path(str(r["case_dir"]).replace("\\", "/")).name.casefold() == base
+           and os.path.normcase(os.path.realpath(_abs_case_dir(str(r["case_dir"])))) == film_real]
+    if own:
+        out["rows"] = [*out["rows"], *own]
+        have.update(str(r.get("name")) for r in own)
+    parts: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    for k in dict.fromkeys(keys):
+        prows = _rows_of_key(rows, bound, _canon_case_key(k) or k)
+        dirs = {str(r.get("case_dir") or "") for r in prows if r.get("case_dir")}
+        mine_dirs = []
+        for d in dirs:
+            sf = _read_json_quiet(Path(_abs_case_dir(d)) / "_source.json").get("split_from")
+            if isinstance(sf, dict) and sf.get("dir") and os.path.normcase(os.path.realpath(
+                    _abs_case_dir(str(sf["dir"])))) == film_real:
+                mine_dirs.append(d)
+        take = [r for r in prows if str(r.get("case_dir") or "") in mine_dirs]
+        if not take:
+            skipped.append({"key": k, "why": "частина не з цієї розкладки (склейка чи інша тека)"
+                            if prows else "прогонів частини немає"})
+            continue
+        new = [r for r in take if str(r.get("name")) not in have]
+        have.update(str(r.get("name")) for r in new)
+        out["rows"] = [*out["rows"], *new]
+        parts.append({"key": k, "runs": [str(r.get("name")) for r in take]})
+    if parts:
+        out["film_parts"] = parts
+    if skipped:
+        out["film_parts_skipped"] = skipped
+
+
+def _read_json_quiet(p: Path) -> dict[str, Any]:
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
 
 
 def _trace_cases(scope: dict[str, Any], raw_hits: list[dict[str, Any]], *,
