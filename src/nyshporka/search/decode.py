@@ -85,6 +85,12 @@ def stamp_of(run: str) -> str:
     кожного прогону на кожне відкриття, тож зайвий `stat` множився на 4774
     прогони великого простору (замір 06.10.2026).
     """
+    base = stamp_base(run)
+    return base + _owners_suffix(run) if base else ""
+
+
+def stamp_base(run: str) -> str:
+    """Штамп мети й теки прогону — без частини власників (`stamp_of` без `|o:`)."""
     from nyshporka import htr_store as S
 
     d = S._case_dir(run)
@@ -96,6 +102,22 @@ def stamp_of(run: str) -> str:
             return ""
         return f"{m.st_mtime_ns:x}-{m.st_size:x}-{os.stat(d).st_mtime_ns:x}"
     except OSError:
+        return ""
+
+
+def _owners_suffix(run: str) -> str:
+    """`|o:<відбиток>` для прогону плівки (`cases.owners`), інакше порожньо.
+
+    🔴 Одна точка свіжості для зміни власника: розкладка, склейка, зняття,
+    декларація чи новий прогін справи міняють, які сторінки плівки живі, а
+    мета й тека прогону плівки лишаються ті самі. Без цього штампа стор і
+    запасний індекс тримали б учорашню підмножину як свіжу. Решта прогонів
+    (не плівки) суфікса не має — їхні штампи не змінились."""
+    try:
+        from nyshporka.cases import owners as OW
+
+        return OW.stamp_suffix(run)
+    except Exception:
         return ""
 
 
@@ -131,6 +153,7 @@ def stamps_of(runs: list[str]) -> dict[str, str]:
     except OSError:
         return out
     seen: set[str] = set()
+    metas: dict[str, str] = {}
     with it:
         for e in it:
             key = os.path.normcase(e.name)
@@ -147,8 +170,19 @@ def stamps_of(runs: list[str]) -> dict[str, str]:
                           f"{os.stat(e.path).st_mtime_ns:x}")
                     for r in names:
                         out[r] = st
+                        metas[r] = f"{m.st_mtime_ns:x}-{m.st_size:x}"
             except OSError:
                 continue
+    # Частина власників — тим самим рядком, що поштучно (`stamp_of`).
+    try:
+        from nyshporka.cases import owners as OW
+
+        suf = OW.stamp_suffixes([r for r in runs if out.get(r)], metas)
+    except Exception:
+        suf = {}
+    for r, tail in suf.items():
+        if out.get(r):
+            out[r] += tail
     # 🔴 Чого перелік не знайшов — питається поштучно, як у `stamp_of`, тобто
     # самою файловою системою. `normcase` знімає регістр лише на Windows, а APFS
     # на macOS теж без регістру (і без різниці NFC/NFD): «проба-верх» поштучно

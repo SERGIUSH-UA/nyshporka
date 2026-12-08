@@ -1946,7 +1946,11 @@ def search_cmd(
     context: int = typer.Option(1, "--context",
                                 help="рядків сусідства (0 — лише сам рядок)"),
     thresh: int = typer.Option(80, "--thresh", help="поріг схожості 50-100"),
-    limit: int = typer.Option(40, "--limit", help="скільки показати"),
+    limit: int = typer.Option(40, "--limit", help="скільки показати; 0 — усе, без стелі"),
+    sweep: bool = typer.Option(
+        False, "--sweep",
+        help="дозволити повільний свіп, коли швидкий індекс відмовив на великій "
+             "області; без нього — відмова з причиною"),
     given: bool = typer.Option(
         True, "--given/--no-given",
         help="розкривати гніздо написань імені (Явдоха=Євдокія, Осип=Іосиф)"),
@@ -2002,7 +2006,7 @@ def search_cmd(
                                 "anchors": anchors, "record": record,
                                 "family": family, "with_terms": list(with_terms),
                                 "selfcheck": selfcheck, "year": year,
-                                "archive": archive})
+                                "archive": archive, "sweep": sweep})
     if _answer(env, as_json):
         return
     hits = env.data.get("hits") or []
@@ -2566,6 +2570,105 @@ def cases_list_cmd(
                       f"{'; '.join(env.stale.reasons[:2])} — nysh cases build[/muted]")
 
 
+@cases_app.command("owners")
+def cases_owners_cmd(
+    audit: bool = typer.Option(False, "--audit", help="звіт: хто читає кожен кадр котушок"),
+    sync: bool = typer.Option(False, "--sync",
+                              help="перевести облік на власників і переписати прогони плівок"),
+    all_: bool = typer.Option(False, "--all", help="для --sync: усі котушки"),
+    reel: str = typer.Option("", "--reel", help="котушка: DGS, MF або тека"),
+    series: str = typer.Option("", "--series", help="фонд/опис: «ANRM 211-3»"),
+    drop_run: str = typer.Option("", "--drop-run",
+                                 help="прибрати прогін плівки, усі сторінки якого несуть справи"),
+    declare: str = typer.Option("", "--declare",
+                                help="файл декларацій: дзеркала MF↔DGS, покриття справою"),
+    with_gap: bool = typer.Option(
+        False, "--with-gap-readers",
+        help="для --sync: не пропускати котушки з читачем за шифрою проміжку без декларації"),
+    with_same: bool = typer.Option(
+        False, "--with-same-key",
+        help="для --sync: знімати й там, де під тим самим ключем є живе читання в іншій теці"),
+    exclude_reel: list[str] = typer.Option(
+        [], "--exclude-reel",
+        help="для --sync: котушка (DGS), якої не чіпати; можна повторювати"),
+    dry: bool = typer.Option(False, "--dry-run", help="лише показати, що буде зроблено"),
+    baseline: bool = typer.Option(
+        False, "--baseline",
+        help="з --audit: прийняти його класи базою червоного рядка cases build"),
+    as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
+) -> None:
+    """Власники кадрів котушок: читання справи живе завжди, читання плівки —
+    лише на кадрах, яких не забрала жодна справа.
+
+    Перехід: --audit → --declare → --sync --dry-run → --sync --all.
+    """
+    from rich.markup import escape as _e
+
+    from nyshporka import ops as O
+    from nyshporka.cli_emit import answer, notes
+
+    env = O.call("cases.owners", {"audit": audit, "sync": sync, "all": all_, "reel": reel,
+                                  "series": series, "drop_run": drop_run, "declare": declare,
+                                  "with_gap_readers": with_gap, "with_same_key": with_same,
+                                  "exclude_reels": exclude_reel, "dry_run": dry,
+                                  "baseline": baseline})
+    if answer(env, as_json):
+        return
+    d = env.data or {}
+    tail = " · проба, нічого не змінено" if d.get("dry_run") else ""
+    if declare:
+        console.print(f"декларації: додано {d.get('added', 0)}, знято {d.get('removed', 0)} · "
+                      f"дзеркал {d.get('mirrors', 0)}, покриттів {d.get('coverage', 0)}{tail}")
+    elif drop_run:
+        console.print(f"прогін {_e(str(d.get('run')))}: сторінок {d.get('pages')} — "
+                      + ("знято б" if d.get("dry_run") else "знято з диска й стору"))
+        console.print(f"  [warn]{_e(str(d.get('warning') or ''))}[/warn]")
+    elif sync:
+        console.print(f"котушок {d.get('reels')} · прогонів плівок {d.get('film_runs')} · "
+                      f"зняти superseded: {d.get('superseded_stripped')}"
+                      + (f" · переписати в сторі: {d.get('store_rewrite')}"
+                         if d.get("store_rewrite") is not None else "")
+                      + (f" · переписано: {d.get('indexed')}" if not d.get("dry_run") else "")
+                      + tail)
+        if d.get("excluded_reels"):
+            console.print("  [muted]не чіпали: " + _e(", ".join(d["excluded_reels"])) + "[/muted]")
+        if d.get("examples"):
+            more = len(d.get("stripped") or []) - len(d["examples"])
+            console.print("  [muted]приклади: " + _e(", ".join(d["examples"]))
+                          + (f" … ще {more} (--json — увесь перелік)" if more > 0 else "")
+                          + "[/muted]")
+        if d.get("held_gap") or d.get("held_same_key"):
+            console.print(f"  [warn]утримано (дубль після зняття): котушок за шифрою проміжку "
+                          f"{len(d.get('held_gap') or [])} ({d.get('held_gap_frames', 0)} кадрів), "
+                          f"прогонів під ключем, живим в іншій теці {len(d.get('held_same_key') or [])} "
+                          f"({d.get('held_same_key_frames', 0)} кадрів) — перелік нижче[/warn]")
+    else:
+        c = d.get("classes") or {}
+        console.print(f"котушок {d.get('reels')} · прогонів плівок {d.get('film_runs')}")
+        console.print("  " + " · ".join(f"{k}: {v}" for k, v in c.items())
+                      + f" · з них читання справи: {d.get('riven_spravy', 0)}")
+        old = d.get("sprava_starsha") or {}
+        if old.get("pages"):
+            console.print(f"  [warn]плівку ховає справа, читана старшою версією тієї самої лінії: "
+                          f"{old['pages']} стор. ({old.get('film_runs')} прогонів плівок) — "
+                          f"перечитати справу[/warn]")
+        if d.get("sprava_sprava_pairs"):
+            console.print(f"  [err]🔴 справа + справа на тих самих кадрах: "
+                          f"{d['sprava_sprava_pairs']} пар — вирішує людина[/err]")
+            for p in d.get("sprava_sprava") or []:
+                console.print(f"    [muted]{_e(' ↔ '.join(p['dirs']))}: {p['pages']} стор.[/muted]")
+        if d.get("store_mismatch"):
+            console.print(f"  [warn]стор розходиться з обліком: {d['store_mismatch']} прогонів "
+                          f"— nysh cases owners --sync[/warn]")
+        if d.get("journal_runs_missing_n"):
+            console.print(f"  [warn]журнали обіцяють прогонів, яких немає на диску: "
+                          f"{d['journal_runs_missing_n']}[/warn]")
+        if d.get("legacy_superseded"):
+            console.print(f"  [warn]застарілий superseded ще на {d['legacy_superseded']} "
+                          f"прогонах — після декларацій: nysh cases owners --sync --all[/warn]")
+    notes(env)
+
+
 @cases_app.command("split")
 def cases_split_cmd(
     case_dir: str = typer.Argument(..., help="збірна тека — кадри кількох справ"),
@@ -2577,6 +2680,14 @@ def cases_split_cmd(
     copy: bool = typer.Option(False, "--copy",
                               help="копіювати кадри, якщо жорстке посилання не створюється"),
     undo: bool = typer.Option(False, "--undo", help="зняти розбивку цієї теки"),
+    add_part: str = typer.Option(
+        "", "--add-part",
+        help="додати ОДНУ частину «<справа>=<перший>..<останній>» до плівки (розкладеної чи "
+             "ні): текст плівки цих кадрів — під ключ справи, читаної деінде (align)"),
+    undo_part: str = typer.Option(
+        "", "--undo-part",
+        help="зняти лише додану --add-part частину (ключ чи номер справи); стара "
+             "розбивка лишається"),
     no_rebuild: bool = typer.Option(
         False, "--no-rebuild",
         help="не перебудовувати каталог справ (пачка тек: один nysh cases build у кінці)"),
@@ -2594,10 +2705,20 @@ def cases_split_cmd(
 
     env = O.call("cases.split", {"case_dir": case_dir, "parts": part, "map_file": map_file,
                                  "dry_run": dry, "copy_frames": copy, "undo": undo,
+                                 "add_part": add_part, "undo_part": undo_part,
                                  "rebuild": not no_rebuild})
     if answer(env, as_json):
         return
     d = env.data or {}
+    if undo_part and not undo:
+        tail = " · проба, нічого не змінено" if d.get("dry_run") else ""
+        console.print(f"додану частину {_e(str(d.get('undo_part')))} знято з "
+                      f"{_e(str(d.get('case_dir')))} · прогонів: "
+                      f"{len(d.get('runs_removed') or d.get('runs') or [])}{tail}")
+        for row in d.get("kept") or []:
+            console.print(f"  [warn]{_e(row)}[/warn]")
+        notes(env)
+        return
     if undo:
         if d.get("dry_run"):
             console.print(f"проба, нічого не змінено: зняття розбивки {_e(str(d.get('case_dir')))} "

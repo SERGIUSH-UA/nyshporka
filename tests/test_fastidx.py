@@ -305,7 +305,8 @@ def test_entries_with_the_rules_in_the_mark_stay_covered(space: Path) -> None:
 
 def test_a_broken_index_falls_back_to_the_sweep(space: Path,
                                                 monkeypatch: pytest.MonkeyPatch) -> None:
-    """Індекс лише прискорює: його збій не валить пошук, ті самі прогони йдуть свіпом."""
+    """Індекс лише прискорює: його збій не валить пошук, ті самі прогони йдуть свіпом —
+    але лише з дозволу. Без нього пошук повертається з причиною (07.12.2026)."""
     from nyshporka import htr_store as S
     from nyshporka.search import fastidx as FX
     from nyshporka.search import store as ST
@@ -317,7 +318,12 @@ def test_a_broken_index_falls_back_to_the_sweep(space: Path,
 
     monkeypatch.setattr(FX, "by_run", broken)
     stem = S._norm("Вербищинскій")
-    res = ST.sweep([stem], ["проба", "чужий"], fast=True)
+    with pytest.raises(ST.SlowRefused) as got:
+        ST.sweep([stem], ["проба", "чужий"], fast=True)
+    assert got.value.reason == "unavailable" and "індекс побито" in str(got.value)
+    assert "--sweep" in str(got.value)
+    with ST.allow_slow():
+        res = ST.sweep([stem], ["проба", "чужий"], fast=True)
     assert _lines(res) and res["fast_runs"] == 0
 
 
@@ -356,7 +362,12 @@ def test_a_too_broad_query_goes_by_the_sweep_before_collecting(
     with pytest.raises(FX.TooBroad):
         FX.by_run([stem])
     assert not counted, "заширокий запит перераховано вдруге"
-    res = ST.sweep([stem], ["проба", "чужий"], fast=True)
+    with pytest.raises(ST.SlowRefused) as refused:
+        ST.sweep([stem], ["проба", "чужий"], fast=True)
+    # Межа тут — сама стеля, тож пам'ять ні до чого: відмова «заширокий».
+    assert refused.value.reason == "too_broad"
+    with ST.allow_slow():
+        res = ST.sweep([stem], ["проба", "чужий"], fast=True)
     assert _lines(slow), "перевірка беззмістовна: свіп нічого не знайшов"
     assert _lines(res) == _lines(slow) and res["fast_runs"] == 0
     FX._BROAD.clear()
@@ -596,6 +607,30 @@ def test_a_fast_zero_is_confirmed_even_beside_cached_hits(space: Path,
     assert {h["name"] for h in res["hits"]} == {"проба", "чужий"}
 
 
+def test_own_mapped_index_pages_count_as_free(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Сторінки індексу, відображені самим процесом, — не нестача пам'яті (08.12.2026).
+
+    Windows: робочий набір 10 ГБ при 0,9 ГБ приватної — 9,1 ГБ це файли індексу,
+    і межа збігів рахується так, ніби їх немає в пам'яті.
+    """
+    from types import SimpleNamespace
+
+    import psutil
+
+    from nyshporka.search import fastidx as FX
+
+    gb = 1024 ** 3
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: SimpleNamespace(available=gb // 2))
+    monkeypatch.setattr(psutil, "Process", lambda *_a: SimpleNamespace(
+        memory_info=lambda: SimpleNamespace(wset=10 * gb, private=gb)))
+    assert FX.free_memory() == gb // 2 + 9 * gb
+    assert FX.max_hits() == min(FX.MAX_HITS, int((gb // 2 + 9 * gb) * FX.HIT_MEM_SHARE / FX.HIT_BYTES))
+    # Linux: у memory_info немає `private` — `available` уже враховує кеш файлів.
+    monkeypatch.setattr(psutil, "Process", lambda *_a: SimpleNamespace(
+        memory_info=lambda: SimpleNamespace(rss=10 * gb, vms=12 * gb)))
+    assert FX.free_memory() == gb // 2
+
+
 def test_free_memory_lowers_the_hit_limit(space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Слабка машина: межу збігів знижує вільна пам'ять, і запит іде свіпом — ті самі рядки."""
     from types import SimpleNamespace
@@ -609,6 +644,7 @@ def test_free_memory_lowers_the_hit_limit(space: Path, monkeypatch: pytest.Monke
     _build()
     stem = S._norm("Вербищинскій")
     slow = ST.sweep([stem], ["проба", "чужий"], fast=False)
+    monkeypatch.setattr(FX, "_own_mapped", lambda: 0)
     monkeypatch.setattr(psutil, "virtual_memory",
                         lambda: SimpleNamespace(available=10 ** 12))
     assert FX.max_hits() == FX.MAX_HITS                  # багато пам'яті — стеля
@@ -623,9 +659,16 @@ def test_free_memory_lowers_the_hit_limit(space: Path, monkeypatch: pytest.Monke
         conn.close()
     FX._ANSWERS.clear()
     FX._BROAD.clear()
-    with pytest.raises(FX.TooBroad):
+    with pytest.raises(FX.TooBroad) as broad:
         FX.by_run([stem])
-    res = ST.sweep([stem], ["проба", "чужий"], fast=True)
+    assert broad.value.by_memory, "межу дала пам'ять, а не ширина запиту"
+    # 🔴 Без дозволу — не мовчазний свіп, а відмова з причиною «пам'ять» і виходом.
+    with pytest.raises(ST.SlowRefused) as refused:
+        ST.sweep([stem], ["проба", "чужий"], fast=True)
+    assert refused.value.reason == "memory"
+    assert "пам'яті" in str(refused.value) and "--sweep" in str(refused.value)
+    with ST.allow_slow():
+        res = ST.sweep([stem], ["проба", "чужий"], fast=True)
     assert _lines(slow) and _lines(res) == _lines(slow) and res["fast_runs"] == 0
     # відмову дала пам'ять цього моменту — у кеш вона не лягає
     assert not FX._BROAD

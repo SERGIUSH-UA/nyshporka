@@ -181,6 +181,11 @@ def judge(case_dir: Path, *, frames: int = 0,
         return mk(link=SPLIT,
                   why="теку розкладено на справи: "
                       + ", ".join(str(k) for k in meta["split_into"]))
+    if meta.get("joined_parts"):
+        # Шматки плівки забрали склейки: це плівка, а не справа (`cases.owners`).
+        keys = dict.fromkeys(str(p.get("key")) for p in meta["joined_parts"]
+                             if isinstance(p, dict) and p.get("key"))
+        return mk(link=SPLIT, why="шматки плівки зведено в справи: " + ", ".join(keys))
     zbirna = SP.of_passport(meta, abs_dir.name,
                             abs_dir.parent.name if abs_dir.name == "pages" else "")
     if zbirna is not None:
@@ -295,7 +300,7 @@ def walk() -> list[Lanka]:
 
     _forget_caches()
     try:
-        runs = htr_store.runs_by_case_dir()
+        runs = htr_store.runs_by_case_dir(all_runs=True)
     except Exception:
         runs = {}
     out: list[Lanka] = []

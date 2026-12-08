@@ -56,6 +56,8 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     _sh(r, "commit", "-qm", "0.1.0")
     _sh(r, "tag", "v0.1.0")
     monkeypatch.setattr(RC, "ROOT", r)
+    monkeypatch.delenv("NYSHPORKA_ONLINE_DIR", raising=False)
+    monkeypatch.delenv("NYSHPORKA_SKIP_PORTAL_NOTE", raising=False)
     return r
 
 
@@ -130,3 +132,46 @@ def test_the_check_reads_the_commit_not_the_working_tree(repo: Path) -> None:
     _commit(repo, _release("0.2.0"))
     _put(repo, {RC.VERSION_FILE: '__version__ = "9.9.9"\n'})     # не закомічено
     assert RC.check("0.2.0").errors == []
+
+def test_changelog_bez_odynokoho_cr() -> None:
+    """Одинокий CR (рядок, що кінчається CR CR LF) вимикає для git нормалізацію
+    кінців рядків, і файл комітиться цілим у CRLF: diff проти main — увесь
+    журнал (337cc4c3, рецензія 3)."""
+    data = (ROOT / RC.CHANGELOG).read_bytes()
+    assert data.count(b"\r") == data.count(b"\r\n")
+
+
+def _portal(tmp_path: Path, *, versiia: str | None) -> Path:
+    d = tmp_path / "nyshporka-online"
+    (d / "app" / "data" / "onovlennia").mkdir(parents=True)
+    if versiia:
+        (d / "app" / "data" / "onovlennia" / "x.md").write_text(
+            f'---\nzaholovok: "z"\nversiia: "{versiia}"\nchernetka: true\n---\n\ntext\n',
+            encoding="utf-8")
+    return d
+
+
+def test_the_portal_note_is_required_when_the_portal_checkout_is_there(
+        repo: Path, tmp_path: Path) -> None:
+    """🔴 0.49.3–0.52.0 вийшли без сторінки для консолі: людина бачила «приміток немає»."""
+    _commit(repo, {**_release("0.2.0"), f"{RC.MIGRATIONS}/0.2.md": MIG.format(v="0.2", extra="")})
+    errors = RC.check("0.2.0", portal=_portal(tmp_path, versiia=None)).errors
+    assert any("на порталі немає сторінки" in e for e in errors)
+    assert not RC.check("0.2.0", portal=_portal(tmp_path / "ok", versiia="0.2.0")).errors
+    # чужа версія в шапці не рахується
+    other = _portal(tmp_path / "other", versiia="0.2.1")
+    assert any("на порталі" in e for e in RC.check("0.2.0", portal=other).errors)
+
+
+def test_without_a_portal_checkout_the_note_only_warns(repo: Path) -> None:
+    _commit(repo, {**_release("0.2.0"), f"{RC.MIGRATIONS}/0.2.md": MIG.format(v="0.2", extra="")})
+    rep = RC.check("0.2.0")
+    assert rep.errors == []
+    assert any("checkout порталу" in w for w in rep.warnings)
+
+
+def test_the_portal_note_can_be_skipped_explicitly(
+        repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _commit(repo, {**_release("0.2.0"), f"{RC.MIGRATIONS}/0.2.md": MIG.format(v="0.2", extra="")})
+    monkeypatch.setenv("NYSHPORKA_SKIP_PORTAL_NOTE", "1")
+    assert RC.check("0.2.0", portal=_portal(tmp_path, versiia=None)).errors == []

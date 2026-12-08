@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from nyshporka.search import store as ST
-from nyshporka.utils.exif import is_upside_down, upright
+from nyshporka.utils.exif import engine_base
 
 _DIGITS = re.compile(r"\d+")
 
@@ -59,7 +59,7 @@ def _page_key(name: str) -> tuple[int, str] | None:
     return (int(m.group(1)), m.group(2).lower()) if m else None
 
 
-def scope_runs(scope: str) -> dict[str, Any]:
+def scope_runs(scope: str | Sequence[str]) -> dict[str, Any]:
     """Прогони області: справа, прогін або порожньо. ValueError — не впізнано.
 
     🔴 Названий прогін розширюється до всіх голосів тієї самої справи. Людина
@@ -331,11 +331,12 @@ def engine_frame(run: str, page: str, *, online: bool = False) -> dict[str, Any]
         src, orient, frame_source = got
         frame = str(src)
         with Image.open(src) as raw:
-            # 🔴 Кадр із міткою «догори ногами» рушій бачив повернутим (так його
-            # готує стискач хмари, `utils.exif`), і рамки лежать у координатах
+            # 🔴 Кадр із міткою EXIF рушій бачив повернутим (так його готує
+            # стискач хмари, `utils.exif`), і рамки лежать у координатах
             # повернутого. Сирий кадр давав кроп із протилежного кута аркуша.
-            flip = is_upside_down(raw)
-            base = upright(raw.convert("RGB"), flip)
+            # Мітку «на боці» (5–8) старі прогони читали сирою — вирішує
+            # геометрія рушія (`engine_base`).
+            base = engine_base(raw, int(orient or 0), size)
     else:
         # 🔴 Справа-PDF: хмарний прогін розгортав PDF у кадри на орендованому
         # боксі, тож кадрів на диску немає, а `page.view` ту саму сторінку
@@ -663,8 +664,8 @@ def voices(scope: str, page: str, *, lines: tuple[int, int] | None = None
 
 
 # ── покриття ─────────────────────────────────────────────────────────────────
-def coverage(scope: str = "", *, unsearched: bool = False, limit: int = 300
-             ) -> dict[str, Any]:
+def coverage(scope: str = "", *, unsearched: bool = False, vyrizky: bool = False,
+             limit: int = 300) -> dict[str, Any]:
     """Кадри → прочитано → у сторі → чим шукали → скільки бачило око.
 
     🔴 П'ять чисел, і всі з різних джерел: кадри й прочитане — з реєстру справ,
@@ -729,13 +730,31 @@ def coverage(scope: str = "", *, unsearched: bool = False, limit: int = 300
         if unsearched and (not runs or searched or item["fuzzy_stage"] not in ("", "none")):
             continue
         out.append(item)
+    # ✂ Розмір справи на FS (`povnota`): «прочитано» вище міряє від наших кадрів, і
+    # вирізка сіл виглядає там цілою справою. Лише для прочитаних — непрочитане й
+    # так видно; без області — лише з `--vyrizky` (весь реєстр — тисячі ключів).
+    if scope or vyrizky:
+        from nyshporka.search import povnota as PV
+
+        pv: dict[str, dict[str, Any]] = {}
+        with contextlib.suppress(Exception):
+            pv = PV.povnota([x["key"] for x in out if x["runs"]],
+                            {x["key"]: x["decoded"] for x in out})
+        from nyshporka.search import film_rest as FR
+
+        for x in out:
+            x["fs"] = pv.get(FR._norm_key(x["key"])) if x["key"] else None
+        if vyrizky:
+            out = [x for x in out if (x.get("fs") or {}).get("state") == "part"]
     total = {"cases": len(out), "frames": sum(x["frames"] for x in out),
              "decoded": sum(x["decoded"] for x in out),
              "with_runs": sum(1 for x in out if x["runs"]),
              "in_store": sum(1 for x in out if x["runs"] and x["in_store"] == x["runs"]),
              "searched": sum(1 for x in out if x["searched"] or x["fuzzy_stage"] not in ("", "none")),
-             "eye_touched": sum(1 for x in out if x["eye_noted"])}
-    return {"scope": scope, "unsearched": unsearched, "total": total,
+             "eye_touched": sum(1 for x in out if x["eye_noted"]),
+             "vyrizky": sum(1 for x in out if (x.get("fs") or {}).get("state") == "part"),
+             "fs_unknown": sum(1 for x in out if (x.get("fs") or {}).get("state") == "unknown")}
+    return {"scope": scope, "unsearched": unsearched, "vyrizky": vyrizky, "total": total,
             "cases": out[:limit], "truncated": max(0, len(out) - limit)}
 
 
@@ -878,6 +897,83 @@ def find(q: str, scope: str | Sequence[str] = "", *, thresh: int = 78, limit: in
          context: int = 1, family: str = "",
          with_terms: Sequence[str] = (), narrow: Any = None,
          run: str = "") -> dict[str, Any]:
+    """Пошук роду в області — див. `_find_dispatch`; тут лише те, що область
+    сама про себе каже журналу: названі справи без жодного прогону."""
+    from nyshporka import htr_store as S
+
+    with S.one_listing():
+        res = _find_dispatch(q, scope, thresh=thresh, limit=limit, context=context,
+                             family=family, with_terms=with_terms, narrow=narrow, run=run)
+        empty: list[str] = []
+        rest: list[dict[str, Any]] = []
+        pv: dict[str, dict[str, Any]] = {}
+        if scope and not run:
+            from nyshporka.search import film_rest as FR
+
+            with contextlib.suppress(ValueError):
+                sc = S.runs_for_scope(scope)
+                if not isinstance(scope, str):
+                    empty = list(sc.get("empty_parts") or [])
+                rest = FR.film_rest(sc)
+                with contextlib.suppress(Exception):
+                    from nyshporka.search import povnota as PV
+
+                    pv = {k: v for k, v in PV.for_scope(sc).items() if v.get("state") == "part"}
+    if isinstance(res.get("ledger"), dict):
+        if empty:
+            res["ledger"]["empty_parts"] = empty
+        if rest:
+            res["ledger"]["film_rest"] = rest
+        if pv:
+            res["ledger"]["povnota"] = pv
+    return res
+
+
+def read_since(day: str, scope: str | Sequence[str] = "") -> list[str]:
+    """Справи (ключі), чиї прогони лягли в стор від дня `day` («2026-11-30»).
+
+    🔴 «Що я прочитав за тиждень» — найчастіше питання після хвилі прогонів, і
+    відповіді на нього не було: перелік збирали руками з бази стору, і він
+    губив прогони без ключа справи (07.12.2026). Прогін без ключа йде своїм
+    іменем — так само, як у серії. `scope` — перетин із названою областю.
+    ValueError — дата не в формі РРРР-ММ-ДД або за нею нічого не прочитано.
+    """
+    from datetime import date
+
+    from nyshporka import htr_store as S
+    from nyshporka.search import store as ST
+
+    try:
+        date.fromisoformat(day.strip())
+    except ValueError:
+        raise ValueError(f"--since: дата «{day}» — потрібна форма РРРР-ММ-ДД") from None
+    names = set(ST.runs_indexed_since(day.strip()))
+    if not names:
+        raise ValueError(f"від {day} у стор не лягло жодного прогону — шукати нема в чому")
+    sc = S.runs_for_scope(scope) if scope else S.runs_for_scope("")
+    out: list[str] = []
+    for r in sc["rows"]:
+        if str(r.get("name")) not in names:
+            continue
+        # 🔴 Прогін плівки — сам собі область: його «ключ справи» («ANRM/211/3/film005601612»,
+        # «ANRM 88-_-film007785487») пошук не розбирає або не находить за ним жодного прогону,
+        # і одна така назва валила весь `--since` (08.12.2026: 320 плівок із 539 справ).
+        k = (str(r.get("name")) if r.get("plivka")
+             else str(r.get("case_canon") or "").strip() or str(r.get("name")))
+        out.append(k)
+    got = list(dict.fromkeys(out))
+    if not got:
+        raise ValueError(f"від {day} прочитане є в сторі ({len(names)} прогонів), але жодного "
+                         f"з них немає в переліку прогонів"
+                         + (" названої області" if scope else "")
+                         + " — їхні теки зникли з диска (`nysh text state`)")
+    return got
+
+
+def _find_dispatch(q: str, scope: str | Sequence[str] = "", *, thresh: int = 78,
+                   limit: int = 40, context: int = 1, family: str = "",
+                   with_terms: Sequence[str] = (), narrow: Any = None,
+                   run: str = "") -> dict[str, Any]:
     """Пошук роду в області: одна справа, прогін, серія або кілька справ.
 
     `narrow` (`search.narrow.Narrow`) — рік і/або архів: область стає переліком
@@ -926,6 +1022,20 @@ def find(q: str, scope: str | Sequence[str] = "", *, thresh: int = 78, limit: in
                                  f"а не {want}"}
             return _find_one(q, run, thresh=thresh, limit=limit, context=context,
                              family=family, with_terms=with_terms, one_run=True)
+        if narrow is None and scope:
+            sc0 = S.runs_for_scope(scope)
+            if sc0["kind"] == "cases":
+                from nyshporka.search import narrow as NR
+
+                n_items = len(sc0.get("keys") or []) + sum(
+                    1 for r in sc0["rows"] if not str(r.get("case_canon") or "").strip())
+                if n_items > NR.SERIES_MAX:
+                    # 🔴 Довгий перелік справ — одним проходом, як великий відбір за
+                    # роком чи архівом. Справа за справою всіма каналами це години:
+                    # 07.12.2026 перелік із 55 справ ANRM 211 ішов 9 хв, а тижневі
+                    # 767 справ — понад годину, і якорі з записом давали 200 тис.
+                    # хітів шуму. Журнал (`one_pass`) каже, які канали не ганяли.
+                    narrow = NR.Narrow()
         if narrow is not None:
             from nyshporka.search import narrow as NR
 
@@ -1356,7 +1466,8 @@ def truncation_note(parts: Sequence[tuple[str, int, int]], limit: int, cap: int)
     want = min(max(total for _l, _s, total in cut), cap)
     return ("видачу обрізано за --limit " + str(limit) + ": "
             + "; ".join(f"{lab} — показано {shown} із {total}" for lab, shown, total in cut)
-            + f". Усе — `--limit {want}`" + (f" (стеля {cap})" if want == cap else ""))
+            + f". Більше — `--limit {want}`" + (f" (стеля {cap})" if want == cap else "")
+            + "; усе без стелі — `--limit 0`")
 
 
 def as_surname_note(words: Sequence[str]) -> str:

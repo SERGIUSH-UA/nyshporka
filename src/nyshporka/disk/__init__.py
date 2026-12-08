@@ -315,20 +315,39 @@ def report(*, full: bool = False) -> dict[str, Any]:
     }
 
 
+#: Живі заходи за відбитком теки станів: (тека, [(ім'я, mtime_ns, розмір)]) → перелік.
+#: `all_runs` віддає глибокі копії всіх заходів історії (13 тис. — 4,6 с на виклик,
+#: замір 08.12.2026), а масове зняття питає перед кожною справою. Відбиток точний:
+#: новий, змінений чи зниклий файл стану — промах і повне читання.
+_LIVE_CACHE: tuple[Any, list[Any]] | None = None
+
+
 def _live_runs() -> list[Any] | None:
     """Живі хмарні заходи. `None` — стан не прочитався, і тоді живими
     вважаються всі: закритий при збої, а не відкритий."""
+    global _LIVE_CACHE
     from nyshporka.cloud import state as ST
 
     try:
         d = ST.runs_dir()
-        files = list(d.glob("*.json")) if d.is_dir() else []
+        entries: list[tuple[str, int, int]] = []
+        if d.is_dir():
+            with os.scandir(d) as it:
+                for e in it:
+                    if e.name.endswith(".json"):
+                        st = e.stat()
+                        entries.append((e.name, st.st_mtime_ns, st.st_size))
+        vidbytok = (str(d), tuple(sorted(entries)))
+        if _LIVE_CACHE is not None and _LIVE_CACHE[0] == vidbytok:
+            return list(_LIVE_CACHE[1])
         runs = ST.all_runs()
     except Exception:
         return None
-    if len(runs) != len(files):
+    if len(runs) != len(entries):
         return None  # якийсь стан не прочитався — про нього нічого не знаємо
-    return [s for s in runs if s.phase not in ("done", "failed") or s.needs_release]
+    live = [s for s in runs if s.phase not in ("done", "failed") or s.needs_release]
+    _LIVE_CACHE = (vidbytok, live)
+    return list(live)
 
 
 # ── чистка ───────────────────────────────────────────────────────────────────
@@ -414,6 +433,15 @@ def clean(*, apply: bool = False) -> dict[str, Any]:
 
 # ── кадри справи ─────────────────────────────────────────────────────────────
 
+def _kliuchi_teky(d: Path) -> set[str]:
+    """Ключі теки кадрів за обома шляхами: як її названо і де вона фізично лежить.
+    Прогін, що читав `T:/…/архів/справа`, і тека `data/raw/…/справа`, яка веде туди лінком, —
+    ті самі файли; за одним шляхом прогін не бачили (08.12.2026: 421 справа «нічия»)."""
+    from nyshporka import htr_store as S
+
+    return {S.frames_dir_key(str(d)), S.frames_dir_key(os.path.realpath(d))} - {""}
+
+
 def _read_frames(d: Path, key: str) -> tuple[dict[str, float], list[str]]:
     """Кадри теки `d`, прочитані ВЛАСНИМ прогоном цієї теки й цієї справи:
     `{ім'я: коли прочитано (epoch)}` і імена прогонів.
@@ -432,19 +460,33 @@ def _read_frames(d: Path, key: str) -> tuple[dict[str, float], list[str]]:
     from nyshporka import htr_store as S
     from nyshporka.core.casekey import parse
 
-    mine = S.frames_dir_key(str(d))
+    mine = _kliuchi_teky(d)
     kk = parse(key)
     if not mine or kk is None or not kk.opys_known:
         return {}, []
     read: dict[str, float] = {}
     runs: list[str] = []
+    bound = S._bound_runs()
     for row in S.list_cases():
         if row.get("shared"):
             continue
-        meta = S.load_meta(str(row.get("name") or "")) or {}
-        if S.frames_dir_key(str(meta.get("case_dir") or "")) != mine:
+        # Рядок переліку несе ключ теки з тієї самої мети (кеш за її штампом): чужу теку
+        # відсіяти без читання мети. Повний обхід мегабайтних мет коштував хвилини на
+        # КОЖНУ справу, і масове зняття стояло годинами (08.12.2026). Рядок без ключа
+        # (старий кеш) іде повним шляхом; рішення однаково за метою нижче.
+        fk = row.get("frames_key")
+        if fk is not None and fk not in mine:
             continue
-        rk = parse(S._canon_case_key(str(meta.get("case_key") or "").strip()))
+        meta = S.load_meta(str(row.get("name") or "")) or {}
+        if S.frames_dir_key(str(meta.get("case_dir") or "")) not in mine:
+            continue
+        # Ключ — те саме рішення, що й реєстр (`run_key`): ручна прив'язка, далі ключ,
+        # доведений текою (мета й бібліотека розходяться лише описом), далі мета. Сирий ключ
+        # мети без опису (`IRNBUV/1/2459`) лишав справу незнімною і після `cases bind`.
+        name_run = str(row.get("name") or "")
+        if name_run in bound and not bound[name_run]:
+            continue   # людина зробила прогін нічиїм — у жодну справу він не йде
+        rk = parse(S.run_key(row, bound) or S._canon_case_key(str(meta.get("case_key") or "").strip()))
         if rk is None or not rk.opys_known or rk != kk:
             continue
         failed = {str(x) for x in meta.get("failed") or []}
@@ -528,7 +570,7 @@ def _vseredyni(p: str, base: str) -> bool:
         return False
 
 
-def _folder(case: str) -> tuple[str, Path]:
+def _folder(case: str, *, z_dzherela: bool = False) -> tuple[str, Path]:
     """Тека справи — лише однозначна, абсолютна, справжня й своя.
 
     🔴 Кожна перевірка — закрита знахідка рев'ю:
@@ -576,9 +618,10 @@ def _folder(case: str) -> tuple[str, Path]:
     d = _teka_kadriv(d)
     if not d.is_dir():
         raise DiskError(f"{key}: {d} — не тека кадрів (файл або немає на диску)")
-    if _real(d) != _norm(d):
+    if _real(d) != _norm(d) and not z_dzherela:
         raise DiskError(f"{key}: тека {d} фізично лежить у {os.path.realpath(d)} (лінк на "
-                        f"шляху). Кадри там — це і є копія; тут місця не звільнити")
+                        f"шляху). Кадри там — це і є копія; тут місця не звільнити. Якщо "
+                        f"кадри перекачуються з джерела (FS, архів, Commons) — --z-dzherela")
     roots, bounds = _korinni()
     if _norm(d) in roots:
         raise DiskError(f"{d} — корінь, а не тека справи")
@@ -634,10 +677,10 @@ def _u_zhyvomu_zakhodi(d: Path) -> str:
     live = _live_runs()
     if live is None:
         return "стан хмарних заходів не прочитався"
-    mine = S.frames_dir_key(str(d))
+    mine = _kliuchi_teky(d)
     for s in live:
         for p in (s.case_dir, s.source_dir):
-            if p and S.frames_dir_key(str(p)) == mine:
+            if p and S.frames_dir_key(str(p)) in mine:
                 return f"справу читає живий захід {s.run_id}"
     return ""
 
@@ -667,19 +710,30 @@ def _marker(d: Path) -> dict[str, Any]:
     return znaideni[0][1] if znaideni else {}
 
 
-def offload(case: str, *, restore: str, apply: bool = False) -> dict[str, Any]:
+def offload(case: str, *, restore: str, apply: bool = False,
+            z_dzherela: bool = False) -> dict[str, Any]:
     """Зняти з диска прочитані кадри справи, лишивши паспорт і адресу копії.
 
     Кадр видаляється, лише якщо його ім'я — серед прочитаних сторінок власного
     прогону цієї теки й цієї справи, і файл не змінювався після прочитання.
     Ім'я звіряється й за основою, коли розширення різне (`_za_osnovoiu`).
     Решта лишається й називається у відповіді. Обходу перевірок немає свідомо.
+
+    `z_dzherela` — копія кадрів це саме джерело (`restore` — команда, що перекачає їх з
+    FS, архіву чи Commons), а не інший диск. Лише тоді теку за лінком (data/raw → архівний
+    диск) знято: кадри на тому диску — не копія, а ще один примірник того, що є в джерелі.
+    Адреса копії, що веде на саму фізичну теку, — відмова.
     """
     restore = " ".join(str(restore or "").split())
     if not restore:
         raise DiskError("назвіть, де лежить копія кадрів (--restore «зовнішній диск …»): "
                         "без адреси справу не повернути")
-    key, d = _folder(case)
+    key, d = _folder(case, z_dzherela=z_dzherela)
+    fizychna = _real(d)
+    za_linkom = fizychna != _norm(d)
+    if za_linkom and fizychna.rstrip("\\/") in os.path.normcase(restore):
+        raise DiskError(f"{key}: адреса копії веде на саму теку кадрів ({os.path.realpath(d)}) "
+                        f"— це не копія, а те, що знімається")
     staryi = _marker(d)
     if staryi.get("restore") and staryi["restore"] != restore:
         raise DiskError(f"{key}: копію цієї теки вже названо — «{staryi['restore']}». Друга "
@@ -729,6 +783,8 @@ def offload(case: str, *, restore: str, apply: bool = False) -> dict[str, Any]:
         "frames": poperedni, "bytes": int(staryi.get("bytes") or 0),
         "runs": sorted(set(staryi.get("runs") or []) | set(runs)),
         "by": "nysh disk offload", "in_progress": True}
+    if za_linkom:
+        marker.update(z_dzherela=True, physical=os.path.realpath(d))
     # Позначка — ДО видалення (обрив лишає адресу копії), підсумок — ПІСЛЯ:
     # число в ній мусить бути знятим, а не задуманим.
     _write_marker(d, marker)

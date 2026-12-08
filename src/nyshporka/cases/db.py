@@ -110,6 +110,7 @@ def build_index(db_path: Path | None = None,
     unreadable: list[dict[str, str]] = []
     rows, orphans = collect_rows(index, unreadable=unreadable)
     debt = store_debt(rows)
+    owners = owners_health()
     # 🔴 Аудит 29.09.2026: tmp мав одне ім'я на всіх (`case_index.sqlite.tmp`),
     # а заміна йшла без повтору. Дві паралельні `cases build` (дві сесії, демон
     # після пульсу) видаляли чи підміняли проміжну базу одна одній, а на
@@ -166,7 +167,19 @@ def build_index(db_path: Path | None = None,
     replace_retrying(tmp, path)
     return {"cases": len(rows), "orphans": len(orphans) - decided,
             "decided": decided, "path": str(path), "unreadable": unreadable,
-            "store_debt": debt}
+            "store_debt": debt, "owners": owners}
+
+
+def owners_health() -> dict[str, Any]:
+    """Стан обліку власників кадрів для червоного рядка (`cases.owners.health`).
+
+    Помилка — порожньо: облік не сміє зірвати збірку реєстру."""
+    try:
+        from nyshporka.cases import owners as OW
+
+        return OW.health(verify=True)
+    except Exception as exc:
+        return {"error": str(exc)}
 
 
 def store_debt(rows: list[Any]) -> dict[str, Any]:
@@ -224,10 +237,32 @@ def store_debt(rows: list[Any]) -> dict[str, Any]:
                     conn.close()
     except Exception as exc:          # борг — підказка; збірку реєстру він не валить
         return {"runs": None, "cases": 0, "examples": [], "error": f"{type(exc).__name__}: {exc}"}
+    # 🔴 Прогін, усі сторінки якого сховано (частину цілком забрала склейка чи
+    # розкладка), у стор не кладеться зовсім: його текст пошук бачить через
+    # справу-власника. Боргом він не є — інакше рядок не знімав би жоден
+    # `nysh text index` (07.12.2026: 71 прогін у 29 справах після міграції).
+    absent = {n for _, names in per_row for n in names if n not in have}
+    empty: set[str] = set()
+    if absent:
+        try:
+            from nyshporka.cases import owners as OW
+
+            hid = OW.hidden_bulk(absent)
+            empty = {n for n, h in hid.items() if h and OW.live_pages(n) == frozenset()}
+        except Exception:     # облік власників недоступний — борг лишається боргом
+            empty = set()
+        # Тека без жодного `.txt` у стор не лягає за задумом (`ST.textless`):
+        # шукати в ній нічого, і `nysh text index` рядка не зніме (08.12.2026).
+        try:
+            from nyshporka.search import store as ST
+
+            empty |= ST.textless(sorted(absent - empty))
+        except Exception:
+            pass
     runs = stale = 0
     cases: list[tuple[str, int]] = []
     for r, names in per_row:
-        miss = [n for n in names if n not in have]
+        miss = [n for n in names if n not in have and n not in empty]
         old = [n for n in names if n in have and fresh.get(n, "") != have[n]]
         if miss or old:
             runs += len(miss) + len(old)

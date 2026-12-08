@@ -61,6 +61,9 @@ def quiet_build(monkeypatch):
 
     monkeypatch.setattr(DB, "collect_rows", lambda index, unreadable=None: ([], []))
     monkeypatch.setattr(DB, "_pulse_seq", lambda: 0)
+    # облік власників пише свої похідні тими самими атомарними замінами —
+    # тест рахує лише заміну самої бази
+    monkeypatch.setattr(DB, "owners_health", lambda: {})
     return DB
 
 

@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
+import shutil
 import time
 from pathlib import Path
 from typing import Any
@@ -61,6 +63,13 @@ def resolve_runs(scope: str, *,
             f"«{scope}» не розпізнано як одну справу (знайдено серію: {keys}). "
             "Назвіть справу ключем, напр. DAVO/792/25")
     rows = got.get("rows") or []
+    if got.get("kind") == "run" and any(r.get("plivka") for r in rows):
+        # 🔴 Прогін плівки, чиї сторінки забрали справи: його живе — кадри поза
+        # справами, і під шифрою справи вони б поїхали в пул чужим текстом.
+        raise PublishError(
+            f"«{scope}» — прогін плівки, не справа: її кадри розійшлись по справах "
+            f"(`nysh cases owners --audit`). Віддавайте справи, які їх забрали")
+    rows = [r for r in rows if not r.get("plivka")]
     if not rows:
         raise PublishError(
             f"для «{scope}» прочитаного немає. Що є взагалі: nysh text state")
@@ -79,12 +88,72 @@ def resolve_runs(scope: str, *,
                 dirs.append(v)
     dirs, skipped = choose_voices(dirs, str(got.get("key") or ""), skip=skip,
                                   own=[str(r.get("name") or "") for r in rows])
+    dirs = _align_live_view(dirs, skipped)
     got["skipped_runs"] = skipped
     if not dirs:
         why = "; ".join(f"{s['run']}: {s['why']}" for s in skipped)
         raise PublishError(f"теки прогонів для «{scope}» немає на диску"
                            + (f" (відкинуто: {why})" if why else ""))
     return dirs, got
+
+
+_LIVE_VIEW: list[Path] = []
+
+
+def _align_live_view(dirs: list[Path], skipped: list[dict[str, str]]) -> list[Path]:
+    """Прогони, частину сторінок яких сховала таблиця `align` (крок Б обліку
+    власників), — у пакет лише живими сторінками.
+
+    Під одним ключем справи лежать читач (пул, інша зйомка) і частина з текстом
+    плівки; на кадрі таблиці живе одна сторінка тієї самої лінії, друга —
+    сховано. Пакет із теки прогону цілою віз би обидві: той самий аркуш двічі
+    під двома іменами (`frame_0002` і `0001`). Тут такий прогін іде копією теки
+    без схованих сторінок (тимчасова тека з тим самим іменем, мета — з тими
+    самими сторінками); прогін, у якого не лишилось жодної, не їде. Решта
+    прогонів — як були (зведені справи склейок цим не зачеплено)."""
+    import atexit
+    import tempfile
+
+    from nyshporka.cases import owners as OW
+
+    repl = OW.replaced_bulk([d.name for d in dirs])
+    if not repl:
+        return dirs
+    out: list[Path] = []
+    base: Path | None = None
+    for d in dirs:
+        if not repl.get(d.name):
+            out.append(d)
+            continue
+        hid = OW.hidden(d.name) or frozenset()
+        files = [f for f in d.iterdir() if f.is_file()]
+
+        def gone(name: str, hid: frozenset[str] = hid) -> bool:
+            parts = name.split(".")
+            return any(".".join(parts[:i]) in hid for i in range(1, len(parts)))
+
+        if not any(f.name.endswith(".txt") and not gone(f.name) for f in files):
+            skipped.append({"run": d.name, "why": "усі сторінки замінено живими сторінками "
+                                                  "тієї самої лінії під цим ключем (align)"})
+            continue
+        if base is None:
+            base = Path(tempfile.mkdtemp(prefix="nysh_pack_live_"))
+            _LIVE_VIEW.append(base)
+            atexit.register(shutil.rmtree, base, True)
+        view = base / d.name
+        view.mkdir()
+        for f in files:
+            if gone(f.name) or f.name == bundle.META_NAME:
+                continue
+            shutil.copy2(f, view / f.name)
+        meta = _meta_of(d)
+        if isinstance(meta.get("pages"), dict):
+            meta["pages"] = {k: v for k, v in meta["pages"].items()
+                             if OW.stem_of(k) not in hid}
+        (view / bundle.META_NAME).write_text(json.dumps(meta, ensure_ascii=False, indent=1),
+                                             encoding="utf-8")
+        out.append(view)
+    return out
 
 
 def _meta_of(d: Path) -> dict[str, Any]:
@@ -136,6 +205,12 @@ def choose_voices(dirs: list[Path], key: str, *,
     keep: list[tuple[Path, dict[str, Any], set[str]]] = []
     want = S._canon_case_key(key) if key else ""
     skip_set = {str(s).strip() for s in skip if str(s).strip()}
+    try:
+        from nyshporka.cases import owners as OW
+
+        films = OW.film_runs()
+    except Exception:
+        films = set()
     own_set = {n for n in own if n}
     bound = S._bound_runs() if want else {}
     own_frames = {S.frames_dir_key(_meta_of(d).get("case_dir"))
@@ -149,9 +224,9 @@ def choose_voices(dirs: list[Path], key: str, *,
             skipped.append({"run": d.name, "why": "чужий прийнятий прогін — його "
                                                   "віддає автор, не ви"})
             continue
-        if meta.get("superseded"):
+        if meta.get("superseded") or d.name in films:
             skipped.append({"run": d.name, "why": "прогін збірної теки, розкладеної "
-                                                  "на справи"})
+                                                  "на справи (читання плівки)"})
             continue
         if meta.get("control_run"):
             skipped.append({"run": d.name, "why": "вимірювальний прогін "

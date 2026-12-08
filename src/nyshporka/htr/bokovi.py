@@ -158,8 +158,8 @@ def _runs_of(case: Path, rep: Bokovi) -> list[Path]:
         from nyshporka import htr_store as S
 
         target = _norm(case)
-        rows = list(S.find_runs_for_case(str(case)))
-        for key, found in S.runs_by_case_dir().items():
+        rows = list(S.find_runs_for_case(str(case), all_runs=True))
+        for key, found in S.runs_by_case_dir(all_runs=True).items():
             if _norm(key) == target:
                 rows += found
         out: list[Path] = []

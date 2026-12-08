@@ -349,8 +349,8 @@ def test_progin_znakhodytsia_za_inshym_napysanniam_shliakhu(tmp_path: Path,
 
     case, run, _syryi = _sprava_z_progonom(tmp_path)
     inshyi = str(case.parent / "insha" / ".." / case.name)
-    monkeypatch.setattr(S, "find_runs_for_case", lambda _c: [])
-    monkeypatch.setattr(S, "runs_by_case_dir", lambda: {inshyi: [{"name": "progin"}]})
+    monkeypatch.setattr(S, "find_runs_for_case", lambda _c, **_k: [])
+    monkeypatch.setattr(S, "runs_by_case_dir", lambda **_k: {inshyi: [{"name": "progin"}]})
     monkeypatch.setattr(S, "_case_dir", lambda name: run if name == "progin" else None)
 
     rep = bokovi.Bokovi()

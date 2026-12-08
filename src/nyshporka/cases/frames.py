@@ -162,7 +162,7 @@ def runs_for(case: str) -> list[dict[str, Any]]:
     from nyshporka import htr_store as S
 
     try:
-        runs = S.find_runs_for_case(case)
+        runs = S.find_runs_for_case(case, all_runs=True)
     except Exception:
         return []
     out: list[dict[str, Any]] = []

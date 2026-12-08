@@ -46,6 +46,7 @@ def print_store_debt(res: dict[str, Any]) -> None:
 
     Друкується після КОЖНОЇ збірки реєстру — а її роблять після кожної дії, тож
     борг стору не може лишатись непоміченим тижнями, як цілий опис у жовтні 2026."""
+    print_owners(res.get("owners") or {})
     debt = res.get("store_debt") or {}
     if debt.get("restamped"):
         console.print(f"[muted]стор пошуку: змінилась лише мета {debt['restamped']} прогонів — "
@@ -58,6 +59,61 @@ def print_store_debt(res: dict[str, Any]) -> None:
     console.print(f"[err]🔴 поза стором пошуку: {debt['runs']} прогонів у {debt['cases']} "
                   f"справах{how} — їхнього тексту пошук не бачить, нуль по них хибний "
                   f"(найбільше: {ex}). Догнати: nysh text index[/err]")
+
+
+def print_owners(h: dict[str, Any]) -> None:
+    """🔴 Облік власників кадрів (`cases.owners.health`): стор розійшовся з обліком,
+    журнали обіцяють прогони, яких немає, пари «справа + справа»."""
+    if not h or h.get("error"):
+        return
+    if h.get("o_stale"):
+        ex = ", ".join(h.get("o_stale_examples") or [])
+        console.print(f"[err]🔴 прогони плівок у сторі не відповідають власникам кадрів: "
+                      f"{h['o_stale']} (напр. {ex}) — хіт може йти двічі. "
+                      f"Догнати: nysh text index[/err]")
+    if h.get("journal_runs_missing"):
+        ex = ", ".join(h.get("journal_runs_missing_examples") or [])
+        console.print(f"[err]🔴 журнали розбивки й склейки обіцяють прогони, яких на диску "
+                      f"немає: {h['journal_runs_missing']} (напр. {ex}) — "
+                      f"nysh cases owners --audit[/err]")
+    if h.get("audit") in ("stale", "none"):
+        when = f" (останній — {h['audit_at'][:16]})" if h.get("audit_at") else ""
+        what = ("аудиту власників кадрів ще не було" if h["audit"] == "none" else
+                f"аудит власників кадрів про іншу епоху{when}: відтоді змінився набір "
+                f"прогонів плівок чи заяв кадрів")
+        console.print(f"[err]🔴 {what} — дублів і тексту без живого читання не видно. "
+                      f"nysh cases owners --audit[/err]")
+    if h.get("sprava_sprava_pairs"):
+        console.print(f"[err]🔴 дві справи на тих самих кадрах: {h['sprava_sprava_pairs']} пар — "
+                      f"хіт іде двічі під двома шифрами; вирішує людина "
+                      f"(nysh cases owners --audit)[/err]")
+    if h.get("baseline_at"):
+        # база прийнята: червоний — лише приріст понад неї
+        if h.get("dva_plius_new") or h.get("zhodnoho_new"):
+            console.print(f"[err]🔴 аудит власників понад базу ({h['baseline_at'][:10]}): дублів "
+                          f"(кадр, родина) +{h.get('dva_plius_new', 0)} (усього "
+                          f"{h.get('dva_plius', 0)}), тексту без живого читання "
+                          f"+{h.get('zhodnoho_new', 0)} (усього {h.get('zhodnoho_tekst_ye', 0)}) "
+                          f"— nysh cases owners --audit[/err]")
+    elif h.get("dva_plius") or h.get("zhodnoho_tekst_ye"):
+        console.print(f"[warn]⚠ з останнього аудиту власників: дублів (кадр, родина) "
+                      f"{h.get('dva_plius', 0)}, тексту без живого читання "
+                      f"{h.get('zhodnoho_tekst_ye', 0)}; бази немає — прийняти це як відомий "
+                      f"стан: nysh cases owners --audit --baseline[/warn]")
+    if h.get("chytach_poza_tablytsi"):
+        console.print(f"[muted]читач поза таблицею align (кадр, родина): "
+                      f"{h['chytach_poza_tablytsi']} — сторінку частини сховано, яка сторінка "
+                      f"читача несе кадр, не зіставлено[/muted]")
+    if h.get("gap_new"):
+        ex = ", ".join(h.get("gap_new_examples") or [])
+        console.print(f"[err]🔴 нові пари з іншої зйомки без декларації: {h['gap_new']} "
+                      f"(котушка ↔ справа, напр. {ex}) — шифра проміжку веде до читання "
+                      f"справи деінде, кадри можуть шукатись двічі. nysh cases owners "
+                      f"--audit, рішення — --declare[/err]")
+    if h.get("legacy_superseded"):
+        console.print(f"[warn]⚠ застарілий superseded на {h['legacy_superseded']} прогонах "
+                      f"плівок — перехід: nysh cases owners --audit → --declare → "
+                      f"--sync --all[/warn]")
 
 
 def _place(row: dict[str, Any]) -> str:

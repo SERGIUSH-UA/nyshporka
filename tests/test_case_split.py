@@ -15,6 +15,8 @@ from typing import Any
 import pytest
 from _cherha import drop_space, frames, make_space
 
+from nyshporka.cases import owners as OW
+
 SPL: Any = None
 REG: Any = None
 L: Any = None
@@ -50,7 +52,7 @@ def _run(space: Path, name: str, d: Path, *, key: str, voice: bool = False) -> P
             (out / f"{Path(n).stem}.lines.json").write_text("{}", encoding="utf-8")
     (out / "_htr_meta.json").write_text(json.dumps({
         "case_dir": f"data/raw/{OLD}", "case_key": key, "frames_total": len(names),
-        "model": "diak_cyr_v4.mlmodel" if voice else "pysar_cyr_v17.pt",
+        "model": "pysar_cyr_v31.pt+diak_v16" if voice else "pysar_cyr_v31.pt",
         "engine": "kraken" if voice else "parseq", "script": "cyrillic",
         "done": len(names) if voice else True, "stages_total": {"seg": 99.0},
         "failed": ["0005.jpg"], "pages": {n: {"lines": 1} for n in names},
@@ -84,6 +86,28 @@ def _keys() -> dict[str, dict[str, Any]]:
 def _runs() -> dict[str, dict[str, Any]]:
     S._RUNS_CACHE = None
     return {r["name"]: r for r in S.list_cases()}
+
+
+def _cases() -> set[str]:
+    """Живі прогони СПРАВ: рядок плівки (`plivka`) — не справа."""
+    return {n for n, r in _runs().items() if not r.get("plivka")}
+
+
+def _live(run: str) -> int:
+    """Скільки сторінок прогону живе в переліку (0 — прогону в ньому немає)."""
+    row = _runs().get(run)
+    return int(row["pages_live"]) if row and row.get("plivka") else (
+        int(row["pages_done"]) if row else 0)
+
+
+def _store_pages() -> dict[str, int]:
+    from nyshporka.search import store as ST
+
+    conn = ST.connect(readonly=True)
+    try:
+        return {str(r[0]): int(r[1]) for r in conn.execute("select run, pages from runs")}
+    finally:
+        conn.close()
 
 
 # ── проба ────────────────────────────────────────────────────────────────────
@@ -144,11 +168,14 @@ def test_rozkladeno_kozhna_sprava_maie_svoie(space: Path, zbirka: Path) -> None:
     assert C.judge(zbirka).link == C.SPLIT and SP.of_dir(zbirka) is None
     assert C.judge(p927).link not in C.BREAKS
 
-    # прогони: старих у переліку немає, у кожної справи — свій із голосом
+    # прогони: у кожної справи — свій із голосом; прогін плівки — рядком
+    # `plivka` лише з кадром «-» (0008), якого жодна справа не забрала
     runs = _runs()
-    assert RUN not in runs and VOICE not in runs
-    assert {n for n in runs} == {"op25-spr-926", "op25-spr-926-diak_v4", "op25-spr-927",
-                                 "op25-spr-927-diak_v4", "op25-spr-928", "op25-spr-928-diak_v4"}
+    assert runs[RUN]["plivka"] and runs[RUN]["pages_live"] == 1
+    assert runs[VOICE]["plivka"] and runs[VOICE]["pages_live"] == 1
+    assert S.run_key(runs[RUN]) == "" and S.run_key(runs[VOICE]) == ""
+    assert _cases() == {"op25-spr-926", "op25-spr-926-diak_v4", "op25-spr-927",
+                        "op25-spr-927-diak_v4", "op25-spr-928", "op25-spr-928-diak_v4"}
     meta = json.loads((space / "reports/htr/op25-spr-927/_htr_meta.json").read_text(
         encoding="utf-8"))
     assert (meta["case_key"], meta["frames_total"], meta["done"]) == ("RGIA/592/25/927", 2, True)
@@ -162,7 +189,9 @@ def test_rozkladeno_kozhna_sprava_maie_svoie(space: Path, zbirka: Path) -> None:
     assert voice["done"] == 2, "у теці голосу `done` — число сторінок"
     old = json.loads((space / "reports/htr" / RUN / "_htr_meta.json").read_text(
         encoding="utf-8"))
-    assert old["superseded"]["by"] == ["op25-spr-926", "op25-spr-927", "op25-spr-928"]
+    # мета прогону плівки не позначається: живість — з паспортів частин
+    assert "superseded" not in old
+    assert OW.live_pages(RUN) == {"0008"} and OW.live_pages(VOICE) == {"0008"}
 
     # віддача: три справи, жодної «збірної»
     rows = {r["case_key"]: r["status"] for r in SG.nepodileni()}
@@ -198,13 +227,11 @@ def test_tekstovyi_stor_ne_daie_khit_dvichi(space: Path, zbirka: Path) -> None:
     list(ST.ensure_all([RUN, VOICE], force=True))
     SPL.split(zbirka, MAP)
 
-    conn = ST.connect(readonly=True)
-    try:
-        names = set(ST.runs_named(conn))
-    finally:
-        conn.close()
-    assert RUN not in names and VOICE not in names
-    assert {"op25-spr-926", "op25-spr-927", "op25-spr-928"} <= names
+    # прогін плівки переписано цілим, лише кадром «-»; решту несуть справи
+    pages = _store_pages()
+    assert pages[RUN] == 1 and pages[VOICE] == 1
+    assert pages["op25-spr-926"] == 3 and pages["op25-spr-927"] == 2
+    assert pages["op25-spr-928"] == 2
 
 
 def test_bez_perebudovy_kataloh_ne_chipaie_a_stor_onovliuie(
@@ -222,12 +249,8 @@ def test_bez_perebudovy_kataloh_ne_chipaie_a_stor_onovliuie(
     assert calls == []
     assert got["index"]["catalog"] is False
     assert any("nysh cases build" in n for n in got["index"]["notes"])
-    conn = ST.connect(readonly=True)
-    try:
-        names = set(ST.runs_named(conn))
-    finally:
-        conn.close()
-    assert RUN not in names and {"op25-spr-926", "op25-spr-928"} <= names
+    pages = _store_pages()
+    assert pages[RUN] == 1 and {"op25-spr-926", "op25-spr-928"} <= set(pages)
 
 
 def test_druha_rozbyvka_vidmovliaie(space: Path, zbirka: Path) -> None:
@@ -284,7 +307,7 @@ def _druha_plivka(space: Path) -> tuple[Path, list[tuple[str, str, str]]]:
         (run / f"{Path(n).stem}.txt").write_text(f"друга плівка {n}\n", encoding="utf-8")
     (run / "_htr_meta.json").write_text(json.dumps({
         "case_dir": f"data/raw/{rel}", "case_key": "RGIA/592/25/930", "frames_total": 4,
-        "model": "pysar_cyr_v17.pt", "script": "cyrillic", "done": True,
+        "model": "pysar_cyr_v31.pt", "script": "cyrillic", "done": True,
         "pages": {f"{i:04d}.jpg": {"lines": 1} for i in range(1, 5)}}), encoding="utf-8")
     S._RUNS_CACHE = None
     return d, [("930", "0001.jpg", "0002.jpg"), ("931", "0003.jpg", "0004.jpg")]
@@ -307,10 +330,12 @@ def test_pachka_kataloh_i_stor_odyn_raz_na_pachku(
         assert SPL.BATCH_NOTE in one["index"]["notes"]
 
     assert calls == {"rebuild": 1, "ensure_all": 1, "drop": 1}
-    assert kinets["catalog"] is True and kinets["dropped"] == 3
-    names = _store_names()
-    assert not {RUN, VOICE, "RGIA_592_25_930_931"} & names
-    assert {"op25-spr-926", "op25-spr-927-diak_v4", "op25-spr-930", "op25-spr-931"} <= names
+    # прогони плівок не прибираються, а переписуються лише живими сторінками
+    assert kinets["catalog"] is True and kinets["dropped"] == 0
+    pages = _store_pages()
+    # друга плівка розійшлась по справах цілком — її рядка в сторі більше немає
+    assert (pages[RUN], pages[VOICE]) == (1, 1) and "RGIA_592_25_930_931" not in pages
+    assert {"op25-spr-926", "op25-spr-927-diak_v4", "op25-spr-930", "op25-spr-931"} <= set(pages)
     assert two["index"]["store"] == 0
     keys = _keys()
     assert "RGIA/592/25/931" in keys and "RGIA/592/25/927" in keys
@@ -405,7 +430,7 @@ def test_obirvana_rozbyvka_dorobliaietsia_tiieiu_samoiu_kartoiu(
     SPL.split(zbirka, MAP)
 
     assert json.loads((zbirka / SPL.JOURNAL).read_text(encoding="utf-8"))["state"] == "done"
-    assert RUN not in _runs() and "op25-spr-928" in _runs()
+    assert _live(RUN) == 1 and "op25-spr-928" in _cases()
 
 
 def test_obryv_pislia_poznachky_ne_hubyt_prohoniv(
@@ -420,7 +445,8 @@ def test_obryv_pislia_poznachky_ne_hubyt_prohoniv(
     monkeypatch.setattr(SPL, "_reindex", _boom)
     with pytest.raises(OSError):
         SPL.split(zbirka, MAP)
-    assert RUN not in _runs()
+    # паспорти й епоха вже на диску: плівка жива лише кадром «-»
+    assert _live(RUN) == 1
 
     monkeypatch.setattr(SPL, "_reindex", real)
     SPL.split(zbirka, MAP)
@@ -430,7 +456,9 @@ def test_obryv_pislia_poznachky_ne_hubyt_prohoniv(
     assert journal["parts"][1]["runs"] == {RUN: "op25-spr-927", VOICE: "op25-spr-927-diak_v4"}
     old = json.loads((space / "reports/htr" / RUN / "_htr_meta.json").read_text(
         encoding="utf-8"))
-    assert old["superseded"]["by"] == ["op25-spr-926", "op25-spr-927", "op25-spr-928"]
+    # мета прогону плівки не позначається: живість — з паспортів частин
+    assert "superseded" not in old
+    assert OW.live_pages(RUN) == {"0008"} and OW.live_pages(VOICE) == {"0008"}
     SPL.undo(zbirka)
     assert set(_runs()) == {RUN, VOICE}
 

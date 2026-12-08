@@ -237,6 +237,12 @@ def text_index(a: TextIndexArgs) -> Envelope:
             return fail(str(exc))
     else:
         runs = [c["name"] for c in S.list_cases()]
+        # Прогони плівок і зведених справ, чиї сторінки всі забрали справи, у живому переліку
+        # немає — а їхній учорашній рядок у сторі ще може лежати. Повна збірка
+        # переписує й їх (цілими, тобто прибирає): інакше хіт ішов би двічі.
+        live = set(runs)
+        runs += [c["name"] for c in S.list_cases(all_runs=True)
+                 if "pages_live" in c and not c.get("superseded") and c["name"] not in live]
     # 🔴 Для названої справи FTS не оптимізується ніколи: `optimize` зливає ВСІ
     # сегменти стору під замком на запис, і `--rebuild --case X` на сторі в 52 ГБ
     # висів понад дві хвилини (убито), тримаючи замок для наглядачів хмари
@@ -513,8 +519,18 @@ def text_grep(a: TextGrepArgs) -> Envelope:
         env = fail("текстового стору ще немає")
         env.suggest("text.index", "зібрати стор по прочитаному")
         return env
+    from nyshporka.search import film_rest as FR
+
     try:
-        scope = S.runs_for_scope(a.case)
+        # 🔴 Названий прогін — разом із голосами (`textops.scope_runs`): доти
+        # `--case film-005598036` брав лише Писаря, а Дяк і Логофет тієї самої
+        # плівки в пошук не йшли (08.12.2026). Плівки поруч з областю
+        # (`film_rest`) — тим самим переліком прогонів, без другого обходу.
+        with S.one_listing():
+            scope = T.scope_runs(a.case)
+            rest = FR.film_rest(scope)
+            # ✂ Вирізки: справа прочитана не цілком за розміром на FS (`povnota`).
+            pv = _povnota(scope)
     except ValueError as exc:
         return fail(str(exc))
     runs = [r["name"] for r in scope["rows"]]
@@ -554,6 +570,8 @@ def text_grep(a: TextGrepArgs) -> Envelope:
                      "stopped_at": res["stopped_at"]}}
     if sink is not None:
         data["streamed"] = res["returned"]
+    if rest:
+        data["coverage"]["film_rest"] = rest
     zero = res["total"] == 0
     if scope["kind"] == "all" or zero:
         from nyshporka import htr_store as _S
@@ -569,6 +587,9 @@ def text_grep(a: TextGrepArgs) -> Envelope:
         _peek_elsewhere(env, a.pattern, layers, a.ignore_case)
     partial_store_alert(env, int(res["unindexed"] or 0), int(res.get("runs_asked") or 0),
                         a.case, zero=zero)
+    if rest:
+        env.warn("film_rest", FR.note(rest), level=ALERT)
+    _warn_povnota(env, pv, a.case, data["coverage"])
     if skipped_layers:
         env.warn("layers_first_page", "шари файлів (канон, описи, нотатки) показано лише на "
                                       "першій сторінці видачі — тут гортається декод")
@@ -788,7 +809,33 @@ def text_voices(a: TextVoicesArgs) -> Envelope:
 class TextCoverageArgs(BaseModel):
     case: str = Field(default="", description="справа, фонд («DAHMO/230») або порожньо — усе")
     unsearched: bool = Field(default=False, description="лише прочитані, але ще не шукані")
+    vyrizky: bool = Field(default=False, description="лише справи, прочитані не цілком за "
+                          "розміром справи на FS (вирізки)")
     limit: int = Field(default=300, ge=1, le=5000)
+
+
+def _povnota(scope: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Повнота справ області; помилка — порожньо (пересторога не валить пошук)."""
+    from nyshporka.search import povnota as PV
+
+    try:
+        return PV.for_scope(scope)
+    except Exception:
+        return {}
+
+
+def _warn_povnota(env: Envelope, pv: dict[str, dict[str, Any]], case: str,
+                  cov: dict[str, Any] | None) -> None:
+    """Один червоний рядок, лише коли в області є вирізки (`povnota.note`)."""
+    from nyshporka.search import povnota as PV
+
+    part = {k: v for k, v in pv.items() if v.get("state") == "part"}
+    if cov is not None and pv:
+        cov["povnota"] = {"part": part,
+                          "unknown": sorted(k for k, v in pv.items() if v.get("state") == "unknown")}
+    msg = PV.note(part, case)
+    if msg:
+        env.warn("vyrizky", msg, level=ALERT)
 
 
 @op("text.coverage", summary="Кадри → прочитано → у сторі → чим шукали → скільки бачило око",
@@ -797,9 +844,19 @@ class TextCoverageArgs(BaseModel):
     when="що не дивились: кадри → прочитано → прошукано → оком")
 def text_coverage(a: TextCoverageArgs) -> Envelope:
     from nyshporka.search import textops as T
+    from nyshporka.search import trace as TRACE
 
-    res = T.coverage(a.case, unsearched=a.unsearched, limit=a.limit)
+    res = T.coverage(a.case, unsearched=a.unsearched, vyrizky=a.vyrizky, limit=a.limit)
     env = ok(res)
+    if TRACE._own_path() is None:
+        # 🔴 Слід пошуку — властивість роду й лежить у проєкті. З кореня Майстерні
+        # колонка «шукано» порожня в КОЖНОЇ справи, і `--unsearched` віддавав
+        # усі 17 тис. справ як не шукані (07.12.2026: 657 шуканих справ ANRM 211
+        # виглядали непрочесаними). Порожнеча тут — не відповідь.
+        env.warn("no_project_trace",
+                 "проєкт не відкрито: «шукано» рахується в проєкті роду, тож тут воно "
+                 "порожнє в кожної справи й не означає «не шукали». Дай `--project <ім'я>` "
+                 "або відкрий проєкт (`nysh project open`)", level=ALERT)
     if res.get("why"):
         env.warn("no_registry", str(res["why"]))
         env.suggest("cases.build", "зібрати реєстр справ")
@@ -828,6 +885,10 @@ def text_whatis(a: TextWhatisArgs) -> Envelope:
 
 
 # ── етап 3: find — усі канали разом, зі знаменником і журналом ───────────────
+#: `--limit 0` — «усе»: число, більше за будь-яку видачу.
+UNCAPPED = 10**9
+
+
 class TextFindArgs(BaseModel):
     q: str = Field(description="прізвище або слово")
     case: CaseScope = Field(default="",
@@ -842,7 +903,14 @@ class TextFindArgs(BaseModel):
                          description="архів кодом чи міткою («ДАХмО», «DAHMO»). Порожньо — "
                                      "усі архіви")
     thresh: int = Field(default=78, ge=50, le=100)
-    limit: int = Field(default=40, ge=1, le=5000)
+    # 0 — усе, без стелі: великий захід (тиждень прочитаного, фонд) інакше
+    # губив хвіст за 5000 (07.12.2026: 7508 хітів прізвища на 55 справ).
+    # ⚠ Ціна — за ПОКАЗАНИЙ хіт: сторінка, контекст і пара голосів рахуються
+    # лише для показаних, ~10 мс кожен. Замір 07.12.2026: 154 тис. хітів на 767
+    # справах — 28 хв, із них свіп (кеш) — секунди.
+    limit: int = Field(default=40, ge=0, le=5000,
+                       description="скільки показати; 0 — усе, без стелі. Кожен показаний "
+                                   "хіт ~10 мс (контекст, сторінка): 150 тис. — пів години")
     context: int = Field(default=1, ge=0, le=6)
     family: str = Field(default="",
                         description="чий рід: ім'я профілю з `config/research_profile.yaml`. "
@@ -852,6 +920,14 @@ class TextFindArgs(BaseModel):
         description="слова-ознаки каналу запису (`--with`): ім'я («Юрко») чи прізвище "
                     "поруч із прізвищем запиту. Запис, де зійшлись прізвище й ці слова, "
                     "стає першим, а канал вмикається й без `kin` та канону. Потребує справи")
+    since: str = Field(default="",
+                       description="лише прочитане з цієї дати («2026-11-30»): справи, "
+                                   "чиї прогони лягли в стор від неї. Разом із --case — "
+                                   "перетин")
+    sweep: bool = Field(default=False,
+                        description="дозволити повільний свіп, коли швидкий індекс "
+                                    "відмовив на великій області. Без нього пошук "
+                                    "повертається з причиною й виходом")
 
 
 def _mark_in_canon(res: dict[str, Any]) -> None:
@@ -923,12 +999,20 @@ def text_find(a: TextFindArgs) -> Envelope:
     є запит.
     """
     from nyshporka.search import narrow as NR
+    from nyshporka.search import store as ST
     from nyshporka.search import textops as T
 
+    limit = a.limit or UNCAPPED
     try:
         nar = NR.parse(a.year, a.archive)
-        res = T.find(a.q, a.case, thresh=a.thresh, limit=a.limit, context=a.context,
-                     family=a.family, with_terms=a.with_terms, narrow=nar, run=a.run)
+        scope: str | list[str] = a.case
+        if a.since:
+            scope = T.read_since(a.since, a.case)
+        with ST.allow_slow(a.sweep):
+            res = T.find(a.q, scope, thresh=a.thresh, limit=limit, context=a.context,
+                         family=a.family, with_terms=a.with_terms, narrow=nar, run=a.run)
+    except ST.SlowRefused as exc:
+        return exc.envelope()
     except ValueError as exc:
         return fail(str(exc))
     if res.get("error"):
@@ -994,6 +1078,22 @@ def text_find(a: TextFindArgs) -> Envelope:
         a.limit, cap=5000)
     if cut:
         env.warn("shown_truncated", cut)
+    if led.get("empty_parts"):
+        miss = list(led["empty_parts"])
+        env.warn("case_no_runs",
+                 f"названі справи без жодного прогону в переліку — у пошук і знаменник не "
+                 f"увійшли ({len(miss)}): " + ", ".join(miss[:10])
+                 + (" …" if len(miss) > 10 else ""), level=ALERT)
+    if led.get("film_rest"):
+        from nyshporka.search import film_rest as FR
+
+        env.warn("film_rest", FR.note(list(led["film_rest"])), level=ALERT)
+    if led.get("povnota"):
+        _warn_povnota(env, dict(led["povnota"]), scope if isinstance(scope, str) else "", None)
+    if a.since:
+        env.warn("since_scope",
+                 f"область — прочитане від {a.since}: справ {len(scope) if isinstance(scope, list) else 1}",
+                 level=AGENT)
     if a.with_terms:
         if not rec or not rec.get("ran"):
             env.warn("with_not_applied",

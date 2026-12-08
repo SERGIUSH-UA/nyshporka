@@ -55,7 +55,7 @@ def space(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     # Прогонів у тестовому просторі немає; справжній стор читань сюди не дивиться.
     from nyshporka import htr_store
 
-    monkeypatch.setattr(htr_store, "runs_by_case_dir", lambda: {})
+    monkeypatch.setattr(htr_store, "runs_by_case_dir", lambda **_k: {})
     yield tmp_path
     K.reset()
     W.reset()
@@ -194,10 +194,10 @@ def test_prochytana_chastkovo_i_povnistiu(space: Path, monkeypatch: pytest.Monke
     _rebuild()
 
     monkeypatch.setattr(htr_store, "runs_by_case_dir",
-                        lambda: {str(d): [{"pages_done": 4}]})
+                        lambda **_k: {str(d): [{"pages_done": 4}]})
     assert _lanka(C.walk(), "spr-8433").link == C.PARTIAL_RUN
     monkeypatch.setattr(htr_store, "runs_by_case_dir",
-                        lambda: {str(d): [{"pages_done": 4}, {"pages_done": 10}]})
+                        lambda **_k: {str(d): [{"pages_done": 4}, {"pages_done": 10}]})
     assert _lanka(C.walk(), "spr-8433").link == C.OK
 
 

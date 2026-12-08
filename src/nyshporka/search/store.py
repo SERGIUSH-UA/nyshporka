@@ -96,7 +96,10 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from nyshporka.core.envelope import Envelope
 
 FILE = "text_store.v4.sqlite"
 #: Файл стору до схеми 4. Чинний код його не читає; повна збірка
@@ -209,6 +212,26 @@ def connect(*, readonly: bool = False, migrate: bool = False,
             conn.close()
             raise RuntimeError(f"стор зібрано схемою {row[0]}, чинна {SCHEMA} — "
                                f"перебудувати: nysh text index --rebuild")
+    return conn
+
+
+def connect_ro() -> sqlite3.Connection:
+    """З'єднання ЛИШЕ для читання (`mode=ro`, `query_only`): без `mkdir`, без
+    перемикання журналу (`pragma journal_mode=wal` — це запис) і без схеми.
+
+    Для звітів, що не пишуть у дані простору (`cases owners --audit`): звичайне
+    `connect(readonly=True)` створює теку стору й перемикає журнал.
+
+    `-wal`/`-shm` поруч зі стором SQLite може лишити й тут — це нормальний слід
+    читача стору в WAL, не запис даних.
+    🔴 Без `immutable=1`: у стор постійно пишуть інші сесії, а `immutable` на
+    змінному файлі дає хибні читання (DEVIATIONS 31, рішення координатора)."""
+    p = path()
+    if not p.is_file():
+        raise FileNotFoundError(str(p))
+    uri = f"{p.resolve().as_uri()}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=BUSY_TIMEOUT)
+    conn.execute("pragma query_only=1")
     return conn
 
 
@@ -1018,9 +1041,21 @@ def _run_head(run: str) -> dict[str, Any] | None:
     d = D._run_dir(run)
     if d is None:
         return None
-    stamp = stamp_of(run)
+    # 🔴 Прогін плівки лягає в стор лише живими сторінками (`cases.owners`):
+    # решту вже несуть прогони справ. Сховане й штамп — з того самого стану
+    # власників, тож свіжість (`|o:` у штампі) відповідає тому, що лягло.
+    from nyshporka.cases import owners as OW
+
+    # Одне питання власникам: штамп будується з того самого схованого, що й
+    # перелік сторінок, — інакше нова епоха між двома питаннями дала б штамп
+    # одного стану при сторінках іншого (рецензія 07.12).
+    got = OW.hidden(run)
+    hidden = got or frozenset()
+    base = D.stamp_base(run)
+    stamp = base + OW.suffix_of(got) if base else ""
     meta = S.load_meta(run) or {}
-    return {"run": run, "stamp": stamp, "txts": [t.name for t in sorted(d.glob("*.txt"))],
+    txts = [t.name for t in sorted(d.glob("*.txt")) if t.stem not in hidden]
+    return {"run": run, "stamp": stamp, "txts": txts,
             "case_key": (meta.get("case_key") or ""),
             "case_dir": meta.get("case_dir") or "", "model": meta.get("model") or "",
             "script": meta.get("script") or "",
@@ -1091,6 +1126,7 @@ def _settle_fresh(conn: sqlite3.Connection, run: str, stamp: str) -> bool:
     тоді поновлюються штамп і поля з неї, а текст лишається як був.
     """
     from nyshporka import htr_store as S
+    from nyshporka.cases.owners import o_part
     from nyshporka.search import decode as D
 
     row = conn.execute("select stamp, coalesce(rules,''), coalesce(indexed_at,''), "
@@ -1099,7 +1135,11 @@ def _settle_fresh(conn: sqlite3.Connection, run: str, stamp: str) -> bool:
         conn.rollback()
         return True
     d = D._run_dir(run)
+    # 🔴 «Змінилась лише мета» — лише коли частина власників штампа та сама:
+    # інакше перехід «усі сторінки → підмножина» лише перештампувався б, а
+    # забрані справами сторінки лишились би в сторі вдруге.
     if (row and stamp and d is not None and row[1] == rules_hash()
+            and o_part(str(row[0])) == o_part(stamp)
             and _text_unchanged(d, int(row[3]), str(row[2]))):
         meta = S.load_meta(run) or {}
         conn.execute(
@@ -1188,6 +1228,29 @@ def _index(conn: sqlite3.Connection, run: str, *, only_stale: bool, wait: float,
     return _write_parsed(conn, got)
 
 
+def meta_only_check(conn: sqlite3.Connection) -> Callable[[str], bool]:
+    """Предикат `_ParseAhead`: прогін змінився лише метою — штампувати без розбору.
+
+    🔴 Власники кадрів змінились (`|o:`) — це зміна тексту в сторі, не мети."""
+    from nyshporka.cases.owners import o_part
+    from nyshporka.search import decode as D
+
+    rules_now = rules_hash()
+    rows = {str(r[0]): (int(r[1] or 0), str(r[2] or ""), str(r[3] or ""))
+            for r in conn.execute(
+                "select run, coalesce(pages,0), coalesce(indexed_at,''), "
+                "coalesce(stamp,'') from runs where coalesce(rules,'')=?", (rules_now,))}
+
+    def meta_only(run: str) -> bool:
+        row = rows.get(run)
+        d = D._run_dir(run) if row else None
+        return bool(row and d is not None
+                    and o_part(row[2]) == o_part(stamp_of(run))
+                    and _text_unchanged(d, row[0], row[1]))
+
+    return meta_only
+
+
 def restamp_meta_only(runs: list[str], *, conn: sqlite3.Connection | None = None,
                       cancel: Callable[[], bool] | None = None,
                       stamps: dict[str, str] | None = None) -> int:
@@ -1203,6 +1266,7 @@ def restamp_meta_only(runs: list[str], *, conn: sqlite3.Connection | None = None
     Запис — коротким замком (`BUSY_TIMEOUT`): стор тримає інша сесія — прогін лишається
     застарілим, і відповідь каже про нього тривогою, а не чекає.
     """
+    from nyshporka.cases.owners import o_part
     from nyshporka.search import decode as D
 
     if not runs or not exists():
@@ -1222,6 +1286,9 @@ def restamp_meta_only(runs: list[str], *, conn: sqlite3.Connection | None = None
             row = rows.get(r)
             s = st.get(r)
             if not row or not s or row[0] == s or row[3] != rules_now:
+                continue
+            if o_part(row[0]) != o_part(s):
+                # Змінились власники кадрів — це зміна тексту в сторі, не мети.
                 continue
             d = D._run_dir(r)
             if d is None or not _text_unchanged(d, row[2], row[1]):
@@ -1318,19 +1385,7 @@ class _ParseAhead:
         from nyshporka.core.workspace import workspace
 
         if not force:
-            from nyshporka.search import decode as D
-
-            rules_now = rules_hash()
-            rows = {str(r[0]): (int(r[1] or 0), str(r[2] or "")) for r in conn.execute(
-                "select run, coalesce(pages,0), coalesce(indexed_at,'') from runs "
-                "where coalesce(rules,'')=?", (rules_now,))}
-
-            def meta_only(run: str) -> bool:
-                row = rows.get(run)
-                d = D._run_dir(run) if row else None
-                return bool(row and d is not None and _text_unchanged(d, row[0], row[1]))
-
-            self._meta_only = meta_only
+            self._meta_only = meta_only_check(conn)
         self._pool = ProcessPoolExecutor(
             max_workers=self._workers, mp_context=mp.get_context("spawn"),
             initializer=_block_init, initargs=(workspace(),))
@@ -1890,6 +1945,38 @@ def match_expr(stems: list[str], *, wide: bool = False) -> str:
     return " OR ".join(sorted(terms))
 
 
+def textless(runs: list[str]) -> set[str]:
+    """Прогони, у теці яких немає жодного `.txt`, — шукати там нічого.
+
+    Стор їх свідомо не кладе (`_write_parsed`: рядок `runs` без сторінок роздував
+    би знаменник). Тож у борг стору реєстру (`cases.db.store_debt`) вони не йдуть:
+    порада «догнати: nysh text index» такого рядка не зніме ніколи.
+    ⚠ Пошук (`sweep`, `grep`) їх і далі лічить «поза стором»: порожня тека буває
+    недочитаним прогоном (хмара, `done: false`), і тоді нуль по справі справді
+    нічого не доводить (`test_a_run_without_texts_is_not_counted_as_covered`).
+    🔴 08.12.2026: п'ять порожніх заготовок розкладки (ЦДІАК 127-1012-952…956,
+    лише `_htr_meta.json`) тримали червоний рядок `cases build`, хоча текст
+    цих справ лежав у сторі трьома голосами.
+
+    Один перелік теки на прогін і лише по тих, що вже поза стором, — їх
+    одиниці; тека без мети сюди не йде (вона й не прогін для стору).
+    """
+    from nyshporka.search import decode as D
+
+    out: set[str] = set()
+    for r in runs:
+        d = D._run_dir(r)
+        if d is None:
+            continue
+        try:
+            with os.scandir(d) as it:
+                if not any(e.name.endswith(".txt") for e in it):
+                    out.add(r)
+        except OSError:
+            continue
+    return out
+
+
 def _run_ids(conn: sqlite3.Connection, runs: list[str], *, fresh_only: bool = False,
              stamps: dict[str, str] | None = None) -> dict[str, int]:
     """run → id. `fresh_only` бере лише прогони зі свіжим штампом: дочитана
@@ -1906,7 +1993,7 @@ def _run_ids(conn: sqlite3.Connection, runs: list[str], *, fresh_only: bool = Fa
         fresh = (stamps if stamps is not None else D.stamps_of(runs)) if fresh_only else {}
         for run in runs:
             got = rows.get(run)
-            if got is None or (fresh_only and got[1] != fresh.get(run, "")):
+            if got is None or (fresh_only and not _usable(got[1], fresh.get(run, ""))):
                 continue
             out[run] = got[0]
         return out
@@ -1914,11 +2001,28 @@ def _run_ids(conn: sqlite3.Connection, runs: list[str], *, fresh_only: bool = Fa
         row = conn.execute("select id, stamp from runs where run=?", (run,)).fetchone()
         if not row:
             continue
-        if fresh_only and row[1] != (stamps[run] if stamps is not None and run in stamps
-                                     else stamp_of(run)):
+        if fresh_only and not _usable(str(row[1]), stamps[run] if stamps is not None
+                                      and run in stamps else stamp_of(run)):
             continue
         out[run] = int(row[0])
     return out
+
+
+def _usable(stored: str, now: str) -> bool:
+    """Чи прогін у сторі годиться для пошуку: штамп свіжий — або застарів лише
+    в частині власників (`|o:`).
+
+    🔴 Друге — щоб прогін плівки, якому змінились власники кадрів (злиття
+    обліку, розкладка до переіндексації), шукався своїм учорашнім текстом, а
+    не випадав із пошуку цілим: помилка в бік дубля, а не схованої сторінки.
+    Текст прогону той самий — змінилось лише, які його сторінки живі. Червоний
+    рядок `cases build` (`o_stale`) і `stale_count` такі прогони й далі
+    рахують застарілими, тож переіндексація їх доганяє."""
+    if not now:
+        return False
+    if stored == now:
+        return True
+    return stored.partition("|o:")[0] == now.partition("|o:")[0]
 
 
 #: З якої кількості прогонів `_run_ids` бере всі рядки й штампи гуртом:
@@ -2688,13 +2792,15 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
         fast_rows = 0
         fast_error = ""
         cancelled = False
+        todo_pages = 0
         if todo and _fast_wanted(fast):
             from nyshporka.search import fastidx as FX
 
             # Запит до індексу — 12–50 с незалежно від області; свіп малої
             # області дешевший. Індекс береться, коли область велика, коли
             # відповідь для цих стемів уже порахована, або коли його просили явно.
-            if fast or FX.known(stems) or _pages_of_runs(conn, todo) >= FAST_MIN_PAGES:
+            todo_pages = _pages_of_runs(conn, todo)
+            if fast or FX.known(stems) or todo_pages >= FAST_MIN_PAGES:
                 fast_runs = FX.covered(conn, todo)
         if fast_runs:
             try:
@@ -2708,12 +2814,21 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
             except Exception as exc:  # індекс лише прискорює
                 # Зіпсований чи зайнятий індекс не валить пошук: ті самі прогони
                 # іде прочесати точний шлях, триграми (рецензія 20.10.2026).
+                # 🔴 Але не мовчки й не сам. Індекс узяли, бо область велика, а
+                # свіп великої області — це десятки хвилин (07.12.2026: 767 справ,
+                # 30 хв, а людина чекала хвилини й не знала чому). Тож без
+                # дозволу на повільний шлях пошук повертається з причиною й
+                # виходом, а свіпом іде лише тоді, коли людина сказала «так».
                 fast_error = f"{type(exc).__name__}: {exc}"
+                if not slow_allowed():
+                    raise SlowRefused.from_fast(
+                        exc, pages=todo_pages or _pages_of_runs(conn, fast_runs),
+                        runs=len(fast_runs)) from exc
                 from nyshporka.search import fastidx as FX
 
                 why = ("заширокий для швидкого індексу" if isinstance(exc, FX.TooBroad)
                        else "швидкий індекс недоступний")
-                print(f"⚠ {why} ({exc}) — шукаю свіпом", file=sys.stderr)
+                print(f"⚠ {why} ({exc}) — шукаю свіпом, як просили", file=sys.stderr)
                 fast_runs = []
             else:
                 for lst in got_fast.values():
@@ -2782,10 +2897,110 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
 
 #: Змінна оточення: `0` — не брати передфільтр Tantivy, навіть якщо індекс є.
 FAST_ENV = "NYSH_FAST"
+
+#: Дозвіл на повільний шлях: свіп великої області, коли швидкий індекс відмовив.
+_SLOW_OK: ContextVar[bool] = ContextVar("nysh_slow_ok", default=False)
+
+
+def slow_allowed() -> bool:
+    """Чи дозволено в цьому запиті йти свіпом там, де відмовив швидкий індекс."""
+    return _SLOW_OK.get()
+
+
+@contextlib.contextmanager
+def allow_slow(on: bool = True) -> Iterator[None]:
+    """Дозволити (чи ні) повільний свіп у межах блока — `--sweep` команди пошуку."""
+    tok = _SLOW_OK.set(bool(on))
+    try:
+        yield
+    finally:
+        _SLOW_OK.reset(tok)
+
+
+def _gb(b: int) -> str:
+    return f"{b / 2**30:.1f} ГБ"
+
+
+class SlowRefused(Exception):
+    """Швидкий індекс відмовив на великій області, а свіпу ніхто не дозволяв.
+
+    🔴 Навмисно НЕ `RuntimeError`: `htr_store.search` ловить `RuntimeError` стору
+    й мовчки переходить на gzip-індекс — відмова мусить дійти до людини.
+    """
+
+    def __init__(self, text: str, *, reason: str, pages: int, runs: int,
+                 total: int = 0, limit: int = 0, need_bytes: int = 0,
+                 free_bytes: int | None = None) -> None:
+        super().__init__(text)
+        self.reason = reason
+        self.pages = pages
+        self.runs = runs
+        self.total = total
+        self.limit = limit
+        self.need_bytes = need_bytes
+        self.free_bytes = free_bytes
+
+    def envelope(self) -> Envelope:
+        """Відмова конвертом операції: текст причини й числа в `data.slow_refused`."""
+        from nyshporka.core.envelope import fail
+
+        env = fail(str(self))
+        env.data = {"slow_refused": self.as_dict()}
+        return env
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"reason": self.reason, "pages": self.pages, "runs": self.runs,
+                "rows": self.total, "limit": self.limit, "need_bytes": self.need_bytes,
+                "free_bytes": self.free_bytes, "text": str(self)}
+
+    @classmethod
+    def from_fast(cls, exc: BaseException, *, pages: int, runs: int) -> SlowRefused:
+        from nyshporka.search import fastidx as FX
+
+        area = f"{runs} прогонів, {pages:_} сторінок".replace("_", " ")
+        slow = ("Свіпом без індексу ця область іде довго (замір 07.12.2026: 493 тис. "
+                "сторінок — 30 хв). Іти свіпом — `--sweep`.")
+        if isinstance(exc, FX.TooBroad) and exc.by_memory:
+            free = _gb(exc.free_bytes) if exc.free_bytes is not None else "?"
+            text = (f"швидкому індексу бракує пам'яті: запит бере {exc.total:_} рядків "
+                    f"індексу, а вільної пам'яті ({free}) вистачає на {exc.limit or 0:_}. "
+                    f"Звільніть пам'ять до ~{_gb(exc.need_bytes)} вільної (закрийте важкі "
+                    f"процеси) і повторіть — тоді індекс знайде за хвилини. Область: {area}. "
+                    + slow).replace("_", " ")
+            return cls(text, reason="memory", pages=pages, runs=runs, total=exc.total,
+                       limit=exc.limit or 0, need_bytes=exc.need_bytes,
+                       free_bytes=exc.free_bytes)
+        if isinstance(exc, FX.TooBroad):
+            text = (f"запит заширокий для швидкого індексу на будь-якій машині: бере "
+                    f"{exc.total:_} рядків, стеля {FX.MAX_HITS:_}. Звузьте область "
+                    f"(--case, --year, --archive) або написання. Область: {area}. "
+                    + slow).replace("_", " ")
+            return cls(text, reason="too_broad", pages=pages, runs=runs, total=exc.total,
+                       limit=exc.limit or 0)
+        text = (f"швидкий індекс недоступний ({type(exc).__name__}: {exc}). "
+                f"Перевірте `nysh text state` / `nysh text index --fast`. Область: {area}. "
+                + slow)
+        return cls(text, reason="unavailable", pages=pages, runs=runs)
+
+
 #: Від скількох сторінок в області передфільтр Tantivy дешевший за свіп: свіп
 #: корпусу (3 млн стор.) — ~4,6 хв трьома воркерами, запит до індексу — 12–50 с
 #: плюс дооцінка рядків (заміри 20.10.2026).
 FAST_MIN_PAGES = 200_000
+
+
+def runs_indexed_since(day: str) -> list[str]:
+    """Імена прогонів, що лягли в стор (`indexed_at`) від дня `day` включно.
+
+    ⚠ Перечитаний чи переіндексований старий прогін теж «ліг» від цього дня:
+    для пошуку роду це правильно — його текст змінився.
+    """
+    conn = connect(readonly=True)
+    try:
+        return [str(r[0]) for r in conn.execute(
+            "select run from runs where indexed_at >= ? order by run", (day,))]
+    finally:
+        conn.close()
 
 
 def _pages_of_runs(conn: sqlite3.Connection, run_ids: list[int]) -> int:

@@ -674,7 +674,16 @@ def split_into(rel: str) -> list[str]:
         return [str(k) for k in got]
     # Тека, що ввійшла цілою в справу з кількох плівок (`cases join`), — так само.
     joined = side.get("joined_into") if isinstance(side, dict) else None
-    return [str(joined)] if joined else []
+    if joined:
+        return [str(joined)]
+    # 🔴 Плівка, з якої склейки забрали шматки (`joined_parts`), — теж уже не
+    # справа: її прогін став читанням плівки (`cases.owners`), і під ключем
+    # плівки справа стояла б «непрочитаною», хоч текст лежить у склейках.
+    parts = side.get("joined_parts") if isinstance(side, dict) else None
+    if isinstance(parts, list) and parts:
+        return list(dict.fromkeys(str(p.get("key")) for p in parts
+                                  if isinstance(p, dict) and p.get("key")))
+    return []
 
 
 @lru_cache(maxsize=4096)

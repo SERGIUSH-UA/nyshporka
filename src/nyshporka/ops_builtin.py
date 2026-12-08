@@ -2411,7 +2411,12 @@ class SearchArgs(BaseModel):
     context: int = Field(default=1, ge=0, le=3,
                          description="рядків сусідства до кожного хіта "
                                      "(0 — лише сам рядок)")
-    limit: int = Field(default=100, ge=1, le=500)
+    limit: int = Field(default=100, ge=0, le=500,
+                       description="скільки показати; 0 — усе, без стелі")
+    sweep: bool = Field(default=False,
+                        description="дозволити повільний свіп, коли швидкий індекс "
+                                    "відмовив на великій області. Без нього пошук "
+                                    "повертається з причиною й виходом")
     # 🗺 Вісь, а не булеве. Питання «хто з цього села трапляється в ЧУЖИХ
     # книгах» не є підмножиною прізвищевого: село стоїть в іншому полі й
     # приходить іншою формулою («мѣстечка Мястковки крестьянинъ»), тож хіт
@@ -2655,15 +2660,19 @@ def _search_run(a: SearchArgs) -> Envelope:
                     "село шукається звичайним запитом його назвою")
     if a.where == "decode":
         from nyshporka import htr_store
+        from nyshporka.search import store as ST
 
         try:
-            res = htr_store.search(a.q, name=a.case or None, thresh=a.thresh,
-                                   limit=a.limit, context=a.context,
-                                   given=a.given, folk=a.folk, rank=a.rank,
-                                   profile=a.profile, anchors=a.anchors,
-                                   family=a.family,
-                                   record=a.record or bool(a.with_terms),
-                                   with_terms=a.with_terms, narrow=nar)
+            with ST.allow_slow(a.sweep):
+                res = htr_store.search(a.q, name=a.case or None, thresh=a.thresh,
+                                       limit=a.limit or 10**9, context=a.context,
+                                       given=a.given, folk=a.folk, rank=a.rank,
+                                       profile=a.profile, anchors=a.anchors,
+                                       family=a.family,
+                                       record=a.record or bool(a.with_terms),
+                                       with_terms=a.with_terms, narrow=nar)
+        except ST.SlowRefused as exc:
+            return exc.envelope()
         except ValueError as exc:
             # Область пошуку не впізнано. Відмова тут нормативна (перелік
             # прийнятних форм), і вона краща за мовчазний пошук по всьому
@@ -2833,13 +2842,13 @@ def _search_run(a: SearchArgs) -> Envelope:
             return got is not False
     if a.where == "pages":
         res = query.grep_surnames(a.q, thresh=a.thresh, case_key=case_key,
-                                  places=by_place, limit=a.limit,
+                                  places=by_place, limit=a.limit or 10**9,
                                   given=a.given, folk=a.folk, rank_hits=a.rank,
                                   profile=a.profile, keep=keep)
     else:
         res = query.grep_records(a.q, thresh=a.thresh, case_key=case_key,
                                  role=a.role or None, rtype=a.rtype or None,
-                                 place=by_place, limit=a.limit,
+                                 place=by_place, limit=a.limit or 10**9,
                                  given=a.given, folk=a.folk, rank_hits=a.rank,
                                  profile=a.profile, keep=keep)
     # 🔴 Знаменник тут такий самий обов'язковий, як у пошуку по декоду, — і
@@ -3588,6 +3597,18 @@ def cases_bind(a: BindArgs) -> Envelope:
     if not got.get("in_library", True):
         env.warn("not_in_library",
                  f"справи {got['key']} у бібліотеці немає — прив'язано на слово (--force)")
+    try:
+        from nyshporka.cases import owners as OW
+
+        film_run = a.run in OW.film_names()
+    except Exception:
+        film_run = False
+    if film_run:
+        env.warn("film_run",
+                 f"«{a.run}» — прогін плівки: з неї вже забирали справи, і його "
+                 f"сторінки, які читають справи, сховані. Прив'язка до ключа {got['key']} "
+                 f"не робить його справою — для справи розкладіть плівку "
+                 f"(nysh cases split)")
     if not a.why:
         env.warn("no_reason",
                  "підстава не записана — через півроку буде видно прив'язку, "
@@ -3611,6 +3632,16 @@ class CasesSplitArgs(BaseModel):
         description="копіювати кадри, якщо жорстке посилання не створюється (інший "
                     "том): місце на диску подвоїться")
     undo: bool = Field(default=False, description="зняти розбивку цієї теки")
+    add_part: str = Field(
+        default="",
+        description="додати до плівки (розкладеної чи ні) ОДНУ частину «<справа>=<перший "
+                    "файл>..<останній файл>»: текст плівки цих кадрів — під ключ справи, "
+                    "яку читано деінде (крок Б обліку власників, `align` у reels.json); "
+                    "старі частини не чіпаються")
+    undo_part: str = Field(
+        default="",
+        description="зняти ЛИШЕ додану (add_part) частину — ключ чи номер справи; старі "
+                    "частини й решта «-» лишаються як були")
     rebuild: bool = Field(
         default=True,
         description="перебудувати каталог справ після розбивки чи її зняття; false — "
@@ -3630,7 +3661,8 @@ def cases_split(a: CasesSplitArgs) -> Envelope:
     покладений під сусідню справу, гірший за збірну теку.
 
     Нічого не видаляється: теки частин — жорсткі посилання на ті самі файли,
-    стара тека й старий прогін лишаються з позначкою. Зняти — `undo`.
+    стара тека лишається з позначкою `split_into`, а прогін плівки — живим на
+    кадрах, яких не забрала жодна справа (`cases owners`). Зняти — `undo`.
     """
     from nyshporka.cases import split as SPL
     from nyshporka.core.workspace import workspace
@@ -3640,6 +3672,22 @@ def cases_split(a: CasesSplitArgs) -> Envelope:
             # `--dry-run` важить і тут: проба зняття не знімає (04.11.2026 знімала)
             return ok(SPL.undo_plan(a.case_dir) if a.dry_run
                       else SPL.undo(a.case_dir, rebuild=a.rebuild))
+        if a.undo_part:
+            return ok(SPL.undo_part(a.case_dir, a.undo_part, dry_run=a.dry_run,
+                                    rebuild=a.rebuild))
+        if a.add_part:
+            spec = SPL.parse_part(a.add_part)
+            pl = SPL.add_plan(a.case_dir, spec)
+            if a.dry_run:
+                env = ok({**pl.as_json(workspace().hub), "dry_run": True, "add_part": True})
+                for code, text in pl.warnings:
+                    env.warn(code, text)
+                return env
+            got = SPL.add_part(a.case_dir, spec, copy=a.copy_frames, rebuild=a.rebuild)
+            env = ok(got)
+            for code, text in pl.warnings:
+                env.warn(code, text)
+            return env
         specs = ([SPL.parse_part(p) for p in a.parts] if a.parts
                  else SPL.load_map(a.map_file) if a.map_file else [])
         rest = SPL.rest_only(a.case_dir, specs, dry_run=a.dry_run)
@@ -3823,7 +3871,7 @@ def cases_join(a: CasesJoinArgs) -> Envelope:
         pieces = [J.parse_piece(p) for p in a.parts]
         ys = parse_years(a.years) if a.years.strip() else []
         if a.dry_run:
-            rows = J.plan(a.dest, pieces)
+            rows = J.plan(a.dest, pieces, shifra=a.shifra)
             return ok({"dest": a.dest, "frames": len(rows), "dry_run": True,
                        "first": rows[0]["dst"], "last": rows[-1]["dst"]})
         got = J.join(a.dest, pieces, copy=a.copy_frames, shifra=a.shifra, title=a.title,
@@ -3836,9 +3884,96 @@ def cases_join(a: CasesJoinArgs) -> Envelope:
                              f"--one-case, далі nysh cases build")
     for run in got.get("voices_skipped") or []:
         env.warn("voice_skipped", f"голос «{run}» є не в усіх частинах — у справу не зведено")
+    for text in got.get("warnings") or []:
+        env.warn("same_case_reading", text)
     for note in (got.get("index") or {}).get("notes") or []:
         env.warn("index", note)
     return env
+
+
+class CasesOwnersArgs(BaseModel):
+    audit: bool = Field(default=False, description="звіт: хто читає кожен кадр котушок "
+                                                   "(типова дія, коли інших не названо)")
+    sync: bool = Field(default=False, description="перевести облік на власників: зняти "
+                                                  "застарілий superseded, переписати прогони "
+                                                  "плівок у стор лише живими сторінками")
+    all: bool = Field(default=False, description="для --sync: усі котушки (без --reel/--series)")
+    reel: str = Field(default="", description="лише ця котушка: DGS (9 цифр), MF (7 цифр) "
+                                              "або тека котушки")
+    series: str = Field(default="", description="лише котушки, чиї теки чи шифри містять "
+                                                "цей фонд/опис («ANRM 211-3», «anrm_211»)")
+    drop_run: str = Field(default="", description="прибрати прогін плівки з диска й стору — "
+                                                  "лише коли всі його сторінки несуть справи")
+    declare: str = Field(default="", description="файл декларацій JSON: дзеркала MF↔DGS і "
+                                                 "покриття рівня справи (reels.json)")
+    with_gap_readers: bool = Field(
+        default=False, description="для --sync: не пропускати котушки, де шифра проміжку веде до "
+                                   "читання справи деінде без декларації coverage (дубль)")
+    with_same_key: bool = Field(
+        default=False, description="для --sync: знімати superseded і з тек, під чиїм ключем є "
+                                   "живе читання в іншій теці не на цій котушці")
+    exclude_reels: list[str] = Field(
+        default_factory=list, description="для --sync: котушки (DGS, MF чи тека), яких не "
+                                          "чіпати зовсім, поки не вирішено їхні дані")
+    dry_run: bool = Field(default=False, description="лише показати, що буде зроблено")
+    baseline: bool = Field(
+        default=False, description="для аудиту всіх котушок: прийняти його класи базою "
+                                   "червоного рядка cases build (далі — лише приріст понад неї)")
+
+    def only_shows(self) -> bool:
+        """Аудит (жодної дії) даних не міняє: пульс простору не б'ється."""
+        return not (self.sync or self.drop_run or self.declare)
+
+
+@op("cases.owners", summary="Власники кадрів котушок: хто з читань кадру живе в пошуку",
+    args=CasesOwnersArgs, mutates=True, long=True,
+    skill="take-delivery",
+    when="дублі чи кадри без читання після розкладок; дзеркала MF↔DGS; зняти прогін плівки")
+def cases_owners(a: CasesOwnersArgs) -> Envelope:
+    """Облік власника кадру (`cases.owners`): читання справи живе завжди,
+    читання плівки — лише там, де справи цього кадру немає.
+
+    🔴 Порядок переходу живого простору: `--audit` → `--declare` (дзеркала) →
+    `--sync --dry-run` → `--sync --all`. Без декларацій `--sync` поверне в пошук
+    читання MF поруч із DGS.
+    """
+    from nyshporka.cases import owners as OW
+
+    acts = [n for n, on in (("sync", a.sync), ("drop_run", bool(a.drop_run)),
+                            ("declare", bool(a.declare))) if on]
+    if len(acts) > 1:
+        return fail("одна дія за раз: --sync, --drop-run або --declare")
+    try:
+        if a.declare:
+            return ok(OW.declare(a.declare, dry_run=a.dry_run))
+        if a.drop_run:
+            return ok(OW.drop_run(a.drop_run, dry_run=a.dry_run))
+        if a.sync:
+            if not (a.all or a.reel or a.series):
+                return fail("назвіть, що переводити: --reel, --series або --all")
+            got = OW.sync(reel=a.reel, series=a.series, dry_run=a.dry_run,
+                          with_gap_readers=a.with_gap_readers, with_same_key=a.with_same_key,
+                          exclude_reels=a.exclude_reels)
+            env = ok(got)
+            for g in got["held_gap"][:10]:
+                env.warn("held_gap", f"{g['reel']} → {g['key']}: {g['frames']} кадрів, читач "
+                                     f"{', '.join(g['readers'][:3])} — пропущено: немає "
+                                     f"декларації coverage (--with-gap-readers — обхід)")
+            for h in got["held_same_key"][:10]:
+                env.warn("held_same_key", f"{h['dir']} ({h['run']}): {h['frames']} кадрів — "
+                                          f"під тим самим ключем {h['key']} є живе читання "
+                                          f"в іншій теці ({', '.join(h['readers'][:3])}): "
+                                          f"та сама справа з іншої зйомки або інші сторінки "
+                                          f"під тим самим номером — звірити; пропущено "
+                                          f"(--with-same-key — обхід)")
+            more = max(0, len(got["held_gap"]) - 10) + max(0, len(got["held_same_key"]) - 10)
+            if more:
+                env.warn("held_more", f"ще утримано {more} — повний перелік: --json "
+                                      f"(held_gap, held_same_key, held)")
+            return env
+        return ok(OW.audit(reel=a.reel, series=a.series, baseline=a.baseline))
+    except OW.OwnersError as exc:
+        return fail(str(exc))
 
 
 class CasesBatchArgs(BaseModel):
