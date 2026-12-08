@@ -2680,6 +2680,60 @@ def test_add_part_starsha_vyrizka_obkhodu_khovaietsia(space: Path) -> None:
     assert not (OW.hidden(new) or set())
 
 
+def test_add_part_osvizhuie_chastynu_tiiei_zh_plivky(space: Path) -> None:
+    """Освіження (ф.205, 08.12): плівку розкладено на частини БЕЗ тексту, частину
+    прочитано окремо (v28), пізніше плівку прочитано новішою (v31). Справа вже серед
+    частин плівки, але її читання старше — нова тека `…_f<котушка>` лягає поряд,
+    стара ховається змаганням; `--undo-part` знімає нову, ключ лишається в
+    `split_into` (там стоїть стара частина)."""
+    from nyshporka.cases import split as SPL
+
+    film = frames(space, "anrm_134/film-005783051", 4)
+    _side(film, dgs="005783051", shifra="ANRM 134-2-film005783051")
+    _fresh()
+    SPL.split(film, [("448", "0001.jpg", "0002.jpg"), ("447", "0003.jpg", "0004.jpg")],
+              rebuild=False)
+    old = space / "data/raw/anrm_134/op2-spr-448"
+    assert old.is_dir()
+    _run(space, "op2-spr-448", old, _names(2), key=K448, model="pysar_cyr_v28.pt",
+         updated="2026-10-25")
+    _run(space, "f51", film, _names(4))
+    for run, k in (("op2-spr-448", 3), ("f51", 5)):
+        for n in range(1, k):
+            _txt(space, run, f"{n:04d}", 10)
+    _fresh()
+    assert OW.hidden("f51") == {"0001", "0002"}       # плівку ховає частина v28
+    pl = SPL.add_plan(film, ("448", "0001.jpg", "0002.jpg"))
+    new = pl.parts[0].runs["f51"]
+    assert pl.parts[0].dir is not None and pl.parts[0].dir.name == "op2-spr-448_f005783051"
+    SPL.add_part(film, ("448", "0001.jpg", "0002.jpg"), rebuild=False)
+    _fresh()
+    assert OW.hidden("op2-spr-448") == {"0001", "0002"}
+    assert not (OW.hidden(new) or set())
+    SPL.undo_part(film, K448, rebuild=False)
+    _fresh()
+    assert not (space / "reports/htr" / new).exists()
+    assert not (OW.hidden("op2-spr-448") or set())
+    side = json.loads((film / "_source.json").read_text(encoding="utf-8"))
+    assert K448 in side["split_into"]
+
+
+def test_add_part_tsia_sama_chastyna_bez_starshoho_vidmova(space: Path) -> None:
+    """Справа серед частин, а читання частини НЕ старше (v31 = v31) — відмова, як була."""
+    from nyshporka.cases import split as SPL
+
+    film = frames(space, "anrm_134/film-005783051", 4)
+    _side(film, dgs="005783051", shifra="ANRM 134-2-film005783051")
+    _fresh()
+    SPL.split(film, [("448", "0001.jpg", "0002.jpg"), ("447", "0003.jpg", "0004.jpg")],
+              rebuild=False)
+    _run(space, "op2-spr-448", space / "data/raw/anrm_134/op2-spr-448", _names(2), key=K448)
+    _run(space, "f51", film, _names(4))
+    _fresh()
+    with pytest.raises(SPL.SplitError):
+        SPL.add_plan(film, ("448", "0001.jpg", "0002.jpg"))
+
+
 def test_add_part_rivna_versiia_vidmova(space: Path) -> None:
     """Та сама версія — той самий текст двічі: відмова, як до варіанта «А»."""
     from nyshporka.cases import split as SPL

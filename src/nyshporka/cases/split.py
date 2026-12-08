@@ -641,17 +641,26 @@ def add_plan(case_dir: str | Path, spec: tuple[str, str, str]) -> Plan:
     sh = _shifra_of(what, _base_shifra(meta))
     p = Part(spr=sh.spr, first=first, last=last, names=names[a:b + 1], pos=(a + 1, b + 1),
              shifra=sh.as_text(), key=str(L._mk_key(sh.repo, sh.fond, sh.spr, sh.opys) or ""))
-    if p.key in [str(k) for k in meta.get("split_into") or []]:
-        raise SplitError(f"справа {p.key} уже серед частин цієї теки (split_into) — "
-                         f"другу частину того самого ключа не додаю")
+    # Справа вже серед частин цієї теки: друга частина того самого ключа — лише
+    # освіження старшого читання (нижче, `_not_older_claimant`), інакше відмова.
+    refresh = p.key in [str(k) for k in meta.get("split_into") or []]
     pl = Plan(case_dir=d, frames_dir=frames_dir, names=names, parts=[p],
               old_key=_old_key(d, meta), runs=[], remote=remote)
     canon = take.case_dir_for(sh.repo, sh.fond, sh.spr, "", sh.opys or "")
     dgs = str(meta.get("dgs") or "").strip()
     cands = [canon] + ([canon.with_name(f"{canon.name}_f{dgs}")] if dgs else [])
+    # Освіження: теки частин журналу під цим ключем — старше читання, не «наша» тека
+    olds: set[Path] = set()
+    if refresh:
+        from nyshporka.core.workspace import workspace as _ws
+
+        hub = _ws().hub
+        for e in _read_journal(_case_of(case_dir) / JOURNAL).get("parts") or []:
+            if str(e.get("key") or "") == p.key and e.get("dir"):
+                olds.add((hub / str(e["dir"])).resolve())
     for c in cands:
         p.dir = c
-        if c.resolve() in (d.resolve(), frames_dir.resolve()):
+        if c.resolve() in (d.resolve(), frames_dir.resolve(), *olds):
             continue
         if not c.is_dir() or _ours(p, pl):
             break
@@ -675,6 +684,9 @@ def add_plan(case_dir: str | Path, spec: tuple[str, str, str]) -> Plan:
     pl.runs = sorted(allruns)
     bases = sorted(n for n in allruns
                    if not any(n != o and n.startswith(o + "-") for o in allruns))
+    if refresh and not have:
+        raise SplitError(f"справа {p.key} уже серед частин цієї теки (split_into) — "
+                         f"другу частину того самого ключа не додаю")
     if have:
         why = _not_older_claimant(have, allruns)
         if why:
@@ -982,7 +994,9 @@ def undo_part(case_dir: str | Path, what: str, *, dry_run: bool = False,
     passport = d / "_source.json"
     meta = _read_json(passport)
     key = str(e.get("key") or "")
-    meta["split_into"] = [k for k in meta.get("split_into") or [] if str(k) != key]
+    if not any(str(x.get("key") or "") == key for x in left):
+        # ключ лишається, поки під ним стоїть інша частина (освіжена — старша)
+        meta["split_into"] = [k for k in meta.get("split_into") or [] if str(k) != key]
     _write_json(passport, meta)
     from nyshporka.cases import owners as OW
 
