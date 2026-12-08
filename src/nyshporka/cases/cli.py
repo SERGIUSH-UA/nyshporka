@@ -76,10 +76,40 @@ def print_owners(h: dict[str, Any]) -> None:
         console.print(f"[err]🔴 журнали розбивки й склейки обіцяють прогони, яких на диску "
                       f"немає: {h['journal_runs_missing']} (напр. {ex}) — "
                       f"nysh cases owners --audit[/err]")
+    if h.get("audit") in ("stale", "none"):
+        when = f" (останній — {h['audit_at'][:16]})" if h.get("audit_at") else ""
+        what = ("аудиту власників кадрів ще не було" if h["audit"] == "none" else
+                f"аудит власників кадрів про іншу епоху{when}: відтоді змінився набір "
+                f"прогонів плівок чи заяв кадрів")
+        console.print(f"[err]🔴 {what} — дублів і тексту без живого читання не видно. "
+                      f"nysh cases owners --audit[/err]")
     if h.get("sprava_sprava_pairs"):
         console.print(f"[err]🔴 дві справи на тих самих кадрах: {h['sprava_sprava_pairs']} пар — "
                       f"хіт іде двічі під двома шифрами; вирішує людина "
                       f"(nysh cases owners --audit)[/err]")
+    if h.get("baseline_at"):
+        # база прийнята: червоний — лише приріст понад неї
+        if h.get("dva_plius_new") or h.get("zhodnoho_new"):
+            console.print(f"[err]🔴 аудит власників понад базу ({h['baseline_at'][:10]}): дублів "
+                          f"(кадр, родина) +{h.get('dva_plius_new', 0)} (усього "
+                          f"{h.get('dva_plius', 0)}), тексту без живого читання "
+                          f"+{h.get('zhodnoho_new', 0)} (усього {h.get('zhodnoho_tekst_ye', 0)}) "
+                          f"— nysh cases owners --audit[/err]")
+    elif h.get("dva_plius") or h.get("zhodnoho_tekst_ye"):
+        console.print(f"[warn]⚠ з останнього аудиту власників: дублів (кадр, родина) "
+                      f"{h.get('dva_plius', 0)}, тексту без живого читання "
+                      f"{h.get('zhodnoho_tekst_ye', 0)}; бази немає — прийняти це як відомий "
+                      f"стан: nysh cases owners --audit --baseline[/warn]")
+    if h.get("chytach_poza_tablytsi"):
+        console.print(f"[muted]читач поза таблицею align (кадр, родина): "
+                      f"{h['chytach_poza_tablytsi']} — сторінку частини сховано, яка сторінка "
+                      f"читача несе кадр, не зіставлено[/muted]")
+    if h.get("gap_new"):
+        ex = ", ".join(h.get("gap_new_examples") or [])
+        console.print(f"[err]🔴 нові пари з іншої зйомки без декларації: {h['gap_new']} "
+                      f"(котушка ↔ справа, напр. {ex}) — шифра проміжку веде до читання "
+                      f"справи деінде, кадри можуть шукатись двічі. nysh cases owners "
+                      f"--audit, рішення — --declare[/err]")
     if h.get("legacy_superseded"):
         console.print(f"[warn]⚠ застарілий superseded на {h['legacy_superseded']} прогонах "
                       f"плівок — перехід: nysh cases owners --audit → --declare → "

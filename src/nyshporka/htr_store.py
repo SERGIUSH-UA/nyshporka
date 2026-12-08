@@ -901,6 +901,7 @@ def _mark_film(rows: list[dict[str, Any]], *, all_runs: bool) -> list[dict[str, 
 
         stamps = {name: f"{ms.st_mtime_ns:x}-{ms.st_size:x}" for name, ms in _scan()[1]}
         hid = OW.hidden_bulk([str(r.get("name") or "") for r in rows], stamps)
+        repl = OW.replaced_bulk([str(r.get("name") or "") for r in rows], stamps)
         film = OW.film_names()
     except Exception:
         return rows
@@ -919,6 +920,10 @@ def _mark_film(rows: list[dict[str, Any]], *, all_runs: bool) -> list[dict[str, 
         r["pages_all"] = total
         r["pages_live"] = live
         r["pages_done"] = live
+        # крок Б: сховане таблицею `align` заміняє жива сторінка під тим самим
+        # ключем — для знаменника справи ці сторінки прочесано (`unique_pages`)
+        if repl.get(str(r.get("name") or "")):
+            r["pages_cover"] = live + repl[str(r.get("name") or "")]
         if live <= 0 and not all_runs:
             continue
         out.append(r)
@@ -1312,7 +1317,12 @@ def unique_pages(rows: list[dict[str, Any]]) -> int:
         if not key:
             case_dir = (r.get("case_dir") or "").strip()
             key = f"dir:{case_dir}" if case_dir else f"run:{r.get('name')}"
-        groups[key] = max(groups.get(key, 0), int(r.get("pages_done") or 0))
+        # `pages_cover` — живі сторінки плюс сховані таблицею `align` (їх заміняє
+        # жива сторінка іншого прогону того самого ключа на тому самому кадрі):
+        # інакше читач, частину якого замінила новіша частина, тягнув би
+        # знаменник справи вниз, хоч прочесано не менше
+        n = int(r.get("pages_cover") or r.get("pages_done") or 0)
+        groups[key] = max(groups.get(key, 0), n)
     return sum(groups.values())
 
 

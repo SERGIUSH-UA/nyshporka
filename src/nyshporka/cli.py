@@ -2592,6 +2592,9 @@ def cases_owners_cmd(
         [], "--exclude-reel",
         help="для --sync: котушка (DGS), якої не чіпати; можна повторювати"),
     dry: bool = typer.Option(False, "--dry-run", help="лише показати, що буде зроблено"),
+    baseline: bool = typer.Option(
+        False, "--baseline",
+        help="з --audit: прийняти його класи базою червоного рядка cases build"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
     """Власники кадрів котушок: читання справи живе завжди, читання плівки —
@@ -2607,7 +2610,8 @@ def cases_owners_cmd(
     env = O.call("cases.owners", {"audit": audit, "sync": sync, "all": all_, "reel": reel,
                                   "series": series, "drop_run": drop_run, "declare": declare,
                                   "with_gap_readers": with_gap, "with_same_key": with_same,
-                                  "exclude_reels": exclude_reel, "dry_run": dry})
+                                  "exclude_reels": exclude_reel, "dry_run": dry,
+                                  "baseline": baseline})
     if answer(env, as_json):
         return
     d = env.data or {}
@@ -2676,6 +2680,14 @@ def cases_split_cmd(
     copy: bool = typer.Option(False, "--copy",
                               help="копіювати кадри, якщо жорстке посилання не створюється"),
     undo: bool = typer.Option(False, "--undo", help="зняти розбивку цієї теки"),
+    add_part: str = typer.Option(
+        "", "--add-part",
+        help="додати ОДНУ частину «<справа>=<перший>..<останній>» до плівки (розкладеної чи "
+             "ні): текст плівки цих кадрів — під ключ справи, читаної деінде (align)"),
+    undo_part: str = typer.Option(
+        "", "--undo-part",
+        help="зняти лише додану --add-part частину (ключ чи номер справи); стара "
+             "розбивка лишається"),
     no_rebuild: bool = typer.Option(
         False, "--no-rebuild",
         help="не перебудовувати каталог справ (пачка тек: один nysh cases build у кінці)"),
@@ -2693,10 +2705,20 @@ def cases_split_cmd(
 
     env = O.call("cases.split", {"case_dir": case_dir, "parts": part, "map_file": map_file,
                                  "dry_run": dry, "copy_frames": copy, "undo": undo,
+                                 "add_part": add_part, "undo_part": undo_part,
                                  "rebuild": not no_rebuild})
     if answer(env, as_json):
         return
     d = env.data or {}
+    if undo_part and not undo:
+        tail = " · проба, нічого не змінено" if d.get("dry_run") else ""
+        console.print(f"додану частину {_e(str(d.get('undo_part')))} знято з "
+                      f"{_e(str(d.get('case_dir')))} · прогонів: "
+                      f"{len(d.get('runs_removed') or d.get('runs') or [])}{tail}")
+        for row in d.get("kept") or []:
+            console.print(f"  [warn]{_e(row)}[/warn]")
+        notes(env)
+        return
     if undo:
         if d.get("dry_run"):
             console.print(f"проба, нічого не змінено: зняття розбивки {_e(str(d.get('case_dir')))} "

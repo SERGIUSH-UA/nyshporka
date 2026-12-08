@@ -3632,6 +3632,16 @@ class CasesSplitArgs(BaseModel):
         description="копіювати кадри, якщо жорстке посилання не створюється (інший "
                     "том): місце на диску подвоїться")
     undo: bool = Field(default=False, description="зняти розбивку цієї теки")
+    add_part: str = Field(
+        default="",
+        description="додати до плівки (розкладеної чи ні) ОДНУ частину «<справа>=<перший "
+                    "файл>..<останній файл>»: текст плівки цих кадрів — під ключ справи, "
+                    "яку читано деінде (крок Б обліку власників, `align` у reels.json); "
+                    "старі частини не чіпаються")
+    undo_part: str = Field(
+        default="",
+        description="зняти ЛИШЕ додану (add_part) частину — ключ чи номер справи; старі "
+                    "частини й решта «-» лишаються як були")
     rebuild: bool = Field(
         default=True,
         description="перебудувати каталог справ після розбивки чи її зняття; false — "
@@ -3662,6 +3672,22 @@ def cases_split(a: CasesSplitArgs) -> Envelope:
             # `--dry-run` важить і тут: проба зняття не знімає (04.11.2026 знімала)
             return ok(SPL.undo_plan(a.case_dir) if a.dry_run
                       else SPL.undo(a.case_dir, rebuild=a.rebuild))
+        if a.undo_part:
+            return ok(SPL.undo_part(a.case_dir, a.undo_part, dry_run=a.dry_run,
+                                    rebuild=a.rebuild))
+        if a.add_part:
+            spec = SPL.parse_part(a.add_part)
+            pl = SPL.add_plan(a.case_dir, spec)
+            if a.dry_run:
+                env = ok({**pl.as_json(workspace().hub), "dry_run": True, "add_part": True})
+                for code, text in pl.warnings:
+                    env.warn(code, text)
+                return env
+            got = SPL.add_part(a.case_dir, spec, copy=a.copy_frames, rebuild=a.rebuild)
+            env = ok(got)
+            for code, text in pl.warnings:
+                env.warn(code, text)
+            return env
         specs = ([SPL.parse_part(p) for p in a.parts] if a.parts
                  else SPL.load_map(a.map_file) if a.map_file else [])
         rest = SPL.rest_only(a.case_dir, specs, dry_run=a.dry_run)
@@ -3890,6 +3916,9 @@ class CasesOwnersArgs(BaseModel):
         default_factory=list, description="для --sync: котушки (DGS, MF чи тека), яких не "
                                           "чіпати зовсім, поки не вирішено їхні дані")
     dry_run: bool = Field(default=False, description="лише показати, що буде зроблено")
+    baseline: bool = Field(
+        default=False, description="для аудиту всіх котушок: прийняти його класи базою "
+                                   "червоного рядка cases build (далі — лише приріст понад неї)")
 
     def only_shows(self) -> bool:
         """Аудит (жодної дії) даних не міняє: пульс простору не б'ється."""
@@ -3942,7 +3971,7 @@ def cases_owners(a: CasesOwnersArgs) -> Envelope:
                 env.warn("held_more", f"ще утримано {more} — повний перелік: --json "
                                       f"(held_gap, held_same_key, held)")
             return env
-        return ok(OW.audit(reel=a.reel, series=a.series))
+        return ok(OW.audit(reel=a.reel, series=a.series, baseline=a.baseline))
     except OW.OwnersError as exc:
         return fail(str(exc))
 
