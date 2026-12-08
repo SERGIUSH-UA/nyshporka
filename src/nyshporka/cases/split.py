@@ -689,6 +689,9 @@ def add_plan(case_dir: str | Path, spec: tuple[str, str, str]) -> Plan:
                          f"другу частину того самого ключа не додаю")
     if have:
         why = _not_older_claimant(have, allruns)
+        if why and refresh:
+            raise SplitError(f"справа {p.key} уже серед частин цієї теки (split_into) — "
+                             f"другу частину того самого ключа не додаю: {why}")
         if why:
             raise SplitError(f"кадри вже заявляє тека справи під тим самим ключем {p.key}: "
                              f"{why} — друга частина дала б той самий текст двічі. Якщо її "
