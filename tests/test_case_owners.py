@@ -908,6 +908,74 @@ def test_shyfra_zahlushka_tsiloi_plivky_tse_plivka(space: Path, plivka: Path) ->
     assert env.data["classes"]["sprava_sprava"] == 0
 
 
+def _dosylka(space: Path, spr: str, names: list[str], *, model: str = "pysar_cyr_v31.pt",
+             run: str = "") -> Path:
+    """Досилка котушки 005601612 з шифрою справи `spr` (тека поза розкладкою)."""
+    d = frames(space, f"sektor/fuz-{spr}-{run or 'a'}", 0)
+    for n in names:
+        (d / n).write_bytes(b"x")
+    _side(d, dgs="005601612", shifra=f"ANRM 211-3-{spr}")
+    _run(space, run or f"sektor-{spr}", d, names, model=model, key=f"ANRM/211/3/{spr}")
+    return d
+
+
+def test_dvi_teky_odniiei_spravy_lyshaie_odne_chytannia(space: Path, plivka: Path) -> None:
+    """Аудит 08.12: вирізка обходу (`sektor_fuz1831`) і частина розкладки тієї
+    самої справи читають ті самі кадри тією самою лінією — у пошуку один текст.
+    Рівні версії: лишається частина (заява), досилка поступається там, де
+    частина не бідніша; кадр, якого частина не читала, живе в досилці."""
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    _dosylka(space, "50", ["0002.jpg", "0003.jpg"])
+    _fresh()
+    assert OW.hidden("sektor-50") == {"0002"}
+    assert OW.hidden("op3-spr-50") == frozenset()
+    from nyshporka import ops as O
+
+    env = O.call("cases.owners", {"audit": True})
+    assert env.ok, env.error
+    assert env.data["classes"]["sprava_sprava"] == 0
+
+
+def test_dvi_teky_odniiei_spravy_novisha_versiia_peremahaie(space: Path,
+                                                           plivka: Path) -> None:
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    _dosylka(space, "50", ["0002.jpg"], model="pysar_cyr_v32.pt")
+    for run in ("op3-spr-50", "sektor-50"):
+        (space / f"reports/htr/{run}/0002.txt").write_text("Іоаннъ Петровъ", encoding="utf-8")
+    _fresh()
+    assert OW.hidden("op3-spr-50") == {"0002"}
+    assert OW.hidden("sektor-50") == frozenset()
+
+
+def test_dvi_teky_odniiei_spravy_zakhyst_i_bidnisha(space: Path, plivka: Path) -> None:
+    """Не ховається: сторінка з записом сховища сторінок; сторінка, яку
+    переможець покриває біднішим текстом; інша лінія моделі (голос)."""
+    _part(space, plivka, "50", "0001.jpg", "0004.jpg",
+          read=["0001.jpg", "0002.jpg", "0003.jpg"])
+    _dosylka(space, "50", ["0002.jpg", "0003.jpg", "0004.jpg"])
+    _dosylka(space, "50", ["0001.jpg"], model="pysar_cyr_v31.pt+diak_v16", run="sektor-50-diak_v16")
+    # 0002 — запис сховища сторінок справи; 0003 частини — бідна
+    pf = OW._pagestore_file("ANRM/211/3/50")
+    pf.parent.mkdir(parents=True, exist_ok=True)
+    pf.write_text(json.dumps({"key": "ANRM/211/3/50", "pages": {"0002.jpg": {}}}),
+                  encoding="utf-8")
+    (space / "reports/htr/sektor-50/0003.txt").write_text(
+        "Іоаннъ Петровъ сынъ Василія крестьянина села Фузовки", encoding="utf-8")
+    _fresh()
+    assert OW.hidden("sektor-50") == frozenset()
+    assert OW.hidden("sektor-50-diak_v16") == frozenset()
+
+
+def test_rizni_spravy_na_odnomu_kadri_ne_khovaiutsia(space: Path, plivka: Path) -> None:
+    """Різні ключі на тому самому кадрі — спір, чия сторінка: не ховається,
+    лишається парою «справа + справа» аудиту."""
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    _dosylka(space, "51", ["0002.jpg"])
+    _fresh()
+    assert OW.hidden("sektor-51") is None
+    assert OW.hidden("op3-spr-50") is None
+
+
 def test_zaiava_kadru_lyshe_storinka_z_tekstom(space: Path, plivka: Path) -> None:
     """Рецензія 2, N3: прогін справи, що впав на сторінці, лишає її в меті без
     тексту — така сторінка не ховає непорожню сторінку плівки."""

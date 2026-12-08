@@ -96,7 +96,8 @@ _FILM_SHIFRA = re.compile(r"-film\s*\d{6,}", re.IGNORECASE)
 #: файла сховища сторінок (`file:`), лік замін (`replaced`).
 #: 6 — `align` + `prefer: reader`: частина поступається читачеві поза таблицею
 #: й там, де не доведена (рецензія кроку Б, 08.12).
-LIVE_VERSION = 6
+#: 7 — дві справи на тих самих кадрах: лишається одне читання лінії (аудит 08.12).
+LIVE_VERSION = 7
 #: Глибина обходу `data/raw`: `bess_early/anrm_88/film-…`, `anrm/f205_films/…`.
 DEPTH = 3
 
@@ -1240,6 +1241,8 @@ class Runs:
     marker: Any
     #: прогін → котушки записів `align`, де він читач (R) чи частина під ключем (P)
     align_roles: dict[str, set[str]] | None = None
+    #: теки справ, що мають на котушці іншу теку тієї самої справи (`_contested`)
+    contested: set[str] | None = None
 
 
 _RUNS: Runs | None = None
@@ -1351,6 +1354,9 @@ class _Reel:
     #: крок Б: (кадр, родина) проміжку запису поза таблицею, де є сторінка частини,
     #: а читач має родину (декларацією він читає й цей кадр) → чи сховано частину
     align_off: dict[tuple[Any, str], bool] = field(default_factory=dict)
+    #: дві справи на тих самих кадрах: сховані сторінки (прогін, основа) того, хто
+    #: поступився (`_case_contest`)
+    case_hide: set[tuple[str, str]] = field(default_factory=set)
 
 
 def _updated_ts(info: RunInfo) -> str:
@@ -1377,6 +1383,7 @@ def _compute_reel(reel: str, idx: Index, rs: Runs) -> _Reel:
                 out.case_runs.setdefault(rf[1], []).append((run, stem_of(page)))
                 for v in info.families:
                     out.cover_by.setdefault((rf[1], v), set()).add(c)
+    out.case_hide = _case_contest(out, idx, rs)
     # покриття рівня справи — лише декларацією (D2)
     if reel.startswith("DGS:"):
         for c in idx.reels.get("coverage") or []:
@@ -1431,6 +1438,96 @@ def _compute_reel(reel: str, idx: Index, rs: Runs) -> _Reel:
                     if cur is None or rank < cur:
                         out.film[(rf[1], v)] = rank
     return out
+
+
+def _contest_rank(run: str, idx: Index, rs: Runs) -> tuple[Any, ...]:
+    """Порядок «хто лишається» серед читань однієї лінії з різних тек справ:
+    новіша версія; за рівних — тека із заявою (`split_from`/`join_from`) над
+    досилкою котушки; далі повніше читання (сторінок прогону); далі ім'я."""
+    info = rs.by_name[run]
+    kind = (idx.folders.get(info.folder or "") or {}).get("kind")
+    return (info.voice[1] or -1, 1 if kind == KIND_CASE else 0, len(_pages(run)), run)
+
+
+def _case_contest(r: _Reel, idx: Index, rs: Runs) -> set[tuple[str, str]]:
+    """Дві й більше тек ОДНІЄЇ справи (той самий ключ) читають той самий кадр
+    котушки тією самою лінією моделі (аудит 08.12: вирізки обходу Фузовки
+    `sektor_fuz1831` поруч зі справами, розкладеними з плівки; двійники
+    `…-joined`; дві теки справи ЦДІАК): у пошуку лишається одне читання
+    (`_contest_rank`), решта ховаються.
+
+    Різні ключі на одному кадрі — спір, ЧИЯ це сторінка: тут не вирішується,
+    аудит лишає його парою «справа + справа» для виправлення даних.
+
+    🔴 Не ховається: сторінка, про яку щось знає сховище сторінок її справи
+    (`_protected`); сторінка, якої переможець не покриває не біднішою
+    (`NOT_POORER`); читання з нерозібраною версією; частина, з якої кадри
+    забрала склейка (її розводить правило склейки). Різні лінії однієї родини
+    (Писар x18 і cyr — голоси за рішенням 18.11) не змагаються."""
+    hide: set[tuple[str, str]] = set()
+    prot_of: dict[str, set[str]] = {}
+    joined: dict[str, bool] = {}
+    for _f, crs in r.case_runs.items():
+        if len({rs.by_name[n].folder for n, _st in crs}) < 2:
+            continue
+        by_line: dict[str, list[tuple[str, str]]] = {}
+        for n, st in crs:
+            info = rs.by_name[n]
+            fol = info.folder or ""
+            if fol not in joined:
+                joined[fol] = is_joined_case(idx, fol)
+            if joined[fol] or not info.key:
+                continue
+            by_line.setdefault(f"{info.voice[0]}|{info.key}", []).append((n, st))
+        for ents in by_line.values():
+            if len({rs.by_name[n].folder for n, _st in ents}) < 2:
+                continue
+            if any(rs.by_name[n].voice[1] is None for n, _st in ents):
+                continue
+            win, wst = max(ents, key=lambda e: _contest_rank(e[0], idx, rs))
+            wfol = rs.by_name[win].folder
+            tw = _tokens(win, wst)
+            for n, st in ents:
+                info = rs.by_name[n]
+                if info.folder == wfol:
+                    continue
+                if info.key not in prot_of:
+                    names, (pdep, psig) = _protected(info.key)
+                    prot_of[info.key] = names
+                    r.deps[pdep] = psig
+                if st.casefold() in prot_of[info.key]:
+                    continue
+                if not not_poorer(tw, _tokens(n, st)):
+                    continue
+                hide.add((n, st))
+    return hide
+
+
+def _contested(idx: Index, rs: Runs) -> set[str]:
+    """Теки справ, що мають на котушці іншу теку з тим самим ключем справи
+    (не частину, з якої кадри забрала склейка): лише їхні прогони можуть
+    поступитися в `_case_contest`. Сестри однієї розкладки (різні ключі) сюди
+    не йдуть — інакше кожна частина кожної плівки ставала б прогоном, чиє
+    сховане рахується й кешується."""
+    if rs.contested is None:
+        got: set[str] = set()
+        for reel in list(idx.by_reel):
+            cl = _reel_claimants(idx, reel)
+            if len(cl) < 2:
+                continue
+            by_key: dict[str, set[str]] = {}
+            for c in cl:
+                if is_joined_case(idx, c):
+                    continue
+                for n in rs.by_folder.get(c, []):
+                    info = rs.by_name[n]
+                    if info.key and not info.superseded:
+                        by_key.setdefault(info.key, set()).add(c)
+            for fols in by_key.values():
+                if len(fols) >= 2:
+                    got |= fols
+        rs.contested = got
+    return rs.contested
 
 
 def _reel_folders(idx: Index, reel: str) -> list[str]:
@@ -1791,7 +1888,9 @@ def _hidden_base(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
         return None
     rec = idx.folders.get(info.folder) or {}
     joined = is_joined_case(idx, info.folder)
-    if rec.get("kind") != KIND_FILM and not joined:
+    contested = (rec.get("kind") in (KIND_CASE, KIND_REELCASE) and not joined
+                 and not info.superseded and info.folder in _contested(idx, rs))
+    if rec.get("kind") != KIND_FILM and not joined and not contested:
         return None
     reels = _run_reels(idx, info.folder)
     for reel in reels:
@@ -1811,6 +1910,11 @@ def _hidden_base(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
         stems = {stem_of(p) for p in _pages(run)} | _txt_stems(S._case_dir(run))
         return frozenset(stems), deps, set(reels)
     used = set(reels)
+    if contested:
+        # Справа, що поступилася іншій справі на тих самих кадрах (`_case_contest`).
+        for reel in reels:
+            hidden |= {st for n, st in cache[reel].case_hide if n == run}
+        return frozenset(hidden), deps, used
     if joined:
         # Читання справи, з якої кадри забрала інша справа: сторінка ховається
         # лише там, де кадр (цієї родини) несе справа, що забрала саме з неї.
@@ -2018,6 +2122,9 @@ def _hidable(idx: Index, rs: Runs) -> tuple[list[str], list[str]]:
         if (idx.folders.get(i.folder) or {}).get("kind") == KIND_FILM:
             film.append(n)
         elif is_joined_case(idx, i.folder):
+            parts.append(n)
+        elif not i.superseded and i.folder in _contested(idx, rs):
+            # дві справи на тих самих кадрах: та, що поступилась, ховає сторінки
             parts.append(n)
     # крок Б: читач і частина записів `align` — як зведена справа (ключ лишається)
     seen = set(film) | set(parts)
@@ -2685,6 +2792,10 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                     got = _hidden_of(run, idx, rs, cache)
                     hidden_of[run] = got[0] if got is not None else frozenset()
                     align_runs.add(run)
+                if run not in hidden_of and info.folder in _contested(idx, rs):
+                    got = _hidden_of(run, idx, rs, cache)
+                    hidden_of[run] = got[0] if got is not None else frozenset()
+                    part_runs.add(run)
                 live_here = stem not in hidden_of.get(run, frozenset())
                 for v in info.families:
                     k = (no, v)
