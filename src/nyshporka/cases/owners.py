@@ -2025,9 +2025,12 @@ def _hidden_base(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
             if best is None or best == rank:
                 live = True
                 break
-            if stub and not not_older(rs.by_name[best[2]].voice, info.voice):
-                # Заглушка не поступається старшій плівці тієї самої котушки:
-                # ранг плівок версії не знає (рецензія 08.12, п. 1) — живуть обидві.
+            win = rs.by_name.get(best[2])
+            if win is not None and (stub or (idx.folders.get(win.folder or "") or {}).get(
+                    "stub_film")) and not not_older(win.voice, info.voice):
+                # Заглушка не поступається старшій плівці тієї самої котушки, і
+                # плівка — старшій заглушці: ранг плівок версії не знає
+                # (рецензія 08.12, п. 1) — живуть обидві.
                 live = True
                 break
         if not live:

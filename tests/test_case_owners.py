@@ -3119,3 +3119,29 @@ def test_bind_skydaie_kesh_zmahannia(space: Path, plivka: Path) -> None:
     OW.touch("тест")
     OW.forget()
     assert stale == OW.hidden("sektor-50")
+
+
+def test_plivka_novisha_za_starshu_zahlushku_ne_khovaietsia(space: Path) -> None:
+    """Дзеркало п. 1 рецензії 08.12: звичайна плівка v31 не ховається під старшою
+    заглушкою v28, навіть коли ранг заглушки кращий."""
+    film = frames(space, "anrm_211/film-005601612", 4)
+    _side(film, dgs="005601612")
+    _run(space, "film-005601612", film, _names(4), model="pysar_cyr_v31.pt", updated="2026-12-01")
+    stub = frames(space, "bess_early/anrm_211/film-005601612", 4)
+    _side(stub, dgs="005601612", shifra="ANRM 211-3-film005601612")
+    _run(space, "be-film-005601612", stub, _names(4), model="pysar_cyr_v28.pt",
+         updated="2026-12-05")
+    _fresh()
+    assert not (OW.hidden("film-005601612") or set())
+
+
+def test_kesh_zahlushky_z_kliuchem_ne_pererakhovuietsia(space: Path, plivka: Path) -> None:
+    """Заглушка з ключем має залежності захисту (`_protected`): набір залежностей
+    кешу мусить збігатися з `_deps_only`, інакше запис щоразу невалідний."""
+    _part(space, plivka, "50", "0001.jpg", "0002.jpg", read=["0001.jpg", "0002.jpg"])
+    whole = frames(space, "bess_early/anrm_211/film-005601612", 4)
+    _side(whole, dgs="005601612", shifra="ANRM 211-3-film005601612")
+    _run(space, "be-film-005601612", whole, _names(4), model="pysar_cyr_v29.pt",
+         key="ANRM/211/3/film005601612")
+    _fresh()
+    _povtor_bez_pererakhunku(["be-film-005601612", "film-005601612", "op3-spr-50"])
