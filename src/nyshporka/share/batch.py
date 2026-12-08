@@ -59,6 +59,14 @@ CHEKATY_NAIDOVSHE = 26 * 3600.0
 #: на кожну справу (`htr_store.reuse_scan`): ~1 с на справу.
 SCAN_REUSE_SEC = 30.0
 
+#: Службове поле справи пачки: лише проба (`share push --dry-run`) — спакувати
+#: без запису й без заливки, віддати картку. У `share.pack` їде як `dry_run`.
+DRY = "_dry"
+#: `outcome` справи, яку лише спробували спакувати.
+PROBNO = "probno"
+#: Попередження проби, з якими справжнє пакування відмовить (кадрів не названо тощо).
+PACK_REFUSAL = "pack_refusal"
+
 #: На якому кроці зупинилась справа.
 PACK = "pack"
 PUBLISH = "publish"
@@ -203,12 +211,17 @@ def odna(item: Item, notes: bool = False) -> Row:
     row: Row = {"case": str(item.get("case") or ""), "ok": False, "stage": PACK,
                 "warnings": []}
     try:
-        spakovano = O.call("share.pack", {k: v for k, v in item.items() if k != REPLACE_WHY})
+        args = {k: v for k, v in item.items() if k not in (REPLACE_WHY, DRY)}
+        if item.get(DRY):
+            args["dry_run"] = True
+        spakovano = O.call("share.pack", args)
         row["warnings"] += [w.as_dict() for w in spakovano.warnings]
         if not spakovano.ok:
             row["error"] = spakovano.error
             return row
         d = spakovano.data or {}
+        if item.get(DRY):
+            return _proba(row, d)
         row["shifra"] = str(((d.get("manifest") or {}).get("case") or {}).get("shifra") or "")
         # Справа сегментами (вирізки по селах, картотека) пакується в теку, і
         # `share.publish` віддає її цілою, сегмент за сегментом.
@@ -252,12 +265,64 @@ def odna(item: Item, notes: bool = False) -> Row:
     return row
 
 
+def kartka(d: dict[str, Any]) -> dict[str, Any]:
+    """Картка справи з відповіді пробного `share.pack`: те, що людина звіряє до заливки."""
+    m = d.get("manifest") or {}
+    case = m.get("case") or {}
+    decode = m.get("decode") or {}
+    gates = d.get("gates") or {}
+    years = case.get("years") or []
+    tochky = ((d.get("karta") or {}).get("tochky") or [])
+    return {
+        "shifra": str(case.get("shifra") or ""),
+        "title": str(case.get("title") or ""),
+        "years": (f"{years[0]}–{years[-1]}" if years and years[0] != years[-1]
+                  else str(years[0]) if years else ""),
+        "frames": (m.get("frames") or {}).get("total"),
+        "pages": decode.get("pages") or m.get("pages"),
+        "partial": str(decode.get("partial") or (m.get("extra") or {}).get("partial") or ""),
+        "runs": list(d.get("runs") or []),
+        "skipped_runs": [str(x.get("run") if isinstance(x, dict) else x)
+                         for x in d.get("skipped_runs") or []],
+        "gates_passed": bool(gates.get("passed")),
+        "refusals": list(gates.get("refusals") or []),
+        "opys": [str(x.get("text") or "") for x in d.get("opys_check") or []
+                 if isinstance(x, dict)],
+        "selo": ", ".join(str(x.get("nazva") or "") for x in tochky if isinstance(x, dict)),
+    }
+
+
+def _proba(row: Row, d: dict[str, Any]) -> Row:
+    """Проба: картка замість заливки. Справа «готова», коли ворота пускають і
+    справжнє пакування не відмовить (`pack_refusal`)."""
+    k = kartka(d)
+    row.update(shifra=k["shifra"], kartka=k, outcome=PROBNO)
+    vidmova = [w for w in row["warnings"]
+               if isinstance(w, dict) and w.get("code") == PACK_REFUSAL]
+    if not k["gates_passed"]:
+        row["error"] = "ворота: " + "; ".join(str(x) for x in k["refusals"])[:300]
+    elif vidmova:
+        row["error"] = str(vidmova[0].get("text") or "пакування відмовить")
+    else:
+        row["ok"] = True
+    return row
+
+
 def riadok(row: Row, n: int, total: int) -> str:
     """Рядок ходу пачки: людина бачить кожну справу, а не мовчання на годину."""
     from nyshporka.share.upload import VZHE_Ye
 
     name = row.get("shifra") or row.get("case") or "?"
     head = f"{n}/{total} {name}"
+    if row.get("outcome") == PROBNO and row.get("ok"):
+        k = row.get("kartka") or {}
+        bits = [f"роки {k.get('years') or '—'}", f"кадри {k.get('frames') or '—'}",
+                f"голосів {len(k.get('runs') or [])}"]
+        if k.get("partial"):
+            bits.append("неповна")
+        if k.get("opys"):
+            bits.append(f"підказок опису {len(k['opys'])}")
+        return f"✓ {head} · пробно · {' · '.join(bits)} · {row.get('sec')} с"
     if row.get("ok"):
         if row.get("geometry_attached"):
             tail = f"дозалито геометрію до внеску {row.get('contribution')}"
@@ -440,6 +505,7 @@ def pidsumok(rows: list[Row]) -> dict[str, int]:
     ok = [r for r in rows if r.get("ok")]
     return {
         "viddano": sum(1 for r in ok if r.get("outcome") == VIDDANO),
+        "probno": sum(1 for r in ok if r.get("outcome") == PROBNO),
         "geometry_attached": sum(1 for r in ok if r.get("geometry_attached")),
         "vzhe_ye": sum(1 for r in ok if r.get("outcome") == VZHE_Ye
                        and not r.get("geometry_attached")),

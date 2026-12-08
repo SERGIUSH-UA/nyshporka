@@ -733,6 +733,10 @@ def push_cmd(
         help="перечитане заступає свій чинний внесок у тій самій справі, а не стає "
              "поруч (з --why)"),
     why: str = typer.Option("", "--why", help="чому заміна (з --replace-own)"),
+    dry_run: bool = typer.Option(False, "--dry-run",
+                                 help="лише проба: картка кожної справи (шифра, назва, роки, "
+                                      "кадри, голоси, ворота, підказки опису) без запису й "
+                                      "заливки — перевірка партії перед віддачею"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
     """Віддати пачку справ: кожну спакувати й залити, кілька одночасно.
@@ -744,8 +748,9 @@ def push_cmd(
     """
     from nyshporka import ops as O
 
-    _kliuch_abo_vkhid(as_json)
-    env = O.call("share.push", {"cases": list(cases or []), "ready": ready,
+    if not dry_run:
+        _kliuch_abo_vkhid(as_json)
+    env = O.call("share.push", {"cases": list(cases or []), "ready": ready, "dry_run": dry_run,
                                 "from_file": from_file, "jobs": jobs, "slots": slots,
                                 "notes": notes,
                                 "wait": wait, "private_ok": private_ok,
@@ -757,6 +762,10 @@ def push_cmd(
     if not d.get("total"):
         console.print("готових до віддачі немає ([dim]nysh share suggest[/dim] — усі "
                       "зі статусами)")
+        _notes(env)
+        return
+    if dry_run:
+        _proba_tablytsia(d)
         _notes(env)
         return
     s = d.get("summary") or {}
@@ -789,6 +798,35 @@ def push_cmd(
                       f"{_e(first)}")
     console.print("\n[dim]що справді в пулі: nysh share sync[/dim]")
     _notes(env)
+
+
+def _proba_tablytsia(d: dict[str, Any]) -> None:
+    """Таблиця карток проби: шифра · назва · роки · кадри · голоси · що не так."""
+    from rich.table import Table
+
+    tab = Table(show_lines=False, pad_edge=False)
+    for col in ("", "шифра", "назва", "роки", "кадри", "голоси", "примітки"):
+        tab.add_column(col)
+    for r in d.get("rows") or []:
+        k = r.get("kartka") or {}
+        prym = []
+        if r.get("error"):
+            prym.append(f"[bad]{_e(str(r['error']).splitlines()[0][:160])}[/bad]")
+        if k.get("partial"):
+            prym.append(f"неповна: {_e(k['partial'])}")
+        if k.get("skipped_runs"):
+            prym.append(f"без голосів: {_e(', '.join(k['skipped_runs']))}")
+        prym += [f"[warn]{_e(x)}[/warn]" for x in k.get("opys") or []]
+        tab.add_row("[ok]✓[/ok]" if r.get("ok") else "[bad]✗[/bad]",
+                    _e(k.get("shifra") or r.get("shifra") or r.get("case")),
+                    _e(k.get("title") or ""), _e(k.get("years") or "—"),
+                    _e(str(k.get("frames") or "—")),
+                    _e(", ".join(k.get("runs") or [])), "\n".join(prym))
+    console.print(tab)
+    gotovi = (d.get("summary") or {}).get("probno", 0)
+    console.print(f"готові до віддачі [bold]{gotovi}[/bold] з {d.get('total')} · "
+                  f"[dim]{d.get('sec')} с, {d.get('jobs')} одночасно · нічого не "
+                  f"записано й не залито (--dry-run)[/dim]")
 
 
 @app.command("withdraw")

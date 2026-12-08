@@ -527,3 +527,56 @@ def test_give_dlia_konsoli_to_samoe_shcho_push_i_robota(pul: Pul) -> None:
     env = O.call("share.give", {"jobs": 1, "cases": ["A/1/1", "A/1/2"]})
     assert env.ok, env.error
     assert env.data["summary"]["viddano"] == 2 and env.data["stopped"] is False
+
+
+# ── Проба пачки (`share push --dry-run`) ─────────────────────────────────────────
+# 08.12.2026: двадцять справ, перевірені петлею `share pack --dry-run`, — 9 хв, бо кожен
+# процес наново обходив корінь прогонів і збирав довідник карти (~40 с на справу при
+# ~1 с самого пакування). Пачка робить це раз на воркер і дає ту саму картку.
+
+
+def test_proba_pakuie_bez_zalyvky_i_bez_kliucha(pul: Pul, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(U, "token", lambda: "")
+    env = _push(cases=["A/1/1", "A/1/2"], dry_run=True)
+    assert env.ok, env.error
+    assert pul.sent == []
+    assert [p.get("dry_run") for p in pul.packed] == [True, True]
+    d = env.data
+    assert d["summary"]["probno"] == 2 and d["summary"]["viddano"] == 0
+    assert d["rows"][0]["kartka"]["shifra"] == "ШИФРА A/1/1"
+    assert all(r["ok"] for r in d["rows"])
+
+
+def test_proba_nazyvaie_shcho_spravzhnie_pakuvannia_vidmovyt(pul: Pul,
+                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    sprava = pul.pack
+
+    def pack(scope: str, dest: Any = None, **kw: Any) -> dict[str, Any]:
+        got = sprava(scope, dest, **kw)
+        if scope == "A/1/2":
+            got["pack_refusals"] = ["кадрів справи не названо"]
+        if scope == "A/1/3":
+            got["gates"] = {"passed": False, "warnings": [], "refusals": ["нотатка в описі"]}
+        return got
+
+    monkeypatch.setattr(PUB, "pack", pack)
+    d = _push(cases=["A/1/1", "A/1/2", "A/1/3"], dry_run=True).data
+    assert [r["ok"] for r in d["rows"]] == [True, False, False]
+    assert "кадрів справи не названо" in d["rows"][1]["error"]
+    assert "нотатка в описі" in d["rows"][2]["error"]
+    assert d["summary"]["probno"] == 1
+
+
+def test_proba_ne_zapysuietsia_iak_zmina(pul: Pul) -> None:
+    from nyshporka.ops_share import SharePushArgs
+
+    assert SharePushArgs(cases=["A/1/1"], dry_run=True).only_shows()
+    assert not SharePushArgs(cases=["A/1/1"]).only_shows()
+
+
+def test_dry_run_u_riadku_pereliku_ne_staie_proboiu_pachky(pul: Pul, tmp_path: Path) -> None:
+    f = tmp_path / "perelik.txt"
+    f.write_text('{"case": "A/1/1", "dry_run": true}\n', encoding="utf-8")
+    env = _push(from_file=str(f))
+    assert not env.ok and "share push --dry-run" in env.error
+    assert pul.packed == [] and pul.sent == []

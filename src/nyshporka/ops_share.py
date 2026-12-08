@@ -898,6 +898,13 @@ class SharePushArgs(BaseModel):
                               description="кожна справа заступає свій чинний внесок у "
                                           "тій самій справі, якщо він є (з why)")
     why: str = Field(default="", description="чому заміна — для replace_own")
+    dry_run: bool = Field(default=False,
+                          description="лише проба: кожну справу спакувати без запису й без "
+                                      "заливки і віддати її картку (шифра, назва, роки, "
+                                      "кадри, голоси, ворота, підказки опису)")
+
+    def only_shows(self) -> bool:
+        return self.dry_run
 
 
 def _push_from_file(path: str) -> list[dict[str, Any]]:
@@ -1021,8 +1028,8 @@ def _push(a: SharePushArgs, *, say: Any) -> Envelope:
     seen: set[str] = set()
     for n, item in enumerate(items, 1):
         if item.get("dry_run"):
-            return fail(f"справа {n} ({item.get('case')}): dry_run у пачці нічого не "
-                        f"віддасть — для проби є share pack --dry-run")
+            return fail(f"справа {n} ({item.get('case')}): dry_run у рядку переліку не "
+                        f"ставиться — пробу пачки дає share push --dry-run")
         # 🔴 Геометрія — за профілем, як у `suggest --all` і автовіддачі: хто її
         # вимкнув, не мусить розсилати десятикратну вагу через те, що віддає пачкою.
         item = {"geometry": prof.geometry, **item}
@@ -1047,11 +1054,23 @@ def _push(a: SharePushArgs, *, say: Any) -> Envelope:
         if a.stub_title_ok.strip() and not str(item.get("stub_title_ok") or "").strip():
             item = {**item, "stub_title_ok": a.stub_title_ok.strip()}
         cherha.append({**item, "private_ok": bool(item.get("private_ok") or a.private_ok),
-                       **({B.REPLACE_WHY: a.why.strip()} if a.replace_own else {})})
+                       **({B.REPLACE_WHY: a.why.strip()} if a.replace_own else {}),
+                       **({B.DRY: True} if a.dry_run else {})})
 
     # 🔒 Приватні справи — теж до першої заливки, усім переліком: пачка, що
     # зупинилась на сотій справі, лишилась би наполовину відданою.
     private = _private_in(cherha)
+    if a.dry_run:
+        # 🔴 Проба — один процес на пачку, а не петля `share pack --dry-run`: кожен
+        # такий виклик наново обходить корінь прогонів і збирає довідник карти
+        # (~40 с на справу при ~1 с самого пакування, замір 08.12.2026). Воркер
+        # пачки робить це раз. Проба нічого не віддає, тож приватне лише називається.
+        env = ok(B.viddaty(cherha, jobs=a.jobs, notes=False, say=say, slots=a.slots))
+        if private:
+            env.warn("private", f"з позначкою private: {', '.join(private[:10])}"
+                                f"{' …' if len(private) > 10 else ''} — справжня заливка "
+                                f"без --private-ok їх не візьме")
+        return env
     # Готове з `--ready` відібрала Нишпорка, а не людина: приватне з нього
     # випадає з попередженням — так само, як в автовіддачі.
     skipped = [c for c in private if c in ready]
