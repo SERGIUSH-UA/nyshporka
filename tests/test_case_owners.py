@@ -3018,3 +3018,25 @@ def test_pokhodzhennia_z_mikrofilma_ne_inshyi_rolyk(space: Path, plivka: Path) -
     assert OW._provenance(idx, rs, "op19-spr-16", "DGS:005601612") == OW.PROV_NEVIDOMO
     assert OW._provenance(idx, rs, "op3-spr-90", "DGS:005601612") == OW.PROV_INSHYI
     assert OW._provenance(idx, rs, "op19-spr-16", "MF:2328630") == OW.PROV_TSEI
+
+
+def test_zahlushka_novisha_za_spravu_ne_khovaietsia(space: Path) -> None:
+    """Аудит 08.12 (ДАЧвО 605: `film-110580211` Писар v31 проти справи
+    `fs_110580211` v28): плівка-заглушка ховається під справою лише там, де
+    читання справи тієї самої лінії не старше. Новіший текст не губиться."""
+    whole = frames(space, "dachvo_605/film-110580211", 4)
+    _side(whole, dgs="110580211", shifra="ДАЧвО 605-1-film110580211")
+    _run(space, "film-110580211", whole, _names(4), model="pysar_cyr_v31.pt")
+    _run(space, "film-110580211-diak_v16", whole, _names(4), model="pysar_cyr_v31.pt+diak_v16")
+    case = frames(space, "dacho_khotyn/fs_110580211", 4)
+    _side(case, dgs="110580211", shifra="ДАЧвО 605-1-120")
+    _run(space, "fs_110580211", case, _names(4), model="pysar_cyr_v28.pt", key="DACHVO/605/1/120")
+    _run(space, "fs_110580211-diak_v16", case, _names(2), model="pysar_cyr_v28.pt+diak_v16",
+         key="DACHVO/605/1/120")
+    _fresh()
+    idx = OW.index()
+    assert idx.folders[OW.folder_of(str(whole), idx)]["kind"] == OW.KIND_FILM
+    # Писар: справа v28 старша за плівку v31 — плівка жива всюди
+    assert OW.hidden("film-110580211") == frozenset()
+    # Дяк: справа v16 = плівка v16 на 0001–0002 — там плівку сховано
+    assert OW.hidden("film-110580211-diak_v16") == {"0001", "0002"}

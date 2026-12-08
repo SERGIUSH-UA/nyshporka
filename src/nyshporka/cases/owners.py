@@ -925,7 +925,11 @@ def _classify(data: dict[str, Any], reels: dict[str, Any]) -> Index:
             # з іншої теки тієї самої котушки, — дубль «справа + справа» (аудит
             # 08.12: 32 теки, напр. 005601999 ↔ 211-5-23…26, 110580211). Плівкою —
             # як котушка без шифри: лише коли кадри котушки читає ще хтось.
+            # 🔴 Під справою така плівка ховається лише там, де читання справи
+            # тієї самої лінії не старше (`stub_film`, `_hidden_base`): заглушки
+            # ДАЧвО 605 прочитано Писарем v31, а справи `fs_…` — v28.
             kind = "reel"
+            rec["stub_film"] = True
         elif rec.get("reel") and rec.get("shifra") and not rec.get("spr_to"):
             kind = KIND_REELCASE
         elif rec.get("reel"):
@@ -1895,6 +1899,17 @@ def _align_reel(reel: str, out: _Reel, idx: Index, rs: Runs) -> None:
                     out.align_off[(f, v)] = out.align_off.get((f, v), True) and hide
 
 
+def _cover_not_older(r: _Reel, no: Any, info: RunInfo, rs: Runs) -> set[str]:
+    """Родини кадру, які несе читання справи не старше за голос плівки `info`
+    (та сама лінія, версія ≥) — для плівки-заглушки (`stub_film`)."""
+    out: set[str] = set()
+    for c, _st in r.case_runs.get(no, []):
+        ci = rs.by_name[c]
+        if not_older(ci.voice, info.voice):
+            out |= ci.families
+    return out
+
+
 def _hidden_of(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
                ) -> tuple[frozenset[str], dict[str, str]] | None:
     """(сховані основи сторінок, залежності) прогону плівки чи зведеної справи;
@@ -1977,6 +1992,7 @@ def _hidden_base(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
                 hidden.add(stem_of(page))
         return frozenset(hidden), deps, used
     rank = (rec.get("rank", 1), _neg(_updated_ts(info)), run)
+    stub = bool(rec.get("stub_film"))
     for page in _pages(run):
         if page in cards:
             hidden.add(stem_of(page))
@@ -1986,6 +2002,8 @@ def _hidden_base(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
         if r is None:
             continue
         covered = r.cover.get(rf[1], set())
+        if stub and covered:
+            covered = _cover_not_older(r, rf[1], info, rs)
         live = False
         for v in info.families:
             if v in covered or _decl_hides(r, rf[1], v, info.voice):
@@ -2005,7 +2023,7 @@ _LIVE_MEMO: dict[str, Any] | None = None
 
 #: Поля запису теки, від яких залежить живість сторінок на її котушці.
 _FP_FIELDS = ("kind", "rank", "reel", "reel_key", "mirror", "cards", "split_from",
-              "join_from", "joined_into", "shifra")
+              "join_from", "joined_into", "shifra", "stub_film")
 
 
 def _reel_fp(idx: Index, reel: str) -> str:
@@ -2824,8 +2842,9 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                     for v in info.families:
                         k = (rf[1], v)
                         has_text[k] = True
-                        if v in data.cover.get(rf[1], set()) and _case_older(
-                                data, rs, rf[1], v, info.voice) and stem_of(page) in (
+                        # (плівка-заглушка під старішою справою не схована — не лічиться)
+                        if v in data.cover.get(rf[1], set()) and stem_of(page) in hid \
+                                and _case_older(data, rs, rf[1], v, info.voice) and stem_of(page) in (
                                     texts.setdefault(run, {stem_of(p) for p in _text_pages(run)})):
                             older_pages += 1
                             older_sup += info.superseded
