@@ -47,6 +47,15 @@ def _boxes_equal(a, b):
     return True
 
 
+def _run_narrow_widen(lines_json):
+    """`narrow_widen` з мети прогону, якому належить геометрія; немає мети чи поля — 0."""
+    meta = lines_json.parent / "_htr_meta.json"
+    try:
+        return float(json.loads(meta.read_text(encoding="utf-8")).get("narrow_widen") or 0.0)
+    except (OSError, ValueError, AttributeError):
+        return 0.0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--runner", required=True, type=Path)
@@ -63,6 +72,11 @@ def main(argv=None):
     from PIL import Image
 
     R = _load_runner(args.runner)
+    # 🔢 Правило вузьких рядків — те, з яким читався САМ прогін (мета поруч із геометрією):
+    # старий прогін без поля читався без нього, і з дефолтом раннера кропи й рамки
+    # розійшлися б із прочитаним.
+    if hasattr(R, "NARROW_WIDEN"):
+        R.NARROW_WIDEN[0] = _run_narrow_widen(args.lines_json)
     # 🗜 Геометрія буває стиснутою (`.lines.json.gz`, з 0.40.0) — за суфіксом.
     raw = args.lines_json.read_bytes()
     if args.lines_json.name.endswith(".gz"):
