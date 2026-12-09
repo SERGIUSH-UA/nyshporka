@@ -25,6 +25,19 @@
  "schema": 1,
  "packs": [
   {
+   "id": "pysar-cyr-v32",
+   "kind": "model",
+   "label": "Писар v32 — кирилиця",
+   "filename": "pysar_cyr_v32.pt",
+   "sha256": "5784402f3191df38b00a273de6baa3ec124d400e1b9a73015444171eb687e7e0",
+   "size": 97023712,
+   "release": "weights-v8",
+   "script": "cyrillic",
+   "engine": "parseq",
+   "note": "канцелярія, метрики, сповідки, ревізькі казки, судові й поліцейські справи XVIII–XX ст.; дотреновано на скорописі XVIII ст. за науковим виданням і на метриках та сповідках XIX–XX ст. з поіменним індексом; дотреновано на цифрах граф таблиць і канцелярській прозі",
+   "license": "CC BY-NC-SA 4.0"
+  },
+  {
    "id": "pysar-cyr-v31",
    "kind": "model",
    "label": "Писар v31 — кирилиця",
@@ -35,6 +48,20 @@
    "script": "cyrillic",
    "engine": "parseq",
    "note": "канцелярія, метрики, сповідки, ревізькі казки, судові й поліцейські справи XVIII–XX ст.; дотреновано на скорописі XVIII ст. за науковим виданням і на метриках та сповідках XIX–XX ст. з поіменним індексом",
+   "license": "CC BY-NC-SA 4.0",
+   "superseded": true
+  },
+  {
+   "id": "diak-cyr-v18",
+   "kind": "model",
+   "label": "Дяк-Літописець v18 — кирилиця, другий голос",
+   "filename": "diak_cyr_v18.safetensors",
+   "sha256": "7ed19e6584acb044ffb8bf9a179840e703737c2286b7e0c2e12018c03b50b7d7",
+   "size": 63781228,
+   "release": "weights-v8",
+   "script": "cyrillic",
+   "engine": "kraken",
+   "note": "PP-OCRv6: читає ті самі кропи, що й Писар, і помиляється інакше — витягує прізвища, яких Писар не бачить; дотреновано на цифрах граф таблиць і канцелярській прозі",
    "license": "CC BY-NC-SA 4.0"
   },
   {
@@ -48,7 +75,8 @@
    "script": "cyrillic",
    "engine": "kraken",
    "note": "PP-OCRv6: читає ті самі кропи, що й Писар, і помиляється інакше — витягує прізвища, яких Писар не бачить",
-   "license": "CC BY-NC-SA 4.0"
+   "license": "CC BY-NC-SA 4.0",
+   "superseded": true
   },
   {
    "id": "diak-cyr-v15",
