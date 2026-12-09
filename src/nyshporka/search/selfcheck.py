@@ -80,6 +80,7 @@ def run(case: str, q: str = "", *, thresh: int = 80, limit: int = 100,
     """
     from nyshporka import htr_store as S
     from nyshporka.pagestore import query as PQ
+    from nyshporka.search import store as ST
     from nyshporka.pagestore import store as PS
 
     if not q:
@@ -135,7 +136,10 @@ def run(case: str, q: str = "", *, thresh: int = 80, limit: int = 100,
     # Хіти можна передати готовими (`find` уже їх має) — тоді пошук не
     # повторюється двічі заради тих самих чисел.
     if shown_hits is None:
-        got = S.search(q, name=ref.key, thresh=thresh, limit=limit)
+        # Одна справа: повільний свіп тут — секунди, тож відмова швидкого індексу
+        # (`SlowRefused`) не має валити самоперевірку після вже даної відповіді.
+        with ST.allow_slow(True):
+            got = S.search(q, name=ref.key, thresh=thresh, limit=limit)
         shown_hits, total = got["hits"], int(got["total"] or 0)
     else:
         total = len(all_hits) if all_hits is not None else len(shown_hits)
@@ -147,7 +151,8 @@ def run(case: str, q: str = "", *, thresh: int = 80, limit: int = 100,
         rep.found = sorted({_pid(pg) for _run, pg in all_pages} & set(rep.denom))
         return rep
     if all_hits is None:
-        wide = S.search(q, name=ref.key, thresh=thresh, limit=max(limit, total))
+        with ST.allow_slow(True):
+            wide = S.search(q, name=ref.key, thresh=thresh, limit=max(limit, total))
         all_hits = wide["hits"]
     rep.found = sorted({_pid(h["page"]) for h in all_hits} & set(rep.denom))
     return rep
