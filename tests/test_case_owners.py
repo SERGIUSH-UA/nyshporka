@@ -1127,6 +1127,8 @@ def test_sync_zdiimaie_superseded_i_perepysuie(space: Path, plivka: Path) -> Non
 
     env = O.call("cases.owners", {"sync": True})
     assert not env.ok and "--all" in env.error
+    assert O.call("cases.owners", {"audit": True}).ok
+    assert OW.health()["audit"] == "fresh"
     env = O.call("cases.owners", {"sync": True, "all": True, "dry_run": True})
     assert env.ok and env.data["superseded_stripped"] == 1
     assert "superseded" in json.loads(meta_p.read_text(encoding="utf-8"))
@@ -1135,7 +1137,12 @@ def test_sync_zdiimaie_superseded_i_perepysuie(space: Path, plivka: Path) -> Non
     assert env.ok, env.error
     assert "superseded" not in json.loads(meta_p.read_text(encoding="utf-8"))
     assert _store_rows("film-005601612") == ({"0003", "0004", "0005", "0006"}, 0)
+    # аудит, знятий до --sync, про інший стан: cases build має сказати «застарів»,
+    # а не друкувати його класи (репетиція оновлення 0.52 → 0.53, 09.12)
+    OW.forget()
+    assert OW.health()["audit"] == "stale"
     assert O.call("cases.owners", {"audit": True}).data["store_mismatch"] == 0
+    assert OW.health()["audit"] == "fresh"
 
 
 def _supersede(space: Path, run: str) -> Path:

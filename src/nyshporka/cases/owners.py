@@ -3346,6 +3346,25 @@ def journal_runs_missing(idx: Index, rs: Runs) -> list[dict[str, str]]:
 _SHAPE_FIELDS = ("kind", "reel", "split_from", "join_from", "mirror")
 
 
+def _audit_outdated(why: str) -> None:
+    """Висновки останнього аудиту більше не про цей стан: `cases build` скаже «аудит
+    застарів», а не друкуватиме класи до зміни.
+
+    🔴 `--sync` знімає `superseded`, а набір заяв на кадри (`shape`) лишає тим самим —
+    і аудит, знятий ДО нього, вважався свіжим: `cases build` показував «тексту без
+    живого читання 24» і радив прийняти це базою (`--baseline`), хоча після `--sync`
+    таких кадрів 0 (репетиція оновлення 0.52 → 0.53, 09.12)."""
+    from nyshporka.utils.atomic import atomic_write_text
+
+    path = _derived() / AUDIT_NAME
+    last = _read_json(path)
+    if not last:
+        return
+    last.update(sig=None, shape=None, outdated_by=why)
+    with contextlib.suppress(OSError):
+        atomic_write_text(path, json.dumps(last, ensure_ascii=False) + "\n")
+
+
 def shape(idx: Index, rs: Runs) -> str:
     """Відбиток НАБОРУ, від якого залежать висновки аудиту: заяви тек на кадри
     (плівки й їхні котушки, частини, склейки, досилки) і декларації. Епоха
@@ -3663,6 +3682,8 @@ def sync(*, reel: str = "", series: str = "", dry_run: bool = False,
 
             atomic_write_text(f, json.dumps(m, ensure_ascii=False, indent=1) + "\n")
     touch("owners --sync", folders=[])
+    if legacy:
+        _audit_outdated("owners --sync")
     S._RUNS_CACHE = None
     S._META_MEMO.clear()
     from nyshporka.search import store as ST
