@@ -731,7 +731,7 @@ def _own_mapped() -> int:
         private = getattr(mi, "private", None)
         if private is None:          # не Windows
             return 0
-        return max(0, int(mi.wset) - int(private))
+        return max(0, int(getattr(mi, "wset", 0)) - int(private))
     except Exception:
         return 0
 
