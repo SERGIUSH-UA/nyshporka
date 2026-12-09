@@ -80,8 +80,8 @@ def run(case: str, q: str = "", *, thresh: int = 80, limit: int = 100,
     """
     from nyshporka import htr_store as S
     from nyshporka.pagestore import query as PQ
-    from nyshporka.search import store as ST
     from nyshporka.pagestore import store as PS
+    from nyshporka.search import store as ST
 
     if not q:
         try:
