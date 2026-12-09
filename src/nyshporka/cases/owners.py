@@ -153,12 +153,21 @@ def touch(why: str = "", folders: Iterable[str | Path] | None = None) -> None:
     from nyshporka.utils.atomic import atomic_write_text
 
     p = epoch_path()
+    full = folders is None
     with contextlib.suppress(OSError):
         p.parent.mkdir(parents=True, exist_ok=True)
+    try:
         _mark_dirty(folders)
+    except OSError:
+        # 🔴 Журнал не дописався (на Windows його саме міг замінювати інший `nysh`):
+        # епоха однаково нова, але індекс мусить обійти `data/raw` цілком — інакше
+        # змінена тека лишилась би невидимою до наступного обходу (рецензія 09.12).
+        full = True
+    with contextlib.suppress(OSError):
         atomic_write_text(p, json.dumps({"token": uuid.uuid4().hex,
                                          "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-                                         "why": why}, ensure_ascii=False) + "\n")
+                                         "why": why, **({"full": True} if full else {})},
+                                        ensure_ascii=False) + "\n")
     forget()
 
 
@@ -242,6 +251,14 @@ def _file_sig(p: Path) -> str:
     except OSError:
         return "-"
     return f"{st.st_mtime_ns:x}-{st.st_size:x}"
+
+
+def _epoch_full() -> bool:
+    """Епоха вимагає повного обходу: журнал змінених тек тоді не дописався."""
+    try:
+        return bool(json.loads(epoch_path().read_text(encoding="utf-8")).get("full"))
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def _epoch_token() -> str:
@@ -636,6 +653,15 @@ def _map_rows(d: Path) -> list[dict[str, Any]]:
     return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
 
 
+def _lst(x: Any) -> list[Any]:
+    """Поле паспорта чи журналу, яке має бути переліком: інша форма — порожньо, а не виняток.
+
+    🔴 Один паспорт нетипової форми (`split_into` числом, `runs` рядком) валив `index()`, а
+    `cases build` і пошук ковтали виняток мовчки — облік власників вимикався для всього
+    простору, і хіти йшли двічі (рецензія 09.12; той самий клас, що `covers` у 0.49.10)."""
+    return list(x) if isinstance(x, (list, tuple)) else []
+
+
 def _folder_record(d: Path) -> dict[str, Any] | None:
     """Те, що індексу треба знати про теку: паспорт, журнали, картки."""
     from nyshporka.core import skanoteka
@@ -656,14 +682,14 @@ def _folder_record(d: Path) -> dict[str, Any] | None:
         "path": str(d), "reel": reel, "reel_from": reel_from,
         "shifra": str(meta.get("shifra") or ""),
         "spr_to": bool(meta.get("spr_to")),
-        "split_into": [str(k) for k in meta.get("split_into") or []],
+        "split_into": [str(k) for k in _lst(meta.get("split_into"))],
         "joined_into": str(meta.get("joined_into") or ""),
-        "joined_parts": [p for p in meta.get("joined_parts") or [] if isinstance(p, dict)],
+        "joined_parts": [p for p in _lst(meta.get("joined_parts")) if isinstance(p, dict)],
         "repo": str(meta.get("repo") or ""),
     }
     # Групи каталогу FS — лише для аудиту (шифра проміжку), у сховане не йдуть.
     cat: list[dict[str, Any]] = []
-    for g in meta.get("catalog_groups") or []:
+    for g in _lst(meta.get("catalog_groups")):
         if isinstance(g, dict):
             with contextlib.suppress(TypeError, ValueError):
                 cat.append({"ref": str(g.get("ref") or ""), "first": int(g.get("first") or 0),
@@ -679,15 +705,15 @@ def _folder_record(d: Path) -> dict[str, Any] | None:
         rec["join_from"] = [{"dir": str(p.get("dir") or ""), "film": str(p.get("film") or ""),
                              "first": str(p.get("first") or ""), "last": str(p.get("last") or "")}
                             for p in jf if isinstance(p, dict)]
-    if split_j.get("parts"):
+    if _lst(split_j.get("parts")):
         rec["split_journal"] = {
             "state": str(split_j.get("state") or ""),
-            "runs": [str(r) for r in split_j.get("runs") or []],
+            "runs": [str(r) for r in _lst(split_j.get("runs"))],
             "parts": [{"spr": str(p.get("spr") or ""), "key": str(p.get("key") or ""),
                        "first": str(p.get("first") or ""), "last": str(p.get("last") or ""),
                        "dir": str(p.get("dir") or "")}
-                      for p in split_j["parts"] if isinstance(p, dict)]}
-    if join_j.get("pieces") and not rec.get("join_from") and rec.get("shifra"):
+                      for p in _lst(split_j["parts"]) if isinstance(p, dict)]}
+    if _lst(join_j.get("pieces")) and not rec.get("join_from") and rec.get("shifra"):
         # 🔴 Склейка до 0.37.x (до 29.10.2026) писала лише журнал: паспорт без
         # `join_from`, і тека ставала досилкою котушки з паспорта. Сторінка
         # `0420_007785403_0300` хвоста з другої плівки тоді лягала на кадр 300
@@ -698,17 +724,18 @@ def _folder_record(d: Path) -> dict[str, Any] | None:
         # журнал (`join.py`), і її тека лишається, як була (рецензія 08.12, п. 4).
         got = [{"dir": str(p.get("src") or ""), "film": str(p.get("label") or ""),
                 "first": str(p.get("first") or ""), "last": str(p.get("last") or "")}
-               for p in join_j["pieces"]
+               for p in _lst(join_j["pieces"])
                if isinstance(p, dict) and p.get("src") and p.get("label")]
         if got:
             rec["join_from"] = got
-    if join_j.get("pieces"):
+    if _lst(join_j.get("pieces")):
+        jr = join_j.get("runs")
         rec["join_journal"] = {
             "key": str(join_j.get("key") or ""),
-            "runs": {str(k): str(v) for k, v in (join_j.get("runs") or {}).items()},
+            "runs": {str(k): str(v) for k, v in jr.items()} if isinstance(jr, dict) else {},
             "pieces": [{"src": str(p.get("src") or ""), "first": str(p.get("first") or ""),
                         "last": str(p.get("last") or ""), "label": str(p.get("label") or "")}
-                       for p in join_j["pieces"] if isinstance(p, dict)]}
+                       for p in _lst(join_j["pieces"]) if isinstance(p, dict)]}
     rec["fsig"] = fsig
     if (d / _CARDS_DIR).is_dir():
         rec["cards"] = _card_names(d)
@@ -1042,7 +1069,7 @@ def index(*, fresh: bool = False) -> Index:
     head, size = _dirty_state()
     if ok and not fresh and data.get("sig") == s:
         pass
-    elif ok and not fresh and head and data.get("gen") == head \
+    elif ok and not fresh and head and data.get("gen") == head and not _epoch_full() \
             and 0 < int(data.get("off") or 0) <= size:
         # Лише теки з журналу: розкладка в пачці коштує мілісекунди, не обхід.
         _apply_dirty(data, int(data["off"]), size)
@@ -3442,7 +3469,8 @@ def health(*, verify: bool = False) -> dict[str, Any]:
                  or (last.get("shape") and last.get("shape") == shape(idx, rs))):
         out["audit"] = "fresh"
         out["sprava_sprava_pairs"] = int(last.get("sprava_sprava_pairs") or 0)
-        st = last.get("sprava_starsha") if isinstance(last.get("sprava_starsha"), dict) else {}
+        rst = last.get("sprava_starsha")
+        st: dict[str, Any] = rst if isinstance(rst, dict) else {}
         out["sprava_starsha"] = int(st.get("pages") or 0)
         out["sprava_starsha_pary"] = int(st.get("pary") or 0)
         out["sprava_starsha_pryklady"] = list(st.get("pryklady") or [])

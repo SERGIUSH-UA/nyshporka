@@ -229,10 +229,14 @@ def auto_refresh(runs: list[str]) -> dict[str, Any]:
     rs = OW.runs(idx)
     reels = sorted({str((idx.folders.get(rs.by_name[r].folder or "") or {}).get("reel_key") or "")
                     for r in mine if r in rs.by_name} - {""})
-    out: dict[str, Any] = {"reels": len(reels), "done": [], "refused": 0, "refused_examples": []}
+    out: dict[str, Any] = {"reels": len(reels), "done": [], "refused": 0, "refused_examples": [],
+                           "notes": []}
     for reel in reels:
         got = SPL.refresh(reel=reel, dry_run=False)
         out["done"] += [d["key"] for d in got.get("done") or []]
+        if got.get("done"):
+            # реєстр справ і аудит після нових тек частин — людині, а не в нікуди (рецензія 09.12)
+            out["notes"] += [n for n in got.get("notes") or [] if n not in out["notes"]]
         bad = [r for r in got.get("rows") or [] if not r.get("ok")]
         out["refused"] += len(bad)
         out["refused_examples"] += [f"{r['key']}: {str(r.get('error'))[:80]}" for r in bad][:3]
@@ -311,6 +315,8 @@ def text_index(a: TextIndexArgs) -> Envelope:
         if rf.get("error"):
             env.warn("refresh_failed", f"освіження частин не вдалося ({rf['error']}) — "
                                        f"nysh cases refresh", level=ALERT)
+        for note in rf.get("notes") or []:
+            env.warn("refreshed_note", str(note))
         if rf.get("refused"):
             env.warn("not_refreshed",
                      f"новіше читання плівки лишилось схованим під старшим читанням справи: "
@@ -871,10 +877,14 @@ def _povnota(scope: dict[str, Any]) -> dict[str, dict[str, Any]]:
         return {}
 
 
-def _warn_povnota(env: Envelope, pv: dict[str, dict[str, Any]], case: str,
+def _warn_povnota(env: Envelope, pv: dict[str, dict[str, Any]], case: str | list[str],
                   cov: dict[str, Any] | None) -> None:
     """Один червоний рядок, лише коли в області є вирізки (`povnota.note`)."""
     from nyshporka.search import povnota as PV
+
+    # повторений --case — перелік: у пораду йде лише одна область, кілька — без неї
+    if not isinstance(case, str):
+        case = case[0] if len(case) == 1 else ""
 
     part = {k: v for k, v in pv.items() if v.get("state") == "part"}
     if cov is not None and pv:
@@ -1175,6 +1185,10 @@ class TextNearArgs(BaseModel):
     follow: bool = Field(default=False,
                          description="друге слово одразу після першого в тому самому рядку, "
                                      "у набраному порядку: ім'я + по батькові, ім'я + прізвище")
+    sweep: bool = Field(default=False,
+                        description="дозволити повільний свіп, коли швидкий індекс "
+                                    "відмовив на великій області. Без нього пошук "
+                                    "повертається з причиною й виходом")
 
 
 @op("text.near", summary="Два слова поруч: ім'я + прізвище, прізвище + село, два прізвища",
@@ -1190,11 +1204,15 @@ def text_near(a: TextNearArgs) -> Envelope:
     сторінках, бо «пари немає» при сотні місць першого слова і при нулі — різні
     відповіді.
     """
+    from nyshporka.search import store as ST
     from nyshporka.search import textops as T
 
     try:
-        res = T.near(a.q, a.other, a.case, window=a.window, thresh=a.thresh, limit=a.limit,
-                     follow=a.follow)
+        with ST.allow_slow(a.sweep):
+            res = T.near(a.q, a.other, a.case, window=a.window, thresh=a.thresh, limit=a.limit,
+                         follow=a.follow)
+    except ST.SlowRefused as exc:
+        return exc.envelope()
     except ValueError as exc:
         return fail(str(exc))
     if res.get("error"):

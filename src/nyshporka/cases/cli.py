@@ -64,7 +64,12 @@ def print_store_debt(res: dict[str, Any]) -> None:
 def print_owners(h: dict[str, Any]) -> None:
     """🔴 Облік власників кадрів (`cases.owners.health`): стор розійшовся з обліком,
     журнали обіцяють прогони, яких немає, пари «справа + справа»."""
-    if not h or h.get("error"):
+    if not h:
+        return
+    if h.get("error"):
+        # Облік власників не зібрався — тоді й дедуплікація плівок у пошуку вимкнена.
+        console.print(f"[err]🔴 облік власників кадрів не зібрався: {h['error']} — пошук може "
+                      f"давати хіти плівок двічі. Подробиці: nysh cases owners --audit[/err]")
         return
     if h.get("o_stale"):
         ex = ", ".join(h.get("o_stale_examples") or [])

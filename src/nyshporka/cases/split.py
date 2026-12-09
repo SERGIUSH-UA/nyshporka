@@ -801,7 +801,6 @@ def _older_claimant_lines(claimants: list[str], film_runs: set[str], key: str
     old: dict[str, int] = {}
     for c in claimants:
         real = OW.folder_of(c, idx) or c
-        rec = idx.folders.get(real) or {}
         name = Path(c).name
         # Склейка — тека справи, як і частина: змагання (та сама справа, та сама
         # лінія) розводить її покадрово — на кадрах цієї плівки старше ховається,
@@ -888,6 +887,8 @@ def add_part(case_dir: str | Path, spec: tuple[str, str, str], *, copy: bool = F
         data = {"at": _now(), "copy": copy, "parts": [entry], "runs": pl.runs,
                 "old_key": pl.old_key, "made_passport": not side.is_file(),
                 "split_into_before": before}
+    if not resume and not copy:
+        _link_probe(pl, p)          # до журналу: відмова не лишає «adding» і порожньої теки
     data["state"] = "adding"
     _write_json(journal, data)
     from nyshporka.cases import owners as OW
@@ -1089,11 +1090,10 @@ def refresh(*, reel: str = "", series: str = "", dry_run: bool = True,
     if only:
         want = {OW._canon_key(k) for k in only}
         pairs = [e for e in pairs if OW._canon_key(e["key"]) in want]
-    idx = OW.index()
+    OW.index()                    # тепле: _frame_names нижче читає індекс
     rows: list[dict[str, Any]] = []
     for e in pairs:
         film = str(e.get("path") or e["film"])        # лексичний шлях (журнал власників)
-        rec = idx.folders.get(e["film"]) or {}
         names = {Path(n).stem: Path(n).name for n in OW._frame_names(e["film"])}
         got = sorted(names[Path(pg).stem] for pg in e["pages"] if Path(pg).stem in names)
         row: dict[str, Any] = {"film": film, "key": e["key"], "reel": e.get("reel"),
@@ -1192,6 +1192,31 @@ def _resume_plan(here: Path, was: dict[str, Any], spec: tuple[str, str, str]) ->
 
 def _spans(parts: list[dict[str, Any]]) -> list[tuple[str, str]]:
     return [(str(p.get("first")), str(p.get("last"))) for p in parts]
+
+
+def _link_probe(pl: Plan, p: Part) -> None:
+    """Чи ляже жорстке посилання з теки плівки туди, де буде тека частини.
+
+    🔴 Без проби `--add-part` (і автоосвіження в `text index --case`) на кадрах за
+    junction на іншому томі писав журнал `adding`, заводив теку й падав на першому
+    кадрі — і далі кожна розбивка цієї плівки відмовляла «незавершене додавання»
+    (рецензія 09.12). Проба — до журналу: відмова нічого по собі не лишає."""
+    if pl.remote is not None or not p.names or p.dir is None:
+        return
+    src = pl.frames_dir / p.names[0]
+    home = p.dir if p.dir.is_dir() else p.dir.parent
+    if not src.is_file() or not home.is_dir():
+        return
+    probe = home / f".nysh-link-probe-{os.getpid()}"
+    try:
+        os.link(src, probe)
+    except OSError as exc:
+        raise SplitError(
+            f"жорстке посилання на кадри плівки не створюється ({exc}): тека частини на "
+            f"іншому томі або файлова система їх не вміє. Скопіювати кадри (місце на диску "
+            f"подвоїться) — --copy") from None
+    with contextlib.suppress(OSError):
+        probe.unlink()
 
 
 def _frames(pl: Plan, p: Part, *, copy: bool) -> None:

@@ -1548,8 +1548,8 @@ NARROW_WIDEN = [1.0]
 NARROW_RATIO = 0.8
 
 
-def _widen_narrow(im: Image.Image, box: list | None,
-                  top: int | None = None) -> tuple[Image.Image, tuple[int, int, int, int]] | None:
+def _widen_narrow(im: Image.Image, box: list | None, top: int | None = None,
+                  baseline: list | None = None) -> tuple[Image.Image, tuple[int, int, int, int]] | None:
     """Кроп вузького рядка — прямокутником завширшки `NARROW_WIDEN` висот рамки, по центру.
 
     None — рядок не вузький (або правило вимкнене), і кроп лишається з полігона. Інакше —
@@ -1559,10 +1559,17 @@ def _widen_narrow(im: Image.Image, box: list | None,
     `top` — верх кропу з межі, піднятої `PP_LINE_LIFT` (Регент): без нього розширений кроп
     різав би по сирій рамці й губив запас угору, який дають усім іншим рядкам. Чи рядок
     вузький і яка ширина — рахується за вихідною рамкою, щоб запас не міняв саме рішення.
+    `baseline` — базова лінія рядка: вертикальний рядок (примітка на полі) теж «вужчий за
+    висоту», але це не цифра — його лишаємо випрямленим кропом полігона (рецензія 09.12).
     """
     k = float(NARROW_WIDEN[0] or 0)
     if k <= 0 or not box:
         return None
+    if baseline and len(baseline) >= 2:
+        dx = abs(float(baseline[-1][0]) - float(baseline[0][0]))
+        dy = abs(float(baseline[-1][1]) - float(baseline[0][1]))
+        if dy > dx:
+            return None
     x0, y0, x1, y1 = box
     w, h = x1 - x0, y1 - y0
     if h <= 0 or w / h >= NARROW_RATIO:
@@ -1743,7 +1750,7 @@ def _line_crops(im: Image.Image, seg, lift: float = 0.0) -> list:
                   f"{len(seg.lines)} рядків — прив'язка геометрії на цій "
                   f"сторінці ненадійна", flush=True)
         for (c, _), ln, cln in zip(_polys, seg.lines, cut.lines, strict=False):
-            w = _widen_narrow(im, _geom(ln)[0], _top(cln))
+            w = _widen_narrow(im, _geom(ln)[0], _top(cln), getattr(ln, "baseline", None))
             c = w[0] if w else c
             if c.width >= PARSEQ_MIN_CROP_W:
                 crops.append(c)
@@ -1760,7 +1767,7 @@ def _line_crops(im: Image.Image, seg, lift: float = 0.0) -> list:
             crop, _ = next(extract_polygons(im, one))
         except Exception:
             continue
-        w = _widen_narrow(im, _geom(ln)[0], _top(cln))
+        w = _widen_narrow(im, _geom(ln)[0], _top(cln), getattr(ln, "baseline", None))
         crop = w[0] if w else crop
         if crop.width >= PARSEQ_MIN_CROP_W:
             crops.append(crop)
@@ -4786,6 +4793,10 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
               f"рушіїв на місці: `nysh htr install`", flush=True)
         return 2
     engine = detect_engine(args.model)
+    # 🔢 Правило — на кожну справу з її аргументів: у черзі (`run_queue`) справи йдуть в одному
+    # процесі, і значення, яке дочитування попередньої справи взяло з її мети, інакше перейшло б
+    # на наступну (рецензія 09.12: свіжа справа після старого прогону читалась без правила).
+    NARROW_WIDEN[0] = max(0.0, float(getattr(args, "narrow_widen", NARROW_WIDEN[0]) or 0.0))
     # 🔢 Розширення вузьких рядків живе в `_line_crops`, тобто лише на шляху Писаря й PP-основи.
     # kraken-основа ріже рядки сама, `--whole-line` рядків не має: там правило не діє, і мета
     # не має казати, що діяло.

@@ -231,3 +231,35 @@ def test_coverage_without_project_says_searched_is_not_counted(
     monkeypatch.setattr(T, "coverage", lambda *a, **k: {"cases": [], "truncated": 0})
     env = text_coverage(TextCoverageArgs())
     assert "no_project_trace" in [w.code for w in env.warnings]
+
+
+def test_text_near_returns_the_refusal_and_takes_sweep(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Рецензія 09.12: `text.near` кликав свіп без дозволу й віддавав відмову рядком без
+    `data.slow_refused`, а `--sweep`, який радила відмова, у нього не було."""
+    from nyshporka.ops_text import TextNearArgs, text_near
+
+    seen: list[bool] = []
+
+    def refuse(*_a: Any, **_k: Any) -> dict[str, Any]:
+        seen.append(ST.slow_allowed())
+        if not ST.slow_allowed():
+            raise ST.SlowRefused("заширока область … `--sweep`", reason="too_broad",
+                                 pages=10, runs=2)
+        raise ValueError("свіп дозволено")         # далі op — не предмет цього тесту
+
+    monkeypatch.setattr(T, "near", refuse)
+    env = text_near(TextNearArgs(q="Іван", other="Ковальський"))
+    assert not env.ok and env.data["slow_refused"]["reason"] == "too_broad"
+    env = text_near(TextNearArgs(q="Іван", other="Ковальський", sweep=True))
+    assert not env.ok and "свіп дозволено" in (env.error or "")
+    assert seen == [False, True]
+
+
+def test_refusal_details_reach_the_json_reader() -> None:
+    """`--json` відмови несе `data` (тут — `slow_refused`); звичайна відмова поля не має."""
+    env = ST.SlowRefused("x", reason="memory", pages=1, runs=1).envelope()
+    got = env.as_dict()
+    assert got["ok"] is False and got["data"]["slow_refused"]["reason"] == "memory"
+    from nyshporka.core.envelope import fail
+
+    assert "data" not in fail("просто відмова").as_dict()

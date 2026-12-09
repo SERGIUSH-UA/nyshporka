@@ -151,7 +151,7 @@ def check(case: dict[str, Any], *, network: bool) -> list[dict[str, str]]:
                         + (f", {mine_years[0]}–{mine_years[-1]}" if mine_years else "")
                         if mine else "")
             out.append({"code": "pokazhchyk", "text": (
-                f"за Качиним Інспектором"
+                "за Качиним Інспектором"
                 + (f" ({card['source']})" if card.get("source") else "")
                 + f" «{shifra}» — «{card['title']}»{years}."
                 f"{mine_txt}. Якщо це різні книги, опис чи номер справи названо "

@@ -401,7 +401,7 @@ CLOUD_REGISTRY_FAT_MB = 300
 
 
 def _cloud_registry_slim(root: Path) -> CheckResult:
-    """Реєстр прогонів плагіна оренди не роздутий посиланнями R2 (з 0.49.0, gpuhire 0.10.1).
+    """Реєстр прогонів плагіна оренди не роздутий посиланнями R2 (з 0.49.0; стискає gpuhire ≥ 0.12.0).
 
     Лише читає: стискає сам плагін при першому відкритті бази новою версією.
     """
@@ -426,11 +426,47 @@ def _cloud_registry_slim(root: Path) -> CheckResult:
         return CheckResult("todo", f"реєстр прогонів не прочитати ({e})")
     if version < 1:
         return CheckResult("todo", f"реєстр прогонів {mb:.0f} МБ, стара схема — оновити плагін: "
-                                   "`nysh update` (тягне gpuhire ≥ 0.10.1); стиснеться сам при першому хмарному запуску")
+                                   "`nysh update` (тягне gpuhire ≥ 0.12.0); стиснеться сам при першому хмарному запуску")
     if mb > CLOUD_REGISTRY_FAT_MB:
         return CheckResult("todo", f"реєстр прогонів стиснуто, але файл ще {mb:.0f} МБ — повернути місце: "
                                    "`python -c \"from gpurunner.core import manifest; manifest.compact()\"`")
     return CheckResult("ok", f"реєстр прогонів {mb:.0f} МБ, без посилань R2")
+
+
+def _owners_health() -> dict[str, Any] | None:
+    """Стан обліку власників кадрів без обходу диска (`verify=False`); `None` — прогонів плівок немає."""
+    from nyshporka.cases import owners as OW
+
+    h = OW.health(verify=False)
+    if not int(h.get("film_runs") or 0) and not int(h.get("joined_case_runs") or 0):
+        return None
+    return h
+
+
+def _store_owners_fresh(root: Path) -> CheckResult:
+    """Стор пошуку переписано за обліком власників кадрів (з 0.53.0): `o_stale` = 0."""
+    h = _owners_health()
+    if h is None:
+        return CheckResult("ok", "прогонів плівок немає — переписувати нічого")
+    n = int(h.get("o_stale") or 0)
+    if n:
+        ex = ", ".join(str(x) for x in (h.get("o_stale_examples") or [])[:3])
+        return CheckResult("todo", f"прогонів плівок зі старим текстом у сторі: {n} ({ex}) — nysh text index")
+    return CheckResult("ok", "стор пошуку відповідає обліку власників")
+
+
+def _owners_transition(root: Path) -> CheckResult:
+    """Перехід обліку власників (з 0.53.0): аудит був, старих позначок `superseded` на плівках немає."""
+    h = _owners_health()
+    if h is None:
+        return CheckResult("ok", "прогонів плівок немає — переходу не треба")
+    legacy = int(h.get("legacy_superseded") or 0)
+    if h.get("audit") == "none":
+        return CheckResult("todo", "аудиту власників ще не було — nysh cases owners --audit")
+    if legacy:
+        return CheckResult("todo", f"прогонів плівок зі старою позначкою superseded: {legacy} — "
+                                   "nysh cases owners --sync --all --dry-run, далі без --dry-run")
+    return CheckResult("ok", "аудит є, старих позначок superseded немає")
 
 
 def _skill_guard(root: Path) -> CheckResult:
@@ -477,6 +513,8 @@ CHECKS: dict[str, Callable[[Path], CheckResult]] = {
     "models_current": _models_current,
     "skill_guard": _skill_guard,
     "cloud_registry_slim": _cloud_registry_slim,
+    "store_owners_fresh": _store_owners_fresh,
+    "owners_transition": _owners_transition,
 }
 
 

@@ -612,13 +612,16 @@ def near_cmd(
     follow: bool = typer.Option(False, "--follow",
                                 help="друге слово одразу після першого, у набраному порядку: "
                                      "ім'я + по батькові («Іосиф» «Кирил»)"),
+    sweep: bool = typer.Option(False, "--sweep",
+                               help="дозволити повільний свіп, коли швидкий індекс відмовив"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
     """Два слова поруч: ім'я + прізвище, прізвище + село, ім'я + по батькові."""
     from nyshporka import ops as O
 
     env = O.call("text.near", {"q": q, "other": other, "case": _scope(case), "window": window,
-                               "thresh": thresh, "limit": limit, "follow": follow})
+                               "thresh": thresh, "limit": limit, "follow": follow,
+                               "sweep": sweep})
     if _answer(env, as_json):
         return
     d = env.data

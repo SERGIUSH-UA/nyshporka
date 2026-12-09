@@ -66,8 +66,9 @@ def _rozmir() -> tuple[dict[str, dict[str, Any]], dict[str, int]]:
         return {}, {}
     if not isinstance(d, dict):
         return {}, {}
-    keys = d.get("keys") if isinstance(d.get("keys"), dict) else {}
-    films = d.get("films") if isinstance(d.get("films"), dict) else {}
+    rk, rf = d.get("keys"), d.get("films")
+    keys: dict[str, dict[str, Any]] = rk if isinstance(rk, dict) else {}
+    films: dict[str, Any] = rf if isinstance(rf, dict) else {}
     return keys, {str(k).zfill(9): int(v or 0) for k, v in films.items()}
 
 

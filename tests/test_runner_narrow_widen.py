@@ -76,7 +76,7 @@ def test_lifted_top_raises_the_crop_but_not_the_decision():
 def test_widening_goes_before_the_min_width_filter_on_both_paths():
     """Полігон одиниці буває вужчий за 8 px: розширювати треба ДО відсіву за шириною."""
     body = TEXT[TEXT.index("def _line_crops("):TEXT.index("#: 🔴 Поріг якоря 82")]
-    loops = re.findall(r"w = _widen_narrow\(im, _geom\(ln\)\[0\], _top\(cln\)\)\n\s+\w+ = w\[0\] if w else \w+\n\s+if \w+\.width >= PARSEQ_MIN_CROP_W",
+    loops = re.findall(r"w = _widen_narrow\(im, _geom\(ln\)\[0\], _top\(cln\), getattr\(ln, \"baseline\", None\)\)\n\s+\w+ = w\[0\] if w else \w+\n\s+if \w+\.width >= PARSEQ_MIN_CROP_W",
                        body)
     assert len(loops) == 2
 
@@ -87,9 +87,26 @@ def test_rule_is_recorded_in_run_and_voice_meta():
     assert '"--narrow-widen"' in TEXT
 
 
+def test_vertical_line_keeps_polygon_crop():
+    """Примітка на полі (базова лінія вертикальна) теж «вужча за висоту», але не цифра."""
+    ns = _ns()
+    assert ns["_widen_narrow"](_page(), [90, 20, 110, 80], None, [[100, 78], [100, 22]]) is None
+    got = ns["_widen_narrow"](_page(), [90, 20, 110, 80], None, [[91, 70], [109, 70]])
+    assert got is not None and got[1] == (70, 20, 130, 80)
+
+
+def test_rule_is_taken_from_each_case_args_in_a_queue():
+    """Черга: правило — з аргументів кожної справи, а не з того, що лишила попередня."""
+    i = TEXT.index("def _main_case(")
+    j = TEXT.index("engine = detect_engine(args.model)", i)
+    near = TEXT[j:j + 700]
+    assert 'NARROW_WIDEN[0] = max(0.0, float(getattr(args, "narrow_widen", NARROW_WIDEN[0]) or 0.0))' in near
+    assert near.index("getattr(args, \"narrow_widen\"") < near.index('if engine not in ("parseq", "ppocr")')
+
+
 def test_rule_is_off_where_crops_do_not_go_through_line_crops():
     i = TEXT.index("engine = detect_engine(args.model)")
-    near = TEXT[i:i + 600]
+    near = TEXT[i:i + 1200]
     assert 'if engine not in ("parseq", "ppocr") or getattr(args, "whole_line", False):' in near
     assert "NARROW_WIDEN[0] = 0.0" in near
 

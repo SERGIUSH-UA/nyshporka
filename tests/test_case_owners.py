@@ -3541,3 +3541,108 @@ def test_vyrizka_z_nevirnoiu_numeratsiieiu_ne_zmahaietsia(space: Path, plivka: P
     _run(space, "vyrizka-50", d, _names(3), model="pysar_cyr_v17.pt", key="ANRM/211/3/50")
     _fresh()
     assert not (OW.hidden("vyrizka-50") or set())
+
+
+def test_mihratsiia_0530_porozhnii_prostir_bez_plivok(space: Path) -> None:
+    # Простір без прогонів плівок: обидва кроки 0.53.0 — «ok», без обходу й без порад.
+    from nyshporka import migrate as M
+
+    assert M.run_check("store_owners_fresh", space).state == "ok"
+    assert M.run_check("owners_transition", space).state == "ok"
+
+
+def test_mihratsiia_0530_stor_i_perekhid(space: Path, plivka: Path) -> None:
+    # Простір 0.52: стор проіндексовано до появи частини, аудиту не було, на плівці
+    # стара позначка superseded. Перевірки кажуть «todo» з командою, після дій — «ok».
+    from nyshporka import migrate as M
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all(["film-005601612", "film-005601612-diak_v16"]))
+    _part(space, plivka, "50", "0001.jpg", "0002.jpg", read=["0001.jpg", "0002.jpg"])
+    _fresh()
+    got = M.run_check("store_owners_fresh", space)
+    assert got.state == "todo" and "nysh text index" in got.detail
+    list(ST.ensure_all(["film-005601612", "film-005601612-diak_v16", "op3-spr-50"]))
+    _fresh()
+    assert M.run_check("store_owners_fresh", space).state == "ok"
+
+    got = M.run_check("owners_transition", space)
+    assert got.state == "todo" and "--audit" in got.detail
+    meta = space / "reports/htr/film-005601612/_htr_meta.json"
+    m = json.loads(meta.read_text(encoding="utf-8"))
+    m["superseded"] = True
+    meta.write_text(json.dumps(m), encoding="utf-8")
+    _fresh()
+    OW.audit()
+    got = M.run_check("owners_transition", space)
+    assert got.state == "todo" and "--sync" in got.detail
+    OW.sync()
+    _fresh()
+    assert M.run_check("owners_transition", space).state == "ok"
+
+
+@pytest.mark.parametrize(("fn", "data"), [
+    ("_source.json", {"shifra": "A 1-1-1", "dgs": "123456789", "split_into": 5}),
+    ("_source.json", {"shifra": "A 1-1-1", "joined_parts": 5}),
+    ("_join.json", {"pieces": [{"src": "a", "label": "b"}], "runs": ["r1"], "key": "k"}),
+    ("_split.json", {"parts": "abc", "runs": "r"}),
+    ("_split.json", {"parts": [{"spr": "1"}], "runs": 5}),
+])
+def test_pasport_netypovoi_formy_ne_vymykaie_oblik(space: Path, fn: str, data: dict) -> None:
+    # Рецензія 09.12: один паспорт із переліком не тієї форми валив index(), а cases build і
+    # пошук ковтали виняток — облік власників вимикався для всього простору.
+    d = space / "data/raw/arch/dyvna"
+    d.mkdir(parents=True)
+    (d / fn).write_text(json.dumps(data), encoding="utf-8")
+    OW.forget()
+    OW.index(fresh=True)
+    assert "error" not in OW.health()
+
+
+def test_pomylka_obliku_vlasnykiv_drukuietsia(capsys: pytest.CaptureFixture[str]) -> None:
+    from nyshporka.cases import cli as CC
+
+    CC.print_owners({"error": "TypeError: зламано"})
+    assert "облік власників кадрів не зібрався" in capsys.readouterr().out
+
+
+def test_zhurnal_ne_dopysavsia_epokha_nova_i_obkhid_povnyi(space: Path, plivka: Path,
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    # Рецензія 09.12: журнал змінених тек не дописався (файл саме замінює інший процес) —
+    # епоха лишалась старою, і індекс вважав себе свіжим.
+    _fresh()
+    OW.index()
+    t1 = OW._epoch_token()
+
+    def boom(_folders: Any) -> None:
+        raise PermissionError("тримає інший процес")
+
+    monkeypatch.setattr(OW, "_mark_dirty", boom)
+    _part(space, plivka, "50", "0001.jpg", "0002.jpg", read=["0001.jpg", "0002.jpg"])
+    OW.touch("тест", folders=[space / "data/raw/anrm_211/op3-spr-50"])
+    assert OW._epoch_token() != t1 and OW._epoch_full()
+    monkeypatch.undo()
+    OW.forget()
+    idx = OW.index()                                  # повний обхід бачить нову теку
+    assert any(r.get("split_from") for r in idx.folders.values())
+
+
+def test_avtooszhennia_bez_zhorstkoho_posylannia_ne_lyshaie_zhurnalu(
+        space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Рецензія 09.12: кадри за junction на іншому томі — os.link падав ПІСЛЯ запису журналу
+    # `adding`, і кожна наступна розбивка плівки відмовляла «незавершене додавання».
+    from nyshporka.ops_text import auto_refresh
+
+    film = _starsha_chastyna(space)
+    journal = film / "_split.json"
+    was = journal.read_text(encoding="utf-8") if journal.exists() else None
+
+    def bad(*_a: Any, **_k: Any) -> None:
+        raise OSError("cross-device")
+
+    monkeypatch.setattr(os, "link", bad)
+    got = auto_refresh(["f51"])
+    assert got["refused"] == 1 and not got["done"]
+    assert (journal.read_text(encoding="utf-8") if journal.exists() else None) == was
+    monkeypatch.undo()
+    assert auto_refresh(["f51"])["done"]
