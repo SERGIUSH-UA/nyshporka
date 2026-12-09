@@ -678,9 +678,17 @@ def _no_automerge(conn: sqlite3.Connection) -> Iterator[None]:
         yield
         return
     conn.execute("insert into fts(fts, rank) values('automerge', 0)")
+    done = False
     try:
         yield
+        done = True
     finally:
+        if done:
+            # 🔴 Накопичене в пам'яті FTS скидається на диск ЩЕ без злиття. Без
+            # цього скид при коміті бачив би вже повернуте `automerge` і платив
+            # борг злиття за весь запис (стара SQLite без `flush` — як доти).
+            with contextlib.suppress(sqlite3.OperationalError):
+                conn.execute("insert into fts(fts) values('flush')")
         conn.execute("insert into fts(fts, rank) values('automerge', ?)", (prev,))
 
 
@@ -1153,13 +1161,29 @@ def _settle_fresh(conn: sqlite3.Connection, run: str, stamp: str) -> bool:
     return False
 
 
-def _write_parsed(conn: sqlite3.Connection, got: dict[str, Any]) -> int:
+def _write_parsed(conn: sqlite3.Connection, got: dict[str, Any], *,
+                  merge: bool = True) -> int:
     """Під замком: старе геть, розібране (`parse_run`) — у стор. Число рядків.
 
     🔴 Спершу видалення старого, потім вставка нового, і все в ОДНІЙ
     транзакції: обірваний захід (Ctrl+C, диск) лишає стор у попередньому
     стані, а не з половиною справи під свіжим штампом.
+
+    ⏱ `merge=False` — вставка без поступового злиття сегментів FTS (як
+    видалення в `_delete_run`). Кожна вставка під `automerge` платить частину
+    боргу злиття всього стору: на живому сторі 75 ГБ прогін плівки (406 стор.,
+    35 832 рядки) писався 6–69 с, без злиття — 0,1 с (замір 09.12.2026). Пачка
+    `cases batch` із 252 прогонів через це йшла ~70 хв. Борг тоді платить
+    `optimize` збірки або звичайний `text index`, який зливає як завжди.
     """
+    with contextlib.nullcontext() if merge else _no_automerge(conn):
+        n = _put_parsed(conn, got)
+    conn.commit()
+    return n
+
+
+def _put_parsed(conn: sqlite3.Connection, got: dict[str, Any]) -> int:
+    """Тіло `_write_parsed` без коміту (коміт — у викликача)."""
     run = str(got["run"])
     old = conn.execute("select id from runs where run=?", (run,)).fetchone()
     if old:
@@ -1168,7 +1192,6 @@ def _write_parsed(conn: sqlite3.Connection, got: dict[str, Any]) -> int:
         # 🔴 Тека без жодного `.txt` у стор не лягає: рядок `runs` зі штампом
         # робив її «свіжою» і «прочесаною», тобто знаменник ріс на прогін, у
         # якому нема чого шукати (рецензія 08.09, третій раунд).
-        conn.commit()
         return 0
     if conn.execute("select 1 from meta where key='rules'").fetchone() is None:
         conn.execute("insert into meta(key,value) values('rules',?)", (rules_hash(),))
@@ -1195,13 +1218,12 @@ def _write_parsed(conn: sqlite3.Connection, got: dict[str, Any]) -> int:
         n_geo += geo
     conn.execute("update runs set pages=?, lines=?, geo=? where id=?",
                  (len(got["pages"]), n_lines, n_geo, run_id))
-    conn.commit()
     return n_lines
 
 
 def _index(conn: sqlite3.Connection, run: str, *, only_stale: bool, wait: float,
            waiting: Callable[[], None] | None,
-           parsed: dict[str, Any] | None = None) -> int | None:
+           parsed: dict[str, Any] | None = None, merge: bool = True) -> int | None:
     """Проіндексувати один прогін. Повертає число рядків.
 
     Замок на запис береться двічі й обидва рази ненадовго: спершу — спитати,
@@ -1225,7 +1247,7 @@ def _index(conn: sqlite3.Connection, run: str, *, only_stale: bool, wait: float,
     _begin_write(conn, wait=wait, waiting=waiting)
     if only_stale and _settle_fresh(conn, run, str(got["stamp"])):
         return None
-    return _write_parsed(conn, got)
+    return _write_parsed(conn, got, merge=merge)
 
 
 def meta_only_check(conn: sqlite3.Connection) -> Callable[[str], bool]:
@@ -1506,6 +1528,11 @@ def ensure_all(runs: list[str], *, force: bool = False, reset_rules: bool = Fals
                 _ROWS.update({str(r.get("name")): r for r in S.list_cases()})
         # Розбір наперед у процесах-робітниках; запис — тут, у порядку переліку.
         ahead = _ParseAhead(todo, conn, force=force)
+        # ⏱ Поступове злиття на вставці — лише там, де ніхто інший борг не
+        # заплатить: `optimize` у кінці (`force`, `optimize=True`) зливає все
+        # одно, а точкова переіндексація (`optimize=False`: розкладка, склейка,
+        # прийом пакета) платила б за весь стор 75 ГБ на кожному прогоні.
+        merge = optimize is None and not force
         for i, run in enumerate(todo, 1):
             if gave_up:
                 # Стор тримають довше за `INDEX_WAIT_SEC`: решту не чекаємо по
@@ -1524,7 +1551,7 @@ def ensure_all(runs: list[str], *, force: bool = False, reset_rules: bool = Fals
             try:
                 got: int | None = _index(conn, run, only_stale=not force,
                                          wait=INDEX_WAIT_SEC, waiting=waiting,
-                                         parsed=ahead.take(run))
+                                         parsed=ahead.take(run), merge=merge)
             except sqlite3.OperationalError as exc:
                 if not _locked_error(exc):
                     raise

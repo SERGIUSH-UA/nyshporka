@@ -101,7 +101,6 @@ PROJECT = {"text.sheet", "text.verdicts", "text.verdict", "library.verdict",
            "canon.check", "canon.import", "canon.index", "canon.new_id", "canon.next",
            "site.build", "site.rebuild", "site.status",
            "profile.set", "profile.show", "profile.source", "profile.where",
-           "migrate.done", "migrate.scan", "migrate.status",
            # Екрани проєкту (хвиля 7б): канон, гіпотези, звіти, історія.
            "canon.cards", "canon.card", "canon.hyps", "canon.hyp",
            "reports.list", "reports.read",
@@ -110,7 +109,9 @@ MIXED = {"cases.list", "text.grep", "text.whatis", "text.coverage", "text.find",
          "search.run", "search.find", "pages.note", "pages.note_batch", "pages.show",
          "pages.status", "evidence.add", "home.pulse", "workspace.info", "project.status",
          # Набір частин застосунку: без проєкту — Майстерні (хвиля 7а).
-         "sections.set", "sections.show"}
+         "sections.set", "sections.show",
+         # Міграція агента — облік Майстерні; канон перевіряє у відкритому проєкті (0.53.1).
+         "migrate.done", "migrate.scan", "migrate.status"}
 
 
 def test_op_scope_matches_the_design_table() -> None:

@@ -949,6 +949,72 @@ def test_dropping_a_run_hides_its_text_and_keeps_automerge(space: Path) -> None:
     assert {h["name"] for h in got["hits"]} == {"проба2"}
 
 
+def test_point_reindex_writes_without_merging_and_keeps_automerge(
+        space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """⏱ Точкова переіндексація (`optimize=False`: розкладка, склейка, прийом
+    пакета) пише без поступового злиття FTS і скидає записане ще до повернення
+    `automerge`: на сторі 75 ГБ злиття коштувало 6–69 с на прогін плівки, і
+    `cases batch` на 252 прогонах ішов ~70 хв (09.12.2026). Звичайна збірка
+    (`optimize` не задано) зливає як завжди. Налаштування стору не міняється."""
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all(["проба"]))
+    conn = ST.connect()
+    try:
+        conn.execute("insert into fts(fts, rank) values('automerge', 7)")
+        conn.commit()
+    finally:
+        conn.close()
+    seen: list[str] = []
+    real = ST.connect
+
+    def traced(*a: object, **kw: object) -> object:
+        c = real(*a, **kw)  # type: ignore[arg-type]
+        c.set_trace_callback(seen.append)
+        return c
+
+    monkeypatch.setattr(ST, "connect", traced)
+
+    def order() -> list[str]:
+        marks = []
+        for q in seen:
+            if "values('automerge', 0)" in q:
+                marks.append("off")
+            elif "values('flush')" in q:
+                marks.append("flush")
+            elif "'automerge'" in q and "insert into fts" in q:
+                marks.append("back")
+            elif "insert into fts(rowid" in q.lower() and (not marks or marks[-1] != "ins"):
+                marks.append("ins")
+            elif q.strip().upper() == "COMMIT" and (not marks or marks[-1] != "commit"):
+                marks.append("commit")
+        return marks
+
+    list(ST.ensure_all(["проба"], force=True, optimize=False))
+    got = order()
+    assert "off" in got and "ins" in got[got.index("off"):], got
+    tail = got[got.index("ins", got.index("off")):]
+    assert tail[:4] == ["ins", "flush", "back", "commit"], got
+    c = real()
+    try:
+        ST._begin_write(c, wait=0)
+        ST._delete_run(c, int(c.execute("select id from runs where run='проба'").fetchone()[0]))
+        c.commit()
+    finally:
+        c.close()
+    seen.clear()
+    list(ST.ensure_all(["проба"]))
+    plain = order()
+    assert "ins" in plain and plain.count("off") <= 1, plain
+    assert plain[plain.index("ins") - 1] != "off", "звичайна збірка мусить зливати"
+    c = real(readonly=True)
+    try:
+        assert _automerge(c) == 7
+    finally:
+        c.close()
+    assert ST.grep("Липовень", ["проба"])["total"] >= 1
+
+
 def test_reindex_under_the_same_name_shows_only_the_new_text(space: Path) -> None:
     """Перечитаний прогін з тим самим іменем: старий текст зникає з пошуку."""
     from nyshporka.search import store as ST

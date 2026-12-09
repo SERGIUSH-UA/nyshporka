@@ -264,8 +264,41 @@ def _skills_current(root: Path) -> CheckResult:
     return CheckResult("ok", ", ".join(str(d) for d, _ in places))
 
 
+_NO_PROJECT = ("канон живе в проєктах, а відкрито Майстерню без проєкту — "
+               "nysh --project <ім'я> migrate")
+
+
+def _canon_root(root: Path) -> Path | None:
+    """Де шукати канон для перевірки: корінь відкритого проєкту.
+
+    Міграція — справа Майстерні (`workspace().hub`: позначка `done`, стор, моделі,
+    скіли), а канон — проєкту. Доти обидві перевірки канону дивились у
+    `хаб/data/canonical`: у Майстерні з окремими проєктами там канону немає, і
+    крок казав «канону ще немає» людині, у якої він є. `None` — Майстерня без
+    проєкту: канону тут не буває.
+    """
+    try:
+        from nyshporka.core.workspace import workspace
+
+        ws = workspace()
+    except Exception:
+        return root
+    try:
+        same = ws.hub.resolve() == root.resolve()
+    except OSError:
+        same = False
+    if not same:
+        return root
+    if ws.hub_only and ws.project is None:
+        return None
+    return ws.root
+
+
 def _canon_present(root: Path) -> CheckResult:
-    persons = root / "data" / "canonical" / "persons"
+    base = _canon_root(root)
+    if base is None:
+        return CheckResult("n/a", _NO_PROJECT)
+    persons = base / "data" / "canonical" / "persons"
     n = len(list(persons.glob("*.md"))) if persons.is_dir() else 0
     if n:
         return CheckResult("ok", f"карток осіб: {n}")
@@ -274,11 +307,14 @@ def _canon_present(root: Path) -> CheckResult:
 
 def _hypotheses_linked(root: Path) -> CheckResult:
     """З 0.29.0 факт `disputed` без картки гіпотези — помилка канону."""
-    if not (root / "data" / "canonical").is_dir():
+    base = _canon_root(root)
+    if base is None:
+        return CheckResult("n/a", _NO_PROJECT)
+    if not (base / "data" / "canonical").is_dir():
         return CheckResult("n/a", "канону ще немає")
     from nyshporka.canon.check import check
 
-    rep = check(root)
+    rep = check(base)
     bad = [i for i in rep.issues if i.code == "disputed_unlinked"]
     if bad:
         return CheckResult("todo", f"спірних фактів без гіпотези: {len(bad)} — завести "
@@ -659,8 +695,10 @@ def scan(paths: Iterable[Path], migrations: Iterable[Migration]) -> list[Hit]:
         except OSError:
             continue
         for no, line in enumerate(text.splitlines(), 1):
+            # Речення — раз на рядок, а не на кожне з сотень правил.
+            sentences = _sentences(line)
             for version, rule in rules:
-                if any(_claims(sentence, rule.pattern) for sentence in _sentences(line)):
+                if any(_claims(sentence, rule.pattern) for sentence in sentences):
                     hits.append(Hit(path=str(f), line=no, stale=rule.id,
                                     text=line.strip()[:200], now=rule.now, version=version))
     return hits

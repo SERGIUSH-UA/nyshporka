@@ -306,3 +306,41 @@ def test_cloud_registry_slim_reads_user_version(tmp_path: Path, monkeypatch: pyt
     with sqlite3.connect(db) as conn:
         conn.execute("PRAGMA user_version=1")
     assert M.CHECKS["cloud_registry_slim"](tmp_path).state == "ok"
+
+
+def test_migration_works_in_a_hub_without_projects(tmp_path: Path,
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """Міграція — справа Майстерні: у Майстерні без жодного проєкту вона не відмовляє
+    («оберіть проєкт»), а кроки канону кажуть «канон живе в проєктах», а не «канону немає»."""
+    hub = tmp_path / "хаб"
+    hub.mkdir()
+    (hub / W.MARKER).write_text('[workspace]\nschema = 1\nname = "х"\nhub_only = true\n',
+                                encoding="utf-8")
+    W.use(W._build(hub, "test"))
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.chdir(hub)
+    assert W.workspace().hub_only and W.workspace().project is None
+    env = O.call("migrate.status", {})
+    assert env.ok, env.error
+    assert env.data["pending"], "старий простір без позначки — міграції чекають"
+    for name in ("canon_present", "hypotheses_linked"):
+        res = M.run_check(name, hub)
+        assert res.state == "n/a" and "проєкт" in res.detail
+    assert O.call("migrate.done", {}).ok
+    assert O.call("migrate.status", {}).data["pending"] == []
+
+
+def test_canon_checks_look_into_the_open_project(tmp_path: Path,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """Майстерня з окремим проєктом: канон шукається в корені проєкту, не в хабі."""
+    hub = tmp_path / "хаб"
+    proj = hub / "projects" / "рід"
+    persons = proj / "data" / "canonical" / "persons"
+    persons.mkdir(parents=True)
+    (persons / "P0001.md").write_text("---\nid: P0001\n---\n", encoding="utf-8")
+    W.use(W.Workspace(root=proj, name="х", origin="test", hub_root=hub, project="рід",
+                      hub_only=True))
+    res = M.run_check("canon_present", hub)
+    assert res.state == "ok" and "1" in res.detail
