@@ -662,6 +662,16 @@ def _lst(x: Any) -> list[Any]:
     return list(x) if isinstance(x, (list, tuple)) else []
 
 
+def _sep(x: Any) -> str:
+    """Шлях із паспорта чи журналу — роздільниками цієї системи.
+
+    Журнали й паспорти, записані на Windows (`data\\raw\\anrm_211\\film-…`), на Linux і
+    macOS читались як одне ім'я з зворотними скісними — тека не знаходилась (CI 09.12,
+    простір, перенесений з Windows)."""
+    s = str(x or "")
+    return s.replace("\\", "/") if os.sep == "/" else s
+
+
 def _folder_record(d: Path) -> dict[str, Any] | None:
     """Те, що індексу треба знати про теку: паспорт, журнали, картки."""
     from nyshporka.core import skanoteka
@@ -698,11 +708,11 @@ def _folder_record(d: Path) -> dict[str, Any] | None:
         rec["catalog"] = cat
     sf = meta.get("split_from")
     if isinstance(sf, dict) and sf.get("dir"):
-        rec["split_from"] = {"dir": str(sf["dir"]), "first": str(sf.get("first") or ""),
+        rec["split_from"] = {"dir": _sep(sf["dir"]), "first": str(sf.get("first") or ""),
                              "last": str(sf.get("last") or "")}
     jf = meta.get("join_from")
     if isinstance(jf, list) and jf:
-        rec["join_from"] = [{"dir": str(p.get("dir") or ""), "film": str(p.get("film") or ""),
+        rec["join_from"] = [{"dir": _sep(p.get("dir")), "film": str(p.get("film") or ""),
                              "first": str(p.get("first") or ""), "last": str(p.get("last") or "")}
                             for p in jf if isinstance(p, dict)]
     if _lst(split_j.get("parts")):
@@ -711,7 +721,7 @@ def _folder_record(d: Path) -> dict[str, Any] | None:
             "runs": [str(r) for r in _lst(split_j.get("runs"))],
             "parts": [{"spr": str(p.get("spr") or ""), "key": str(p.get("key") or ""),
                        "first": str(p.get("first") or ""), "last": str(p.get("last") or ""),
-                       "dir": str(p.get("dir") or "")}
+                       "dir": _sep(p.get("dir"))}
                       for p in _lst(split_j["parts"]) if isinstance(p, dict)]}
     if _lst(join_j.get("pieces")) and not rec.get("join_from") and rec.get("shifra"):
         # 🔴 Склейка до 0.37.x (до 29.10.2026) писала лише журнал: паспорт без
@@ -722,7 +732,7 @@ def _folder_record(d: Path) -> dict[str, Any] | None:
         # береться з журналу: ті самі шматки, що поклала склейка.
         # Лише з шифрою в паспорті: сучасна склейка БЕЗ шифри теж пише самий
         # журнал (`join.py`), і її тека лишається, як була (рецензія 08.12, п. 4).
-        got = [{"dir": str(p.get("src") or ""), "film": str(p.get("label") or ""),
+        got = [{"dir": _sep(p.get("src")), "film": str(p.get("label") or ""),
                 "first": str(p.get("first") or ""), "last": str(p.get("last") or "")}
                for p in _lst(join_j["pieces"])
                if isinstance(p, dict) and p.get("src") and p.get("label")]
@@ -733,7 +743,7 @@ def _folder_record(d: Path) -> dict[str, Any] | None:
         rec["join_journal"] = {
             "key": str(join_j.get("key") or ""),
             "runs": {str(k): str(v) for k, v in jr.items()} if isinstance(jr, dict) else {},
-            "pieces": [{"src": str(p.get("src") or ""), "first": str(p.get("first") or ""),
+            "pieces": [{"src": _sep(p.get("src")), "first": str(p.get("first") or ""),
                         "last": str(p.get("last") or ""), "label": str(p.get("label") or "")}
                        for p in _lst(join_j["pieces"]) if isinstance(p, dict)]}
     rec["fsig"] = fsig
