@@ -1525,18 +1525,46 @@ def runs_for_scope(scope: str | Sequence[str]) -> dict[str, Any]:
                 out["series"] = info
         return out
     mine = _rows_of_key(rows, bound, ref.key)
-    if not mine and ref.path:
+    case_dir = ref.path or ("" if mine else _registry_path(ref.key))
+    if not mine and case_dir:
         # Прогін, який не несе ключа в собі, ще може вказувати на ту саму теку.
         # Це не рідкість: ключ у меті з'явився пізніше за самі прогони.
         # ⚠ Крім тих, кого людина прив'язала деінде або зробила нічиїм: її
         # рішення сильніше за шлях у меті — так само, як у резолвері.
-        mine = [r for r in find_runs_for_case(ref.path)
+        found = find_runs_for_case(case_dir)
+        if not found and not ref.path:
+            # ⚠ Тека кадрів часто — з'єднання на архівний диск, і мета пише ціль
+            # з'єднання, а реєстр — `data/raw/…`.
+            real = os.path.realpath(_abs_case_dir(case_dir))
+            if os.path.normcase(real) != os.path.normcase(_abs_case_dir(case_dir)):
+                found = find_runs_for_case(real)
+        mine = [r for r in found
                 if bound.get(str(r.get("name")), ref.key) == ref.key]
     out = {"rows": mine, "kind": "case", "key": ref.key, "shifra": ref.shifra}
     film_path = ref.path or _split_film_dir(ref)
     if film_path:
         _add_film_parts(out, film_path, rows, bound)
     return out
+
+
+def _registry_path(key: str) -> str:
+    """Тека справи з реєстру — коли бібліотека справи не знає.
+
+    🔴 Плівка FS, узята в хмару (`fs get --to-cloud`), лягає в реєстр за паспортом
+    («замовлене», ключ `…/film<DGS>`), а бібліотека її не бере: шифра з
+    `film005613313` замість номера справи не розбирається. `resolve_case` тоді
+    дає порожній шлях, і прогін, що не несе ключа в меті (партія стартувала
+    раніше, ніж реєстр знав теку), за ключем не знаходився зовсім: 10.12.2026
+    `text find --case ANRM/211/12/film005613313` — «0 прогонів» при трьох
+    прочитаних голосах.
+    """
+    with contextlib.suppress(Exception):
+        from nyshporka.cases import db as CDB
+
+        for row in CDB.query_rows(q=key, limit=5):
+            if str(row.get("key") or "") == key and row.get("path"):
+                return str(row["path"])
+    return ""
 
 
 _FILM_SPR = re.compile(r"^film0*(\d{6,})$", re.I)

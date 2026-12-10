@@ -5,6 +5,7 @@ r"""Збірка реєстру: опис бібліотеки + чотири ш
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import os
@@ -242,10 +243,8 @@ def _meta_summary_write(rows: dict[str, dict[str, Any]]) -> None:
         tmp.replace(p)
     except OSError:
         # кеш — зручність, не умова роботи; недописаний файл — свій, прибрати
-        try:
+        with contextlib.suppress(OSError):
             tmp.unlink()
-        except OSError:
-            pass
 
 
 def _iter_htr_runs(unreadable: list[Unreadable] | None = None,
