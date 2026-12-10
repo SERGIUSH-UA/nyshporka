@@ -2149,3 +2149,20 @@ def test_foreign_supervisor_program_does_not_inherit_our_python_home(
     assert own["PYTHONHOME"] == "C:/other/python"
     named = S._child_env(["C:/gpurunner.exe"], {"PYTHONPATH": "C:/mine"})
     assert named["PYTHONPATH"] == "C:/mine", "явно передане викликачем лишається"
+
+
+def test_outer_owner_becomes_parent_of_the_session(monkeypatch) -> None:
+    """Обхід пускає партії під своїм власником, а машина записується за сесією партії.
+
+    10.12.2026: `gpurunner cancel` від імені обходу (`htr-iasi1868`) відмовляв, бо
+    інстанс записано за `htr-film-…`. Власник ззовні лишається батьком машини."""
+    from nyshporka.cloud import supervised as S
+
+    monkeypatch.setenv("GPURUNNER_OWNER", "htr-iasi1868")
+    env = S._env("htr-film-005610442-1210-0101-ab12", sys.executable)
+    assert env["GPURUNNER_OWNER"] == "htr-film-005610442-1210-0101-ab12"
+    assert env["GPURUNNER_PARENT_OWNER"] == "htr-iasi1868"
+    monkeypatch.delenv("GPURUNNER_OWNER")
+    assert "GPURUNNER_PARENT_OWNER" not in S._env("htr-x", sys.executable)
+    monkeypatch.setenv("GPURUNNER_OWNER", "htr-x")           # той самий — не батько собі
+    assert "GPURUNNER_PARENT_OWNER" not in S._env("htr-x", sys.executable)

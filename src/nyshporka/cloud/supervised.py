@@ -142,6 +142,14 @@ def _env(session: str, exe: str) -> dict[str, str]:
 
     env = {"PYTHONIOENCODING": "utf-8", "GPURUNNER_OWNER": session,
            **gpurunner_env()}
+    # Власник, що прийшов ззовні (обхід: `GPURUNNER_OWNER=htr-<обхід>`), лишається
+    # «батьком» машин партії. Сам власник — сесія: на ньому тримається підхоплення
+    # живої машини, і спільний власник кількох партій підхоплював би чуже. Без
+    # батька `gpurunner cancel` від імені обходу відмовляв («інстанс сесії
+    # htr-film-…»), і гасити доводилось під чужим іменем (10.12.2026).
+    parent = os.environ.get("GPURUNNER_OWNER", "").strip()
+    if parent and parent != session:
+        env["GPURUNNER_PARENT_OWNER"] = parent
     folder = Path(exe).parent
     if folder.is_dir():
         env["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", "")
