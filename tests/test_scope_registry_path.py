@@ -17,7 +17,7 @@ import pytest
 
 from nyshporka.pagestore.store import CaseRef
 
-KEY = "ANRM/211/12/film005613313"
+KEY = "ANRM/211/12/film005613313"  # gitleaks:allow — ключ справи, не секрет
 
 
 @pytest.fixture

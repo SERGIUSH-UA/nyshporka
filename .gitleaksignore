@@ -1,0 +1,2 @@
+# Хибні спрацювання gitleaks (generic-api-key): ключ справи в тесті, не секрет.
+0cb03711e5a862eac77a0c9727f1789aafda694c:tests/test_scope_registry_path.py:generic-api-key:20
