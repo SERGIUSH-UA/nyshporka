@@ -188,12 +188,78 @@ def _is_dir(entry: os.DirEntry[str]) -> bool:
         return False
 
 
+#: Версія формату кешу підсумків мети (`htr_meta_summary.json`); інша — увесь кеш промах.
+META_SUMMARY_V = 1
+
+
+def _meta_summary_path() -> Path:
+    return workspace().derived / "htr_meta_summary.json"
+
+
+def _meta_stamp(st: os.stat_result) -> str:
+    """Штамп файла мети — як у `htr_store._raw_rows`: mtime_ns і розмір (NTFS-mtime грубий)."""
+    return f"{st.st_mtime_ns:x}-{st.st_size:x}"
+
+
+def _summarize(meta: dict[str, Any]) -> dict[str, Any]:
+    """Те з мети прогону, що бере збірка реєстру, — без посторінкового `pages`.
+
+    Сирі значення полів лишаються сирими (`model` може бути `None`), щоб підсумок
+    давав рівно той самий рядок реєстру, що й повна мета.
+    """
+    if meta.get("superseded"):
+        return {"superseded": True}
+    pg = meta.get("pages") or {}
+    chars, lines, blank = _volume(pg)
+    return {"case_dir": meta.get("case_dir"), "case_key": meta.get("case_key"),
+            "model": meta.get("model"), "engine": meta.get("engine"),
+            "updated": meta.get("updated"),
+            "n_pages": len(pg), "vol": [chars, lines, blank]}
+
+
+def _meta_summary_read() -> dict[str, dict[str, Any]]:
+    try:
+        data = json.loads(_meta_summary_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or data.get("v") != META_SUMMARY_V:
+        return {}
+    rows = data.get("rows")
+    return rows if isinstance(rows, dict) else {}
+
+
+def _meta_summary_write(rows: dict[str, dict[str, Any]]) -> None:
+    from nyshporka import htr_store as S
+
+    if S.CACHE_WRITE_OFF.get():
+        return
+    p = _meta_summary_path()
+    tmp = p.with_suffix(f".{os.getpid()}.tmp")
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps({"v": META_SUMMARY_V, "rows": rows}, ensure_ascii=False),
+                       encoding="utf-8")
+        tmp.replace(p)
+    except OSError:
+        # кеш — зручність, не умова роботи; недописаний файл — свій, прибрати
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
 def _iter_htr_runs(unreadable: list[Unreadable] | None = None,
                    ) -> Iterator[tuple[str, dict[str, Any]]]:
-    """(ім'я прогону, мета) для кожної теки з `_htr_meta.json`.
+    """(ім'я прогону, підсумок мети) для кожної теки з `_htr_meta.json`.
+
+    Підсумок (`_summarize`) замість повної мети: збірка бере з мети лише ключ,
+    модель, дату й обсяг, а читала ~5 ГБ JSON на кожну збірку (10.12.2026: 51 тис.
+    прогонів, медіана 29 КБ, до 1,7 МБ). Підсумки кешуються в `derived` за
+    штампом файла мети (mtime_ns + розмір), тож перечитується лише змінене.
 
     Нечитана мета йде в `unreadable`, а не в тишу: інакше прогін зникає, і
-    справа стоїть у реєстрі «без декоду» (аудит 29.09.2026).
+    справа стоїть у реєстрі «без декоду» (аудит 29.09.2026). У кеш вона не
+    потрапляє — тож про неї каже кожна збірка, доки її не полагодять.
     """
     if not htr_root().is_dir():
         return
@@ -215,23 +281,40 @@ def _iter_htr_runs(unreadable: list[Unreadable] | None = None,
             names = sorted(e.name for e in it if _is_dir(e))
     except OSError:
         return
+    cache = _meta_summary_read()
+    fresh: dict[str, dict[str, Any]] = {}
+    changed = False
     for name in names:
         meta_path = root / name / "_htr_meta.json"
         try:
-            text = meta_path.read_text(encoding="utf-8")
+            stamp = _meta_stamp(os.stat(meta_path))
         except (FileNotFoundError, NotADirectoryError):
             continue        # тека без мети — не прогін (glob її теж не бачив)
-        except Exception as exc:
+        except OSError as exc:
             _note_unreadable(unreadable, meta_path, exc)
             continue
-        try:
-            meta = json.loads(text)
-        except Exception as exc:
-            _note_unreadable(unreadable, meta_path, exc)
-            continue
-        if not isinstance(meta, dict):
-            _note_unreadable(unreadable, meta_path, "мета не є JSON-об'єктом")
-            continue
+        hit = cache.get(name)
+        if isinstance(hit, dict) and hit.get("stamp") == stamp:
+            meta = hit
+        else:
+            try:
+                text = meta_path.read_text(encoding="utf-8")
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except Exception as exc:
+                _note_unreadable(unreadable, meta_path, exc)
+                continue
+            try:
+                full = json.loads(text)
+            except Exception as exc:
+                _note_unreadable(unreadable, meta_path, exc)
+                continue
+            if not isinstance(full, dict):
+                _note_unreadable(unreadable, meta_path, "мета не є JSON-об'єктом")
+                continue
+            meta = {**_summarize(full), "stamp": stamp}
+            changed = True
+        fresh[name] = meta
         if meta.get("superseded"):
             # Прогін збірної теки, розкладеної на справи: його сторінки вже
             # лежать прогонами частин, і порахований ще раз він подвоїв би їх.
@@ -242,6 +325,9 @@ def _iter_htr_runs(unreadable: list[Unreadable] | None = None,
             # власників (`cases.owners.health`) у `cases build`.
             continue
         yield meta_path.parent.name, meta
+    # Зниклі прогони випадають із кешу; пишеться лише тоді, коли щось змінилось.
+    if changed or len(fresh) != len(cache):
+        _meta_summary_write(fresh)
 
 
 def _engine_of(meta: dict[str, Any]) -> str:
@@ -1058,9 +1144,8 @@ def collect_rows(index: LibraryIndex | None = None, *,
             # Газета чи довідник — не справа архіву: у реєстрі справ їй немає
             # рядка, а в переліку нерозв'язаних вона була б шумом.
             continue
-        pg = meta.get("pages") or {}
-        pages = len(pg)
-        chars, lines, blank = _volume(pg)
+        pages = int(meta.get("n_pages") or 0)
+        chars, lines, blank = (int(x) for x in meta.get("vol") or (0, 0, 0))
         if not link.key or link.key not in rows:
             orphans.append({"run": name, "case_dir": link.case_dir, "pages": pages,
                             "chars": chars,

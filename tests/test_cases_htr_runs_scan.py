@@ -51,3 +51,104 @@ def test_runs_listed_without_scanning_run_dirs(tmp_path: Path, monkeypatch) -> N
 def test_missing_root_yields_nothing(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(C, "htr_root", lambda: tmp_path / "nope")
     assert list(C._iter_htr_runs([])) == []
+
+
+# ── кеш підсумків мети: перечитується лише змінене ─────────────────────────────
+
+def _cached(tmp_path: Path, monkeypatch) -> tuple[Path, list[str]]:
+    root = tmp_path / "htr"
+    monkeypatch.setattr(C, "htr_root", lambda: root)
+    monkeypatch.setattr(C, "_meta_summary_path", lambda: tmp_path / "derived" / "sum.json")
+    opened: list[str] = []
+    real = Path.read_text
+
+    def spy(self, *a, **k):
+        if self.name == "_htr_meta.json":
+            opened.append(self.parent.name)
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", spy)
+    return root, opened
+
+
+def _meta(model: str, pages: dict) -> dict:
+    return {"case_dir": "data/raw/x", "case_key": "K 1-2-3", "model": model,
+            "updated": "2026-12-10T10:00:00", "pages": pages}
+
+
+def test_summary_carries_what_registry_needs(tmp_path: Path, monkeypatch) -> None:
+    root, _ = _cached(tmp_path, monkeypatch)
+    _run(root, "r1", _meta("pysar_cyr_v32.pt", {"1": {"chars": 10, "lines": 2},
+                                                "2": {"chars": 0, "lines": 0}}))
+    (name, s), = C._iter_htr_runs([])
+    assert name == "r1"
+    assert (s["case_dir"], s["case_key"], s["model"]) == ("data/raw/x", "K 1-2-3", "pysar_cyr_v32.pt")
+    assert s["n_pages"] == 2 and s["vol"] == [10, 2, 1]
+    assert "pages" not in s                            # посторінкового в підсумку немає
+    assert C._engine_of(s) == "parseq"
+
+
+def test_unchanged_meta_is_not_reopened(tmp_path: Path, monkeypatch) -> None:
+    root, opened = _cached(tmp_path, monkeypatch)
+    _run(root, "r1", _meta("diak_cyr_v6.safetensors", {"1": {"chars": 5, "lines": 1}}))
+    _run(root, "r2", _meta("pysar_cyr_v32.pt", {"1": {"chars": 7, "lines": 1}}))
+    first = list(C._iter_htr_runs([]))
+    assert sorted(opened) == ["r1", "r2"]
+    opened.clear()
+    assert list(C._iter_htr_runs([])) == first       # той самий підсумок
+    assert opened == []                                # з кешу, файли не відкривались
+
+
+def test_changed_meta_is_reread(tmp_path: Path, monkeypatch) -> None:
+    root, opened = _cached(tmp_path, monkeypatch)
+    d = _run(root, "r1", _meta("pysar_cyr_v32.pt", {"1": {"chars": 5, "lines": 1}}))
+    list(C._iter_htr_runs([]))
+    opened.clear()
+    (d / "_htr_meta.json").write_text(json.dumps(_meta("pysar_cyr_v32.pt", {
+        "1": {"chars": 5, "lines": 1}, "2": {"chars": 9, "lines": 3}})), encoding="utf-8")
+    (_n, s), = C._iter_htr_runs([])
+    assert opened == ["r1"] and s["n_pages"] == 2 and s["vol"] == [14, 4, 0]
+
+
+def test_broken_meta_is_reported_every_build(tmp_path: Path, monkeypatch) -> None:
+    root, _ = _cached(tmp_path, monkeypatch)
+    _run(root, "broken", "{не json")
+    for _ in range(2):
+        bad: list = []
+        assert list(C._iter_htr_runs(bad)) == []
+        assert [Path(b["path"]).parent.name for b in bad] == ["broken"]
+
+
+def test_superseded_is_cached_and_skipped(tmp_path: Path, monkeypatch) -> None:
+    root, opened = _cached(tmp_path, monkeypatch)
+    _run(root, "old", {"pages": {"1": {}}, "superseded": True})
+    assert list(C._iter_htr_runs([])) == []
+    opened.clear()
+    assert list(C._iter_htr_runs([])) == []
+    assert opened == []
+
+
+def test_foreign_cache_version_is_a_miss(tmp_path: Path, monkeypatch) -> None:
+    root, opened = _cached(tmp_path, monkeypatch)
+    _run(root, "r1", _meta("pysar_cyr_v32.pt", {"1": {"chars": 5, "lines": 1}}))
+    list(C._iter_htr_runs([]))
+    p = tmp_path / "derived" / "sum.json"
+    data = json.loads(p.read_text(encoding="utf-8"))
+    data["v"] = C.META_SUMMARY_V + 1
+    p.write_text(json.dumps(data), encoding="utf-8")
+    opened.clear()
+    list(C._iter_htr_runs([]))
+    assert opened == ["r1"]
+
+
+def test_vanished_run_drops_from_cache(tmp_path: Path, monkeypatch) -> None:
+    import shutil
+
+    root, _ = _cached(tmp_path, monkeypatch)
+    _run(root, "r1", _meta("pysar_cyr_v32.pt", {}))
+    gone = _run(root, "r2", _meta("pysar_cyr_v32.pt", {}))
+    list(C._iter_htr_runs([]))
+    shutil.rmtree(gone)
+    list(C._iter_htr_runs([]))
+    rows = json.loads((tmp_path / "derived" / "sum.json").read_text(encoding="utf-8"))["rows"]
+    assert set(rows) == {"r1"}
