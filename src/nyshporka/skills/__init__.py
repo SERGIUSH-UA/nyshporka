@@ -167,6 +167,22 @@ def installed(*extra: Path) -> list[tuple[Path, str]]:
 ENV_NO_SYNC = "NYSHPORKA_NO_SKILL_SYNC"
 
 
+def _from_linked_worktree(here: Path | None = None) -> bool:
+    """Чи пакет запущено з пов'язаного git worktree (там `.git` — файл, а не тека).
+
+    🔴 10.12.2026: `python -m nyshporka` з робочої копії гілки переклав скіли агента в
+    `~/.agents/skills` її версією: номер той самий, що в релізу, а зміст — недороблена
+    гілка. Робоча копія — для розробки, не джерело скілів людини; живе дерево
+    (`.git` — тека) і встановлений пакет перекладають, як і досі.
+    """
+    pkg = (here or Path(__file__)).resolve()
+    try:
+        repo = pkg.parents[3]          # <repo>/src/nyshporka/skills/__init__.py
+    except IndexError:
+        return False
+    return (repo / "pyproject.toml").is_file() and (repo / ".git").is_file()
+
+
 def sync(version: str) -> list[tuple[Path, dict[str, int]]]:
     """Перекласти скіли туди, куди їх УЖЕ клали, коли облік старший за пакет.
 
@@ -197,7 +213,7 @@ def sync(version: str) -> list[tuple[Path, dict[str, int]]]:
     from nyshporka.setup.update import _cmp_key
 
     out: list[tuple[Path, dict[str, int]]] = []
-    if os.environ.get(ENV_NO_SYNC):
+    if os.environ.get(ENV_NO_SYNC) or _from_linked_worktree():
         return out
     for dest, was in installed():
         mine, theirs = _cmp_key(version, was)

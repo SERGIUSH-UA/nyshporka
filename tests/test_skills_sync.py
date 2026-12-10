@@ -24,6 +24,8 @@ VER = "9.9.9"
 def dest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Тека агента в проєкті, куди скіли вже клали давньою версією."""
     monkeypatch.delenv(S.ENV_NO_SYNC, raising=False)
+    # пак ганяють і з робочої копії гілки — там перекладання вимкнене навмисно
+    monkeypatch.setattr(S, "_from_linked_worktree", lambda: False)
     monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: tmp_path))
     d = tmp_path / ".claude" / "skills"
     S.install(d, version="0.0.1")
@@ -97,3 +99,24 @@ def test_the_tally_says_what_happened(dest) -> None:
     tally = S.sync(VER)[0][1]
     assert sum(tally.values()) > 0
     assert set(tally) <= {"new", "updated", "same", "kept"}
+
+
+def test_a_linked_worktree_never_syncs(dest, monkeypatch) -> None:
+    """Робоча копія гілки (10.12.2026) не перекладає скіли людини своєю версією."""
+    monkeypatch.setattr(S, "_from_linked_worktree", lambda: True)
+    assert S.sync("9.9.9") == []
+    assert S._ledger_version(dest) == "0.0.1"
+
+
+@pytest.mark.parametrize(("git", "linked"), [("file", True), ("dir", False), (None, False)])
+def test_linked_worktree_is_told_by_the_git_file(tmp_path, git, linked) -> None:
+    repo = tmp_path / "repo"
+    init = repo / "src" / "nyshporka" / "skills" / "__init__.py"
+    init.parent.mkdir(parents=True)
+    init.write_text("", encoding="utf-8")
+    (repo / "pyproject.toml").write_text("", encoding="utf-8")
+    if git == "file":
+        (repo / ".git").write_text("gitdir: elsewhere", encoding="utf-8")
+    elif git == "dir":
+        (repo / ".git").mkdir()
+    assert S._from_linked_worktree(init) is linked

@@ -31,6 +31,7 @@ def pack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (root / "probe").mkdir(parents=True)
     (root / "probe" / "SKILL.md").write_text(CARD, encoding="utf-8")
     monkeypatch.setattr(S, "_roots", lambda: [root])
+    monkeypatch.setattr(S, "_from_linked_worktree", lambda: False)
     return root
 
 
