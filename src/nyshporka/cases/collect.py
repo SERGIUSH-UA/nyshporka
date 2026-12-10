@@ -180,6 +180,14 @@ def _note_unreadable(sink: list[Unreadable] | None, path: Any, why: object) -> N
     sink.append({"path": rel, "why": reason})
 
 
+def _is_dir(entry: os.DirEntry[str]) -> bool:
+    """Тека (і junction/посилання на теку — як у `glob`, що йшов за ними)."""
+    try:
+        return entry.is_dir()
+    except OSError:
+        return False
+
+
 def _iter_htr_runs(unreadable: list[Unreadable] | None = None,
                    ) -> Iterator[tuple[str, dict[str, Any]]]:
     """(ім'я прогону, мета) для кожної теки з `_htr_meta.json`.
@@ -196,9 +204,28 @@ def _iter_htr_runs(unreadable: list[Unreadable] | None = None,
         films = OW.film_runs()
     except Exception:
         films = None
-    for meta_path in sorted(htr_root().glob("*/_htr_meta.json")):
+    # 🔴 Не `glob("*/_htr_meta.json")`: на Windows (регістр не розрізняється) Python 3.12 бере
+    # і буквальну частину шаблону за підстановку — перелічує ВЕСЬ вміст кожної теки прогону
+    # (сотні `.txt` на теку). 10.12.2026: 51 тис. тек — ~16 млн записів, ~19 хв на одну збірку
+    # реєстру, яку чекали обхід і наглядач, поки оренда горіла. Перелік кореня й пряме
+    # відкриття мети — ~2.6 хв на тому ж диску.
+    root = htr_root()
+    try:
+        with os.scandir(root) as it:
+            names = sorted(e.name for e in it if _is_dir(e))
+    except OSError:
+        return
+    for name in names:
+        meta_path = root / name / "_htr_meta.json"
         try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            text = meta_path.read_text(encoding="utf-8")
+        except (FileNotFoundError, NotADirectoryError):
+            continue        # тека без мети — не прогін (glob її теж не бачив)
+        except Exception as exc:
+            _note_unreadable(unreadable, meta_path, exc)
+            continue
+        try:
+            meta = json.loads(text)
         except Exception as exc:
             _note_unreadable(unreadable, meta_path, exc)
             continue
