@@ -113,7 +113,7 @@ Deux autres champs de la fiche aident à trouver le registre dans la banque :
 
 - `--selo "Село, Район р-н"` — le village du dossier sur la carte de Supriaha,
   quand le nom n'a pas pu être rapproché de lui-même. Le district dans la mention
-  distingue les villages homonymes. Un registre collectif peut avoir jusqu'à 40
+  distingue les villages homonymes. Un registre collectif peut avoir jusqu'à 200
   lieux (`--place`).
 - `--konfesiia <код>` (`--denomination`) — la confession du registre :
   `pravoslavna`, `rymo_katolytska`, `hreko_katolytska`, `yudeiska`, `tsyvilna`

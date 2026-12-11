@@ -1,4 +1,4 @@
-"""0.48.1: збірна книга — до 40 сіл; задовге для машини ім'я кадру ловиться до оренди.
+"""0.48.1: збірна книга — до 40 сіл (з 0.53.4 — до 200); задовге для машини ім'я кадру ловиться до оренди.
 
 🔴 22.11.2026: книга на 27 сіл губила хвіст переліку — клієнт різав `covers` до 20,
 а сервер Супряги бере 40. 21–22.11.2026: кадри з кирилицею в іменах (понад 255
@@ -20,10 +20,19 @@ from nyshporka.share.publish import _case_block
 SELA = [f"с. Село{i:02d}, Уманський пов." for i in range(27)]
 
 
-def test_the_card_takes_40_places_and_refuses_41() -> None:
-    assert K.normalize(places=[f"с{i}" for i in range(40)])["places"][-1] == "с39"
+def test_the_card_takes_200_places_and_refuses_201() -> None:
+    """0.53.4: сервер бере 200 з 30.11.2026, а картка відмовляла вже на 41-му
+    селі — агенти людей сварились «більше 40 не вміщається»."""
+    assert K.MAX_PLACES == 200
+    assert K.normalize(places=[f"с{i}" for i in range(200)])["places"][-1] == "с199"
     with pytest.raises(K.CardError):
-        K.normalize(places=[f"с{i}" for i in range(41)])
+        K.normalize(places=[f"с{i}" for i in range(201)])
+
+
+def test_one_ceiling_for_the_card_and_the_opys_summary() -> None:
+    from nyshporka.share import opys
+
+    assert opys.MAX_PLACES == K.MAX_PLACES
 
 
 def test_covers_of_a_27_village_book_all_ride_in_the_manifest(tmp_path: Path) -> None:

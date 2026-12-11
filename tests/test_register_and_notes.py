@@ -641,6 +641,60 @@ def test_known_archive_slug_is_still_read_from_the_name(space: Path) -> None:
     assert got == ("DAHMO", "315", None, "8433")
 
 
+def _passport(d: Path, shifra: str, archive: str) -> None:
+    (d / "_source.json").write_text(json.dumps(
+        {"shifra": shifra, "archive": archive}, ensure_ascii=False), encoding="utf-8")
+
+
+@pytest.mark.parametrize("rel", ["mom_655-1-1", "mom_655-1-1/pages"])
+def test_passport_beats_unknown_word_in_slug_with_fond(space: Path, rel: str) -> None:
+    """🔴 Відгук №45: тека `mom_655-1-1` (слово «mom» — не архів) з паспортом
+    ДАКрО діставала ключ `MOM/655/1/1`. Форма `<слово>_<число>` вела в гілку
+    відомого архіву, а паспорт там не питався; `mom_pdf_655-1-1` — питався."""
+    from nyshporka import library as L
+
+    d = _folder(space.parent, rel)
+    _passport(d, "ДАКрО 655-1-1", "DAKRO")
+    L._sidecar_case.cache_clear()
+    got = L.parse_case_path(f"data/raw/{rel}")
+    assert got is not None and L._mk_key(got[0], got[1], got[3], got[2]) == "DAKRO/655/1/1", got
+
+
+def test_unknown_word_slug_without_passport_keeps_its_key(space: Path) -> None:
+    """Без паспорта нічого не змінюється: ключ з імені, як і досі."""
+    from nyshporka import library as L
+
+    _folder(space.parent, "mom_655-1-1")
+    L._sidecar_case.cache_clear()
+    got = L.parse_case_path("data/raw/mom_655-1-1")
+    assert got is not None and L._mk_key(got[0], got[1], got[3], got[2]) == "MOM/655/1/1", got
+
+
+def test_unknown_word_slug_with_unknown_archive_passport_keeps_its_key(space: Path) -> None:
+    """Паспорт «архів невідомий» не знімає ключа з `<слово>_<фонд>`: справа
+    замовлення (`fs_605/…`, `"repo": "?"`) інакше зникла б з реєстру."""
+    from nyshporka import library as L
+
+    d = _folder(space.parent, "fs_605/605-1-59_1827-1848")
+    (d / "_source.json").write_text(json.dumps(
+        {"shifra": "? 605-1-59", "repo": "?", "fond": "605", "opys": "1", "spr": "59"}),
+        encoding="utf-8")
+    L._sidecar_case.cache_clear()
+    got = L.parse_case_path("data/raw/fs_605/605-1-59_1827-1848")
+    assert got is not None and L._mk_key(got[0], got[1], got[3], got[2]) == "FS/605/1/59", got
+
+
+def test_known_archive_slug_keeps_name_over_passport(space: Path) -> None:
+    """Відомий архів у slug'у — як досі: розбіжність із паспортом показує
+    `case.register` і `doctor`, а не мовчазна заміна ключа."""
+    from nyshporka import library as L
+
+    d = _folder(space.parent, "dahmo_315/spr-8433")
+    _passport(d, "ДАКрО 655-1-1", "DAKRO")
+    L._sidecar_case.cache_clear()
+    assert L.parse_case_path("data/raw/dahmo_315/spr-8433") == ("DAHMO", "315", None, "8433")
+
+
 def test_register_warns_when_the_name_and_the_passport_disagree(space: Path) -> None:
     from nyshporka import ops as O
 

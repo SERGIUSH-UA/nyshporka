@@ -111,7 +111,7 @@ Genuri: `birth`, `marriage`, `death`, `confession`, `revision`, `clergy_list`,
 
 - `--selo "Село, Район р-н"` — satul dosarului pe harta Supriaha, când numele
   nu a putut fi potrivit singur. Raionul din înregistrare distinge satele cu
-  același nume. O carte colectivă poate avea până la 40 de locuri (`--place`).
+  același nume. O carte colectivă poate avea până la 200 de locuri (`--place`).
 - `--konfesiia <код>` (`--denomination`) — confesiunea cărții: `pravoslavna`,
   `rymo_katolytska`, `hreko_katolytska`, `yudeiska`, `tsyvilna` sau denumirea
   („римо-католицька”); `-` — necunoscută, `""` — se șterge. Fără ea,

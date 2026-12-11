@@ -20,6 +20,9 @@ import re
 from collections import Counter
 from typing import Any
 
+# Стеля переліку місць — та сама, що й у картки: одна межа на пакет і сервер.
+from nyshporka.share.card import MAX_PLACES
+
 #: Поля паспорта, які їдуть у `case` як є. Решта паспорта не їде НІКОЛИ.
 SIDECAR_FIELDS = ("repository", "collection", "sheets", "langs", "script")
 
@@ -27,7 +30,6 @@ SIDECAR_FIELDS = ("repository", "collection", "sheets", "langs", "script")
 REGISTRY_FIELDS = ("title", "title_src", "folios", "num_src", "year_from", "year_to")
 
 MAX_SURNAMES = 300
-MAX_PLACES = 40
 
 _YEAR_MIN, _YEAR_MAX = 1400, 2100
 #: Слово-прізвище: перше слово запису до пробілу, коми чи дужки.

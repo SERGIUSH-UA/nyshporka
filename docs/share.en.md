@@ -102,7 +102,7 @@ Two more fields of the entry help to find the book in the pool:
 
 - `--selo "Село, Район р-н"` — the file's village on the Supriaha map, when the name could not
   be matched by itself. The district in the entry tells apart villages with the same name. A composite book
-  may have up to 40 places (`--place`).
+  may have up to 200 places (`--place`).
 - `--konfesiia <код>` (`--denomination`) — the book's denomination: `pravoslavna`,
   `rymo_katolytska`, `hreko_katolytska`, `yudeiska`, `tsyvilna` or a label
   («римо-католицька»); `-` — unknown, `""` — clear. Without it the denomination is

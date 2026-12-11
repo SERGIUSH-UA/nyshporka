@@ -295,7 +295,10 @@ def _plan_pages(pl: Plan, pages_root: Path) -> None:
             pl.opys_hint.append(f"{_rel(pl.root, f)}: файл називає опис {said}, а справа "
                                 f"переїжджає як {new}")
         name = f"{casekey.stem(ck)}.{kind}.json" if kind else f"{casekey.stem(ck)}.json"
-        dst = f.parent / name
+        # 🔴 Тека — архів НОВОГО ключа, не та, де файл лежав. Справа, що змінила
+        # архів (`MOM/655/1/1` → `DAKRO/655/1/1`, відгук №45), інакше лишалась у
+        # `MOM/` з новим ключем усередині, і сховище її не знаходило.
+        dst = pages_root / ck.repo / name
         src_r, dst_r = _rel(pl.root, f), _rel(pl.root, dst)
         if src_r == dst_r and old == new:
             continue
@@ -727,6 +730,8 @@ def _apply_pages(pl: Plan, root: Path) -> dict[str, int]:
         ck = casekey.parse(m.new_key)
         if not m.companion and ck is not None and ck.opys_known and not d.get("opys"):
             d["opys"] = ck.opys
+        if ck is not None and d.get("repo") and d["repo"] != ck.repo:
+            d["repo"] = ck.repo                  # справа змінила архів (№45)
         if dst != src and dst.is_file():
             cur = _read(dst)
             overlap["page_notes"] += len(set(cur.get("pages") or {}) & set(d.get("pages") or {}))

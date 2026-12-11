@@ -516,9 +516,16 @@ def parse_case_path(rel: str) -> tuple[str, str, str | None, str] | None:
     repo = fond = opys = None
     # Архів, ВГАДАНИЙ з голого слова, якого пак не знає (`скани`, `Users`).
     guessed = False
+    # Архів зі слова перед фондом (`mom_655`), якого пак теж не знає.
+    named = False
     m = _SLUG_FOND_RE.match(slug)
     if m:
         repo, fond = _canon_repo(m.group(1)), _norm_fond(m.group(2))
+        # 🔴 Форма `<слово>_<число>` ще не робить слово архівом. Тека
+        # `mom_655-1-1` з паспортом ДАКрО діставала ключ `MOM/655/1/1`, а
+        # `mom_pdf_655-1-1` поруч — `DAKRO/…` (відгук №45): друга йшла гілкою
+        # вгаданого слова й питала паспорт, перша — ні.
+        named = not _repo_of_word(m.group(1))
     elif slug.split("_")[0].isalpha():
         word = slug.split("_")[0]
         repo = _canon_repo(word)
@@ -534,6 +541,7 @@ def parse_case_path(rel: str) -> tuple[str, str, str | None, str] | None:
             ms = _SLUG_FOND_RE.match(seg)
             if ms:
                 repo, fond = _canon_repo(ms.group(1)), fond or _norm_fond(ms.group(2))
+                named = not _repo_of_word(ms.group(1))
                 break
     last = parts[-1]
     stem = re.sub(r"\.(pdf|jpe?g|png)$", "", last, flags=re.IGNORECASE)
@@ -620,6 +628,13 @@ def parse_case_path(rel: str) -> tuple[str, str, str | None, str] | None:
             # архів: вирізки з чужого диска діставали ключ на кшталт
             # `ALIEN/101/1/5`, де ALIEN — ім'я теки, а не архіву.
             return None
+        side = _sidecar_case(rel)
+        if side:
+            return side
+    elif named and not _sidecar_repo_unknown(rel):
+        # Паспорт з архівом сильніший і за слово перед фондом. Паспорт «архів
+        # невідомий» ключа тут НЕ знімає: `fs_605/605-1-59…` (замовлення
+        # порталу, `"repo": "?"`) жила ключем `FS/605/1/59` і зникла б з реєстру.
         side = _sidecar_case(rel)
         if side:
             return side
