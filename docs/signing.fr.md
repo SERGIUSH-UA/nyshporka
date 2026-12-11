@@ -40,9 +40,12 @@ immédiate accordée aux certificats, y compris EV.
 
 ## Confidentialité
 
-Nyshporka est une application locale : pas de télémétrie, pas de comptes, la
-recherche n'est envoyée nulle part, et l'application ne va sur le réseau que
-lorsqu'on le lui demande par une commande. La liste complète des destinations et
+Nyshporka est une application locale : pas de télémétrie, un compte n'est
+nécessaire que pour Supriaha, et la recherche n'est envoyée nulle part, sauf ce
+que la personne verse elle-même : le texte lu vers Supriaha, les scans vers une
+machine louée ou vers Commons. L'application va sur le réseau quand on le lui
+demande ; deux vérifications dans la console (nouvelles versions et notifications
+de Supriaha) sont désactivées par défaut. La liste complète des destinations et
 des raisons —
 [`PRIVACY.md`](https://github.com/SERGIUSH-UA/nyshporka/blob/main/PRIVACY.md).
 

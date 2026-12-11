@@ -45,8 +45,8 @@ nyshporka.online або за внески в Супрягу від 50 000 сто
 ## Простий виклик — які книги
 
 ```sh
-nysh share vyklyk poshuk.kliuchi --param prizvyshche="Пелих,Пелиха,Пелихъ,Pelych" \
-    --param misce="Біла" --param oblast="Тернопільська" --json
+nysh share vyklyk poshuk.kliuchi --param prizvyshche="Гнатюк,Гнатюка,Гнатюкъ,Hnatiuk" \
+    --param misce="Струсів" --param oblast="Тернопільська" --json
 nysh share vyklyk-rezultat <номер> --vse --do kliuchi.jsonl
 ```
 
@@ -59,8 +59,8 @@ nysh share vyklyk-rezultat <номер> --vse --do kliuchi.jsonl
 ## Повний виклик — згадки з рядками
 
 ```sh
-nysh share vyklyk poshuk.riadky --param prizvyshche="Пелих,Пелиха,Пелихъ,Pelych" \
-    --param misce="Біла" --param oblast="Тернопільська" --param imia="Іван" --json
+nysh share vyklyk poshuk.riadky --param prizvyshche="Гнатюк,Гнатюка,Гнатюкъ,Hnatiuk" \
+    --param misce="Струсів" --param oblast="Тернопільська" --param imia="Іван" --json
 nysh share vyklyk-stan <номер> --json
 nysh share vyklyk-rezultat <номер> --vse --do zghadky.jsonl
 ```

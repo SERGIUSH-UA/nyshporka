@@ -136,7 +136,7 @@ la permission :
 C'est prêt quand l'assistant dit que la vérification ne montre aucune ligne
 rouge et demande le nom de famille. Ensuite — [« Comment travailler »](start.md).
 
-## Autres assistants
+## Autres assistants { #inshi-pomichnyky }
 
 **Codex** (OpenAI, abonnement ChatGPT) :
 [l'application](https://learn.chatgpt.com/docs/quickstart) ou
@@ -155,6 +155,18 @@ claude
 **Les autres** — tout assistant qui lit les skills au format `SKILL.md`
 (Agent Skills), notamment OpenClaw. Pour les placer dans son répertoire :
 `nysh skills install --target <тека>`.
+
+## Mettre à jour ce qui est installé { #onovyty }
+
+Sous Windows, le plus simple est de télécharger le nouvel installateur et de le
+lancer par-dessus : la recherche, les modèles et les ouvrages de référence restent
+en place. Autrement — `nysh update` (fermez d'abord l'application) ou le bouton
+« Оновити зараз » (Mettre à jour maintenant) sur l'écran « Оновлення » (Mises à
+jour) de l'application. Ensuite, dites à l'assistant « fais la migration » ou
+lancez `nysh migrate` : il mettra à jour les connaissances de l'assistant et
+indiquera s'il faut `nysh models get`, `nysh skills install` ou `nysh text index`.
+Ce qui est sorti — sur la page [« Nouveautés »](whats-new.md) ; plus de détails
+sur la mise à jour — [dans les questions fréquentes](faq.md#onovlennia).
 
 ## Si quelque chose ne va pas { #yakshcho-shchos-ne-tak }
 
@@ -214,7 +226,7 @@ nysh init                      # створити робочу теку
 nysh doctor                    # перевірити машину
 nysh serve                     # відкрити застосунок у браузері
 nysh htr install               # середовище для моделей читання, разово
-nysh models get                # моделі читання, ~225 МБ, разово
+nysh models get                # моделі читання, разово
 ```
 
 L'installateur en une ligne pour Windows sans Python — dans PowerShell :
@@ -277,7 +289,15 @@ powershell -ExecutionPolicy Bypass -File "$env:TEMP\nysh-install.ps1"
     `nysh htr install` prend Python et torch sur conda-forge, car PyPI n'a pas
     pour lui de wheels torch plus récentes que la 2.2.2.
 
-    **Pas besoin de carte graphique.** Sans elle, une page se lit en ~20 s – 1 min
+    **Mac sur Apple Silicon (M1–M5).** Il lit de lui-même avec la carte intégrée
+    de la puce — rien à activer : `nysh doctor` affichera, à la ligne
+    « Прискорення (GPU) » (Accélération (GPU)), « карта Apple (MPS) ». Une page à
+    deux voix prend ~5–8 s au lieu de ~1 min sur processeur, et le texte est
+    identique au caractère près. `nysh read <тека> --workers 2` apporte encore
+    ~1.7× (au-delà de deux, presque rien de plus). Forcer le processeur :
+    `NYSH_HTR_DEVICE=cpu`.
+
+    **Pas besoin de carte graphique.** Sans elle, une page se lit en ~20 s – quelques minutes
     (selon le processeur et le nombre de lignes sur la page), avec une carte — en
     ~10–15 s. L'accélération par carte graphique est une étape à part ;
     `nysh doctor` la suggérera.

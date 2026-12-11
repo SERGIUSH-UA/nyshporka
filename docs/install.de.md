@@ -140,7 +140,7 @@ Fertig ist es, wenn der Assistent sagt, dass die Prüfung keine roten Zeilen
 hat, und nach dem Nachnamen fragt. Weiter geht es mit
 [„So arbeiten Sie“](start.md).
 
-## Andere Assistenten
+## Andere Assistenten { #inshi-pomichnyky }
 
 **Codex** (OpenAI, ChatGPT-Abo):
 [Anwendung](https://learn.chatgpt.com/docs/quickstart) oder
@@ -159,6 +159,19 @@ claude
 **Andere** — jeder Assistent, der Skills im Format `SKILL.md` liest (Agent
 Skills), darunter OpenClaw. So legen Sie sie in seinen Ordner:
 `nysh skills install --target <тека>`.
+
+## Das Installierte aktualisieren { #onovyty }
+
+Unter Windows ist es am einfachsten, das neue Installationsprogramm
+herunterzuladen und darüber zu installieren: Forschung, Modelle und
+Nachschlagewerke bleiben an ihrem Platz. Sonst — `nysh update` (die Anwendung
+zuvor schließen) oder die Schaltfläche „Jetzt aktualisieren“ auf dem
+Bildschirm „Aktualisierungen“ in der Anwendung. Sagen Sie dann dem Assistenten
+„durchlaufe die Migration“ oder führen Sie `nysh migrate` aus: Er aktualisiert
+sein Wissen und sagt, ob `nysh models get`, `nysh skills install` oder
+`nysh text index` nötig sind. Was erschienen ist — auf der Seite
+[„Was ist neu“](whats-new.md); mehr zum Aktualisieren —
+[in den häufigen Fragen](faq.md#onovlennia).
 
 ## Wenn etwas nicht stimmt { #yakshcho-shchos-ne-tak }
 
@@ -218,7 +231,7 @@ nysh init                      # створити робочу теку
 nysh doctor                    # перевірити машину
 nysh serve                     # відкрити застосунок у браузері
 nysh htr install               # середовище для моделей читання, разово
-nysh models get                # моделі читання, ~225 МБ, разово
+nysh models get                # моделі читання, разово
 ```
 
 Ein einzeiliges Installationsprogramm für Windows ohne Python — in PowerShell:
@@ -281,7 +294,15 @@ powershell -ExecutionPolicy Bypass -File "$env:TEMP\nysh-install.ps1"
     `nysh htr install` nimmt Python und torch aus conda-forge, weil PyPI dafür
     keine torch-Wheels neuer als 2.2.2 hat.
 
+    **Mac mit Apple Silicon (M1–M5).** Liest von selbst mit der eingebauten
+    Grafikeinheit des Chips — nichts einzuschalten: `nysh doctor` zeigt in der
+    Zeile «Прискорення (GPU)» (Beschleunigung, GPU) „Karte Apple (MPS)“. Eine
+    Seite mit zwei Stimmen — ~5–8 s statt ~1 min auf dem Prozessor, und der Text
+    ist bis aufs Zeichen derselbe. Weitere ~1.7× bringt `nysh read
+    <Ordner> --workers 2` (mehr als zwei bringen fast nichts). Den Prozessor
+    erzwingen: `NYSH_HTR_DEVICE=cpu`.
+
     **Eine Grafikkarte ist nicht nötig.** Ohne sie wird eine Seite in ~20 s –
-    1 Min. gelesen (je nach Prozessor und danach, wie viele Zeilen die Seite
+    einigen Minuten gelesen (je nach Prozessor und danach, wie viele Zeilen die Seite
     hat), mit Karte in ~10–15 s. Die Beschleunigung per Karte ist ein eigener
     Schritt, den `nysh doctor` vorschlägt.

@@ -129,7 +129,7 @@ Asystent przeczyta instrukcję napisaną dla niego i, za każdym razem pytając 
 Gotowe, gdy asystent mówi, że sprawdzenie przeszło bez czerwonych wierszy, i
 pyta o nazwisko. Dalej — [„Jak pracować”](start.md).
 
-## Inni asystenci
+## Inni asystenci { #inshi-pomichnyky }
 
 **Codex** (OpenAI, subskrypcja ChatGPT):
 [aplikacja](https://learn.chatgpt.com/docs/quickstart) lub
@@ -148,6 +148,17 @@ claude
 **Inni** — każdy asystent, który czyta skille w formacie `SKILL.md`
 (Agent Skills), między innymi OpenClaw. Umieść je w jego folderze:
 `nysh skills install --target <тека>`.
+
+## Zaktualizować zainstalowane { #onovyty }
+
+Na Windows najprościej pobrać nowy instalator i uruchomić go na istniejącej
+instalacji: badania, modele i informatory zostają na miejscu. Inaczej — `nysh
+update` (najpierw zamknij aplikację) albo przycisk „Zaktualizuj teraz” na ekranie
+„Aktualizacja” w aplikacji. Potem powiedz asystentowi „przeprowadź migrację” albo
+wykonaj `nysh migrate`: zaktualizuje on wiedzę asystenta i podpowie, czy trzeba
+`nysh models get`, `nysh skills install` czy `nysh text index`. Co wyszło — na
+stronie [„Co nowego”](whats-new.md); więcej o aktualizacji — [w częstych
+pytaniach](faq.md#onovlennia).
 
 ## Jeśli coś jest nie tak { #yakshcho-shchos-ne-tak }
 
@@ -203,7 +214,7 @@ nysh init                      # створити робочу теку
 nysh doctor                    # перевірити машину
 nysh serve                     # відкрити застосунок у браузері
 nysh htr install               # середовище для моделей читання, разово
-nysh models get                # моделі читання, ~225 МБ, разово
+nysh models get                # моделі читання, разово
 ```
 
 Jednowierszowy instalator dla Windows bez Pythona — w PowerShell:
@@ -265,6 +276,13 @@ powershell -ExecutionPolicy Bypass -File "$env:TEMP\nysh-install.ps1"
     bierze Pythona i torch z conda-forge, bo PyPI nie ma dla niego kół torch
     nowszych niż 2.2.2.
 
+    **Mac z Apple Silicon (M1–M5).** Czyta wbudowaną kartą układu sam —
+    niczego nie trzeba włączać: `nysh doctor` w wierszu «Прискорення (GPU)»
+    pokaże «карта Apple (MPS)». Strona z dwoma głosami — ~5–8 s zamiast ~1 min
+    na procesorze, a tekst jest ten sam co do znaku. Kolejne ~1.7× daje `nysh read
+    <тека> --workers 2` (więcej niż dwa prawie nic nie dodaje). Wymusić
+    procesor: `NYSH_HTR_DEVICE=cpu`.
+
     **Karta graficzna nie jest potrzebna.** Bez niej strona jest odczytywana w
-    ~20 s – 1 min (zależnie od procesora i liczby wierszy na stronie), z kartą —
+    ~20 s – kilka minut (zależnie od procesora i liczby wierszy na stronie), z kartą —
     w ~10–15 s. Przyspieszenie kartą to osobny krok, podpowie go `nysh doctor`.

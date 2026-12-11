@@ -49,7 +49,7 @@ osobnego `text index`. Szukać można w serii tak samo jak w jednostce:
 przez Google albo anonimowo. Klucz sam trafia do Nyshporki i do systemowego
 magazynu kluczy — niczego nie trzeba kopiować. Usunąć klucz z komputera:
 `nysh share logout`. Na serwerze bez przeglądarki klucz umieszcza się w
-zmiennej `NYSHPORKA_SUPRIAHA_TOKEN`, a wydaje się go w zakładce „Moje konto”.
+zmiennej `NYSHPORKA_SUPRIAHA_TOKEN`, a wydaje się go w kabinecie.
 
 Szukać, pobierać i przekazywać pakiety pula pozwala tylko z kluczem. Jeśli go
 jeszcze nie ma, `pull`, `sync` i `publish` same zaproponują podłączenie.
@@ -67,6 +67,7 @@ podane i o nic nie pyta (dla skryptów i instalatora).
 | kiedy przekazywać | `--consent nikoly \| pytaty \| zavzhdy` | `pytaty` — prowadzić listę i przypominać |
 | pytać pulę przed odczytem | `--lookup / --no-lookup` | **nie** |
 | geometria wierszy | `--geometry / --no-geometry` | tak |
+| najsłabsze dopasowanie cudzego pakietu, jakie przyjmować | `--accept-min exact \| by-name \| by-position \| text-only` | nie ustawiono |
 
 !!! warning "Kontakt to dane publiczne"
     Trafia do każdego Twojego pakietu i widzi go każdy, kto pakiet przyjmie.
@@ -101,6 +102,23 @@ przekazywanie. Obejrzeć — `nysh share card <шифра>`, skasować pole —
 Rodzaje: `birth`, `marriage`, `death`, `confession`, `revision`, `clergy_list`,
 `gazette`, `finding_aid`, `other` (można też opisem: «сповідні»).
 
+Dwa dalsze pola karty pomagają znaleźć księgę w puli:
+
+- `--selo "Село, Район р-н"` — wieś jednostki na mapie Supriahi, gdy nazwy nie
+  udało się dopasować samej. Powiat w zapisie odróżnia wsie o tej samej nazwie.
+  Księga zbiorcza może mieć do 40 miejsc (`--place`).
+- `--konfesiia <код>` (`--denomination`) — wyznanie księgi: `pravoslavna`,
+  `rymo_katolytska`, `hreko_katolytska`, `yudeiska`, `tsyvilna` albo opis
+  („rzymskokatolickie”); `-` — nieznane, `""` — skasować. Bez tego wyznanie
+  określa katalog według nazwy i opisu jednostki.
+
+**Tytuł-zaślepka.** Jednostka, której tytuł to zaślepka rejestru („Церковні
+записи (за каталогом FamilySearch)”) albo samo miejsce („Подільська губ.”), nie
+jest pakowana. Ustaw prawdziwy tytuł: `nysh share card <шифра> --title …`. Jeśli
+przekazanie jednostki z takim tytułem jest świadomą decyzją — `--stub-title-ok
+"чому"` w `pack` lub `push`; powód jedzie z pakietem. Na liście `suggest` takie
+jednostki mają status „bez tytułu”, a `push --ready` ich nie bierze.
+
 **Gdzie są skany.** Gdy jednostkę odczytano z prywatnego zestawu skanów —
 kolekcji badacza, kupionej lub zamówionej — w FamilySearch i Commons odbiorca
 jej nie znajdzie. Karta wskazuje, kto ma skany:
@@ -117,7 +135,7 @@ karty jest zapamiętywany; skasować — `--scans ""`.
 
 ```sh
 nysh share suggest                   # перелік зі статусами
-nysh share suggest --all --ready     # спакувати все готове
+nysh share push --ready              # спакувати й віддати все готове
 nysh share suggest --skip "ДАХмО 315-1-1234" --why "платна зйомка"
 ```
 
@@ -127,6 +145,106 @@ w puli, rozstrzyga przekrój puli (`nysh share sync`); jednostki, których
 przekrój nie obejmuje, — dziennik pakowań. Odmowa jest zapamiętywana dla każdej
 jednostki osobno: o jednostkę, której nie chcesz przekazywać, już się nie
 pyta.
+
+## Przekazanie wielu jednostek naraz
+
+`nysh share push` pakuje i przesyła każdą jednostkę, kilka jednocześnie, i
+drukuje wiersz na jednostkę. Pakowanych jest naraz `--jobs` jednostek (domyślnie
+4, nie więcej niż 8), a do puli jednocześnie idą nie więcej niż trzy: tyle
+nieukończonych przesłań pula trzyma na osobę.
+
+```sh
+nysh share push --ready                          # усе, що suggest --ready показує готовим
+nysh share push "ДАХмО 315-1-1234" "ДАХмО 315-1-1235"
+nysh share push --from perelik.txt --jobs 6      # перелік із файлу
+nysh share push --ready --notes                  # і нотатник кожної справи (note push)
+nysh share push --ready --wait                   # на стелі пулу дочекатись і віддати решту
+nysh share push --ready --dry-run                # лише картки партії: без запису й заливки
+```
+
+`--dry-run` pokazuje kartę każdej jednostki (sygnatura, tytuł, lata, skany,
+głosy, wynik bramek, podpowiedzi inwentarza) jednym procesem: dwadzieścia
+jednostek w minutę lub dwie zamiast osobnego `pack --dry-run` dla każdej. Tak
+sprawdza się partię przed przekazaniem.
+
+Inne flagi paczki: `--private-ok` przekazuje także jednostkę z oznaczeniem
+`private` w paszporcie (bez niego taka jednostka z komputera nie wychodzi),
+`--stub-title-ok "чому"` — jednostkę z tytułem-zaślepką, `--replace-own --why
+"чому"` — odczytane ponownie zastępuje Twój obowiązujący wkład w tej samej
+jednostce, a nie staje obok.
+
+W pliku listy w wierszu stoi sygnatura jednostki albo obiekt JSON z tymi samymi
+polami, które przyjmuje `pack`: tak jednostkę niepełną przekazuje się z podaniem
+przyczyny, a zbędny głos zostawia w domu.
+
+```
+ДАХмО 315-1-1234
+{"case": "ДАХмО 315-1-1235", "partial": "прочитано 290 із 408 кадрів"}
+{"case": "ДАХмО 315-1-1236", "skip_run": ["315-1-1236-diak_v7"]}
+```
+
+Jednostka, która się nie spakowała lub nie przesłała, reszty nie zatrzymuje:
+przyczynę widać w jej wierszu i w podsumowaniu. Odpowiedź puli „dokończ
+poprzednie przesłania” paczka przeczekuje sama. Limit, który nie mija w kilka
+minut (godzina, doba), paczkę zatrzymuje, a podsumowanie mówi, kiedy można
+kontynuować. Z `--wait` paczka sama czeka do tego czasu (pula podaje go w każdej
+takiej odmowie, do doby) i przekazuje resztę: tak setki jednostek przesyła się
+w nocy bez nadzoru. To samo polecenie można powtórzyć: to, co już przekazane,
+pula rozpoznaje po hashu zawartości i nie założy drugi raz.
+
+Dla dziesiątek jednostek jest to wielokrotnie szybsze niż `pack` i `publish` po
+jednej. Tam każdy krok uruchamia Nyshporkę od nowa, a jednostki idą ściśle jedna
+po drugiej.
+
+## Mikrofilm, na którym jest kilka jednostek
+
+Na jednym mikrofilmie FamilySearch leży kilka jednostek, a jedna jednostka bywa
+na dwóch mikrofilmach. Mikrofilm odczytany w całości przed przekazaniem
+rozkłada się na jednostki według granic skanów; skany przy tym nie są
+kopiowane ani przesuwane:
+
+```sh
+nysh share rozklasty <тека> --dry-run     # які справи вийдуть із забраної плівки
+nysh cases split <тека> --part "<справа>=<перший файл>..<останній файл>"
+nysh cases split <тека> --undo            # зняти розкладку
+```
+
+Mikrofilm pobrany przez `share zabraty` rozkłada się sam, jeśli serwer podał
+granice jednostek. Odczyt samego mikrofilmu jako jednostki do puli nie idzie:
+przekazuje się jednostki.
+
+Gdy mikrofilm odczytano nowszym modelem, a jednostka jest już odczytana starszym:
+
+```sh
+nysh cases split <плівка> --add-part "<справа>=<перший>..<останній>"   # нове читання — частиною справи
+nysh cases split <плівка> --undo-part <ключ справи>                    # зняти лише додану частину
+nysh cases refresh                                                       # план: які частини додати
+nysh cases refresh --apply                                               # додати
+```
+
+Nic nie jest kasowane: starszy odczyt się chowa, a nie usuwa. Jednostkę zbyt
+dużą na jeden pakiet pakuje się segmentami; więcej — w
+[osobnej instrukcji dla agenta](agents/share-special.md).
+
+## Wydanie drukowane
+
+Rok gazety, informatora czy książki z gotową warstwą tekstową przekazuje się
+jako księgę puli: `nysh share pack-print <тека зі сторінками NNNN.txt> --vydannia PEV --year 1880
+--title "…" --ocr-by "<звідки текстовий шар>"`, dalej to samo `share publish`.
+Wziąć wydanie z puli: `nysh share pull --vydannia PEV --take` (wszystkie lata)
+albo z `--years 1862-1905`.
+
+## Wycofać swój wkład
+
+```sh
+nysh share withdraw <номер внеску> --why "чому"
+```
+
+Dla wkładu, który w puli nie jest potrzebny: nie ta jednostka, błędna
+sygnatura, przekazywać nie było wolno. Dopóki nikt z wkładu nie skorzystał,
+jest zdejmowany od razu. Jeśli jest już sprawdzony albo do jednostki są notatki
+innych, idzie wniosek do moderacji, a decyzja przychodzi powiadomieniem. Błędną
+sygnaturę po tym poprawia zwykłe `share publish` pod właściwą.
 
 ## Co jest w pakiecie
 
@@ -156,8 +274,8 @@ domu, a `pack` wymienia każdy z przyczyną:
 ### Mianownik — najważniejsze pole
 
 Manifest mówi, **ile skanów ma jednostka i ile z nich odczytano**, jakim
-modelem i czy sprawdzano orientację. Bez tego cudzy odczyt hurtowo produkuje
-fałszywe zera: ktoś przegrepuje trzy strony, wzięte za trzy tysiące, nie
+modelem i czy sprawdzano orientację. Bez tego cudzy odczyt hurtowo daje
+fałszywe „nic nie znaleziono”: ktoś przegrepuje trzy strony, wzięte za trzy tysiące, nie
 znajdzie nazwiska — i uczciwie zamknie kierunek, robiąc wszystko poprawnie.
 
 Dlatego pakiet z niepełnym odczytem albo bez nazwy modelu po prostu się nie
@@ -248,6 +366,20 @@ nysh share import <файл або адреса>      # прийняти
 nysh share geometry <….geom.nyshtext>    # докласти рамки рядків
 ```
 
+Nie brać pakietów ze słabym dopasowaniem do Twoich skanów (etykiety — w
+rozdziale niżej) można na jedno przyjęcie: `--require
+exact|by-name|by-position|text-only`, a na stałe — polem profilu `--accept-min`.
+Pakiet słabszy niż wymóg jest odkładany, `--force` tego sprawdzenia nie zdejmuje;
+seria takich pakietów nie uważa za awarię, a w podsumowaniu mówi, ile wzięto
+bez `exact`.
+
+Przyjęte można zdjąć: `nysh share drop <справа|шифра|прогін>` bez `--confirm`
+tylko pokazuje, co zostanie usunięte. Zdejmowane są tylko przebiegi z
+oznaczeniem „z puli” (własnych polecenie nie rusza nigdy): tekst w magazynie,
+indeks, wycinki, ręczne powiązania, foldery przebiegów. Pakiet-dowód w
+`data/share/inbox` zostaje, bo mogą na nim opierać się cytaty; usunąć go —
+`--drop-inbox`.
+
 Pakiet przychodzi od osoby, której nie znasz, i odbiornik nie wierzy mu na
 słowo:
 
@@ -293,7 +425,7 @@ sam skan w źródle.
     łatwo dają jednakowe nazwy przy różnej zawartości. Właśnie dlatego etykieta
     nigdy nie jest podwyższana na podstawie domysłu.
 
-## Własne zero i cudze zero to różne odpowiedzi
+## „Nic nie znaleziono” we własnym i w cudzym tekście znaczy co innego
 
 Przyjęte przebiegi są oznaczone, a wyszukiwanie to nazywa:
 
@@ -303,8 +435,9 @@ Przyjęte przebiegi są oznaczone, a wyszukiwanie to nazywa:
 ```
 
 Cudzy tekst czytał inny model, za jego kompletność nikt tu nie odpowiada, a
-odczytać go ponownie można tylko, prosząc tego, kto go dał. Zero na nim waży
-mniej niż zero na własnym — i musi to być widać.
+odczytać go ponownie można tylko, prosząc tego, kto go dał. Jeśli nic w nim nie
+znaleziono, waży to mniej niż pusty wynik we własnym odczytanym — i musi to być
+widać.
 
 ## Pula
 
@@ -314,6 +447,7 @@ nysh share pull "Слобідка"          # що є в каталозі
 nysh share pull "ДАХмО 315-1-1234" --take
 nysh share pull --repo RGIA --fond 592           # серія: що в ній є
 nysh share pull --repo RGIA --fond 592 --take    # і прийняти всю
+nysh share pull --z-fayla perelik.txt --take     # список шифр і серій з різних фондів одним процесом
 nysh share stats --catalog          # хто скільки вніс
 nysh share sync --repo DAHMO --fond 315   # зріз для колонки «пул» у `cases fond`
 ```
@@ -326,14 +460,177 @@ Supriahy na taki adres **nie jedzie** — ani z magazynu kluczy, ani z
 zgodność adresu; wtedy jedzie na niego klucz Supriahy.
 Pętla zwrotna tego komputera (`127.0.0.1`, `localhost`) i tak jest zaufana.
 
+W pliku `--z-fayla` w wierszu stoi sygnatura jednostki („ЦДІАК 127-1012-8”)
+albo seria („ЦДІАК 57-2”, „ЦДІАК 57”); `#` zaczyna komentarz. To szybsze niż
+osobne wywołanie dla każdej jednostki.
+
+Pula wydaje pakiety według normy. Gdy ją wyczerpano, polecenie drukuje tekst
+puli i czas, po którym powtórzyć; seria na pierwszej takiej odmowie się
+zatrzymuje, a nie uderza w nią każdą jednostką. Powtórz to samo polecenie
+później.
+
 `sync` z `--repo`/`--fond` dopisuje przekrój jednego zespołu do istniejącego; o
 zespołach, których przekrój nie obejmuje, kolumna «пул» (pula) mówi «не знаємо»
 (nie wiemy), a nie «немає» (brak).
 
-Odmowę puli (bramki, dzienny limit) Nyshporka drukuje słowami serwera. Gdy ten
+Odmowę puli (bramki, dzienny limit) Nyshporka drukuje słowami serwera, a przy
+limicie — także czas, po którym powtórzyć. Gdy ten
 sam tekst już jest w puli, `publish` mówi, czy został przyjęty, kiedyś
 odrzucony, czy jeszcze nie zakończony — «уже в Супрязі» (już w serwisie
 Supriaha) oznacza tylko pierwsze.
+
+## Operacje na serwerze
+
+Niektóre operacje pula wykonuje na serwerze: można je uruchomić, śledzić i
+pobrać pliki. Nazwy, opisy i podpowiedzi podaje serwer.
+
+```sh
+nysh share vyklyky                              # перелік від сервера
+nysh share vyklyk <код> --param ключ=значення   # запустити; друкує номер виклику
+nysh share vyklyk <код> --stezhyty --do <тека>  # дочекатись кінця й забрати файли
+nysh share vyklyk-stan 123                      # стан виклику
+nysh share vyklyk-skasuvaty 123                 # скасувати
+nysh share vyklyk-rezultat 123                  # повний результат готового виклику
+nysh share vyklyk-rezultat 123 --vse --do файл.jsonl   # усі сторінки великої видачі — у файл
+nysh share kartky файл.jsonl --do <тека>        # картки текстом, порціями; з позначкою, чи справу вже знає канон
+nysh share vyklyk-dia 123 --hrupa 41 --vyrok shum      # позначити рядок результату
+nysh share vyklyk-dia 123 --zakryty             # закрити виклик, що ведеться щодня
+nysh share dovidka                              # інструкція від сервера для агента
+nysh share zabraty 123 --do <тека> --stezhyty   # забрати результат виклику
+```
+
+Oznaczenia wierszy wyniku stawia człowiek, obejrzawszy skan: `shum` — na skanie
+jest inne słowo, silnik się pomylił (takie oznaczenie pomaga wszystkim, którzy
+szukają tego samego); `skhovaty` — słowo prawdziwe, ale nie to, którego szukasz
+(chowa tylko z Twojej listy); `znyaty` — zdjąć oznaczenie. Które wywołania
+przyjmują oznaczenia, rozstrzyga serwer.
+
+Co na Ciebie czeka i jak pobrać wszystko razem:
+
+```sh
+nysh share hotove                               # готове до забору й те, що ще йде
+nysh share zabraty --usi --do <тека>            # усе готове, кожен виклик у свою підтеку
+nysh share zabraty --usi --do <тека> --stezhyty # і далі чекати, доки не закінчиться все
+nysh share vyklyk-pochaty 123                   # згода почати виклик, що чекав на перегляд
+```
+
+Numery swoich niezamkniętych wywołań klient pamięta na tym komputerze. Na starcie
+sesji asystent widzi tylko ich liczbę, bez zapytania do sieci; co jest gotowe,
+pyta serwer już poleceniem `share hotove`. Tak samo po pierwszym udanym
+`share dovidka` każda nowa sesja przypomina mu o tym poleceniu, a w folderze
+istniejącego agenta ląduje krótki skill `supriaha-operatsii`: kiedy wywoływać i
+o co pytać. Daje go serwer, aktualizuje każda `dovidka`, a usuwa ostateczna
+odmowa serwera.
+
+Bez `--kliuch` polecenie samo tworzy klucz powtarzalności; ponowne uruchomienie z
+tym samym kluczem zwraca to samo wywołanie.
+
+`zabraty` pobiera archiwa, sprawdza każdy plik z listą serwera (sha256) i kładzie
+do folderu tylko te, które się zgodziły. Dopiero wtedy serwer słyszy „pobrano” i
+usuwa archiwum. Plik, który się nie zgodził, nie jest kładziony ani
+potwierdzany: ponowne uruchomienie weźmie go znowu, a już położonego nie będzie
+pobierać drugi raz. Paszport od serwera leży w `_supriaha_vyklyk.json` folderu;
+człowiekowi drukuje się tylko podpowiedź z niego, jeśli jest.
+
+Czego polecenie nie robi:
+- **nie nadpisuje cudzego.** Plik, który już leży w folderze z inną zawartością,
+  zostaje, a polecenie nazywa go konfliktem;
+- **nie bierze niebezpiecznych nazw.** Nazwa z folderami, dyskiem (`C:…`),
+  urządzeniem Windows (`NUL`, `CON`) lub nazwą służbową folderu nie jest
+  kładziona wcale;
+- **nie rozpakowuje skompresowanych archiwów i nie bierze plików powyżej 200 MB.**
+
+Pobrano nie wszystko (rozbieżność lub konflikt) — polecenie kończy się błędem.
+Adres archiwum żyje godzinę: przeterminowany polecenie samo zastępuje świeżym. Z
+`--stezhyty` przeczekuje krótkie awarie serwera, a archiwum, które trzykrotnie z
+rzędu się nie zgodziło, porzuca do następnego uruchomienia.
+
+## Klucze: nazwisko we wszystkich księgach Supriahi {#kliuchi}
+
+Klucze szukają jednego nazwiska w tekście wszystkich ksiąg puli i odpowiadają,
+w których księgach się ono pojawia. Wyszukiwanie idzie na serwerze według
+znormalizowanych zapisów, bez modelu językowego. Własne odczytane jednostki, jak
+dotąd, szuka `nysh text find`.
+
+Klucze są dostępne według taryfy albo za wkład do Supriahi od 50 000 stron. Co
+otwarto właśnie Tobie, pokazuje `nysh share vyklyky`.
+
+Zapisów serwer sam nie dodaje: czego nie wymieniono, tego nie szukano. Dlatego w
+zapytaniu wymienia się przypadki, formę żeńską, dawną ortografię, łacińską i
+polską transkrypcję, zwykłe błędy pisarza. Do 20 zapisów, jedno nazwisko na
+wywołanie.
+
+```sh
+# які книги: відповідь одразу
+nysh share vyklyk poshuk.kliuchi --param prizvyshche="Гнатюк,Гнатюка,Гнатюкъ,Hnatiuk" \
+    --param misce="Струсів" --param oblast="Тернопільська"
+nysh share vyklyk-rezultat <номер> --vse --do kliuchi.jsonl
+
+# ще й згадки з рядками: іде у фоні, зазвичай 1–3 хвилини
+nysh share vyklyk poshuk.riadky --param prizvyshche="Гнатюк,Гнатюка,Гнатюкъ,Hnatiuk" \
+    --param misce="Струсів" --param oblast="Тернопільська"
+nysh share vyklyk-stan <номер>
+nysh share vyklyk-rezultat <номер> --vse --do zghadky.jsonl
+```
+
+Co warto wiedzieć o wyniku:
+
+- Wieś i obwód są potrzebne: pełne wywołanie czyta do 60 ksiąg albo 120 MB
+  tekstu, w kolejności „wieś z nazwiskiem, potem okolica, potem reszta”. Księgi
+  ponad granicę zostają na liście z oznaczeniem `ne_prochytano`: to „nie
+  czytane tym wywołaniem”, a nie „nie ma”.
+- Wynik ma mianownik: ile ksiąg jest w puli, ile z każdym zapisem, dlaczego
+  księga trafiła na listę. Przed wnioskiem „nazwiska nie ma” patrz na niego.
+- Miejsce „Біла” znajduje także „Біла Церква”; sprawdzaj miejsca księgi.
+- Wzmianka to podpowiedź, a nie fakt: wiersz i stronę sprawdza się ze skanem.
+  Klucze budowane są z tekstu maszynowego, a silnik kaleczy środek słowa, więc
+  księgę wsi bez wzmianek warto wziąć w całości (`nysh share pull "<шифра>"
+  --take`) i przeszukać `nysh text find`.
+- Te same parametry w ciągu tygodnia zwracają to samo wywołanie: zapisz
+  odpowiedź w folderze wyszukiwania, a nie wywołuj ponownie.
+
+Skill `kliuchi` prowadzi agenta tą samą drogą.
+
+## Lustro i filtr śmieci {#dzerkalo}
+
+Lustro to jedna z operacji na serwerze: zbiera grupy wzmianek słowa z ksiąg
+puli. Wśród wzmianek jest dużo śmieci: wołost, imię, formuła, urywek słowa, a nie
+nazwisko człowieka. Filtr daje każdej grupie ocenę „słowo stoi jako nazwisko” i
+składa plik uporządkowany według oceny: u góry najbardziej prawdopodobne
+prawdziwe wzmianki, na dole najbardziej prawdopodobne śmieci.
+
+```sh
+nysh share vyklyk-rezultat 123 --param view=groups --vse --do mirror.jsonl
+nysh share filtr mirror.jsonl --napysannia "Гнатюк" --napysannia "Hnatiuk"
+```
+
+Wynik — `mirror.jsonl.filtr.jsonl` (inne miejsce — `--do`). Filtr niczego nie
+usuwa i progu nie ma: niska ocena oznacza „patrzeć na końcu”, a nie „nie to”.
+Decyzję o wierszu podejmuje człowiek, a oznaczenie idzie poleceniem
+`vyklyk-dia`. Filtr jest eksperymentalny. Na mierniku Lustra zdjął 51 % śmieci
+bez straty prawdziwych wzmianek; punkt „bez strat” mierzono na jednym nazwisku,
+dlatego w pakiecie jest on nie progiem, lecz tylko kolejnością.
+
+Liczy sama Nyshporka na Twoim procesorze, bez karty graficznej: około 26 ms na
+grupę w dwóch wątkach, więc wynik na dziesiątki tysięcy grup zajmuje do godziny.
+Potrzebny jest do tego dodatek `filtr` (`nysh update` go zachowuje) i wagi około
+470 MB, które pobierają się przy pierwszym wywołaniu albo poleceniem
+`nysh share filtr --vahy`.
+
+## Rejestr inwentarza zespołu z Supriahi
+
+Rejestr inwentarza to lista wszystkich jednostek zespołu z tytułem, latami i
+tym, gdzie skan jest online. Rejestr wgrany do Supriahi można wziąć gotowy, nie
+zbierając go samemu:
+
+```sh
+nysh registry remote                          # які фонди є в Супрязі і станом на коли
+nysh registry pull --repo DAHMO --fond 315    # взяти фонд
+nysh registry pull                            # дотягнути всі взяті, лише змінене
+```
+
+Własny rejestr na dysku jest ważniejszy niż wzięty. Inwentarze, które Supriaha
+szuka według tytułów jednostek, zob. na stronie [Zasiki](zasiky.md).
 
 ## Ślad wymiany
 

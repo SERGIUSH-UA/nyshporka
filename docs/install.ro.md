@@ -135,7 +135,7 @@ permisiunea:
 Este gata când asistentul spune că verificarea nu are rânduri roșii și vă
 întreabă numele de familie. Mai departe — [„Cum se lucrează”](start.md).
 
-## Alți asistenți
+## Alți asistenți { #inshi-pomichnyky }
 
 **Codex** (OpenAI, abonament ChatGPT):
 [aplicația](https://learn.chatgpt.com/docs/quickstart) sau
@@ -154,6 +154,18 @@ claude
 **Alții** — orice asistent care citește skill-uri în formatul `SKILL.md`
 (Agent Skills), inclusiv OpenClaw. Ca să le puneți în directorul lui:
 `nysh skills install --target <тека>`.
+
+## Actualizarea a ceea ce este instalat { #onovyty }
+
+Pe Windows cel mai simplu este să descărcați noul program de instalare și să-l
+rulați peste cel vechi: cercetarea, modelele și ghidurile rămân la locul lor.
+Altfel — `nysh update` (închideți mai întâi aplicația) sau butonul „Оновити
+зараз” (Actualizează acum) de pe ecranul „Оновлення” (Actualizări) din
+aplicație. Apoi spuneți-i asistentului „fă migrarea” sau rulați `nysh migrate`:
+el va actualiza cunoștințele asistentului și va spune dacă este nevoie de
+`nysh models get`, `nysh skills install` sau `nysh text index`. Ce a apărut —
+pe pagina [„Ce e nou”](whats-new.md); mai multe despre actualizare —
+[în întrebările frecvente](faq.md#onovlennia).
 
 ## Dacă ceva nu merge { #yakshcho-shchos-ne-tak }
 
@@ -210,7 +222,7 @@ nysh init                      # створити робочу теку
 nysh doctor                    # перевірити машину
 nysh serve                     # відкрити застосунок у браузері
 nysh htr install               # середовище для моделей читання, разово
-nysh models get                # моделі читання, ~225 МБ, разово
+nysh models get                # моделі читання, разово
 ```
 
 Programul de instalare într-un singur rând pentru Windows fără Python — în
@@ -274,7 +286,14 @@ powershell -ExecutionPolicy Bypass -File "$env:TEMP\nysh-install.ps1"
     ia Python și torch din conda-forge, pentru că PyPI nu are pentru el
     pachete wheel torch mai noi de 2.2.2.
 
+    **Mac cu Apple Silicon (M1–M5).** Citește singur cu placa integrată a cipului
+    — nu trebuie activat nimic: `nysh doctor` în rândul «Прискорення (GPU)»
+    (Accelerare (GPU)) va arăta «карта Apple (MPS)». O pagină cu două voci —
+    ~5–8 s în loc de ~1 min pe procesor, iar textul este același până la
+    caracter. Încă ~1.7× dă `nysh read <тека> --workers 2` (mai mult de doi nu
+    adaugă aproape nimic). Forțarea procesorului: `NYSH_HTR_DEVICE=cpu`.
+
     **Placa video nu este necesară.** Fără ea o pagină se citește în
-    ~20 s – 1 min (în funcție de procesor și de câte rânduri are pagina), cu
+    ~20 s – câteva minute (în funcție de procesor și de câte rânduri are pagina), cu
     placă — în ~10–15 s. Accelerarea cu placa video — un pas separat, îl va
     sugera `nysh doctor`.

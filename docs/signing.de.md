@@ -41,10 +41,13 @@ Zertifikate abgeschafft, auch in EV-Zertifikate.
 
 ## Datenschutz
 
-Nyshporka ist eine lokale Anwendung: Es gibt keine Telemetrie und keine
-Benutzerkonten, die Forschung wird nirgendwohin hochgeladen, und ins Netz geht
-die Anwendung nur, wenn man sie per Befehl darum gebeten hat. Die
-vollständige Liste, wohin und wozu —
+Nyshporka ist eine lokale Anwendung: Es gibt keine Telemetrie, ein
+Benutzerkonto braucht es nur für Supriaha, und die Forschung wird nirgendwohin
+hochgeladen, außer dem, was der Mensch selbst weitergibt: Gelesenes an
+Supriaha, Scans an einen gemieteten Rechner oder zu Commons. Ins Netz geht die
+Anwendung, wenn man sie darum gebeten hat; zwei Prüfungen in der Konsole
+(neue Versionen und Benachrichtigungen von Supriaha) sind standardmäßig
+ausgeschaltet. Die vollständige Liste, wohin und wozu —
 [`PRIVACY.md`](https://github.com/SERGIUSH-UA/nyshporka/blob/main/PRIVACY.md).
 
 ## Lizenz

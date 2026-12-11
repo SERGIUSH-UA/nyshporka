@@ -94,8 +94,9 @@ Wszystko to instaluje się w pół godziny, bez żadnego polecenia —
 asystent zainstaluje sam: to dwa jednorazowe kroki, `nysh htr install` i
 `nysh models get`.
 
-**Skany nigdzie nie trafiają** — wszystko działa na Twoim komputerze. Nie ma
-telemetrii ani kont.
+**Skany zostają na Twoim komputerze**, dopóki sam nie wywieziesz ich na
+wynajęty komputer albo na Commons. Telemetrii nie ma, konto jest potrzebne
+tylko dla Supriahi.
 
 !!! warning "Stan: wczesna wersja"
 

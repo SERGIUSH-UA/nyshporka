@@ -36,9 +36,11 @@ trust for certificates, EV ones included.
 
 ## Privacy
 
-Nyshporka is a local application: there is no telemetry, there are no accounts,
-your research is not uploaded anywhere, and the application goes online only when
-you ask it to with a command. The full list of where and why is in
+Nyshporka is a local application: there is no telemetry, an account is needed
+only for Supriaha, and your research is not uploaded anywhere except what a person
+gives themselves: what has been read to Supriaha, scans to a rented machine or to Commons. The
+application goes online when you ask it to; the two checks in the console
+(new versions and Supriaha notifications) are off by default. The full list of where and why is in
 [`PRIVACY.md`](https://github.com/SERGIUSH-UA/nyshporka/blob/main/PRIVACY.md).
 
 ## Licence

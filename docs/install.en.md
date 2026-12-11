@@ -130,7 +130,7 @@ each time, will:
 You are done when the assistant says the check shows no red lines and asks for
 the surname. Next — [“How to work”](start.md).
 
-## Other assistants
+## Other assistants { #inshi-pomichnyky }
 
 **Codex** (OpenAI, a ChatGPT subscription):
 [the app](https://learn.chatgpt.com/docs/quickstart) or
@@ -149,6 +149,17 @@ claude
 **Others** — any assistant that reads skills in the `SKILL.md` format
 (Agent Skills), OpenClaw among them. To put them in its folder:
 `nysh skills install --target <тека>`.
+
+## Updating what is installed { #onovyty }
+
+On Windows the simplest way is to download the new installer and run it over the old one:
+your research, models and reference lists stay in place. Otherwise — `nysh update`
+(close the application first) or the “Update now” button on the “Updates” screen
+in the application. Then tell the assistant “go through the migration” or
+run `nysh migrate`: it will update the assistant's knowledge and say whether
+`nysh models get`, `nysh skills install` or `nysh text index` is needed. What has been released —
+on the page [“What's new”](whats-new.md); more about updating —
+[in the FAQ](faq.md#onovlennia).
 
 ## If something is wrong { #yakshcho-shchos-ne-tak }
 
@@ -204,7 +215,7 @@ nysh init                      # створити робочу теку
 nysh doctor                    # перевірити машину
 nysh serve                     # відкрити застосунок у браузері
 nysh htr install               # середовище для моделей читання, разово
-nysh models get                # моделі читання, ~225 МБ, разово
+nysh models get                # моделі читання, разово
 ```
 
 A one-line installer for Windows without Python — in PowerShell:
@@ -272,7 +283,7 @@ powershell -ExecutionPolicy Bypass -File "$env:TEMP\nysh-install.ps1"
     --workers 2` gives another ~1.7× (more than two adds almost nothing). To force the
     processor: `NYSH_HTR_DEVICE=cpu`.
 
-    **You don't need a graphics card.** Without one, a page is read in ~20 s – 1 min
+    **You don't need a graphics card.** Without one, a page is read in ~20 s – a few minutes
     (depending on the processor and how many lines the page has); with a card —
     in ~10–15 s. Speeding up with a card is a separate step; `nysh doctor`
     will suggest it.

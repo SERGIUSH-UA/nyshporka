@@ -70,6 +70,7 @@ instalare).
 | când se oferă | `--consent nikoly \| pytaty \| zavzhdy` | `pytaty` — ține lista și amintește |
 | întreabă banca comună înaintea citirii | `--lookup / --no-lookup` | **nu** |
 | contururile rândurilor | `--geometry / --no-geometry` | da |
+| cea mai slabă potrivire a unui pachet străin care se acceptă | `--accept-min exact \| by-name \| by-position \| text-only` | nu este stabilit |
 
 !!! warning "Contactul este o dată publică"
     El pleacă în fiecare pachet al dumneavoastră și este vizibil pentru toți
@@ -106,6 +107,24 @@ câmp — `--title ""`, toată fișa — `--clear`.
 Genuri: `birth`, `marriage`, `death`, `confession`, `revision`, `clergy_list`,
 `gazette`, `finding_aid`, `other` (se poate și cu denumirea: «сповідні»).
 
+Încă două câmpuri ale fișei ajută la găsirea cărții în banca comună:
+
+- `--selo "Село, Район р-н"` — satul dosarului pe harta Supriaha, când numele
+  nu a putut fi potrivit singur. Raionul din înregistrare distinge satele cu
+  același nume. O carte colectivă poate avea până la 40 de locuri (`--place`).
+- `--konfesiia <код>` (`--denomination`) — confesiunea cărții: `pravoslavna`,
+  `rymo_katolytska`, `hreko_katolytska`, `yudeiska`, `tsyvilna` sau denumirea
+  („римо-католицька”); `-` — necunoscută, `""` — se șterge. Fără ea,
+  confesiunea o stabilește catalogul după titlul și descrierea dosarului.
+
+**Titlu-înlocuitor.** Un dosar al cărui titlu este un înlocuitor al registrului
+(«Церковні записи (за каталогом FamilySearch)») sau doar un loc («Подільська
+губ.») nu se împachetează. Dați titlul adevărat:
+`nysh share card <шифра> --title …`. Dacă oferirea dosarului cu un asemenea
+titlu este o decizie conștientă — `--stub-title-ok "чому"` la `pack` sau
+`push`; motivul pleacă cu pachetul. În lista `suggest` asemenea dosare au
+starea „fără titlu”, iar `push --ready` nu le ia.
+
 **Unde sunt imaginile.** Când dosarul a fost citit dintr-o fotografiere
 privată — colecția cercetătorului, cumpărată sau comandată — destinatarul nu o
 va găsi pe FamilySearch și Commons. Fișa numește cine deține imaginile:
@@ -122,7 +141,7 @@ fel ca restul fișei, el se reține; ștergere — `--scans ""`.
 
 ```sh
 nysh share suggest                   # перелік зі статусами
-nysh share suggest --all --ready     # спакувати все готове
+nysh share push --ready              # спакувати й віддати все готове
 nysh share suggest --skip "ДАХмО 315-1-1234" --why "платна зйомка"
 ```
 
@@ -132,6 +151,107 @@ imagini**. Ce se află deja în banca comună hotărăște instantaneul băncii
 comune (`nysh share sync`); dosarele pe care instantaneul nu le cuprinde —
 după jurnalul împachetărilor. Refuzul se reține pentru fiecare dosar în
 parte: despre un dosar pe care ați decis să nu-l oferiți nu vi se mai cere.
+
+## Mai multe dosare dintr-o dată
+
+`nysh share push` împachetează și încarcă fiecare dosar, mai multe deodată, și
+afișează un rând pe dosar. Se împachetează `--jobs` dosare odată (implicit 4,
+cel mult 8), iar în banca comună merg simultan cel mult trei: atâtea încărcări
+neterminate ține banca comună pe om.
+
+```sh
+nysh share push --ready                          # усе, що suggest --ready показує готовим
+nysh share push "ДАХмО 315-1-1234" "ДАХмО 315-1-1235"
+nysh share push --from perelik.txt --jobs 6      # перелік із файлу
+nysh share push --ready --notes                  # і нотатник кожної справи (note push)
+nysh share push --ready --wait                   # на стелі пулу дочекатись і віддати решту
+nysh share push --ready --dry-run                # лише картки партії: без запису й заливки
+```
+
+`--dry-run` arată fișa fiecărui dosar (cota, titlul, anii, imaginile, vocile,
+rezultatul verificărilor, indiciile inventarului) dintr-un singur proces:
+douăzeci de dosare într-un minut-două, în loc de un `pack --dry-run` separat
+pentru fiecare. Astfel se verifică lotul înainte de oferire.
+
+Alte opțiuni ale lotului: `--private-ok` oferă și un dosar cu marcajul
+`private` în pașaport (fără ea, un asemenea dosar nu pleacă de pe calculator),
+`--stub-title-ok "чому"` — un dosar cu titlu-înlocuitor, `--replace-own --why
+"чому"` — ce s-a recitit ia locul contribuției dumneavoastră în vigoare din
+același dosar, în loc să stea alături.
+
+În fișierul cu lista, pe un rând — cota dosarului sau un obiect JSON cu aceleași
+câmpuri pe care le primește `pack`: așa se oferă un dosar incomplet, cu motiv,
+iar o voce în plus rămâne acasă.
+
+```
+ДАХмО 315-1-1234
+{"case": "ДАХмО 315-1-1235", "partial": "прочитано 290 із 408 кадрів"}
+{"case": "ДАХмО 315-1-1236", "skip_run": ["315-1-1236-diak_v7"]}
+```
+
+Un dosar care nu s-a împachetat sau nu s-a încărcat nu oprește restul: motivul
+se vede în rândul lui și în sumar. Răspunsul băncii comune „terminați
+încărcările anterioare” lotul îl așteaptă singur. Un plafon care nu trece în
+câteva minute (o oră, o zi) oprește lotul, iar sumarul spune când se poate
+continua. Cu `--wait` lotul doarme singur până la acea oră (banca comună o
+numește în fiecare asemenea refuz, până la o zi) și oferă restul: așa se
+încarcă sute de dosare într-o noapte, fără supraveghere. Aceeași comandă se
+poate repeta: ce s-a oferit deja banca comună recunoaște după hash-ul
+conținutului și nu îl înregistrează a doua oară.
+
+Pentru zeci de dosare este de multe ori mai rapid decât `pack` și `publish` unul
+câte unul. Acolo fiecare pas pornește Nyshporka din nou, iar dosarele merg
+strict unul după altul.
+
+## Filmul pe care sunt mai multe dosare
+
+Pe un singur film FamilySearch se află mai multe dosare, iar un dosar poate fi
+pe două filme. Filmul citit întreg se desface în dosare înainte de oferire,
+după limitele imaginilor; imaginile nu se copiază și nu se mișcă:
+
+```sh
+nysh share rozklasty <тека> --dry-run     # які справи вийдуть із забраної плівки
+nysh cases split <тека> --part "<справа>=<перший файл>..<останній файл>"
+nysh cases split <тека> --undo            # зняти розкладку
+```
+
+Filmul luat prin `share zabraty` se desface singur dacă serverul a numit
+limitele dosarelor. Citirea filmului însuși, ca dosar, nu merge în banca
+comună: se oferă dosarele.
+
+Când filmul a fost recitit cu un model mai nou, iar dosarul era deja citit cu
+unul mai vechi:
+
+```sh
+nysh cases split <плівка> --add-part "<справа>=<перший>..<останній>"   # нове читання — частиною справи
+nysh cases split <плівка> --undo-part <ключ справи>                    # зняти лише додану частину
+nysh cases refresh                                                       # план: які частини додати
+nysh cases refresh --apply                                               # додати
+```
+
+Nu se șterge nimic: citirea mai veche se ascunde, nu se elimină. Un dosar prea
+mare pentru un singur pachet se împachetează pe segmente; mai multe — în
+[instrucțiunea separată pentru agent](agents/share-special.md).
+
+## Ediția tipărită
+
+Anul unui ziar, al unui anuar sau al unei cărți cu strat de text gata făcut se
+oferă ca o carte a băncii comune: `nysh share pack-print <тека зі сторінками NNNN.txt> --vydannia PEV --year 1880
+--title "…" --ocr-by "<звідки текстовий шар>"`, apoi același `share publish`.
+Ediția se ia din banca comună cu `nysh share pull --vydannia PEV --take` (toți
+anii) sau cu `--years 1862-1905`.
+
+## Retrageți-vă contribuția
+
+```sh
+nysh share withdraw <номер внеску> --why "чому"
+```
+
+Pentru o contribuție care nu este necesară în banca comună: dosar greșit, cotă
+greșită, nu era voie să fie oferită. Cât timp nu a folosit-o nimeni, ea se
+retrage imediat. Dacă este deja verificată sau dosarul are notițe ale altora,
+pleacă o cerere către moderare, iar decizia vine ca notificare. Cota greșită o
+corectează apoi un `share publish` obișnuit, sub cota corectă.
 
 ## Ce se află în pachet
 
@@ -163,8 +283,8 @@ acasă, iar `pack` o numește pe fiecare, cu motivul:
 
 Manifestul spune **câte imagini are dosarul și câte dintre ele au fost
 citite**, cu ce model și dacă s-a verificat orientarea. Fără asta, o citire
-străină produce zerouri false în masă: omul caută în trei pagini luate drept
-trei mii, nu găsește numele de familie — și închide cinstit direcția, după ce
+străină dă în masă un „nu s-a găsit nimic” fals: omul caută în trei pagini
+luate drept trei mii, nu găsește numele de familie — și închide cinstit direcția, după ce
 a făcut totul corect.
 
 De aceea un pachet cu citire incompletă sau fără numele modelului pur și
@@ -260,6 +380,20 @@ nysh share import <файл або адреса>      # прийняти
 nysh share geometry <….geom.nyshtext>    # докласти рамки рядків
 ```
 
+Pachetele cu o legătură slabă de imaginile dumneavoastră (marcajele — în
+secțiunea de mai jos) se pot refuza pentru o singură primire:
+`--require exact|by-name|by-position|text-only`, iar permanent — cu câmpul de
+profil `--accept-min`. Un pachet mai slab decât cerința se amână, `--force` nu
+ridică această verificare; seria nu socotește asemenea pachete eșec și în
+total spune câte s-au luat fără `exact`.
+
+Ce s-a primit se poate scoate: `nysh share drop <справа|шифра|прогін>` fără
+`--confirm` doar arată ce va fi îndepărtat. Se scot doar citirile cu marcajul
+„din banca comună” (pe cele proprii comanda nu le atinge niciodată): textul din
+depozit, indexul, decupajele, legăturile manuale, directoarele citirilor.
+Pachetul-dovadă din `data/share/inbox` rămâne, pentru că pe el se pot sprijini
+citări; ca să-l îndepărtați — `--drop-inbox`.
+
 Pachetul vine de la un om pe care nu îl cunoașteți, iar receptorul nu îl
 crede pe cuvânt:
 
@@ -306,7 +440,7 @@ găsiți numele de familie în textul altcuiva, vedeți dosarul și numărul fil
     aceleiași cărți dau ușor nume identice la conținut diferit. Tocmai de
     aceea marcajul nu se ridică niciodată prin presupunere.
 
-## Zeroul propriu și zeroul străin sunt răspunsuri diferite
+## „Nu s-a găsit nimic” în textul propriu și în cel străin cântărește diferit
 
 Citirile primite sunt marcate, iar căutarea o spune:
 
@@ -317,8 +451,8 @@ Citirile primite sunt marcate, iar căutarea o spune:
 
 Textul străin a fost citit de alt model, pentru completitudinea lui nimeni
 de aici nu răspunde, iar recitit poate fi doar cerându-l celui care l-a dat.
-Un zero pe el cântărește mai puțin decât un zero pe al dumneavoastră — și
-acest lucru trebuie să se vadă.
+Dacă în el nu s-a găsit nimic, asta cântărește mai puțin decât un rezultat gol
+în ce ați citit dumneavoastră — și acest lucru trebuie să se vadă.
 
 ## Banca comună
 
@@ -328,6 +462,7 @@ nysh share pull "Слобідка"          # що є в каталозі
 nysh share pull "ДАХмО 315-1-1234" --take
 nysh share pull --repo RGIA --fond 592           # серія: що в ній є
 nysh share pull --repo RGIA --fond 592 --take    # і прийняти всю
+nysh share pull --z-fayla perelik.txt --take     # список шифр і серій з різних фондів одним процесом
 nysh share stats --catalog          # хто скільки вніс
 nysh share sync --repo DAHMO --fond 315   # зріз для колонки «пул» у `cases fond`
 ```
@@ -341,6 +476,15 @@ doar HTTPS și doar potrivire exactă a adresei; atunci cheia Supriaha pleacă
 spre el. Bucla acestui calculator (`127.0.0.1`, `localhost`) este oricum de
 încredere.
 
+În fișierul `--z-fayla`, pe un rând — cota unui dosar («ЦДІАК 127-1012-8») sau
+o serie («ЦДІАК 57-2», «ЦДІАК 57»); `#` începe un comentariu. Este mai rapid
+decât un apel separat pentru fiecare dosar.
+
+Banca comună dă pachetele după o normă. Când norma s-a epuizat, comanda
+tipărește textul băncii comune și ora după care să repetați; seria se oprește la
+prima asemenea refuz, nu se lovește de ea cu fiecare dosar. Repetați aceeași
+comandă mai târziu.
+
 `sync` cu `--repo`/`--fond` adaugă instantaneul unui singur fond la cel
 existent; despre fondurile pe care instantaneul nu le cuprinde, coloana
 «пул» (banca comună) spune „nu știm”, nu „nu există”.
@@ -349,6 +493,168 @@ Refuzul băncii comune (verificări, norma zilnică) Nyshporka îl afișează cu
 cuvintele serverului. Când același text se află deja în banca comună,
 `publish` spune dacă a fost acceptat, respins cândva sau încă neterminat —
 „deja în Supriaha” înseamnă doar primul caz.
+
+## Operații pe server
+
+Unele operații banca comună le execută pe server: se pot porni, urmări și se
+pot lua fișierele. Denumirile, descrierile și indiciile le dă serverul.
+
+```sh
+nysh share vyklyky                              # перелік від сервера
+nysh share vyklyk <код> --param ключ=значення   # запустити; друкує номер виклику
+nysh share vyklyk <код> --stezhyty --do <тека>  # дочекатись кінця й забрати файли
+nysh share vyklyk-stan 123                      # стан виклику
+nysh share vyklyk-skasuvaty 123                 # скасувати
+nysh share vyklyk-rezultat 123                  # повний результат готового виклику
+nysh share vyklyk-rezultat 123 --vse --do файл.jsonl   # усі сторінки великої видачі — у файл
+nysh share kartky файл.jsonl --do <тека>        # картки текстом, порціями; з позначкою, чи справу вже знає канон
+nysh share vyklyk-dia 123 --hrupa 41 --vyrok shum      # позначити рядок результату
+nysh share vyklyk-dia 123 --zakryty             # закрити виклик, що ведеться щодня
+nysh share dovidka                              # інструкція від сервера для агента
+nysh share zabraty 123 --do <тека> --stezhyty   # забрати результат виклику
+```
+
+Marcajele rândurilor rezultatului le pune omul, după ce s-a uitat pe scanare:
+`shum` — pe scanare este alt cuvânt, motorul a greșit (un asemenea marcaj îi
+ajută pe toți cei care caută același lucru); `skhovaty` — cuvântul este real,
+dar nu cel pe care îl căutați (ascunde doar din lista dumneavoastră); `znyaty`
+— scoate marcajul. Ce apeluri primesc marcaje hotărăște serverul.
+
+Ce vă așteaptă și cum se ia totul deodată:
+
+```sh
+nysh share hotove                               # готове до забору й те, що ще йде
+nysh share zabraty --usi --do <тека>            # усе готове, кожен виклик у свою підтеку
+nysh share zabraty --usi --do <тека> --stezhyty # і далі чекати, доки не закінчиться все
+nysh share vyklyk-pochaty 123                   # згода почати виклик, що чекав на перегляд
+```
+
+Numerele apelurilor dumneavoastră neînchise clientul le ține minte pe acest
+calculator. La începutul sesiunii asistentul vede doar numărul lor, fără
+interogare în rețea; ce este gata, întreabă serverul deja cu comanda
+`share hotove`. La fel, după prima `share dovidka` reușită, fiecare sesiune nouă
+îi amintește de această comandă, iar în directorul agentului existent se așază
+un skill scurt `supriaha-operatsii`: când să fie chemat și ce să întrebe. Îl dă
+serverul, îl actualizează fiecare `dovidka`, iar refuzul definitiv al
+serverului îl îndepărtează.
+
+Fără `--kliuch`, comanda creează singură o cheie de repetabilitate; o repornire
+cu aceeași cheie întoarce același apel.
+
+`zabraty` descarcă arhivele, verifică fiecare fișier după lista serverului
+(sha256) și pune în director doar pe cele care s-au potrivit. Abia atunci
+serverul aude „luat” și îndepărtează arhiva. Un fișier care nu s-a potrivit nu
+se pune și nu se confirmă: o repornire îl va lua din nou, iar ce s-a pus deja nu
+se descarcă a doua oară. Pașaportul de la server se află în
+`_supriaha_vyklyk.json` din director; omului i se afișează doar indiciul din el,
+dacă există.
+
+Ce nu face comanda:
+- **nu suprascrie ce e străin.** Un fișier care se află deja în director cu alt
+  conținut rămâne, iar comanda îl numește conflict;
+- **nu ia nume periculoase.** Un nume cu directoare, cu disc (`C:…`), cu un
+  dispozitiv Windows (`NUL`, `CON`) sau un nume de serviciu al directorului nu
+  se pune deloc;
+- **nu desface arhive comprimate și nu ia fișiere de peste 200 MB.**
+
+S-a luat doar o parte (nepotrivire sau conflict) — comanda se termină cu eroare.
+Adresa arhivei trăiește o oră: pe cea expirată comanda o înlocuiește singură cu
+una nouă. Cu `--stezhyty` ea așteaptă defecțiunile scurte ale serverului, iar o
+arhivă care de trei ori la rând nu s-a potrivit o lasă până la următoarea
+pornire.
+
+## Cheile: numele de familie în toate cărțile Supriahei {#kliuchi}
+
+Cheile caută un nume de familie în textul tuturor cărților băncii comune și
+răspund în ce cărți apare. Căutarea se face pe server, după grafii normalizate,
+fără model de limbaj. Dosarele citite de dumneavoastră le caută, ca și până
+acum, `nysh text find`.
+
+Cheile sunt accesibile pe tarif sau pentru contribuții în Supriaha de la
+50 000 de pagini. Ce vi s-a deschis anume dumneavoastră arată
+`nysh share vyklyky`.
+
+Serverul nu adaugă grafii singur: ce nu a fost numit, nu s-a căutat. De aceea
+în cerere se enumeră cazurile, forma feminină, ortografia veche, transcrierea
+latină și poloneză, greșelile obișnuite ale scribului. Până la 20 de grafii, un
+nume de familie pe apel.
+
+```sh
+# які книги: відповідь одразу
+nysh share vyklyk poshuk.kliuchi --param prizvyshche="Гнатюк,Гнатюка,Гнатюкъ,Hnatiuk" \
+    --param misce="Струсів" --param oblast="Тернопільська"
+nysh share vyklyk-rezultat <номер> --vse --do kliuchi.jsonl
+
+# ще й згадки з рядками: іде у фоні, зазвичай 1–3 хвилини
+nysh share vyklyk poshuk.riadky --param prizvyshche="Гнатюк,Гнатюка,Гнатюкъ,Hnatiuk" \
+    --param misce="Струсів" --param oblast="Тернопільська"
+nysh share vyklyk-stan <номер>
+nysh share vyklyk-rezultat <номер> --vse --do zghadky.jsonl
+```
+
+Ce merită știut despre rezultat:
+
+- Satul și regiunea sunt necesare: un apel complet citește până la 60 de cărți
+  sau 120 MB de text, în ordinea „satul cu numele de familie, apoi ținutul,
+  apoi restul”. Cărțile peste limită rămân în listă cu mențiunea
+  `ne_prochytano`: asta înseamnă „nu a fost citit de acest apel”, nu „nu
+  există”.
+- Rezultatul are un numitor: câte cărți sunt în banca comună, câte cu fiecare
+  grafie, de ce a intrat o carte în listă. Înainte de concluzia „numele de
+  familie nu există” uitați-vă la el.
+- Locul „Біла” îl găsește și pe „Біла Церква”; verificați locurile cărții.
+- O mențiune este un indiciu, nu un fapt: rândul și pagina se verifică pe
+  scanare. Cheile se construiesc din text automat, iar motorul stâlcește
+  mijlocul cuvântului, așa că cartea unui sat fără mențiuni merită luată
+  întreagă (`nysh share pull "<шифра>" --take`) și căutată cu
+  `nysh text find`.
+- Aceiași parametri întorc în decurs de o săptămână același apel: păstrați
+  răspunsul în directorul căutării, nu apelați din nou.
+
+Skill-ul `kliuchi` duce agentul pe aceeași cale.
+
+## Oglinda și filtrul de gunoi {#dzerkalo}
+
+Oglinda este una dintre operațiile de pe server: ea adună grupuri de mențiuni
+ale unui cuvânt din cărțile băncii comune. Printre mențiuni este mult gunoi:
+volost, un prenume, o formulă, un fragment de cuvânt, nu numele de familie al
+unui om. Filtrul dă fiecărui grup un scor „cuvântul stă ca nume de familie” și
+alcătuiește un fișier ordonat după scor: sus — cele mai probabile mențiuni
+adevărate, jos — cel mai probabil gunoi.
+
+```sh
+nysh share vyklyk-rezultat 123 --param view=groups --vse --do mirror.jsonl
+nysh share filtr mirror.jsonl --napysannia "Гнатюк" --napysannia "Hnatiuk"
+```
+
+Rezultatul — `mirror.jsonl.filtr.jsonl` (alt loc — `--do`). Filtrul nu scoate
+nimic și nu are prag: un scor mic înseamnă „uitați-vă ultimul”, nu „nu este
+cel”. Decizia despre un rând o ia omul, iar marcajul se dă cu comanda
+`vyklyk-dia`. Filtrul este experimental. Pe etalonul Oglinzii el a scos 51 %
+din gunoi fără pierderea mențiunilor adevărate; punctul „fără pierderi” a fost
+măsurat pe un singur nume de familie, de aceea în pachet el nu este prag, ci
+doar ordine de parcurgere.
+
+Calculează Nyshporka însăși, pe procesorul dumneavoastră, fără placă video:
+aproximativ 26 ms pe grup în două fire, deci un rezultat de zeci de mii de
+grupuri durează până la o oră. Pentru aceasta este necesar suplimentul `filtr`
+(`nysh update` îl păstrează) și ponderile de circa 470 MB, care se descarcă la
+primul apel sau cu comanda `nysh share filtr --vahy`.
+
+## Registrul inventarului fondului din Supriaha
+
+Registrul inventarului este lista tuturor dosarelor unui fond, cu titlu, ani și
+locul unde scanarea este online. Un registru încărcat în Supriaha se poate lua
+gata făcut, fără a-l aduna singur:
+
+```sh
+nysh registry remote                          # які фонди є в Супрязі і станом на коли
+nysh registry pull --repo DAHMO --fond 315    # взяти фонд
+nysh registry pull                            # дотягнути всі взяті, лише змінене
+```
+
+Registrul propriu de pe disc este mai tare decât cel luat. Inventarele pe care
+Supriaha le caută după titlurile dosarelor — vedeți pagina [Засіки](zasiky.md).
 
 ## Urma schimbului
 

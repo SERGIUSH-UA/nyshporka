@@ -97,8 +97,9 @@ All of this installs in half an hour, without typing a single command —
 the reading models itself: these are two one-off steps, `nysh htr install` and
 `nysh models get`.
 
-**Your scans go nowhere** — everything runs on your computer. There is no
-telemetry and no accounts.
+**Your scans stay on your computer** until you take them yourself to a
+rented machine or to Commons. There is no telemetry; an account is needed
+only for Supriaha.
 
 !!! warning "Status: early version"
 

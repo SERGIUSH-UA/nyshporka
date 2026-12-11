@@ -26,20 +26,35 @@ księgi metrykalnej waży 2–8 MB). Odczytany tekst — kilka MB na jednostkę.
 
 ### Archiwum dało PDF, a nie osobne strony
 
-Odczyt na razie przyjmuje tylko obrazy: `jpg`, `png`, `tif`, `webp`. PDF trzeba
-najpierw rozłożyć na strony zewnętrznym narzędziem. Wyjątek — drukowana książka
-z warstwą tekstową (na przykład z „Chtyva”): model nie jest jej potrzebny, tekst
+Niczego rozkładać nie trzeba: PDF można wkładać do folderu jednostki jak jest,
+strony same rozłożą się na skany przed odczytem, a liczone są właśnie strony, nie
+pliki. Pojedyncze skany przyjmują formaty `jpg`, `png`, `tif`, `webp`. Drukowana
+książka z warstwą tekstową (na przykład z „Chtyva”) nie potrzebuje modelu: tekst
 już jest.
+
+### Jednostkę już ktoś czytał w Supriasze. Czytać drugi raz?
+
+Nie: gotowy tekst bierze się z [Supriahi](share.md) (`nysh share pull`), a
+wyszukiwanie w nim działa od razu. Ale do wycinków ze skanu potrzebne są Twoje
+skany: dlatego Nyshporka sprawdza, czy cudzy tekst na nie pasuje, a jednostki
+bez skanów podaje listą „połóż skany — i przyjmij ponownie”. Żeby brać tylko to,
+do czego będą wycinki, jest `nysh share setup --accept-min exact`.
 
 ## Archiwa
 
 ### Czy można pracować ze skanami z dowolnego archiwum?
 
 Tak, od razu: kody wszystkich obwodowych i centralnych archiwów Ukrainy są już
-w informatorze, więc sygnatura `ДАКО 13-1-1` jest przyjmowana bez ustawień.
-Różnica polega tylko na tym, czy Nyshporka potrafi sama chodzić po katalogu
-archiwum: gotowe katalogi są dla ДАХмО i ЦДІАК, a przeglądarki ARCHIUM innych
-archiwów dodaje się kilkoma wierszami ustawień — poproś asystenta.
+w informatorze, więc sygnatura `ДАКО 13-1-1` jest przyjmowana bez ustawień. W
+informatorze są także archiwa i biblioteki polskie, litewskie, łotewskie,
+białoruskie i węgierskie. Różnica polega tylko na tym, czy Nyshporka potrafi sama
+chodzić po katalogu archiwum: szuka i pobiera jednostki w ARCHIUM (ДАХмО, ЦДІАК,
+ЦДАВО, ЦДАГОУ, ЦДАМЛМ, kijowskie, kropywnyckie, lwowskie, połtawskie i inne
+archiwa), na stronach archiwów obwodowych (odeskiego, dniepropetrowskiego,
+charkowskiego, mikołajowskiego, chersońskiego, ługańskiego, równieńskiego,
+sumskiego), w Wikimedia Commons i w „Babim Jarze”. Co potrafi każde źródło i
+gdzie są jego granice — `nysh sources`; dla archiwum bez gotowego katalogu poproś
+asystenta.
 
 ### Czy Nyshporka pobiera jednostki z FamilySearch?
 
@@ -56,8 +71,9 @@ jednostkę: `nysh case <тека> --shifra "<архів фонд-опис-спр
 
 ### Czy potrzebna jest karta graficzna?
 
-Nie. Odczyt opiera się na procesorze: około **2 minut na stronę** na zwykłym
-laptopie wobec ~20 sekund z kartą graficzną. Dużą jednostkę można odczytać na
+Nie. Bez niej odczyt opiera się na procesorze, a szybkość zależy właśnie od
+niego i od tego, ile na stronie jest wierszy: od ~20 sekund do kilku minut na
+stronę. Z kartą graficzną — ~10–15 sekund. Dużą jednostkę można odczytać na
 [wynajętym komputerze](cloud.md).
 
 ### Jak odczytać kilka jednostek po kolei i nie siedzieć obok?
@@ -79,7 +95,7 @@ przekręcone nazwisko — a znaleziska ogląda się na skanie.
 
 ### Po co dwa modele do cyrylicy?
 
-Diak czyta te same wiersze co Pysar, ale myli się **inaczej**: trzyma się
+Diak (nowa generacja nazywa się Diak-Litopysiec) czyta te same wiersze co Pysar, ale myli się **inaczej**: trzyma się
 bliżej samych kresek tam, gdzie Pysar podstawia prawdopodobne słowo. Razem
 znajdują więcej niż każdy z osobna.
 
@@ -91,7 +107,17 @@ rzymskokatolickie) czyta Skryba. W piśmie, którego model nie widział, błęd�
 jest więcej — u Skryby przy obcych charakterach pisma co piąta litera. Do
 wyszukania nazwiska zwykle to wystarcza, do dosłownego cytatu — nie, więc
 pierwszą jednostkę z nowego materiału warto sprawdzić wzrokiem. Douczyć model
-na własnym piśmie — [można](train.md).
+na własnym piśmie — [można](train.md). Dla wąskich pism są
+[specjaliści](specialists.md): na przykład Logofet czyta rumuńską (mołdawską)
+cyrylicę Besarabii.
+
+### Czy Nyshporka dokładnie czyta cyfry?
+
+Cyfry z odczytu to nie fakt. Od wersji 0.53 wąską komórkę tabeli z liczbą (rok,
+wiek, numer, suma) silnik widzi w całości, a nie obciętą z boków, i nowe odczyty
+czytają takie liczby lepiej. Stare odczyty zostały, jakie były: jednostkę z
+tabelami można odczytać ponownie. Liczbę wielocyfrową i tak sprawdzaj ze
+skanem: maszyna myli się w niej równie pewnie jak w słowie.
 
 ## Asystent
 
@@ -101,6 +127,18 @@ Proste rzeczy — tak: w aplikacji w przeglądarce można przejrzeć informatory
 odczytany tekst i znaleziska. Ale drogę od „gdzie szukać” do „oto Twój
 przodek” Nyshporka ma przechodzić razem z asystentem: wykonuje on dziesiątki
 kroków, które ręcznie zajęłyby dni.
+
+### Czy jest serwer MCP albo wtyczka dla mojego asystenta?
+
+Serwera MCP nie ma: usunięto go, bo asystentowi wystarcza wiersz poleceń.
+Pracuje on z Nyshporką poleceniami `nysh` i **skillami** — gotowymi schematami
+pracy (jak odczytać jednostkę, jak szukać nazwiska, gdzie kopać), które pakiet
+instaluje sam: `nysh skills install --user` (dla Codex i innych — `--target
+<тека>`, zob. [instalacja](install.md#inshi-pomichnyky)). Pasuje Claude Desktop,
+Claude Code, Codex i każdy asystent czytający skille w formacie SKILL.md. Jeśli
+Nyshporkę kiedyś podłączano jako serwer MCP, usuń go z ustawień asystenta
+(`claude mcp remove nyshporka`); `nysh migrate` podpowie, gdzie jeszcze jest
+wpisany.
 
 ### Co robi asystent, a co Nyshporka?
 
@@ -112,13 +150,41 @@ wybranych miejsc, a w całości — wyłącznie przy **opracowaniu aktów w pola
 dwustu kart — miliony tokenów, a przejścia potrzebne są dwa. Cały łańcuch —
 [„Jak to działa”](how-it-works.md) (po ukraińsku).
 
+## Supriaha
+
+### Jak szybko znaleźć nazwisko we wszystkich księgach Supriahi?
+
+Do tego są **Klucze**: asystent pyta Supriahę, w których księgach jest
+nazwisko, i w razie potrzeby pokazuje same wiersze wzmianek. Nazwisko podawaj we
+wszystkich zapisach. Dostęp do Kluczy — według taryfy albo za wkład do Supriahi
+od 50 000 stron. Tryb pracy — w [rozdziale „Klucze”](share.md#kliuchi).
+
+Wyszukiwanie we własnym odczytanym od Kluczy nie zależy: `nysh text find` szuka
+we wszystkim, co jest na Twoim komputerze, także w przyjętym z Supriahi.
+
 ## Pieniądze i prywatność
 
 ### Ile to kosztuje?
 
-Nyshporka — nic, jest wolnym oprogramowaniem (AGPL-3.0). Płacisz tylko za
-asystenta (jego subskrypcję) i, jeśli zechcesz, za wynajem komputera do
-odczytu — koszt widać **przed** wynajmem.
+Nyshporka, Supriaha i modele odczytu są bezpłatne, kod jest wolny (AGPL-3.0).
+Płacisz tylko za asystenta (jego subskrypcję) i, jeśli zechcesz, za wynajem
+komputera do odczytu — koszt widać **przed** wynajmem. Wesprzeć projekt
+dobrowolnie można przez ikonę serca u góry okna aplikacji: serwer, magazyn i
+rozwój opłacają wpłaty tych, którzy wspierają. Przypomnień i wyskakujących okien
+nie ma.
+
+### Czy można brać pieniądze za badania wykonane z Nyshporką?
+
+Tak, jeśli badasz sam. Wagi modeli wydane od wersji 0.37 mają licencję
+CC BY-NC-SA 4.0 z dodatkowym zezwoleniem: osoba fizyczna może używać ich do
+płatnych badań genealogicznych, które wykonuje sama, w tym na zlecenie klientów.
+Zezwolenie nie obejmuje organizacji (osób prawnych) i nie daje prawa do
+wbudowywania wag w cudzy produkt, serwis czy API, udostępniania osobom trzecim
+rozpoznawania nimi jako usługi ani rozpowszechniania ich w składzie produktu
+komercyjnego. Do tego potrzebna jest pisemna zgoda autora albo licencja
+komercyjna (kontakt — w licencji poniżej). Wagi wydane przed 0.37 pozostają na
+CC BY-SA 4.0 i na jej warunkach nadają się także do użytku komercyjnego. Dokładne
+warunki — w [`LICENSE-MODELS.md`](https://github.com/SERGIUSH-UA/nyshporka/blob/main/LICENSE-MODELS.md).
 
 ### Czy moje skany są gdzieś wysyłane?
 
@@ -132,10 +198,11 @@ czy aktualizacja, system; adres IP nie jest zapisywany.
 
 Podzielić się odczytanym tekstem w serwisie [Supriaha](share.md) można tylko po
 zalogowaniu (`nysh share login`) i tylko za Twoją zgodą: przekazywany jest
-tekst odczytany przez maszynę i opis jednostki. Skany i notatki nigdy tam nie
-trafiają. Pytanie puli przed każdym odczytem i automatyczne przekazywanie
-odczytanego tekstu — oba tryby są domyślnie wyłączone, włączasz je Ty
-(`nysh share setup`).
+tekst odczytany przez maszynę i opis jednostki. Skany jednostki i notatki do
+pakietu nie trafiają nigdy. Co dokładnie pojedzie, widać przed wysłaniem:
+`nysh share push --dry-run` niczego nie przekazuje. Pytanie puli przed każdym
+odczytem i automatyczne przekazywanie odczytanego tekstu — oba tryby są
+domyślnie wyłączone, włączasz je Ty (`nysh share setup`).
 
 ### Czy można przenieść badania na inny komputer?
 
@@ -150,15 +217,46 @@ polecenie wymieni, co jeszcze trzeba zrobić (silniki odczytu, logowanie do
 Supriahi). Opis każdej jednostki leży w samym folderze jednostki, więc pojedynczą
 jednostkę nadal można przekazać koledze zwykłą kopią folderu.
 
-## Aktualizacja i usuwanie
+## Aktualizacja i usuwanie { #onovlennia }
 
 ### Jak zaktualizować?
 
 Poproś asystenta albo wykonaj `nysh update --check` — polecenie powie, czy jest
 nowsza wersja i jakim wierszem zaktualizować akurat na Twoim komputerze. Na
 Windows najprościej pobrać nowy instalator i uruchomić go na istniejącej
-instalacji: badania, modele i informatory zostają na miejscu. Sama Nyshporka o
-nowych wersjach nie przypomina: tak obiecuje polityka prywatności.
+instalacji: badania, modele i informatory zostają na miejscu. Inaczej — `nysh
+update` (najpierw zamknij aplikację) albo przycisk „Zaktualizuj teraz” na ekranie
+„Aktualizacja” (menu „Serwis”): konsola zamknie się na minutę lub dwie i otworzy
+ponownie, a jeśli aktualizacja się nie uda, zostanie poprzednia wersja i
+dziennik. `nysh update` aktualizuje też katalog informatorów (cerkwie, parafie
+rzymskokatolickie, księgi grodzkie, inwentarze zespołów) — nawet gdy nowej
+wersji programu nie ma; tylko informatory — `nysh catalog update`.
+
+### Co robić po aktualizacji?
+
+Uruchomić `nysh migrate` albo poprosić o to asystenta. Nyshporka sama
+przypomni: po aktualizacji polecenia drukują wiersz „Nyshporkę zaktualizowano …
+— nysh migrate”. Migracja aktualizuje wiedzę asystenta (przestarzałe porady i
+skille) i mówi, co zrobić właśnie w Twojej przestrzeni. Zwykle to `nysh models
+get` (nowe modele), `nysh skills install` (nowe skille) i `nysh text index`
+(przebudować magazyn wyszukiwania, gdy zmienił się jego format). `nysh migrate
+--scan` szuka przestarzałych tez w pamięci i notatkach asystenta.
+
+### Jak śledzić aktualizacje?
+
+Domyślnie Nyshporka o nowych wersjach nie przypomina i sama do sieci nie
+chodzi: tak obiecuje polityka prywatności. Dowiedzieć się, co wyszło, można tak:
+
+* strona [„Co nowego”](whats-new.md): co z każdą wersją stało się możliwe,
+  prostym językiem; pełny techniczny
+  [dziennik zmian](https://github.com/SERGIUSH-UA/nyshporka/blob/main/CHANGELOG.md);
+* ekran „Aktualizacja” w aplikacji: co jest zainstalowane, co wyszło, uwagi do
+  wersji, nowe modele odczytu z przyciskiem „Pobierz”, przycisk „Sprawdź
+  teraz”;
+* dzwonek u góry okna: świeci, gdy wyszła nowa wersja albo są modele, których
+  jeszcze nie masz. Włącz w tym celu sprawdzanie w „Ustawienia → Sieć”: wtedy
+  raz na dobę, dopóki konsola jest otwarta, pytane są pypi.org (numer wersji) i
+  strona Nyshporki (uwagi). Bez tego — tylko przyciskiem.
 
 ### Jak odinstalować Nyshporkę?
 
@@ -173,7 +271,8 @@ Pusty wynik to najdroższa odpowiedź w genealogii, bo „nie ma” zamyka kieru
 na długo. Zanim w to uwierzysz, zadaj sobie (albo asystentowi) cztery pytania:
 
 1. **Czy tekst jest czytelny?** Obejrzyj jednostkę w przeglądarce skanów. Jeśli
-   to jednolity szum — zero dotyczy jakości odczytu, a nie obecności nazwiska.
+   to jednolity szum — wtedy pusty wynik mówi o jakości odczytu, a nie o
+   obecności nazwiska.
 2. **Ile kart naprawdę przeszukano?** „Nie znalazło się w 180 kartach z 300” i
    „nie znalazło się” to różne odpowiedzi.
 3. **Czy wyszukiwanie znajduje to, co tu na pewno jest?** Poszukaj nazwiska,
@@ -204,7 +303,8 @@ Uczciwie, bez przemilczeń:
 * **Modele odczytu są dobre na materiale, na którym się uczyły**; na innym zły
   tekst wygląda równie pewnie jak dobry.
 * **Inwentarze są nie dla wszystkich zespołów** — tylko tam, gdzie inwentarz
-  zamieszczono na stronach, które Nyshporka potrafi czytać.
+  zamieszczono na stronach, które Nyshporka potrafi czytać, albo został już
+  zebrany w Supriasze (`nysh registry remote` pokazuje, które zespoły są).
 * **Indeks mikrofilmów obejmuje tylko Mołdawię.**
 
 Techniczne szczegóły ograniczeń — w [przewodniku po możliwościach](agents/features.md#mezhi-chogo-shche-nemaie).
@@ -217,4 +317,5 @@ Techniczne szczegóły ograniczeń — w [przewodniku po możliwościach](agents
 | „System Windows ochronił ten komputer” | „Więcej informacji” → „Uruchom mimo to”. Sprawdzić plik można według `.sha256` w [wydaniu](https://github.com/SERGIUSH-UA/nyshporka/releases/latest) |
 | instalator zakończył się „kod 1” | Zobacz ostatnie wiersze wyniku: najczęściej przerwane pobieranie, brak miejsca albo antywirus. Więcej — [instalacja](install.md#yakshcho-shchos-ne-tak) |
 | okno aplikacji jest puste | Puste okno zawsze pisze, czego brakuje. Najczęściej jednostki jeszcze nie założono albo katalogu nie zebrano — zapytaj asystenta |
+| asystent radzi polecenie, którego już nie ma, albo pisze o przestarzałym | Po aktualizacji nie przeprowadzono migracji: `nysh migrate` ([co to](#onovlennia)) |
 | brakuje połowy okien | Części aplikacji można wyłączać: ⚙ → «Частини застосунку» (Części aplikacji). Zestaw `catalog` nie ma odczytu rękopisu |

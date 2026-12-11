@@ -38,9 +38,12 @@ certyfikatów, w tym także EV.
 
 ## Prywatność
 
-Nyshporka to aplikacja lokalna: nie ma telemetrii, nie ma kont, badania nigdzie
-nie są wysyłane, a z siecią aplikacja łączy się tylko wtedy, gdy poproszono ją o
-to poleceniem. Pełna lista tego, dokąd i po co, —
+Nyshporka to aplikacja lokalna: nie ma telemetrii, konto jest potrzebne tylko
+dla Supriahi, a badania nigdzie nie są wysyłane, poza tym, co człowiek sam
+przekazuje: odczytane do Supriahi, skany na wynajęty komputer albo na Commons. Z
+siecią aplikacja łączy się, gdy poproszono ją o to; dwa sprawdzenia w konsoli
+(nowych wersji i powiadomień Supriahi) są domyślnie wyłączone. Pełna lista tego,
+dokąd i po co, —
 [`PRIVACY.md`](https://github.com/SERGIUSH-UA/nyshporka/blob/main/PRIVACY.md).
 
 ## Licencja

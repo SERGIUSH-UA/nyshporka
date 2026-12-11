@@ -99,8 +99,9 @@ Tout cela s'installe en une demi-heure, sans la moindre commande —
 l'assistant les installera lui-même : ce sont deux étapes uniques,
 `nysh htr install` et `nysh models get`.
 
-**Les scans ne partent nulle part** — tout fonctionne sur votre ordinateur. Il
-n'y a ni télémétrie ni compte utilisateur.
+**Les scans restent sur votre ordinateur**, tant que vous ne les emportez pas
+vous-même sur une machine louée ou vers Commons. Il n'y a pas de télémétrie ; un
+compte n'est nécessaire que pour Supriaha.
 
 !!! warning "État : version précoce"
 

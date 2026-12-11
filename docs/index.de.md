@@ -98,8 +98,9 @@ All das ist in einer halben Stunde installiert, ohne einen einzigen Befehl —
 Lesemodelle installiert der Assistent selbst: Das sind zwei einmalige
 Schritte, `nysh htr install` und `nysh models get`.
 
-**Die Scans gehen nirgendwohin** — alles läuft auf Ihrem Computer. Es gibt
-weder Telemetrie noch Benutzerkonten.
+**Die Scans bleiben auf Ihrem Computer**, bis Sie sie selbst auf einen
+gemieteten Rechner oder zu Commons bringen. Es gibt keine Telemetrie, ein
+Benutzerkonto braucht es nur für Supriaha.
 
 !!! warning "Stand: frühe Version"
 

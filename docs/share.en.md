@@ -65,6 +65,7 @@ only records what was given and asks nothing (for scripts and the installer).
 | when to share | `--consent nikoly \| pytaty \| zavzhdy` | `pytaty` — keep a list and remind |
 | ask the pool before reading | `--lookup / --no-lookup` | **no** |
 | line positions | `--geometry / --no-geometry` | yes |
+| the weakest match of someone else's package to accept | `--accept-min exact \| by-name \| by-position \| text-only` | not set |
 
 !!! warning "Your contact is public data"
     It goes into every package of yours and is visible to everyone who accepts it. It is never
@@ -97,6 +98,23 @@ packing of this file — `pack`, `suggest --all`, automatic sharing. To look at 
 Genres: `birth`, `marriage`, `death`, `confession`, `revision`, `clergy_list`,
 `gazette`, `finding_aid`, `other` (you can also use a label: «сповідні»).
 
+Two more fields of the entry help to find the book in the pool:
+
+- `--selo "Село, Район р-н"` — the file's village on the Supriaha map, when the name could not
+  be matched by itself. The district in the entry tells apart villages with the same name. A composite book
+  may have up to 40 places (`--place`).
+- `--konfesiia <код>` (`--denomination`) — the book's denomination: `pravoslavna`,
+  `rymo_katolytska`, `hreko_katolytska`, `yudeiska`, `tsyvilna` or a label
+  («римо-католицька»); `-` — unknown, `""` — clear. Without it the denomination is
+  determined by the catalogue from the file's title and description.
+
+**A placeholder title.** A file whose title is a register placeholder («Церковні записи (за
+каталогом FamilySearch)») or only a place («Подільська губ.») is not packed.
+Set a real title: `nysh share card <шифра> --title …`. If sharing
+a file with such a title is a deliberate decision, use `--stub-title-ok "чому"` in `pack` or
+`push`; the reason travels with the package. In the `suggest` list such files have the status
+“no title”, and `push --ready` does not take them.
+
 **Where the frames are.** When a file has been read from a private photography set — a researcher's collection,
 bought or commissioned — the recipient will not find it on FamilySearch or Commons.
 The catalogue entry names who holds the frames:
@@ -113,7 +131,7 @@ the entry, it is remembered; to clear it — `--scans ""`.
 
 ```sh
 nysh share suggest                   # перелік зі статусами
-nysh share suggest --all --ready     # спакувати все готове
+nysh share push --ready              # спакувати й віддати все готове
 nysh share suggest --skip "ДАХмО 315-1-1234" --why "платна зйомка"
 ```
 
@@ -122,6 +140,101 @@ the frames read — shared only with `--partial`), **no frames**. What is alread
 is decided by the pool snapshot (`nysh share sync`); files the snapshot does not cover — by
 the packing log. A refusal is remembered file by file: you will not be asked again about a file you
 decided not to share.
+
+## Many files in one go
+
+`nysh share push` packs and uploads each file, several at once, and prints
+one line per file. `--jobs` files are packed at once (4 by default, at most 8),
+and no more than three go into the pool at a time: that is how many unfinished
+uploads the pool allows per person.
+
+```sh
+nysh share push --ready                          # усе, що suggest --ready показує готовим
+nysh share push "ДАХмО 315-1-1234" "ДАХмО 315-1-1235"
+nysh share push --from perelik.txt --jobs 6      # перелік із файлу
+nysh share push --ready --notes                  # і нотатник кожної справи (note push)
+nysh share push --ready --wait                   # на стелі пулу дочекатись і віддати решту
+nysh share push --ready --dry-run                # лише картки партії: без запису й заливки
+```
+
+`--dry-run` shows the catalogue entry of each file (reference code, title, years,
+frames, voices, the gate result, inventory hints) in one process: twenty files in
+a minute or two instead of a separate `pack --dry-run` for each. This is how a batch is
+checked before sharing.
+
+Other batch flags: `--private-ok` also shares a file marked `private` in the
+passport (without it such a file does not leave the machine), `--stub-title-ok "чому"` —
+a file with a placeholder title, `--replace-own --why "чому"` — the re-read text replaces
+your current contribution to the same file instead of sitting next to it.
+
+In the list file each line is either a file's reference code or a JSON object with the same
+fields that `pack` accepts: this is how an incomplete file is shared with a reason, and an
+extra voice is left at home.
+
+```
+ДАХмО 315-1-1234
+{"case": "ДАХмО 315-1-1235", "partial": "прочитано 290 із 408 кадрів"}
+{"case": "ДАХмО 315-1-1236", "skip_run": ["315-1-1236-diak_v7"]}
+```
+
+A file that failed to pack or upload does not stop the rest: the reason is visible in
+its line and in the summary. The pool's answer “finish the previous uploads” is waited out by the
+batch itself. A ceiling that does not pass within a few minutes (an hour, a day) stops
+the batch, and the summary says when it can be continued. With `--wait` the batch sleeps
+until that time by itself (the pool names it in every such refusal, up to a day) and shares
+the rest: this is how hundreds of files are uploaded overnight unattended. The same command can
+be repeated: the pool recognises what has already been shared by the content hash and will not create it twice.
+
+For dozens of files this is several times faster than `pack` and `publish` one by one. There
+each step starts Nyshporka anew, and the files go strictly one after another.
+
+## A film with several files
+
+One FamilySearch film holds several files, and one file can be on two
+films. A film that has been read whole is split into files by frame
+boundaries before sharing; the frames are neither copied nor moved:
+
+```sh
+nysh share rozklasty <тека> --dry-run     # які справи вийдуть із забраної плівки
+nysh cases split <тека> --part "<справа>=<перший файл>..<останній файл>"
+nysh cases split <тека> --undo            # зняти розкладку
+```
+
+A film taken through `share zabraty` is split by itself if the server named the
+file boundaries. A run of the film itself does not go into the pool as a file: files are shared.
+
+When a film has been re-read with a newer model and the file has already been read with an older one:
+
+```sh
+nysh cases split <плівка> --add-part "<справа>=<перший>..<останній>"   # нове читання — частиною справи
+nysh cases split <плівка> --undo-part <ключ справи>                    # зняти лише додану частину
+nysh cases refresh                                                       # план: які частини додати
+nysh cases refresh --apply                                               # додати
+```
+
+Nothing is erased: the older reading is hidden, not deleted. A file that is
+too large for one package is packed in segments; more in the
+[separate instruction for the agent](agents/share-special.md).
+
+## A printed edition
+
+A year of a newspaper, reference book or book with a ready text layer is shared as a pool
+book: `nysh share pack-print <тека зі сторінками NNNN.txt> --vydannia PEV --year 1880
+--title "…" --ocr-by "<звідки текстовий шар>"`, then the same `share publish`.
+To take an edition from the pool: `nysh share pull --vydannia PEV --take` (all years) or with
+`--years 1862-1905`.
+
+## Withdrawing your contribution
+
+```sh
+nysh share withdraw <номер внеску> --why "чому"
+```
+
+For a contribution that is not needed in the pool: the wrong file, a wrong reference code, sharing
+was not allowed. While nobody has used the contribution, it is removed at once. If
+it has already been verified or there are others' notes on the file, a moderation request goes out, and the decision
+comes as a notification. A wrong reference code is then corrected by an ordinary
+`share publish` under the right one.
 
 ## What is inside a package
 
@@ -151,8 +264,8 @@ at home, and `pack` names each one with the reason:
 ### The denominator is the key field
 
 The manifest says **how many frames the file has and how many of them have been read**, by which
-model, and whether the orientation was checked. Without this, someone else's decode produces false
-zeros wholesale: a person greps three pages taken for three thousand, does not find
+model, and whether the orientation was checked. Without this, someone else's decode wholesale gives a false
+“nothing found”: a person greps three pages taken for three thousand, does not find
 the surname — and honestly closes that line of enquiry, having done everything right.
 
 That is why a package with an incomplete decode or without the model's name simply will not be built.
@@ -241,6 +354,18 @@ nysh share import <файл або адреса>      # прийняти
 nysh share geometry <….geom.nyshtext>    # докласти рамки рядків
 ```
 
+To not take packages with a weak match to your frames (the labels are in the section below)
+for a single acceptance: `--require exact|by-name|by-position|text-only`, and
+permanently — the profile field `--accept-min`. A package weaker than the requirement is set aside,
+`--force` does not lift this check; a batch does not count such packages as a failure and in the summary
+says how many were taken without `exact`.
+
+What was accepted can be removed: `nysh share drop <справа|шифра|прогін>` without `--confirm`
+only shows what will be taken away. Only runs marked “from the pool” are removed
+(the command never touches your own): the text in the store, the index, crops, manual
+bindings, run folders. The evidence package in `data/share/inbox` stays, because
+citations may rest on it; to remove it — `--drop-inbox`.
+
 A package comes from a person you do not know, and the receiver does not take its
 word for anything:
 
@@ -285,7 +410,7 @@ scan itself at the source.
     easily end up with the same names and different content. That is exactly why the label is never
     raised by guesswork.
 
-## Your zero and someone else's zero are different answers
+## “Nothing found” in your own text and in someone else's weighs differently
 
 Accepted readings are marked, and the search says so:
 
@@ -295,8 +420,9 @@ Accepted readings are marked, and the search says so:
 ```
 
 Someone else's text was read by another model, nobody here answers for its completeness, and
-it can only be re-read by asking whoever gave it. A zero on it weighs
-less than a zero on your own — and that has to be visible.
+it can only be re-read by asking whoever gave it. If nothing is found in it, that weighs
+less than an empty result in your own reading — and that has to
+be visible.
 
 ## The pool
 
@@ -306,6 +432,7 @@ nysh share pull "Слобідка"          # що є в каталозі
 nysh share pull "ДАХмО 315-1-1234" --take
 nysh share pull --repo RGIA --fond 592           # серія: що в ній є
 nysh share pull --repo RGIA --fond 592 --take    # і прийняти всю
+nysh share pull --z-fayla perelik.txt --take     # список шифр і серій з різних фондів одним процесом
 nysh share stats --catalog          # хто скільки вніс
 nysh share sync --repo DAHMO --fond 315   # зріз для колонки «пул» у `cases fond`
 ```
@@ -318,12 +445,165 @@ key **does not go** to such an address — neither from the key store nor from
 address match; then the Supriaha key goes to it.
 This machine's loopback (`127.0.0.1`, `localhost`) is trusted anyway.
 
+In the `--z-fayla` file each line is a file's reference code («ЦДІАК 127-1012-8») or a
+series («ЦДІАК 57-2», «ЦДІАК 57»); `#` starts a comment. This is faster than a separate call
+for each file.
+
+The pool hands out packages by a quota. When it is used up, the command prints the pool's text and the time
+after which to repeat; a batch stops at the first such refusal and does not keep hitting
+it with every file. Repeat the same command later.
+
 `sync` with `--repo`/`--fond` adds a snapshot of one fond to the existing one; for fonds
 the snapshot does not cover, the “pool” column says “don't know”, not “none”.
 
 Nyshporka prints a refusal from the pool (gates, daily limit) in the server's own words. When the same
 text is already in the pool, `publish` says whether it was accepted, rejected at some point,
 or not finished yet — “already in Supriaha” means only the first.
+
+## Operations on the server
+
+Some operations the pool carries out on the server: you can start one, follow it and collect the files.
+The names, descriptions and hints come from the server.
+
+```sh
+nysh share vyklyky                              # перелік від сервера
+nysh share vyklyk <код> --param ключ=значення   # запустити; друкує номер виклику
+nysh share vyklyk <код> --stezhyty --do <тека>  # дочекатись кінця й забрати файли
+nysh share vyklyk-stan 123                      # стан виклику
+nysh share vyklyk-skasuvaty 123                 # скасувати
+nysh share vyklyk-rezultat 123                  # повний результат готового виклику
+nysh share vyklyk-rezultat 123 --vse --do файл.jsonl   # усі сторінки великої видачі — у файл
+nysh share kartky файл.jsonl --do <тека>        # картки текстом, порціями; з позначкою, чи справу вже знає канон
+nysh share vyklyk-dia 123 --hrupa 41 --vyrok shum      # позначити рядок результату
+nysh share vyklyk-dia 123 --zakryty             # закрити виклик, що ведеться щодня
+nysh share dovidka                              # інструкція від сервера для агента
+nysh share zabraty 123 --do <тека> --stezhyty   # забрати результат виклику
+```
+
+Marks on result lines are set by a person who has looked at the scan: `shum` — the scan has a different word,
+the engine made a mistake (such a mark helps everyone searching for the same thing); `skhovaty` — the word
+is real, but not the one you are looking for (it hides only from your own list); `znyaty` — remove the mark.
+Which operations accept marks is decided by the server.
+
+What is waiting for you and how to collect it all together:
+
+```sh
+nysh share hotove                               # готове до забору й те, що ще йде
+nysh share zabraty --usi --do <тека>            # усе готове, кожен виклик у свою підтеку
+nysh share zabraty --usi --do <тека> --stezhyty # і далі чекати, доки не закінчиться все
+nysh share vyklyk-pochaty 123                   # згода почати виклик, що чекав на перегляд
+```
+
+The client remembers the numbers of your unfinished calls on this machine. At the start of a session the assistant sees
+only their count, without a network request; what is ready it asks the server with the `share hotove` command.
+Likewise, after the first successful `share dovidka` each new session reminds it of this command, and in the
+existing agent's folder a short skill `supriaha-operatsii` is placed: when to call and what to ask. It is provided by the
+server, updated by every `dovidka`, and removed by a final refusal from the server.
+
+Without `--kliuch` the command creates an idempotency key itself; running it again with the same
+key returns the same call.
+
+`zabraty` downloads the archives, checks each file against the server's list (sha256) and puts into
+the folder only those that match. Only then does the server hear “collected” and remove the archive. A file
+that does not match is neither placed nor confirmed: a second run will take it
+again, and what is already placed will not be downloaded twice. The server's passport lies in
+the folder's `_supriaha_vyklyk.json`; the person is shown only the hint from it, if there is one.
+
+What the command does not do:
+- **does not overwrite what is not yours.** A file already in the folder with different content stays, and
+  the command names it a conflict;
+- **does not accept dangerous names.** A name with folders, a drive (`C:…`), a Windows device
+  (`NUL`, `CON`) or a service folder name is not placed at all;
+- **does not unpack compressed archives and does not take files over 200 MB.**
+
+If not everything was collected (a mismatch or a conflict), the command ends with an error. An archive's
+address lives for an hour: the command replaces an expired one with a fresh one itself. With `--stezhyty` it
+sits out the server's short failures, and an archive that fails to match three times in a row is left until
+the next run.
+
+## Kliuchi: a surname in all of Supriaha's books {#kliuchi}
+
+Kliuchi (Keys) search for one surname in the text of all the pool's books and answer which
+books it occurs in. The search runs on the server over normalised spellings,
+without a language model. Your own read files are still searched by `nysh text find`.
+
+Kliuchi are available by a tariff or for contributions to Supriaha of 50,000 pages or more.
+What is open to you in particular is shown by `nysh share vyklyky`.
+
+The server does not add spellings by itself: what is not named was not searched for. So the query
+lists the cases, the feminine form, the old orthography, the Latin and Polish
+transliteration, the scribe's usual mistakes. Up to 20 spellings, one surname per call.
+
+```sh
+# які книги: відповідь одразу
+nysh share vyklyk poshuk.kliuchi --param prizvyshche="Гнатюк,Гнатюка,Гнатюкъ,Hnatiuk" \
+    --param misce="Струсів" --param oblast="Тернопільська"
+nysh share vyklyk-rezultat <номер> --vse --do kliuchi.jsonl
+
+# ще й згадки з рядками: іде у фоні, зазвичай 1–3 хвилини
+nysh share vyklyk poshuk.riadky --param prizvyshche="Гнатюк,Гнатюка,Гнатюкъ,Hnatiuk" \
+    --param misce="Струсів" --param oblast="Тернопільська"
+nysh share vyklyk-stan <номер>
+nysh share vyklyk-rezultat <номер> --vse --do zghadky.jsonl
+```
+
+What is worth knowing about the result:
+
+- The village and region are needed: a full call reads up to 60 books or 120 MB of text, in
+  the order “the village with the surname, then the region, then the rest”. Books beyond the limit
+  stay in the list marked `ne_prochytano`: that is “not read by this call”,
+  not “none”.
+- The result has a denominator: how many books are in the pool, how many have each spelling, why
+  a book got into the list. Look at it before concluding “the surname is not there”.
+- The place «Біла» also finds «Біла Церква»; check the book's places.
+- A mention is a hint, not a fact: the line and page are checked against the scan. Kliuchi
+  are built from machine text, and the engine mangles the middle of a word, so a book
+  of a village without mentions is worth taking whole (`nysh share pull "<шифра>" --take`) and
+  searching with `nysh text find`.
+- The same parameters within a week return the same call: save
+  the response in the search folder instead of calling again.
+
+The `kliuchi` skill leads the agent along this same path.
+
+## The Dzerkalo and the junk filter {#dzerkalo}
+
+The Dzerkalo (Mirror) is one of the operations on the server: it gathers groups of a word's mentions from
+the pool's books. Among the mentions there is a lot of junk: a volost, a first name, a formula, a fragment of a word,
+not a person's surname. The filter gives each group a score “the word stands as a surname”
+and puts together a file ordered by the score: at the top the likeliest genuine mentions,
+at the bottom the likeliest junk.
+
+```sh
+nysh share vyklyk-rezultat 123 --param view=groups --vse --do mirror.jsonl
+nysh share filtr mirror.jsonl --napysannia "Гнатюк" --napysannia "Hnatiuk"
+```
+
+The result is `mirror.jsonl.filtr.jsonl` (another place — `--do`). The filter removes nothing
+and has no threshold: a low score means “look last”, not “not
+it”. The decision about a line is made by a person, and the mark goes with the `vyklyk-dia` command.
+The filter is experimental. On the Dzerkalo benchmark it removed 51 % of the junk without losing
+genuine mentions; the “no losses” point was measured on one surname, so in the package
+it is not a threshold, only an order.
+
+Nyshporka itself computes it on your processor, without a graphics card: about 26 ms per group
+on two threads, so a result of tens of thousands of groups takes up to an hour. For this you
+need the `filtr` add-on (`nysh update` keeps it) and weights of about
+470 MB, which are downloaded on the first call or with the command
+`nysh share filtr --vahy`.
+
+## A fond inventory register from Supriaha
+
+An inventory register is a list of all the files of a fond with the title, years and where the scan is online.
+A register uploaded to Supriaha can be taken ready-made, without gathering it yourself:
+
+```sh
+nysh registry remote                          # які фонди є в Супрязі і станом на коли
+nysh registry pull --repo DAHMO --fond 315    # взяти фонд
+nysh registry pull                            # дотягнути всі взяті, лише змінене
+```
+
+Your own register on disk is stronger than a pulled one. For inventories that Supriaha searches by
+file titles, see the page [Zasiky](zasiky.md).
 
 ## The exchange trail
 

@@ -39,10 +39,13 @@ certificate, inclusiv în cele EV.
 
 ## Confidențialitate
 
-Nyshporka este o aplicație locală: nu există telemetrie, nu există conturi,
-cercetarea nu se încarcă nicăieri, iar aplicația iese în rețea doar atunci
-când i se cere acest lucru printr-o comandă. Lista completă a locurilor unde
-și de ce — [`PRIVACY.md`](https://github.com/SERGIUSH-UA/nyshporka/blob/main/PRIVACY.md).
+Nyshporka este o aplicație locală: nu există telemetrie, contul este necesar
+doar pentru Supriaha, iar cercetarea nu se încarcă nicăieri, cu excepția
+a ceea ce omul oferă singur: textul citit în Supriaha, scanările pe un
+calculator închiriat sau pe Commons. Aplicația iese în rețea când i se cere
+acest lucru; două verificări din consolă (versiuni noi și notificări
+Supriaha) sunt dezactivate implicit. Lista completă a locurilor unde și de
+ce — [`PRIVACY.md`](https://github.com/SERGIUSH-UA/nyshporka/blob/main/PRIVACY.md).
 
 ## Licență
 

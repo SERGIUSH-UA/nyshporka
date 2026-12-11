@@ -99,8 +99,9 @@ Totul se instalează în jumătate de oră, fără nicio comandă —
 va instala asistentul singur: sunt doi pași unici, `nysh htr install` și
 `nysh models get`.
 
-**Scanările nu pleacă nicăieri** — totul funcționează pe calculatorul
-dumneavoastră. Nu există telemetrie și nici conturi.
+**Scanările rămân pe calculatorul dumneavoastră**, până când le duceți
+singur pe un calculator închiriat sau pe Commons. Nu există telemetrie, iar
+contul este necesar doar pentru Supriaha.
 
 !!! warning "Stadiu: versiune timpurie"
 
