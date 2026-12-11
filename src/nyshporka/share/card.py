@@ -209,8 +209,17 @@ def normalize(*, title: str | None = None, years: str | None = None,
     if years is not None:
         out["years"] = parse_years(years) if str(years).strip() else []
     if places is not None:
-        clean = [" ".join(str(p).split()) for p in places]
-        clean = [p for p in clean if p]
+        # Перелік одним рядком («Березне; Казимирка; …») ділиться тим самим
+        # правилом, що й на сервері (`karta._perelik_mists`, `books.mistsia_manifestu`
+        # порталу): інакше 150 сіл одним `--place` давали «назва місця довша за
+        # 120 символів», і агент казав людині, що картка «не вміщає».
+        from nyshporka.karta import _perelik_mists
+
+        clean: list[str] = []
+        for p in places:
+            for m in _perelik_mists(" ".join(str(p).split())):
+                if m and m not in clean:
+                    clean.append(m)
         if len(clean) > MAX_PLACES:
             raise CardError(f"місць більше за {MAX_PLACES}")
         if any(len(p) > MAX_PLACE for p in clean):

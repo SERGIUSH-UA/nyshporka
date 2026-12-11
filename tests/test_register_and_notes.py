@@ -646,7 +646,7 @@ def _passport(d: Path, shifra: str, archive: str) -> None:
         {"shifra": shifra, "archive": archive}, ensure_ascii=False), encoding="utf-8")
 
 
-@pytest.mark.parametrize("rel", ["mom_655-1-1", "mom_655-1-1/pages"])
+@pytest.mark.parametrize("rel", ["mom_655-1-1", "2026/mom_655/655-1-1"])
 def test_passport_beats_unknown_word_in_slug_with_fond(space: Path, rel: str) -> None:
     """🔴 Відгук №45: тека `mom_655-1-1` (слово «mom» — не архів) з паспортом
     ДАКрО діставала ключ `MOM/655/1/1`. Форма `<слово>_<число>` вела в гілку
@@ -665,6 +665,20 @@ def test_unknown_word_slug_without_passport_keeps_its_key(space: Path) -> None:
     from nyshporka import library as L
 
     _folder(space.parent, "mom_655-1-1")
+    L._sidecar_case.cache_clear()
+    got = L.parse_case_path("data/raw/mom_655-1-1")
+    assert got is not None and L._mk_key(got[0], got[1], got[3], got[2]) == "MOM/655/1/1", got
+
+
+@pytest.mark.parametrize("shifra", ["Архів 655-1-1", "ДАКРОО 655-1-1"])
+def test_passport_with_unknown_archive_label_does_not_replace_the_key(
+        space: Path, shifra: str) -> None:
+    """Мітка, якої пак не знає, ключа не замінює: інакше ключ `АРХІВ/655/1/1`
+    не розбирається, і перенос обліку стає на всьому просторі."""
+    from nyshporka import library as L
+
+    d = _folder(space.parent, "mom_655-1-1")
+    _passport(d, shifra, "")
     L._sidecar_case.cache_clear()
     got = L.parse_case_path("data/raw/mom_655-1-1")
     assert got is not None and L._mk_key(got[0], got[1], got[3], got[2]) == "MOM/655/1/1", got

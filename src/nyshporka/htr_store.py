@@ -1099,6 +1099,13 @@ def _stale_opys(meta_key: str, lib_key: str) -> str:
 
     Інший фонд чи номер справи цим не перебивається: там тека й мета можуть
     суперечити по-справжньому, і рішення — за людиною (`cases bind`).
+
+    🔴 Виняток — переїзд, записаний у карті простору (`legacy_key.moves`): її
+    пише перебудова бібліотеки, коли ТА САМА тека дістала інший ключ
+    (`library._renamed`). Справа, що змінила архів (`MOM/655/1/1` →
+    `DAKRO/655/1/1`, відгук №45), інакше лишала свої прогони під старим ключем:
+    після першого нового прогону старі голоси випадали з області справи, а
+    `share suggest` пропонував віддати `MOM/…`.
     """
     from nyshporka.core import casekey
 
@@ -1108,7 +1115,23 @@ def _stale_opys(meta_key: str, lib_key: str) -> str:
     if a is None or b is None:
         return meta_key
     same = (a.repo, a.fond, a.spr) == (b.repo, b.fond, b.spr) and a.opys != b.opys
-    return lib_key if same else meta_key
+    if same or _recorded_moves().get(meta_key) == lib_key:
+        return lib_key
+    return meta_key
+
+
+def _recorded_moves() -> dict[str, str]:
+    """Карта переїзду ключів простору — раз на операцію (`core.scope`)."""
+    from nyshporka.core import legacy_key
+    from nyshporka.core.scope import once
+
+    def _read() -> dict[str, str]:
+        try:
+            return legacy_key.moves()
+        except Exception:
+            return {}
+
+    return once("htr.recorded_moves", _read)
 
 
 def run_key(row: dict[str, Any], bound: dict[str, str | None] | None = None) -> str:
@@ -1770,7 +1793,8 @@ def _canon_stamp_now() -> tuple[str, str]:
 #: доти, доки не перебудують бібліотеку: 08.12.2026 шифра «ДАЧвО 1245-_-film…»
 #: уже розбиралась, а рядки 16 плівок і далі несли сирий ключ мети.
 #: 2 — шифра з невідомим описом («_», «?»).
-_CANON_RULES = "2"
+#: 3 — переїзд ключа з карти простору (справа змінила архів, відгук №45).
+_CANON_RULES = "3"
 
 
 @functools.lru_cache(maxsize=16384)

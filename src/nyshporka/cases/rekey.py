@@ -298,7 +298,7 @@ def _plan_pages(pl: Plan, pages_root: Path) -> None:
         # 🔴 Тека — архів НОВОГО ключа, не та, де файл лежав. Справа, що змінила
         # архів (`MOM/655/1/1` → `DAKRO/655/1/1`, відгук №45), інакше лишалась у
         # `MOM/` з новим ключем усередині, і сховище її не знаходило.
-        dst = pages_root / ck.repo / name
+        dst = pages_root / _pages_dir(f.parent.name, ck.repo) / name
         src_r, dst_r = _rel(pl.root, f), _rel(pl.root, dst)
         if src_r == dst_r and old == new:
             continue
@@ -311,6 +311,20 @@ def _plan_pages(pl: Plan, pages_root: Path) -> None:
         taken[dst_r] = src_r
         if old and old != new:
             pl.moves.setdefault(old, new)
+
+
+def _pages_dir(here: str, repo: str) -> str:
+    """Тека архіву в сховищі сторінок — та, яку читає `pagestore.store.case_path`.
+
+    Ключ може нести псевдонім (`DAVIO/…`), а файл лежати під канонічним кодом
+    (`DAVO/`): той самий архів — файл лишається, де лежав. Інший архів — тека
+    канонічного коду нового ключа.
+    """
+    from nyshporka.pagestore.store import _label2repo
+
+    idx = _label2repo()
+    want = idx.get(repo.casefold(), repo)
+    return here if idx.get(here.casefold(), here) == want else want
 
 
 def _plan_dict(pl: Plan, p: Path, *, inner: str = "") -> None:

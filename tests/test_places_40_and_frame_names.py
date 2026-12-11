@@ -29,6 +29,16 @@ def test_the_card_takes_200_places_and_refuses_201() -> None:
         K.normalize(places=[f"с{i}" for i in range(201)])
 
 
+def test_a_list_in_one_place_flag_is_split_like_on_the_server() -> None:
+    """150 сіл одним `--place` через «;» — 150 місць, як ділить сервер; опис у
+    дужках із «;» лишається одним місцем."""
+    sela = "; ".join(f"Село{i:03d}" for i in range(150))
+    assert len(K.normalize(places=[sela])["places"]) == 150
+    opys = "с. Озерна (до 1793 — Озерне; нині Тернопільська обл.)"
+    assert K.normalize(places=[opys])["places"] == [opys]
+    assert K.normalize(places=["Березне; Березне", "Березне"])["places"] == ["Березне"]
+
+
 def test_one_ceiling_for_the_card_and_the_opys_summary() -> None:
     from nyshporka.share import opys
 

@@ -93,6 +93,36 @@ def test_the_rebuild_names_the_move_and_rekey_carries_the_record(mom_space) -> N
         "mom_655-1-1_pysar", "mom_655-1-1_diak_v16"}, "обидва голоси без повторного HTR"
 
 
+def test_old_voices_stay_with_the_case_after_a_new_run(mom_space) -> None:
+    """🔴 Прогони йдуть за справою не лише запасним шляхом «за текою»: той
+    вмикається, коли за ключем не знайшлося ЖОДНОГО прогону. Перший новий
+    прогін під `DAKRO` інакше лишав у справі лише себе, а старі голоси —
+    під `MOM`, і `share suggest` пропонував віддати `MOM/…`."""
+    from nyshporka import htr_store as H
+    from nyshporka import library as L
+    from nyshporka.cases import rekey as RK
+    from nyshporka.core import legacy_key
+    from nyshporka.search import textops as T
+
+    root, d = mom_space
+    _passport(d)
+    L.write_library(L.build_library())
+    assert RK.apply()["problems"] == []
+    write_run(root / "reports" / "htr" / "dakro_655-1-1_pysar_v32", d, key=NEW)
+    legacy_key.reset()
+    H._META_MEMO.clear()
+    H._canon_case_key.cache_clear()
+    H._RUNS_CACHE = None
+
+    sc = T.scope_runs("ДАКрО 655-1-1")
+    assert {str(r["name"]) for r in sc["rows"]} == {
+        "mom_655-1-1_pysar", "mom_655-1-1_diak_v16", "dakro_655-1-1_pysar_v32"}
+    rows = {str(r["name"]): r for r in H._list_cases()}
+    for name in ("mom_655-1-1_pysar", "mom_655-1-1_diak_v16"):
+        assert H.run_key(rows[name]) == NEW, rows[name]
+        assert H.proven_key(rows[name]) == NEW, rows[name]
+
+
 def test_rollback_returns_the_record(mom_space) -> None:
     from nyshporka import library as L
     from nyshporka.cases import rekey as RK
@@ -109,3 +139,14 @@ def test_rollback_returns_the_record(mom_space) -> None:
              for p in (root / "data" / "pages").rglob("*.json")}
     assert after == before
     assert (root / "data/share/cards.json").read_bytes() == cards
+
+
+def test_pages_dir_keeps_an_alias_and_moves_a_new_archive(mom_space) -> None:
+    """Псевдонім архіву в ключі (`DAVIO` при теці `DAVO`) файла не рухає — до
+    0.53.4 тека завжди лишалась, де була; переїжджає лише справді інший архів."""
+    from nyshporka.cases.rekey import _pages_dir
+
+    assert _pages_dir("DAVO", "DAVIO") == "DAVO"
+    assert _pages_dir("DAVIO", "DAVO") == "DAVIO"
+    assert _pages_dir("DAKRO", "DAKRO") == "DAKRO"
+    assert _pages_dir("MOM", "DAKRO") == "DAKRO"

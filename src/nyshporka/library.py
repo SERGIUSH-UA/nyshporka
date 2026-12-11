@@ -635,8 +635,11 @@ def parse_case_path(rel: str) -> tuple[str, str, str | None, str] | None:
         # Паспорт з архівом сильніший і за слово перед фондом. Паспорт «архів
         # невідомий» ключа тут НЕ знімає: `fs_605/605-1-59…` (замовлення
         # порталу, `"repo": "?"`) жила ключем `FS/605/1/59` і зникла б з реєстру.
+        # 🔴 Лише архів, який знає пак: мітка «Архів 655-1-1» чи «ДАКРОО» дала б
+        # ключ, що `casekey.parse` відкидає, — і `cases rekey` став би на всьому
+        # просторі (облік такої справи — «stuck»).
         side = _sidecar_case(rel)
-        if side:
+        if side and _repo_of_word(side[0]):
             return side
     return repo, fond, opys, spr
 
