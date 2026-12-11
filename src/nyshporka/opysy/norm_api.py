@@ -472,6 +472,11 @@ class _OpenAI:
 
 
 def provider(name: str, key: str) -> Provider:
+    from nyshporka.sources.http import offline
+
+    # Заборона мережі діє й на провайдера: назви справ не їдуть нікуди.
+    if offline():
+        raise ApiError("мережу вимкнено (NYSHPORKA_NO_NETWORK) — провайдер не питається")
     if name == "anthropic":
         return _Anthropic(key)
     if name == "openai":

@@ -161,6 +161,18 @@ def client(storage: Storage) -> Any:
                       retries={"max_attempts": 5, "mode": "standard"}))
 
 
+def _merezha(what: str) -> None:
+    """Заборона мережі (`NYSHPORKA_NO_NETWORK`): сховище не питається.
+
+    Підпис посилання (`presign`) рахується локально й мережі не потребує,
+    тож він не перевіряється.
+    """
+    from nyshporka.sources.http import offline
+
+    if offline():
+        raise TransferError(f"мережу вимкнено (NYSHPORKA_NO_NETWORK) — {what}")
+
+
 def presign(storage: Storage, key: str, *, method: str = "get_object",
             ttl: int = PRESIGN_TTL_SEC) -> str:
     return str(client(storage).generate_presigned_url(
@@ -169,6 +181,7 @@ def presign(storage: Storage, key: str, *, method: str = "get_object",
 
 def upload(storage: Storage, local: Path, key: str) -> int:
     """Покласти файл у сховище. Багатопотоково — інакше великий tar повзе."""
+    _merezha("у сховище не заливаємо")
     from boto3.s3.transfer import TransferConfig
 
     local = Path(local)
@@ -179,6 +192,7 @@ def upload(storage: Storage, local: Path, key: str) -> int:
 
 
 def download(storage: Storage, key: str, local: Path) -> int:
+    _merezha("зі сховища не качаємо")
     local = Path(local)
     local.parent.mkdir(parents=True, exist_ok=True)
     tmp = local.with_name(local.name + ".part")
@@ -193,6 +207,7 @@ def list_keys(storage: Storage, prefix: str) -> list[str]:
     🔴 Без пагінації відповідь обрізається на тисячі об'єктів мовчки, і забір
     чекпоінтів тихо втрачає хвіст роботи.
     """
+    _merezha("сховище не питаємо")
     out: list[str] = []
     token = ""
     cli = client(storage)

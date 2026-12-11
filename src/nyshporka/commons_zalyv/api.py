@@ -93,8 +93,12 @@ class Commons:
         self.api = api
         self._sleep = sleep
         if client is None:
-            from nyshporka.sources.http import app_ua, proxy_url, transport
+            from nyshporka.sources.http import app_ua, offline, proxy_url, transport
 
+            # Заборона мережі (`NYSHPORKA_NO_NETWORK`) діє й тут: справжній
+            # клієнт не будується, підставлений тестом — працює.
+            if offline():
+                raise ZalyvError("мережу вимкнено (NYSHPORKA_NO_NETWORK) — Commons не питається")
             client = httpx.Client(transport=transport(proxy_url()), timeout=300.0,
                                   headers={"User-Agent": app_ua()}, follow_redirects=True)
         self.c = client

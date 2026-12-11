@@ -707,6 +707,11 @@ class SshBackend:
         return self._box(host)
 
     def connect(self, box: Box) -> SshSession:
+        from nyshporka.sources.http import offline
+
+        if offline():
+            raise CloudError("мережу вимкнено (NYSHPORKA_NO_NETWORK) — до машини по SSH "
+                             "не підключаємось")
         host = self._host_of(box)
         try:
             import paramiko
