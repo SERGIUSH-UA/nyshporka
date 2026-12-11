@@ -24,28 +24,28 @@ class _Stub:
 
 def _fayl(tmp_path: Path, items: list[dict], header: dict | None = None) -> Path:
     p = tmp_path / "groups.jsonl"
-    rows = [{"header": header if header is not None else {"surname": "Пелих"}}, *items]
+    rows = [{"header": header if header is not None else {"surname": "Гнатюк"}}, *items]
     p.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
     return p
 
 
 def _hrupa(gid: int, line: str, before: str = "", after: str = "") -> dict:
-    return {"group_id": gid, "word": "Пелих", "example": {"line": line, "before": before,
+    return {"group_id": gid, "word": "Гнатюк", "example": {"line": line, "before": before,
                                                          "after": after}}
 
 
 def test_zapyt_slovo_v_slovo_iak_u_navchanni():
     """🔴 Інший текст запиту — інші бали: шаблон той самий, що в навчанні моделі."""
-    assert F.zapyt("Пелих", ["Пелих", "Пелиха"]) == (
-        "Запись о человеке с фамилией Пелих (Пелих, Пелиха) — фамилия стоит как фамилия "
+    assert F.zapyt("Гнатюк", ["Гнатюк", "Гнатюка"]) == (
+        "Запись о человеке с фамилией Гнатюк (Гнатюк, Гнатюка) — фамилия стоит как фамилия "
         "человека, а не имя, отчество, обрывок слова или название села")
-    assert "(Пелих)" in F.zapyt("Пелих"), "без написань — саме прізвище"
+    assert "(Гнатюк)" in F.zapyt("Гнатюк"), "без написань — саме прізвище"
     assert "(0, 1, 2, 3, 4, 5) —" in F.zapyt("Х", [str(i) for i in range(9)]), "написань — шість"
 
 
 def test_vikno_dvi_formy_vydachi():
-    kontekst = ["перший", "Сынъ Пелихъ", "третій", "четвертий"]
-    assert F.vikno({"line": "Сынъ Пелихъ", "context": kontekst}) == "перший / Сынъ Пелихъ / третій"
+    kontekst = ["перший", "Сынъ Гнатюкъ", "третій", "четвертий"]
+    assert F.vikno({"line": "Сынъ Гнатюкъ", "context": kontekst}) == "перший / Сынъ Гнатюкъ / третій"
     assert F.vikno({"line": "чуже", "context": ["а", "б", "в"]}) == "а / б / в", "немає — середина"
     assert F.vikno({"line": "рядок", "before": "до", "after": ""}) == "до / рядок"
     assert F.vikno(None) == "" and F.vikno({}) == ""
@@ -60,9 +60,9 @@ def test_hrupy_za_balom_nichoho_ne_vykynuto(tmp_path):
     assert [g["group_id"] for g in groups] == [2, 4, 1, 3], "за балом, неоцінене — в кінці"
     assert groups[-1]["filtr"] is None
     assert got["elementiv"] == 4 and got["otsineno"] == 3 and got["porozhnikh_vikon"] == 1
-    assert hdr["surname"] == "Пелих" and hdr["filtr"]["eksperymentalno"] is True
+    assert hdr["surname"] == "Гнатюк" and hdr["filtr"]["eksperymentalno"] is True
     assert st.vikna == ["б", "ааа", "а"], "порожнє вікно моделі не дається"
-    assert st.zapyty == [F.zapyt("Пелих")], "прізвище — з шапки файла"
+    assert st.zapyty == [F.zapyt("Гнатюк")], "прізвище — з шапки файла"
 
 
 def test_kartky_riadky_za_balom(tmp_path):
@@ -70,7 +70,7 @@ def test_kartky_riadky_za_balom(tmp_path):
               {"book": {"shifra": "B"}, "lines": [{"line": "а", "group_ids": [2]},
                                                   {"line": "аа", "group_ids": [3]}]}]
     src = _fayl(tmp_path, kartky)
-    got = F.rozibraty(src, tmp_path / "o.jsonl", napysannia=["Пелих", "Пелиха"],
+    got = F.rozibraty(src, tmp_path / "o.jsonl", napysannia=["Гнатюк", "Гнатюка"],
                       filtr=_Stub())  # type: ignore[arg-type]
     rows = [json.loads(x) for x in (tmp_path / "o.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [k["book"]["shifra"] for k in rows[1:]] == ["B", "A"]
