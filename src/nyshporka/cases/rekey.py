@@ -852,7 +852,15 @@ def _apply_dict(root: Path, p: Path, *, inner: str = "") -> None:
     out: dict[str, Any] = {}
     for k, v in d.items():
         new = k if k.startswith("_") else (_new_key(k) or k)
-        out[new] = _merge_value(str(p), out[new], v) if new in out else v
+        if new not in out:
+            out[new] = v
+        elif k == new:
+            # Запис, що ВЖЕ стоїть під новим ключем, — свіжіший: людина писала
+            # за правильною шифрою. Порядок рядків у файлі не вирішує (раніше
+            # вигравав перший, і картка `DAKRO` мовчки затиралась старою `MOM`).
+            out[new] = _merge_value(str(p), v, out[new])
+        else:
+            out[new] = _merge_value(str(p), out[new], v)
     if inner:
         data[inner] = out
     else:

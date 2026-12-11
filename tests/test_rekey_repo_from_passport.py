@@ -150,3 +150,53 @@ def test_pages_dir_keeps_an_alias_and_moves_a_new_archive(mom_space) -> None:
     assert _pages_dir("DAVIO", "DAVO") == "DAVIO"
     assert _pages_dir("DAKRO", "DAKRO") == "DAKRO"
     assert _pages_dir("MOM", "DAKRO") == "DAKRO"
+
+
+def test_registry_and_search_agree_when_the_old_key_is_live_again(mom_space) -> None:
+    """Старий ключ знову належить живій справі (з'явилась справжня книга `MOM`):
+    прогін старої теки лишається прочитанням DAKRO і в пошуку, і в реєстрі —
+    а не стає прочитанням нової, ще не читаної книги."""
+    from nyshporka import htr_store as H
+    from nyshporka import library as L
+    from nyshporka.cases.resolve import resolve_run
+    from nyshporka.core import legacy_key
+
+    root, d = mom_space
+    _passport(d)
+    L.write_library(L.build_library())
+    assert L.LAST_RENAMED == {OLD: NEW}
+    frames(root, "2027/mom_655/655-1-1")
+    L._sidecar_case.cache_clear()
+    L.write_library(L.build_library())
+    assert {e.key for e in L.build_library()} >= {OLD, NEW}
+    legacy_key.reset()
+    H._META_MEMO.clear()
+    H._canon_case_key.cache_clear()
+    H._RUNS_CACHE = None
+    row = {str(r["name"]): r for r in H._list_cases()}["mom_655-1-1_pysar"]
+    assert H.run_key(row) == NEW
+    assert resolve_run("mom_655-1-1_pysar", str(d), meta_key=OLD).key == NEW
+
+
+def test_a_card_already_under_the_new_key_wins_the_merge(mom_space) -> None:
+    """Картка, записана вже за правильною шифрою, свіжіша за стару: порядок
+    рядків у `cards.json` не вирішує; нотатки обох файлів сторінок зливаються."""
+    from nyshporka import library as L
+    from nyshporka.cases import rekey as RK
+    from nyshporka.pagestore import store as S
+
+    root, d = mom_space
+    _json(root / "data/share/cards.json", {OLD: {"title": "стара", "years": [1840, 1845]},
+                                           NEW: {"title": "нова"}})
+    _json(root / "data/pages/DAKRO/655-1-1.json", {
+        "version": 1, "key": NEW, "repo": "DAKRO", "fond": "655", "opys": "1", "spr": "1",
+        "pages": {"0002.jpg": {"scan": "0002.jpg", "page_type": "birth",
+                               "surnames": ["Мельник"], "noted": "2026-12-02",
+                               "status": "full"}}, "records": []})
+    _passport(d)
+    L.write_library(L.build_library())
+    assert RK.apply()["problems"] == []
+    cards = _read(root / "data/share/cards.json")
+    assert cards == {NEW: {"title": "нова", "years": [1840, 1845]}}, cards
+    case = S.load_case(S.resolve_case(NEW))
+    assert case is not None and set(case.pages) == {"0001.jpg", "0002.jpg"}

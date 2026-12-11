@@ -134,6 +134,7 @@ class LibraryIndex:
     """Індекси бібліотеки для звірки кандидатів (fond/opys/spr, шлях, ключ)."""
 
     def __init__(self, rows: list[dict[str, Any]] | None = None) -> None:
+        self._moves: dict[str, str] | None = None
         self.rows = rows if rows is not None else load_library()
         self.by_key: dict[str, dict[str, Any]] = {}
         self.by_path: dict[str, str] = {}
@@ -197,6 +198,15 @@ class LibraryIndex:
     def lookup_spr(self, spr: str, repo: str | None = None) -> str | None:
         """Лише номер справи (`spov1846-7864`) — приймаємо, якщо в усій бібліотеці один."""
         return self._pick(self._by_spr.get(spr, []), repo)
+
+    def moves(self) -> dict[str, str]:
+        """Карта переїзду ключів простору — раз на індекс (на збірку реєстру)."""
+        if getattr(self, "_moves", None) is None:
+            try:
+                self._moves = legacy.moves()
+            except Exception:
+                self._moves = {}
+        return self._moves
 
     def canonical(self, key: str) -> str | None:
         """Ключ (новий чи старий) → ключ бібліотеки, або None.
@@ -697,6 +707,15 @@ def _resolve_auto(name: str, case_dir: str, idx: LibraryIndex, _depth: int,
     if vyd:
         return RunLink(run=name, key=vyd, resolved_by="vydannia", case_dir=case_dir,
                        note="друковане видання")
+    # 2а) ключ мети переїхав (карта простору: та сама тека дістала інший ключ),
+    # а тека прогону веде саме туди. Перевіряється ДО каналу 2: старий ключ міг
+    # знову стати живою справою (з'явилась справжня книга), і прогін інакше
+    # ставав її прочитанням — розходячись із пошуком (`htr_store._stale_opys`).
+    if meta_key and case_dir:
+        moved = idx.moves().get(meta_key)
+        if moved and moved != meta_key and _from_path(case_dir, idx) == moved:
+            return RunLink(run=name, key=moved, resolved_by="case_dir", case_dir=case_dir,
+                           note=f"ключ мети {meta_key} переїхав → {moved}")
     # 2) ключ, записаний самим прогоном (`case_key` у меті) — його рахували там,
     # де тека справи ще була під рукою, тож він надійніший за будь-який здогад.
     # ⚠ Ключ збірки має вигляд `DAVO/904/@opys24` — «@» стоїть у третьому
