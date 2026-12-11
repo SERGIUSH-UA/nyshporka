@@ -201,12 +201,14 @@ class LibraryIndex:
 
     def moves(self) -> dict[str, str]:
         """Карта переїзду ключів простору — раз на індекс (на збірку реєстру)."""
-        if getattr(self, "_moves", None) is None:
+        got: dict[str, str] | None = getattr(self, "_moves", None)
+        if got is None:
             try:
-                self._moves = legacy.moves()
+                got = legacy.moves()
             except Exception:
-                self._moves = {}
-        return self._moves
+                got = {}
+            self._moves = got
+        return got
 
     def canonical(self, key: str) -> str | None:
         """Ключ (новий чи старий) → ключ бібліотеки, або None.
