@@ -3738,3 +3738,31 @@ def test_text_index_case_bere_tsilkom_skhovanyi_prohin(space: Path, plivka: Path
     assert _hidden_whole_of(rows, ["ANRM/211/3/50"]) == ["op3-spr-50"]
     # названий прямо — теж
     assert _hidden_whole_of([], ["op3-spr-50"]) == ["op3-spr-50"]
+
+
+def test_text_index_case_zmishane_ne_gubyt_spravy(space: Path, plivka: Path,
+                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    """Рецензія 12.12: `--case <справа> --case <цілком схований прогін>` — справа
+    не випадає; описка поруч зі схованим прогоном — відмова, як була."""
+    from nyshporka import ops_text as OT
+    from nyshporka.search import store as ST
+
+    names = _names(6)
+    _part(space, plivka, "50", "0001.jpg", "0006.jpg", read=names)
+    nova = frames(space, "anrm_211/op3-spr-50_f005601612", 0)
+    _side(nova, shifra="ANRM 211-3-50", dgs="005601612",
+          split_from={"dir": str(plivka.relative_to(space)).replace("\\", "/"),
+                      "first": "0001.jpg", "last": "0006.jpg"})
+    _run(space, "op3-spr-50_f005601612", nova, names, model="pysar_cyr_v32.pt",
+         key="ANRM/211/3/50")
+    _run(space, "op3-spr-51", frames(space, "anrm_211/op3-spr-51", 2), _names(2),
+         key="ANRM/211/3/51")
+    _fresh()
+    seen: list[list[str]] = []
+    monkeypatch.setattr(ST, "ensure_all", lambda runs, **_k: seen.append(list(runs)) or iter(()))
+    monkeypatch.setattr(ST, "stats", lambda *_a, **_k: {"stale": 0, "runs": 0, "indexed": 0, "pages": 0, "bytes": 0})
+    env = OT.text_index(OT.TextIndexArgs(case=["ANRM/211/3/51", "op3-spr-50"]))
+    assert env.ok, env
+    assert "op3-spr-51" in seen[-1] and "op3-spr-50" in seen[-1]
+    bad = OT.text_index(OT.TextIndexArgs(case=["це-не-справа", "op3-spr-50"]))
+    assert not bad.ok

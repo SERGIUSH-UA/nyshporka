@@ -252,18 +252,26 @@ def _hidden_whole_of(rows: list[dict[str, Any]], names: Any = None) -> list[str]
     Повна збірка такі переписує давно (цілими, тобто прибирає) — тут те саме
     для ключів області й для прогонів, названих прямо (`names`)."""
     from nyshporka import htr_store as S
+    from nyshporka.cases import owners as OW
 
     bound = S._bound_of_listing()
     keys = {S.run_key(r, bound) for r in rows} - {""}
     asked = {str(n).strip() for n in ([names] if isinstance(names, str) else names or [])}
+    # Сирі рядки — з кешу, який щойно наповнила область (`list_cases`); питання
+    # власникам — лише кандидатам за ключем чи ім'ям, а не всьому простору
+    # (`list_cases(all_runs=True)` коштував ~5 с на кожну точкову збірку, а її
+    # кличе й облік хмари).
+    cache = S._RUNS_CACHE
+    raw = cache[2] if cache is not None and cache[2] is not None else S.raw_rows()
     live = {str(r.get("name") or "") for r in rows}
     out: list[str] = []
-    for c in S.list_cases(all_runs=True):
-        name = str(c.get("name") or "")
-        if ("pages_live" not in c or c.get("superseded") or int(c.get("pages_live") or 0) > 0
-                or name in live):
+    for r in raw:
+        name = str(r.get("name") or "")
+        if not name or name in live or r.get("superseded"):
             continue
-        if name in asked or (keys and S.run_key(c, bound) in keys):
+        if not (name in asked or (keys and S.run_key(r, bound) in keys)):
+            continue
+        if OW.hidden(name) and OW.live_pages(name) == frozenset():
             out.append(name)
     return sorted(out)
 
@@ -293,13 +301,18 @@ def text_index(a: TextIndexArgs) -> Envelope:
     if a.case:
         try:
             got_rows = S.runs_for_scope(a.case)["rows"]
-        except ValueError as exc:
-            # Названо прогін, чиї сторінки всі сховано: у живому переліку його
-            # немає, а вчорашній рядок у сторі ще лежить — переписати й його.
-            whole = _hidden_whole_of([], a.case)
-            if not whole:
-                return fail(str(exc))
+        except ValueError:
+            # Серед названого — прогін, чиї сторінки всі сховано: у живому переліку
+            # його немає, а вчорашній рядок у сторі ще лежить. Розбирати по одному:
+            # решта областей лишається, а нерозпізнане (описка) — відмова, як була.
             got_rows = []
+            wants = [a.case] if isinstance(a.case, str) else list(a.case)
+            for w in wants:
+                try:
+                    got_rows += S.runs_for_scope(w)["rows"]
+                except ValueError as exc:
+                    if not _hidden_whole_of([], [w]):
+                        return fail(f"«{w}»: {exc}" if len(wants) > 1 else str(exc))
         runs = [r["name"] for r in got_rows]
         whole_hidden = _hidden_whole_of(got_rows, a.case)
         runs += whole_hidden
