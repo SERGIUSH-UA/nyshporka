@@ -2989,6 +2989,7 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                 film_runs.add(run)
         # живі читання (кадр, родина) → [(прогін, тека, справа?)]
         live: dict[tuple[Any, str], list[tuple[str, str, bool | str | None]]] = {}
+        none_frames: set[Any] = set()   # кадри з текстом без живого читача
         has_text: dict[tuple[Any, str], bool] = {}
         # (кадр, родина), сховані декларацією `coverage`, де читач має цю родину
         decl_read: set[tuple[Any, str]] = set()
@@ -3219,6 +3220,7 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                 odyn_zamina += 1
             elif has_text.get(k):
                 counts[A_NONE] += 1
+                none_frames.add(k[0])
                 if len(none_ex) < examples:
                     none_ex.append({"reel": r, "frame": k[0], "family": k[1]})
         # кадри котушки, яких не читав ніхто (ні плівка, ні справа)
@@ -3234,8 +3236,8 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                 continue
             lost = {rf[1] for rf in (to_reel(idx, f, n)
                                      for n in _rest_frames(gone_split[f], frames_of[f]))
-                    if rf[0] == r and rf[1] in seen
-                    and not (rf[1] in gap and key_fam.get(gap[rf[1]]))}
+                    if rf[0] == r and (rf[1] in none_frames or (
+                        rf[1] in seen and not (rf[1] in gap and key_fam.get(gap[rf[1]]))))}
             key_ = str(gone_split[f].get("path") or f)
             gone_lossy[key_] = gone_lossy.get(key_, 0) + len(lost)
         for no in seen:
