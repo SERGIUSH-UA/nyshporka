@@ -502,6 +502,10 @@ def _owners_transition(root: Path) -> CheckResult:
     if legacy:
         return CheckResult("todo", f"прогонів плівок зі старою позначкою superseded: {legacy} — "
                                    "nysh cases owners --sync --all --dry-run, далі без --dry-run")
+    held = int(h.get("legacy_held") or 0)
+    if held:
+        return CheckResult("ok", f"аудит є; superseded утримано свідомо на {held} прогонах "
+                                 "(зняття дало б дубль у пошуку)")
     return CheckResult("ok", "аудит є, старих позначок superseded немає")
 
 

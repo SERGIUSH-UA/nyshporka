@@ -2666,6 +2666,9 @@ def cases_owners_cmd(
         if d.get("legacy_superseded"):
             console.print(f"  [warn]застарілий superseded ще на {d['legacy_superseded']} "
                           f"прогонах — після декларацій: nysh cases owners --sync --all[/warn]")
+        if d.get("legacy_held"):
+            console.print(f"  [muted]superseded утримано свідомо на {d['legacy_held']} прогонах "
+                          f"(зняття дало б дубль у пошуку) — --sync їх не чіпає[/muted]")
     notes(env)
 
 

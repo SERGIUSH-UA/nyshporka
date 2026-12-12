@@ -122,9 +122,23 @@ def print_owners(h: dict[str, Any]) -> None:
                       f"справи деінде, кадри можуть шукатись двічі. nysh cases owners "
                       f"--audit, рішення — --declare[/err]")
     if h.get("legacy_superseded"):
+        ex = ", ".join(h.get("legacy_superseded_examples") or [])
         console.print(f"[warn]⚠ застарілий superseded на {h['legacy_superseded']} прогонах "
-                      f"плівок — перехід: nysh cases owners --audit → --declare → "
+                      f"плівок (напр. {ex}) — перехід: nysh cases owners --audit → --declare → "
                       f"--sync --all[/warn]")
+    if h.get("legacy_held"):
+        console.print(f"[muted]superseded утримано свідомо на {h['legacy_held']} прогонах "
+                      f"плівок ({_held_why(h.get('legacy_held_why') or {})}) — зняття дало б "
+                      f"дубль у пошуку; --sync їх не чіпає[/muted]")
+
+
+#: причини утримання `--sync` людською мовою
+_HELD_WHY = {"held_gap": "шифра проміжку веде до читання справи деінде",
+             "held_same_key": "той самий ключ читано в іншій теці"}
+
+
+def _held_why(why: dict[str, int]) -> str:
+    return "; ".join(f"{_HELD_WHY.get(k, k)} — {v}" for k, v in sorted(why.items()))
 
 
 def _place(row: dict[str, Any]) -> str:

@@ -3246,6 +3246,10 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                                  "extra": len(have - want), "missing": len(want - have)})
     missing_runs = journal_runs_missing(idx, rs)
     orphans = journal_runs_orphaned(idx, rs, S.raw_rows())
+    # стара позначка: що `--sync` зніме, а що утримає захистом (та сама логіка)
+    leg_all = sorted(n for n in film_runs | part_runs if rs.by_name[n].superseded)
+    leg_reels_of = {n: _run_reels(idx, rs.by_name[n].folder or "") for n in leg_all}
+    leg_strip, leg_held, _lg, _ls = _legacy_split(idx, rs, leg_all, leg_reels_of, set(reels))
     out = {
         "reels": len(reels), "film_runs": len(film_runs), "classes": counts,
         "riven_spravy": riven,
@@ -3284,7 +3288,7 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
         "store_mismatch": len(mismatch), "store_mismatch_examples": mismatch[:examples],
         "journal_runs_missing": missing_runs[:examples],
         "journal_runs_missing_n": len(missing_runs),
-        "legacy_superseded": sum(1 for n in film_runs | part_runs if rs.by_name[n].superseded),
+        "legacy_superseded": len(leg_strip), "legacy_held": len(leg_held),
         "store": stored is not None, "sig": idx.sig,
         "filter": {"reel": reel, "series": series},
     }
@@ -3526,7 +3530,23 @@ def health(*, verify: bool = False) -> dict[str, Any]:
         new = [p for p in gap_pairs(idx, rs) if p not in seen_gap]
         out["gap_new"] = len(new)
         out["gap_new_examples"] = [f"{a.removeprefix('DGS:')} ↔ {b}" for a, b in new[:5]]
-    out["legacy_superseded"] = sum(1 for n in film if rs.by_name[n].superseded)
+    # Стара позначка: тривожить лише те, що `--sync` справді зніме; утримане
+    # захистом (`held_gap`, `held_same_key`) — довідкою з причиною, без поради.
+    legacy_all = [n for n in film if rs.by_name[n].superseded]
+    if legacy_all:
+        reels = set(_reels_of(idx))
+        reels_of = {n: _run_reels(idx, rs.by_name[n].folder or "") for n in legacy_all}
+        legacy_all = [n for n in legacy_all if reels_of[n] & reels]
+        strip, held, _gap, _same = _legacy_split(idx, rs, legacy_all, reels_of, reels)
+    else:
+        strip, held = [], []
+    out["legacy_superseded"] = len(strip)
+    out["legacy_superseded_examples"] = strip[:5]
+    out["legacy_held"] = len(held)
+    why: dict[str, int] = {}
+    for h_ in held:
+        why[h_["reason"]] = why.get(h_["reason"], 0) + 1
+    out["legacy_held_why"] = why
     return out
 
 
@@ -3616,6 +3636,31 @@ def _same_key_held(idx: Index, rs: Runs, cand: list[str]) -> list[dict[str, Any]
     return out
 
 
+def _legacy_split(idx: Index, rs: Runs, legacy: list[str], reels_of: dict[str, set[str]],
+                  reels: set[str], *, with_gap_readers: bool = False,
+                  with_same_key: bool = False,
+                  ) -> tuple[list[str], list[dict[str, Any]], list[dict[str, Any]],
+                             list[dict[str, Any]]]:
+    """Прогони зі старою позначкою `superseded` → (що `--sync` зніме, утримані з
+    причиною, пари `held_gap`, записи `held_same_key`). Одна логіка для `sync` і
+    `health`: тривога `cases build` мусить лічити лише те, що прибере її ж порада
+    (12.12.2026: 52 утримані прогони кричали «перехід» після кожного `--sync`)."""
+    # Лише котушки, де `--sync` справді щось зніме: решта вже живі.
+    gap = [] if with_gap_readers or not legacy else _gap_held(
+        idx, rs, reels & set().union(*(reels_of[n] for n in legacy)))
+    gap_reels = {g["reel"] for g in gap}
+    held: list[dict[str, Any]] = [
+        {"run": n, "reason": "held_gap", "reels": sorted(reels_of[n] & gap_reels)}
+        for n in legacy if reels_of[n] & gap_reels]
+    legacy = [n for n in legacy if not reels_of[n] & gap_reels]
+    same = [] if with_same_key else _same_key_held(idx, rs, legacy)
+    same_runs = {s["run"] for s in same}
+    held += [{"run": s["run"], "reason": "held_same_key", "key": s["key"],
+              "readers": s["readers"]} for s in same]
+    legacy = [n for n in legacy if n not in same_runs]
+    return legacy, held, gap, same
+
+
 def sync(*, reel: str = "", series: str = "", dry_run: bool = False,
          with_gap_readers: bool = False, with_same_key: bool = False,
          exclude_reels: Iterable[str] = ()) -> dict[str, Any]:
@@ -3650,20 +3695,9 @@ def sync(*, reel: str = "", series: str = "", dry_run: bool = False,
                   if _run_reels(idx, rs.by_name[n].folder or "") & reels
                   and not _run_reels(idx, rs.by_name[n].folder or "") & excluded)
     reels_of = {n: _run_reels(idx, rs.by_name[n].folder or "") for n in film}
-    legacy = [n for n in film if rs.by_name[n].superseded]
-    # Лише котушки, де `--sync` справді щось зніме: решта вже живі.
-    gap = [] if with_gap_readers else _gap_held(
-        idx, rs, reels & set().union(*(reels_of[n] for n in legacy)))
-    gap_reels = {g["reel"] for g in gap}
-    held: list[dict[str, Any]] = [
-        {"run": n, "reason": "held_gap", "reels": sorted(reels_of[n] & gap_reels)}
-        for n in legacy if reels_of[n] & gap_reels]
-    legacy = [n for n in legacy if not reels_of[n] & gap_reels]
-    same = [] if with_same_key else _same_key_held(idx, rs, legacy)
-    same_runs = {s["run"] for s in same}
-    held += [{"run": s["run"], "reason": "held_same_key", "key": s["key"],
-              "readers": s["readers"]} for s in same]
-    legacy = [n for n in legacy if n not in same_runs]
+    legacy, held, gap, same = _legacy_split(
+        idx, rs, [n for n in film if rs.by_name[n].superseded], reels_of, reels,
+        with_gap_readers=with_gap_readers, with_same_key=with_same_key)
     # утримані прогони лишаються як є: ні зняття позначки, ні переписування
     film = [n for n in film if not (rs.by_name[n].superseded and n not in legacy)]
     out: dict[str, Any] = {"dry_run": dry_run, "reels": len(reels), "film_runs": len(film),

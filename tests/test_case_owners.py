@@ -1350,7 +1350,14 @@ def test_sync_ne_voskreshuie_shmatok_spravy_chytanoi_deinde(space: Path, prapor:
             "інші сторінки під тим самим номером — звірити; пропущено (--with-same-key — обхід)"]
         assert env.data["held"] == [{"run": "127-1012-1071_a", "reason": "held_same_key",
                                      "key": "CDIAK/127/1012/1071", "readers": ["127-1012-1071"]}]
+    # тривога `cases build`: утримане — довідкою, не «переходом», порада якого
+    # нічого не зніме (12.12.2026: 52 утримані прогони кричали після кожного --sync)
+    h = OW.health()
+    assert (h["legacy_superseded"], h["legacy_held"], h["legacy_held_why"]) == (
+        0, 1, {"held_same_key": 1})
     assert O.call("cases.owners", args).ok
+    h = OW.health()
+    assert (h["legacy_superseded"], h["legacy_held"]) == ((0, 0) if prapor else (0, 1))
     assert ("superseded" in json.loads(meta_p.read_text(encoding="utf-8"))) == (not prapor)
 
 
@@ -1955,12 +1962,17 @@ def test_health_ne_rakhuie_utrymanyi_superseded(space: Path, monkeypatch: pytest
     from nyshporka.search import decode as D
     from nyshporka.search import store as ST
 
-    info = {"s": SimpleNamespace(superseded=True), "l": SimpleNamespace(superseded=False)}
+    info = {"s": SimpleNamespace(superseded=True, folder="f"),
+            "l": SimpleNamespace(superseded=False, folder="f")}
     monkeypatch.setattr(OW, "index", lambda **_: SimpleNamespace(sig="x"))
     monkeypatch.setattr(OW, "runs", lambda idx=None: SimpleNamespace(by_name=info))
     monkeypatch.setattr(OW, "_hidable", lambda idx, rs: (["l", "s"], []))
     monkeypatch.setattr(OW, "journal_runs_missing", lambda idx, rs: [])
     monkeypatch.setattr(OW, "_read_json", lambda p: {})
+    monkeypatch.setattr(OW, "_reels_of", lambda idx, **_: ["DGS:1"])
+    monkeypatch.setattr(OW, "_run_reels", lambda idx, f: {"DGS:1"})
+    monkeypatch.setattr(OW, "_legacy_split",
+                        lambda idx, rs, legacy, reels_of, reels, **_: (legacy, [], [], []))
     monkeypatch.setattr(ST, "exists", lambda: True)
     monkeypatch.setattr(ST, "connect", lambda **_: SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(ST, "stamps", lambda conn: {"s": "a|o:1", "l": "b|o:1"})
