@@ -3699,3 +3699,18 @@ def test_zhurnal_obitsiaie_prybranyi_prohin_bez_vtraty_ne_chervonyi(
     h = OW.health()
     assert (h["journal_runs_missing"], h["journal_runs_missing_quiet"]) == (
         (1, 0) if vtrata else (0, 1))
+
+
+def test_porozhnii_kadr_i_pokalichena_kartka_ne_vtrata(tmp_path: Path) -> None:
+    """12.12.2026: 8 плівок «втратили» по кадру — це картка «CONTINUED FROM
+    ANOTHER ROLL», яку OCR прочитав «FRC)M» / «F ROM», і порожні аркуші."""
+    cdir = tmp_path / "_cards"
+    cdir.mkdir()
+    rows = [{"name": "0005.jpg", "en": "CONTINUED FRC)M ANOTIHER ROLL oo", "ru": ""},
+            {"name": "0006.jpg", "en": "CONTINUED ANOTHER ROI-L", "ru": ""},
+            {"name": "0286.jpg", "en": "", "ru": ""},
+            {"name": "0300.jpg", "en": "ДЕЛО 214", "ru": "ДЕЛО 214 ФОНД 211"}]
+    (cdir / "_ocr.jsonl").write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+    assert OW._blank_or_card(str(tmp_path)) == {"0005.jpg", "0006.jpg", "0286.jpg"}
+    assert OW._blank_or_card(str(tmp_path / "nema")) == set()

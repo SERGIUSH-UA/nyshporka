@@ -3333,11 +3333,47 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
     return out
 
 
+#: Текст картки GSU, який OCR покалічив («CONTINUED FRC)M ANOTIHER», «CONTINUED
+#: ANOTHER ROI-L»): `cardread.kind_of` такого не впізнає, а картка — та сама.
+_CARD_TEXT = re.compile(r"CONT[I1L]NUED.{0,12}ANOT|ANOT\S{0,2}HER\S{0,2}R[O0C]")
+
+
+def _blank_or_card(path: str) -> set[str]:
+    """Кадри-кандидати детектора карток (`_cards/_ocr.jsonl`), на яких немає чого
+    читати: OCR не дав жодного знака (порожній аркуш, чорне поле) або дав текст
+    картки, покалічений так, що `kind_of` його не впізнав. Кандидатом кадр стає
+    лише тоном (майже однорідний) чи короткими рядками прогону.
+
+    🔴 Лише для підрахунку втрати решти плівки (`journal_runs_missing_lossy`),
+    не для власників кадрів: порожній OCR рукопису не доводить."""
+    from nyshporka.cases import cardread as CR
+
+    ocr = Path(path) / _CARDS_DIR / CR.OCR_CACHE
+    out: set[str] = set()
+    try:
+        lines = ocr.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or not row.get("name"):
+            continue
+        en, ru = str(row.get("en") or ""), str(row.get("ru") or "")
+        squeezed = re.sub(r"\s+", "", f"{en} {ru}").upper()
+        if not squeezed or _CARD_TEXT.search(re.sub(r"\s+", " ", en.upper())) or "ANOTH" in squeezed:
+            out.add(str(row["name"]))
+    return out
+
+
 def _rest_frames(rec: dict[str, Any], names: Iterable[str]) -> list[str]:
     """Кадри решти «-» журналу розбивки плівки, крім карток: шматок біля краю
-    котушки до `EDGE_CARDS_MAX` кадрів і кадри, які індекс знає картками."""
+    котушки до `EDGE_CARDS_MAX` кадрів, кадри, які індекс знає картками, і
+    кадри-кандидати детектора без тексту чи з покаліченим текстом картки."""
     parts = list((rec.get("split_journal") or {}).get("parts") or [])
-    cards = set(rec.get("cards") or [])
+    cards = set(rec.get("cards") or []) | _blank_or_card(str(rec.get("path") or ""))
     allnames = sorted(names)
     out: list[str] = []
     for i, p in enumerate(parts):
