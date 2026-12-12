@@ -244,6 +244,30 @@ def auto_refresh(runs: list[str]) -> dict[str, Any]:
     return out
 
 
+def _hidden_whole_of(rows: list[dict[str, Any]], names: Any = None) -> list[str]:
+    """Прогони області, усі сторінки яких сховано (`cases.owners`): у живому
+    переліку їх немає, тож `--case` їх не бачив, а їхній учорашній рядок у сторі
+    лишався й тримав червоний рядок «прогони плівок у сторі не відповідають
+    власникам» (12.12.2026: старі голоси ДАЧвО 1245-1-802 під новішою плівкою).
+    Повна збірка такі переписує давно (цілими, тобто прибирає) — тут те саме
+    для ключів області й для прогонів, названих прямо (`names`)."""
+    from nyshporka import htr_store as S
+
+    bound = S._bound_of_listing()
+    keys = {S.run_key(r, bound) for r in rows} - {""}
+    asked = {str(n).strip() for n in ([names] if isinstance(names, str) else names or [])}
+    live = {str(r.get("name") or "") for r in rows}
+    out: list[str] = []
+    for c in S.list_cases(all_runs=True):
+        name = str(c.get("name") or "")
+        if ("pages_live" not in c or c.get("superseded") or int(c.get("pages_live") or 0) > 0
+                or name in live):
+            continue
+        if name in asked or (keys and S.run_key(c, bound) in keys):
+            out.append(name)
+    return sorted(out)
+
+
 @op("text.index", summary="Зібрати текстовий стор — один раз довго, далі швидко",
     args=TextIndexArgs, mutates=True, long=True, section=SECTION,
     tier="core", skill="read-case",
@@ -265,11 +289,20 @@ def text_index(a: TextIndexArgs) -> Envelope:
         st = ST.stats()
         env = ok({"built": 0, "asked": 0, "accepted_rules": h, **st})
         return env
+    whole_hidden: list[str] = []
     if a.case:
         try:
-            runs = [r["name"] for r in S.runs_for_scope(a.case)["rows"]]
+            got_rows = S.runs_for_scope(a.case)["rows"]
         except ValueError as exc:
-            return fail(str(exc))
+            # Названо прогін, чиї сторінки всі сховано: у живому переліку його
+            # немає, а вчорашній рядок у сторі ще лежить — переписати й його.
+            whole = _hidden_whole_of([], a.case)
+            if not whole:
+                return fail(str(exc))
+            got_rows = []
+        runs = [r["name"] for r in got_rows]
+        whole_hidden = _hidden_whole_of(got_rows, a.case)
+        runs += whole_hidden
     else:
         runs = [c["name"] for c in S.list_cases()]
         # Прогони плівок і зведених справ, чиї сторінки всі забрали справи, у живому переліку
@@ -291,7 +324,8 @@ def text_index(a: TextIndexArgs) -> Envelope:
     built = sum(1 for _ in ST.ensure_all(runs, force=a.rebuild, reset_rules=not a.case,
                                          optimize=False if a.case else None))
     vac = ST.vacuum() if a.vacuum else None
-    st = ST.stats(runs if a.case else None)
+    # Цілком схований прогін зі стору прибрано — «свіжим» його не лічити
+    st = ST.stats([r for r in runs if r not in set(whole_hidden)] if a.case else None)
     if legacy_freed:
         st["legacy_freed_bytes"] = legacy_freed
     if pruned.get("pruned"):

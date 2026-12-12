@@ -3714,3 +3714,27 @@ def test_porozhnii_kadr_i_pokalichena_kartka_ne_vtrata(tmp_path: Path) -> None:
         "\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
     assert OW._blank_or_card(str(tmp_path)) == {"0005.jpg", "0006.jpg", "0286.jpg"}
     assert OW._blank_or_card(str(tmp_path / "nema")) == set()
+
+
+def test_text_index_case_bere_tsilkom_skhovanyi_prohin(space: Path, plivka: Path) -> None:
+    """12.12.2026: старі голоси справи (ДАЧвО 1245-1-802) сховались цілком під
+    новішим читанням тієї самої справи в іншій теці — `text index --case` їх не
+    бачив (живого переліку вони не мають), учорашній рядок стору лишався."""
+    from nyshporka import htr_store
+    from nyshporka.ops_text import _hidden_whole_of
+
+    names = _names(6)
+    _part(space, plivka, "50", "0001.jpg", "0006.jpg", read=names)
+    nova = frames(space, "anrm_211/op3-spr-50_f005601612", 0)
+    _side(nova, shifra="ANRM 211-3-50", dgs="005601612",
+          split_from={"dir": str(plivka.relative_to(space)).replace("\\", "/"),
+                      "first": "0001.jpg", "last": "0006.jpg"})
+    _run(space, "op3-spr-50_f005601612", nova, names, model="pysar_cyr_v32.pt",
+         key="ANRM/211/3/50")
+    _fresh()
+    assert OW.hidden("op3-spr-50") == {n[:4] for n in names}
+    rows = htr_store.runs_for_scope("ANRM/211/3/50")["rows"]
+    assert "op3-spr-50" not in {r["name"] for r in rows}
+    assert _hidden_whole_of(rows, ["ANRM/211/3/50"]) == ["op3-spr-50"]
+    # названий прямо — теж
+    assert _hidden_whole_of([], ["op3-spr-50"]) == ["op3-spr-50"]
