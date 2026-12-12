@@ -3665,3 +3665,37 @@ def test_avtooszhennia_bez_zhorstkoho_posylannia_ne_lyshaie_zhurnalu(
     assert (journal.read_text(encoding="utf-8") if journal.exists() else None) == was
     monkeypatch.undo()
     assert auto_refresh(["f51"])["done"]
+
+
+@pytest.mark.parametrize("vtrata", [False, True])
+def test_zhurnal_obitsiaie_prybranyi_prohin_bez_vtraty_ne_chervonyi(
+        space: Path, vtrata: bool) -> None:
+    """12.12.2026: прогони 44 розкладених плівок прибрано (30.11), журнали їх
+    обіцяли — червоний рядок `cases build` на 134 прогони, хоч кадри решти «-»
+    були лише картками. Тривожить лише плівка, де кадр решти без читання."""
+    film = frames(space, "anrm_211/film-005601612", 8)
+    _side(film, dgs="005601612", shifra="ANRM 211-3-film005601612",
+          split_into=["ANRM/211/3/50", "ANRM/211/3/51"])
+    # 0001–0002 — картки біля краю; справа 50; «-» посередині (вада — без читання);
+    # справа 51
+    mid = ["0005.jpg"] if vtrata else []
+    parts = [{"spr": "-", "first": "0001.jpg", "last": "0002.jpg"},
+             {"spr": "50", "key": "ANRM/211/3/50", "first": "0003.jpg",
+              "last": "0004.jpg" if vtrata else "0005.jpg", "dir": "data/raw/anrm_211/op3-spr-50"},
+             *([{"spr": "-", "first": "0005.jpg", "last": "0005.jpg"}] if vtrata else []),
+             {"spr": "51", "key": "ANRM/211/3/51", "first": "0006.jpg", "last": "0008.jpg",
+              "dir": "data/raw/anrm_211/op3-spr-51"}]
+    (film / "_split.json").write_text(json.dumps(
+        {"state": "done", "runs": ["film-005601612"], "parts": parts}), encoding="utf-8")
+    p50 = ["0003.jpg", "0004.jpg"] + ([] if vtrata else ["0005.jpg"])
+    _part(space, film, "50", p50[0], p50[-1], read=p50)
+    _part(space, film, "51", "0006.jpg", "0008.jpg", read=["0006.jpg", "0007.jpg", "0008.jpg"])
+    _fresh()
+    assert [m["run"] for m in OW.journal_runs_missing(OW.index(), OW.runs())] == ["film-005601612"]
+    # до аудиту — червоний: невідомо, чи є втрата
+    assert OW.health()["journal_runs_missing"] == 1
+    got = OW.audit()
+    assert list(got["journal_runs_missing_lossy"].values()) == [len(mid)]
+    h = OW.health()
+    assert (h["journal_runs_missing"], h["journal_runs_missing_quiet"]) == (
+        (1, 0) if vtrata else (0, 1))

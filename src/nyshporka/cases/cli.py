@@ -81,6 +81,10 @@ def print_owners(h: dict[str, Any]) -> None:
         console.print(f"[err]🔴 журнали розбивки й склейки обіцяють прогони, яких на диску "
                       f"немає: {h['journal_runs_missing']} (напр. {ex}) — "
                       f"nysh cases owners --audit[/err]")
+    if h.get("journal_runs_missing_quiet"):
+        console.print(f"[muted]журнали розбивки згадують {h['journal_runs_missing_quiet']} "
+                      f"прибраних прогонів плівок — кадри їхньої решти читають інші "
+                      f"(аудит), утрати тексту немає[/muted]")
     if h.get("audit") in ("stale", "none"):
         when = f" (останній — {h['audit_at'][:16]})" if h.get("audit_at") else ""
         what = ("аудиту власників кадрів ще не було" if h["audit"] == "none" else

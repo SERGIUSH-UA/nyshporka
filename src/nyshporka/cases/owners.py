@@ -2973,6 +2973,12 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
     film_runs: set[str] = set()
     for r in reels:
         cache[r] = _compute_reel(r, idx, rs)
+    # плівки, чий журнал розбивки обіцяє прогони, яких на диску немає: чи лишився
+    # без жодного читання хоч один кадр решти «-» (не картка) — справжня втрата
+    gone_split = {f: rec for f, rec in idx.folders.items()
+                  if any(run not in rs.by_name
+                         for run in (rec.get("split_journal") or {}).get("runs") or [])}
+    gone_lossy: dict[str, int] = {}
     for r in reels:
         data = cache[r]
         hidden_of: dict[str, frozenset[str]] = {}
@@ -3223,6 +3229,15 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                 rf = to_reel(idx, f, name)
                 if rf[0] == r and rf[1] not in read and rf[1] not in seen:
                     seen.add(rf[1])
+        for f in film_dirs:
+            if f not in gone_split:
+                continue
+            lost = {rf[1] for rf in (to_reel(idx, f, n)
+                                     for n in _rest_frames(gone_split[f], frames_of[f]))
+                    if rf[0] == r and rf[1] in seen
+                    and not (rf[1] in gap and key_fam.get(gap[rf[1]]))}
+            key_ = str(gone_split[f].get("path") or f)
+            gone_lossy[key_] = gone_lossy.get(key_, 0) + len(lost)
         for no in seen:
             gfam = key_fam.get(gap[no]) if no in gap else None
             if gfam:
@@ -3288,6 +3303,9 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
         "store_mismatch": len(mismatch), "store_mismatch_examples": mismatch[:examples],
         "journal_runs_missing": missing_runs[:examples],
         "journal_runs_missing_n": len(missing_runs),
+        # з них — на плівках, де кадри решти «-» без читання (справжня втрата):
+        # тека → скільки таких кадрів; 0 — текст тих прогонів читають інші
+        "journal_runs_missing_lossy": gone_lossy,
         "legacy_superseded": len(leg_strip), "legacy_held": len(leg_held),
         "store": stored is not None, "sig": idx.sig,
         "filter": {"reel": reel, "series": series},
@@ -3307,8 +3325,27 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                  # набір, про який цей аудит (`health` порівнює його, а не епоху),
                  # і пари шифри проміжку, які він бачив (нові — червоний рядок)
                  "shape": shape(idx, rs), "gap_pairs": [list(p) for p in gap_pairs(idx, rs)],
+                 "journal_runs_missing_lossy": gone_lossy,
                  "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")},
                 ensure_ascii=False) + "\n")
+    return out
+
+
+def _rest_frames(rec: dict[str, Any], names: Iterable[str]) -> list[str]:
+    """Кадри решти «-» журналу розбивки плівки, крім карток: шматок біля краю
+    котушки до `EDGE_CARDS_MAX` кадрів і кадри, які індекс знає картками."""
+    parts = list((rec.get("split_journal") or {}).get("parts") or [])
+    cards = set(rec.get("cards") or [])
+    allnames = sorted(names)
+    out: list[str] = []
+    for i, p in enumerate(parts):
+        if str(p.get("spr") or "") != "-" or p.get("key"):
+            continue
+        a, b = str(p.get("first") or ""), str(p.get("last") or "")
+        got = [n for n in allnames if a <= n <= b]
+        if (i == 0 or i == len(parts) - 1) and len(got) <= EDGE_CARDS_MAX:
+            continue
+        out += [n for n in got if n not in cards]
     return out
 
 
@@ -3494,12 +3531,21 @@ def health(*, verify: bool = False) -> dict[str, Any]:
         out["o_stale"] = len(stale)
         out["o_stale_examples"] = stale[:5]
     miss = journal_runs_missing(idx, rs)
-    out["journal_runs_missing"] = len(miss)
-    out["journal_runs_missing_examples"] = [m["run"] for m in miss[:5]]
     last = _read_json(_derived() / AUDIT_NAME)
     classes: dict[str, Any] = last["classes"] if isinstance(last.get("classes"), dict) else {}
-    if last and (last.get("sig") == idx.sig
-                 or (last.get("shape") and last.get("shape") == shape(idx, rs))):
+    fresh = bool(last) and (last.get("sig") == idx.sig
+                            or bool(last.get("shape") and last.get("shape") == shape(idx, rs)))
+    # Прогін, обіцяний журналом розбивки, без втрати: свіжий аудит бачив, що
+    # кадри решти «-» його плівки читає хтось інший (12.12.2026: 134 прибрані
+    # прогони 44 плівок кричали червоним, хоч без читання — лише картки).
+    lossy = last.get("journal_runs_missing_lossy") if fresh else None
+    quiet = [m for m in miss if isinstance(lossy, dict) and m["journal"] == "split"
+             and lossy.get(m["dir"]) == 0]
+    loud = [m for m in miss if m not in quiet]
+    out["journal_runs_missing"] = len(loud)
+    out["journal_runs_missing_examples"] = [m["run"] for m in loud[:5]]
+    out["journal_runs_missing_quiet"] = len(quiet)
+    if fresh:
         out["audit"] = "fresh"
         out["sprava_sprava_pairs"] = int(last.get("sprava_sprava_pairs") or 0)
         rst = last.get("sprava_starsha")
