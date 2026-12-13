@@ -694,3 +694,30 @@ def test_a_failure_right_after_acquire_still_releases(wired, monkeypatch) -> Non
     assert backend.acquired == 1 and backend.released == ["cancelled"]
     st = ST.load(plan.run_id)
     assert st is not None and st.box.get("id") == "box-1" and st.released
+
+
+def test_retry_failure_before_state_reset_still_releases(wired, monkeypatch) -> None:
+    """Повтор заходу: запис ще каже `released=True` про попередню машину. Збій
+    до того, як стан скинуто, не має зробити нову машину невидимою для гасіння."""
+    from nyshporka.cloud.base import Box
+
+    plan, backend = wired
+    monkeypatch.setattr(backend, "connect", lambda box: (_ for _ in ()).throw(OSError("ssh")))
+    with pytest.raises(OSError):
+        RUN.start(plan)
+    st = ST.load(plan.run_id)
+    assert st is not None and st.released and backend.released == ["failed:acquiring"]
+
+    real = Box.as_dict
+    calls = {"n": 0}
+
+    def as_dict(self):  # type: ignore[no-untyped-def]
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise KeyboardInterrupt
+        return real(self)
+
+    monkeypatch.setattr(Box, "as_dict", as_dict)
+    with pytest.raises(KeyboardInterrupt):
+        RUN.start(plan)
+    assert backend.acquired == 2 and backend.released == ["failed:acquiring", "cancelled"]

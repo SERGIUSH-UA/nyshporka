@@ -867,6 +867,14 @@ def _start(plan: CloudPlan, *, workers: int = 0, seg_height: int = 0,
             st.enter("failed", why=str(exc) or type(exc).__name__)
         # 🔴 Машину, яка тарифікується, не лишаємо живою через власну помилку:
         # це рівно той стан, у якому гроші течуть, а роботи не робиться.
+        # `try` стоїть одразу після `acquire`, тож `box` цей виклик тримає
+        # напевно, а запис (`st.box`, `st.released`) міг ще не встигнути
+        # оновитись: на повторі заходу там лежить `released=True` попередньої
+        # машини. Гасимо за фактом оренди, не за записом.
+        if st.bills:
+            with contextlib.suppress(Exception):
+                st.box = box.as_dict()
+            st.released = False
         if st.needs_release:
             try:
                 # Причина — коротким машинним словом: бекенд пише її у власний
