@@ -60,9 +60,18 @@ def _via(pids: list[int], queue_pid: int) -> str:
     return "terminal"
 
 
-def _run_of(case: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Прогін, що читає цю теку справи: недочитаний, найсвіжіший."""
-    mine = [r for r in rows if Path(str(r.get("case_dir") or "")).name == case]
+def _run_of(case: str, rows: list[dict[str, Any]], case_dir: str = "") -> dict[str, Any]:
+    """Прогін, що читає цю теку справи: недочитаний, найсвіжіший.
+
+    `case_dir` — повний шлях теки кадрів із реєстру живих: тоді ім'я теки,
+    однакове в справ різних архівів, не плутає їх."""
+    from nyshporka.htr import runs as LIVE
+
+    if case_dir:
+        want = LIVE.case_id(case_dir)
+        mine = [r for r in rows if LIVE.case_id(str(r.get("case_dir") or "")) == want]
+    else:
+        mine = [r for r in rows if Path(str(r.get("case_dir") or "")).name == case]
     if not mine:
         return {}
     return max(mine, key=lambda r: (not r.get("done"), str(r.get("updated") or "")))
@@ -84,13 +93,16 @@ def local_items() -> list[dict[str, Any]]:
     by: dict[str, list[Any]] = {}
     for r in live:
         if r.case:
-            by.setdefault(r.case, []).append(r)
+            # Шарди однієї справи — один рядок; справа — за повним шляхом теки,
+            # коли реєстр його несе (однойменні теки різних архівів — різні справи).
+            by.setdefault(LIVE.case_id(r.case_dir) if r.case_dir else r.case, []).append(r)
     out: list[dict[str, Any]] = []
-    for case, parts in by.items():
-        run = _run_of(case, rows)
+    for parts in by.values():
+        case, case_dir = parts[0].case, parts[0].case_dir
+        run = _run_of(case, rows, case_dir)
         pids = [p.pid for p in parts]
         out.append({
-            "where": "local", "case": case,
+            "where": "local", "case": case, "case_dir": case_dir,
             "case_key": parts[0].case_key or str(run.get("case_key") or ""),
             "shifra": str(run.get("shifra") or ""), "title": str(run.get("title") or ""),
             "run": str(run.get("name") or ""), "model": str(run.get("model") or ""),
@@ -133,7 +145,8 @@ def reading_now(_: NoArgs) -> Envelope:
 
 
 class ReadStopArgs(BaseModel):
-    case: str = Field(description="тека справи, що читається на цій машині (як у reading.now)")
+    case: str = Field(description="тека справи, що читається на цій машині (як у reading.now): "
+                                  "ім'я теки або повний шлях `case_dir`, коли однойменних кілька")
 
 
 @op("read.stop", summary="Спинити читання справи на цій машині",
@@ -150,9 +163,20 @@ def read_stop(a: ReadStopArgs) -> Envelope:
     from nyshporka.htr import runs as LIVE
     from nyshporka.htr.session import kill_tree
 
-    parts = [r for r in LIVE.alive() if r.case == a.case]
+    want = a.case.strip()
+    live = LIVE.alive()
+    by_dir = [r for r in live if r.case_dir and LIVE.case_id(r.case_dir) == LIVE.case_id(want)]
+    parts = by_dir or [r for r in live if r.case == want]
     if not parts:
         return fail(f"справа «{a.case}» на цій машині зараз не читається")
+    # 🔴 Ім'я теки неунікальне: `spr-145` двох архівів — дві справи. Доти
+    # `read.stop spr-145` гасив обидва читання.
+    dirs = sorted({LIVE.case_id(r.case_dir) for r in parts if r.case_dir})
+    if len(dirs) > 1:
+        return fail(f"«{a.case}» зараз читається в кількох справах: "
+                    + "; ".join(r.case_dir for r in {LIVE.case_id(p.case_dir): p
+                                                     for p in parts if p.case_dir}.values())
+                    + " — назвіть справу повним шляхом теки (`case_dir` з reading.now)")
     stopped: list[int] = []
     survived: list[int] = []
     for r in parts:

@@ -519,7 +519,7 @@ def read_run(item: dict[str, Any], ctx: Ctx) -> Outcome:
             f"письмо справи не визначено ({plan.script_why or 'підказок немає'}) — "
             f"читати книгу не тим письмом означає години на текст, якому не можна вірити",
             f'nysh queue set "{name}" --script cyrillic (або latin)')
-    busy = R.others(plan.case_dir.name)
+    busy = R.others(plan.case_dir.name, plan.case_dir)
     if busy:
         return retry("gpu_busy", "карту читає інша справа: "
                      + "; ".join(r.label() for r in busy), after=GPU_BUSY_AFTER,

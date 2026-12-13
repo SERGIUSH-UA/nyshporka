@@ -822,19 +822,28 @@ def mark_run_states(rows: list[dict[str, Any]]) -> None:
     недочитаний прогін без живого процесу. Тому стан один, `stopped`, а
     екран каже «не дочитано» й радить «Дочитати».
     """
-    live: set[str] = set()
-    with contextlib.suppress(Exception):
-        from nyshporka.htr import runs as LIVE
+    from nyshporka.htr import runs as LIVE
 
-        live = {r.case for r in LIVE.alive() if r.case}
+    live: set[str] = set()
+    live_dirs: set[str] = set()
+    with contextlib.suppress(Exception):
+        for lv in LIVE.alive():
+            # 🔴 Повний шлях, коли рядок реєстру його несе: ім'я теки однакове
+            # у справ різних архівів, і «читається» світилось би на обох.
+            if lv.case_dir:
+                live_dirs.add(LIVE.case_id(lv.case_dir))
+            elif lv.case:
+                live.add(lv.case)
     for r in rows:
         n = int(r.get("frames") or 0)
         done = bool(r.get("done")) or (n > 0 and int(r.get("pages_done") or 0) >= n)
         if done:
             r["state"] = RUN_DONE
             continue
-        case = Path(str(r.get("case_dir") or "")).name
-        r["state"] = RUN_READING if case and case in live else RUN_STOPPED
+        cdir = str(r.get("case_dir") or "")
+        reading = bool(cdir) and (Path(cdir).name in live
+                                  or (bool(live_dirs) and LIVE.case_id(cdir) in live_dirs))
+        r["state"] = RUN_READING if reading else RUN_STOPPED
 
 
 def list_cases(*, all_runs: bool = False) -> list[dict[str, Any]]:
