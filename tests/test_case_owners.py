@@ -2094,6 +2094,41 @@ def test_health_baza_pryrist(space: Path) -> None:
         OW.audit(reel="DGS:005783051", baseline=True)
 
 
+def test_health_baza_sprava_starsha(space: Path, plivka: Path) -> None:
+    """База приймає й пари «новіше читання плівки сховане під старшим читанням
+    справи»: прийняті мовчать (13.12.2026: 14 пар, вирішених людиною, кричали
+    червоним у кожному `cases build`), нова пара — червоний рядок про неї саму."""
+    _part(space, plivka, "50", "0001.jpg", "0002.jpg", read=_names(2), model="pysar_cyr_v29.pt")
+    _fresh()
+    OW.audit()
+    h = OW.health()
+    assert h["sprava_starsha"] == 2 and "sprava_starsha_baza" not in h   # бази пар ще немає
+    OW.audit(baseline=True)
+    h = OW.health()
+    assert (h["sprava_starsha"], h["sprava_starsha_pary"], h["sprava_starsha_baza"]) == (0, 0, 1)
+    _part(space, plivka, "51", "0004.jpg", "0005.jpg", read=["0004.jpg", "0005.jpg"],
+          model="pysar_cyr_v29.pt")
+    _fresh()
+    OW.audit()
+    h = OW.health()
+    assert (h["sprava_starsha"], h["sprava_starsha_pary"], h["sprava_starsha_baza"]) == (2, 1, 1)
+    assert h["sprava_starsha_pryklady"] == ["ANRM/211/3/51 ← film-005601612"]
+
+
+def test_print_owners_sprava_starsha_baza(capsys: pytest.CaptureFixture[str]) -> None:
+    from nyshporka.cases.cli import print_owners
+
+    print_owners({"audit": "fresh", "sprava_sprava_pairs": 0, "sprava_starsha": 0,
+                  "sprava_starsha_baza": 14, "sprava_starsha_baza_at": "2026-12-13T20:00:00+0200"})
+    out = " ".join(capsys.readouterr().out.split())
+    assert "🔴" not in out and "14 пар прийнято базою (2026-12-13)" in out
+    print_owners({"audit": "fresh", "sprava_sprava_pairs": 0, "sprava_starsha": 5,
+                  "sprava_starsha_pary": 1, "sprava_starsha_pryklady": ["K ← film-1"],
+                  "sprava_starsha_baza": 14, "sprava_starsha_baza_at": "2026-12-13T20:00:00+0200"})
+    out = " ".join(capsys.readouterr().out.split())
+    assert "🔴" in out and "понад базу (2026-12-13, прийнято 14 пар): 5 стор. у 1 парах" in out
+
+
 # ── крок Б: таблиця `align`, частина під ключем справи, читач, якого можна ховати ──
 K448 = "ANRM/134/2/448"
 

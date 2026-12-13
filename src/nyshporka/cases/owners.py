@@ -2801,6 +2801,19 @@ AUDIT_NAME = "owners_audit.json"
 BASELINE_NAME = "owners_baseline.json"
 
 
+def _starsha_mapa(pairs: Any) -> dict[str, int]:
+    """Пари `sprava_starsha` → сторінок плівки, схованих під старшим читанням
+    справи; ключ пари — «ключ справи ← тека плівки» (так їх друкує `cases build`).
+    Ним база й свіжий аудит звіряються попарно."""
+    out: dict[str, int] = {}
+    for e in pairs or []:
+        pg = e.get("pages")
+        n = len(pg) if isinstance(pg, (set, list, tuple)) else int(e.get("frames") or 0)
+        nm = f"{e.get('key')} ← {Path(str(e.get('path') or e.get('film') or '')).name}"
+        out[nm] = out.get(nm, 0) + n
+    return out
+
+
 def _reels_of(idx: Index, *, reel: str = "", series: str = "") -> list[str]:
     """Котушки, на яких є читання плівки (тека `film`), — з фільтром."""
     out: set[str] = set()
@@ -2980,8 +2993,10 @@ def audit(*, reel: str = "", series: str = "", examples: int = 20,
 
     `baseline` — прийняти класи цього аудиту (усі котушки) базою червоного
     рядка (`owners_baseline.json`): далі `cases build` кричить лише про
-    приріст дублів і тексту без живого читання понад неї. Це рішення людини —
-    само собою база не пишеться."""
+    приріст дублів і тексту без живого читання понад неї, а з пар «новіше
+    читання плівки сховане під старшим читанням справи» — лише про нові пари
+    чи ті, де схованих сторінок побільшало. Це рішення людини — само собою
+    база не пишеться."""
     if baseline and (reel or series):
         raise OwnersError("--baseline — лише з аудитом усіх котушок (без --reel/--series)")
     with read_only():
@@ -2991,6 +3006,7 @@ def audit(*, reel: str = "", series: str = "", examples: int = 20,
 
         atomic_write_text(_derived() / BASELINE_NAME, json.dumps(
             {"classes": out["classes"], "sig": out["sig"],
+             "sprava_starsha": _starsha_mapa((out.get("sprava_starsha") or {}).get("pary")),
              "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, ensure_ascii=False) + "\n")
         out["baseline"] = True
     return out
@@ -3378,6 +3394,7 @@ def _audit(*, reel: str, series: str, examples: int) -> dict[str, Any]:
                                         "store_mismatch", "legacy_superseded")},
                  # новіше читання плівки, сховане під старшим читанням справи
                  "sprava_starsha": {"pages": older_pages, "pary": len(older_pairs),
+                                    "mapa": _starsha_mapa(older_pairs.values()),
                                     "pryklady": [f"{e['key']} ← {Path(e['path']).name}"
                                                  for e in sorted(older_pairs.values(),
                                                                  key=lambda e: -len(e["pages"]))[:5]]},
@@ -3656,6 +3673,17 @@ def health(*, verify: bool = False) -> dict[str, Any]:
         out[A_POZA] = int(classes.get(A_POZA) or 0)
         # База (прийнята людиною): червоний рядок — лише приріст понад неї
         base = _read_json(_derived() / BASELINE_NAME)
+        bst, mapa = base.get("sprava_starsha"), st.get("mapa")
+        if isinstance(bst, dict) and isinstance(mapa, dict):
+            # Пари, прийняті базою, мовчать, доки схованих сторінок не побільшало;
+            # нова пара чи приріст — червоний рядок про них самих.
+            nove = {p: int(n or 0) for p, n in mapa.items() if int(n or 0) > int(bst.get(p) or 0)}
+            out["sprava_starsha"] = sum(nove.values())
+            out["sprava_starsha_pary"] = len(nove)
+            out["sprava_starsha_pryklady"] = [p for p, _n in sorted(nove.items(),
+                                                                     key=lambda x: -x[1])[:5]]
+            out["sprava_starsha_baza"] = len(mapa) - len(nove)
+            out["sprava_starsha_baza_at"] = str(base.get("at") or "")
         bcl = base.get("classes") if isinstance(base.get("classes"), dict) else None
         if bcl is not None:
             out["baseline_at"] = str(base.get("at") or "")

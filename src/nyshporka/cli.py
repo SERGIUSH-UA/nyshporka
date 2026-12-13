@@ -2600,7 +2600,8 @@ def cases_owners_cmd(
     dry: bool = typer.Option(False, "--dry-run", help="лише показати, що буде зроблено"),
     baseline: bool = typer.Option(
         False, "--baseline",
-        help="з --audit: прийняти його класи базою червоного рядка cases build"),
+        help="з --audit: прийняти його класи й пари «сховане під старшим» базою "
+             "червоного рядка cases build"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
     """Власники кадрів котушок: читання справи живе завжди, читання плівки —

@@ -3948,8 +3948,9 @@ class CasesOwnersArgs(BaseModel):
                                           "чіпати зовсім, поки не вирішено їхні дані")
     dry_run: bool = Field(default=False, description="лише показати, що буде зроблено")
     baseline: bool = Field(
-        default=False, description="для аудиту всіх котушок: прийняти його класи базою "
-                                   "червоного рядка cases build (далі — лише приріст понад неї)")
+        default=False, description="для аудиту всіх котушок: прийняти його класи й пари "
+                                   "«сховане під старшим» базою червоного рядка cases build "
+                                   "(далі — лише приріст понад неї)")
 
     def only_shows(self) -> bool:
         """Аудит (жодної дії) даних не міняє: пульс простору не б'ється."""

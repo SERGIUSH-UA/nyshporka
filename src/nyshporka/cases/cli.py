@@ -96,12 +96,19 @@ def print_owners(h: dict[str, Any]) -> None:
                 f"прогонів плівок чи заяв кадрів")
         console.print(f"[err]🔴 {what} — дублів і тексту без живого читання не видно. "
                       f"nysh cases owners --audit[/err]")
+    baza = int(h.get("sprava_starsha_baza") or 0)
     if h.get("sprava_starsha"):
         ex = "; ".join(h.get("sprava_starsha_pryklady") or [])
-        console.print(f"[err]🔴 новіше читання плівки сховане під старшим читанням справи: "
-                      f"{h['sprava_starsha']} стор. у {h.get('sprava_starsha_pary', 0)} парах "
-                      f"(напр. {ex}) — пошук бачить старший текст. Освіжити: "
+        ponad = (f" понад базу ({str(h.get('sprava_starsha_baza_at') or '')[:10]}, "
+                 f"прийнято {baza} пар)" if baza else "")
+        console.print(f"[err]🔴 новіше читання плівки сховане під старшим читанням справи"
+                      f"{ponad}: {h['sprava_starsha']} стор. у {h.get('sprava_starsha_pary', 0)} "
+                      f"парах (напр. {ex}) — пошук бачить старший текст. Освіжити: "
                       f"nysh cases refresh (план), тоді nysh cases refresh --apply[/err]")
+    elif baza:
+        console.print(f"[muted]новіше читання плівки під старшим читанням справи: {baza} пар "
+                      f"прийнято базою ({str(h.get('sprava_starsha_baza_at') or '')[:10]}) — "
+                      f"нових немає[/muted]")
     if h.get("sprava_sprava_pairs"):
         console.print(f"[err]🔴 дві справи на тих самих кадрах: {h['sprava_sprava_pairs']} пар — "
                       f"хіт іде двічі під двома шифрами; вирішує людина "
