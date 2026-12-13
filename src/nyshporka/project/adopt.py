@@ -885,7 +885,14 @@ def rollback(hub: Path, stamp: str | None = None) -> dict[str, Any]:
     if (home / "manifest.json").is_file():
         shutil.copy2(home / "manifest.json", manifest_path(hub))
     if journal.get("memory") and Path(journal["memory"]).is_dir():
-        shutil.rmtree(journal["memory"])   # копія: оригінал лишився в хабі
+        from nyshporka import project as PR
+
+        # копія: оригінал лишився в хабі — але лише те, що досі нею є
+        mem_kept = _drop_memory_copy(Path(journal["memory"]), PR.memory_dir(hub),
+                                     home / "after-rollback" / "memory")
+        if mem_kept:
+            journal["memory_kept_after_rollback"] = {
+                "dir": str(home / "after-rollback" / "memory"), "files": mem_kept}
     moved = list(journal.get("moved") or [])
     for rel in reversed(moved):
         src = root / rel
@@ -934,4 +941,34 @@ def rollback(hub: Path, stamp: str | None = None) -> dict[str, Any]:
     journal["rolled_back"] = datetime.now(UTC).isoformat(timespec="seconds")
     _journal(home, journal)
     return {"stamp": home.name, "restored": moved,
-            "kept": journal.get("kept_after_rollback") or {}}
+            "kept": journal.get("kept_after_rollback") or {},
+            "memory_kept": journal.get("memory_kept_after_rollback") or {}}
+
+
+def _drop_memory_copy(copy: Path, src: Path, aside: Path) -> list[str]:
+    """Прибрати копію пам'яті, зроблену переїздом: файл, що досі збігається з
+    оригіналом хаба, видаляється; змінений чи новий — переїжджає в `aside`.
+
+    🔴 Доти відкат зносив теку пам'яті проєкту цілком (`rmtree`), а за час між
+    переїздом і відкатом агент проєкту дописує туди нові нотатки — вони зникали
+    без сліду (рецензія 13.12.2026, B8). Тепер так само, як файли проєкту:
+    знести лише те, що створив сам переїзд."""
+    import filecmp
+
+    kept: list[str] = []
+    for f in sorted(x for x in copy.rglob("*") if x.is_file()):
+        rel = f.relative_to(copy).as_posix()
+        orig = src / rel
+        if orig.is_file() and filecmp.cmp(orig, f, shallow=False):
+            f.unlink()
+            continue
+        dst = aside / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(f, dst)
+        kept.append(rel)
+    for d in sorted((x for x in copy.rglob("*") if x.is_dir()), key=lambda x: -len(x.parts)):
+        if not any(d.iterdir()):
+            d.rmdir()
+    if not any(copy.iterdir()):
+        copy.rmdir()
+    return kept
