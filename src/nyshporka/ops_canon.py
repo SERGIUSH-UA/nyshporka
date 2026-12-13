@@ -99,11 +99,19 @@ def canon_index(_a: NoArgs) -> Envelope:
         return fail(f"індекс не зібрано: {type(exc).__name__}: {exc}. "
                     f"Причину покаже `nysh canon check`")
     canon = C.load(root)
-    cited = E.refresh_cited_by(root, canon.files)
+    cited: dict[str, Any] | None
+    try:
+        cited, cited_err = E.refresh_cited_by(root, canon.files), ""
+    except E.EvidenceError as exc:
+        cited, cited_err = None, str(exc)      # не оновлено — так і пишемо, без нулів
     env = ok({"persons": rep.persons, "families": rep.families, "places": rep.places,
               "sources": rep.sources, "facts": rep.facts,
               "sqlite": str(rep.sqlite_path), "evidence": cited})
-    if cited["unreferenced"]:
+    if cited_err:
+        env.warn("evidence_cited_by",
+                 f"cited_by у маніфесті доказів не оновлено: {cited_err}. "
+                 f"Повторіть `nysh canon index`, коли інший запис завершиться")
+    if cited and cited["unreferenced"]:
         env.warn("evidence_unreferenced",
                  f"{len(cited['unreferenced'])} доказів у маніфесті вже не цитує жодна "
                  f"картка — лишити, процитувати чи прибрати вирішує людина")

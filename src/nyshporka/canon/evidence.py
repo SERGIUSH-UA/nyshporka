@@ -141,6 +141,10 @@ def _manifest_lock(root: Path) -> Iterator[None]:
             yield
     except LockTimeout as exc:
         raise EvidenceError(f"маніфест доказів зайнятий іншим записом: {exc}") from None
+    except OSError as exc:
+        if exc.filename is None or Path(str(exc.filename)) != lock:
+            raise
+        raise EvidenceError(f"замок маніфесту доказів не взяти ({lock}): {exc}") from None
 
 
 def refresh_cited_by(root: Path, files: dict[str, Path]) -> dict[str, Any]:

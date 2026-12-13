@@ -3745,7 +3745,7 @@ def canon_index_cmd(
     console.print(f"✅ осіб {d['persons']} · родин {d['families']} · місць {d['places']} · "
                   f"джерел {d['sources']} · фактів {d['facts']} → {d['sqlite']}")
     ev = d["evidence"]
-    if ev["records"]:
+    if ev and ev["records"]:
         console.print(f"[dim]доказів у маніфесті {ev['records']} · дописано посилань "
                       f"{ev['added']}[/dim]")
     _notes(env)
