@@ -539,8 +539,24 @@ def _norm(s: str) -> str:
     return S._norm(s)
 
 
+def _box4(b: Any) -> list[int] | None:
+    """Рамка рядка `[x0, y0, x1, y1]` або `None`, коли рамки в рядка немає.
+
+    🔴 Схема геометрії раннера прямо дозволяє `null` на місці рамки (рядок без
+    межі й базової лінії, `runner._line_crops`). Доти тут стояло
+    `int(v) for v in b[:4]` для кожної, і одна така рамка давала `TypeError`,
+    який обривав увесь `text index` і доіндексацію в пошуку.
+    """
+    if not isinstance(b, (list, tuple)) or len(b) < 4:
+        return None
+    try:
+        return [int(v) for v in b[:4]]
+    except (TypeError, ValueError):
+        return None
+
+
 def _geometry_for(run_dir: Path, run: str, stem: str, nlines: int,
-                  meta: dict[str, Any] | None = None) -> list[list[int]] | None:
+                  meta: dict[str, Any] | None = None) -> list[list[int] | None] | None:
     """Рамки рядків сторінки: свої, а як їх немає — з прогону-побратима.
 
     🔴 Голос Дяка не пише `.lines.json` — він читає ті самі рядки тією самою
@@ -564,7 +580,9 @@ def _geometry_for(run_dir: Path, run: str, stem: str, nlines: int,
             continue
         boxes = data.get("boxes") or []
         if boxes and len(boxes) == nlines:
-            return [[int(v) for v in b[:4]] for b in boxes]
+            got = [_box4(b) for b in boxes]
+            # Жодної цілої рамки — геометрії немає, а не «є, але порожня».
+            return got if any(b is not None for b in got) else None
     return None
 
 

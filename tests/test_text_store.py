@@ -1126,3 +1126,31 @@ def test_vacuum_shrinks_store_file_after_prune(space: Path) -> None:
     list(ST.ensure_all(["проба"]))
     v = ST.vacuum()
     assert v["before"] > 0 and v["after"] > 0
+
+
+def test_a_null_box_does_not_break_the_index(space: Path) -> None:
+    """🔴 Рамка `null` у `.lines.json` — законна за схемою раннера (рядок без межі й
+    базової лінії). Доти `_geometry_for` брав `b[:4]` у кожної, і `TypeError`
+    обривав увесь `text index`: сторінка, решта прогону й решта корпусу лишались
+    поза стором. Тепер рядок без рамки — просто рядок без геометрії."""
+    from nyshporka import htr_store as S
+    from nyshporka.search import store as ST
+
+    run = space / "reports" / "htr" / "проба"
+    (run / "0001.lines.json").write_text(json.dumps({
+        "size": [3000, 4500], "boxes": [[100, 200, 900, 260], None]}), encoding="utf-8")
+    (run / "0002.lines.json").write_text(json.dumps({
+        "size": [3000, 4500], "boxes": [None, [1, 2]]}), encoding="utf-8")
+
+    assert list(ST.ensure_all(["проба"])) == ["проба"]
+
+    conn = ST.connect(readonly=True)
+    pid = ST._page_id(conn, "проба", "0001.jpg")
+    assert pid is not None
+    assert ST._page_boxes(conn, pid) == {1: (100, 200, 900, 260)}
+    # жодної цілої рамки — сторінка без геометрії, а не падіння
+    pid2 = ST._page_id(conn, "проба", "0002.jpg")
+    assert pid2 is not None and ST._page_boxes(conn, pid2) == {}
+    conn.close()
+    got = ST.sweep([S._norm("Липовеньке")], ["проба"], thresh=78)
+    assert {h["page"] for h in got["hits"]} >= {"0001.jpg"}
