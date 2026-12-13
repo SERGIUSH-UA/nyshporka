@@ -582,3 +582,26 @@ def test_empty_source_is_still_named(run) -> None:
     names = dict(res.sources)
     assert set(names) == {s.name for s in SOURCES}
     assert names["covers"] == 1
+
+
+def test_blank_saved_by_excel_keeps_hand_input(tmp_path: Path) -> None:
+    """BOM на початку (Excel) — вписане людиною однаково переїжджає."""
+    from nyshporka.fonds.merge import write as W
+
+    p = tmp_path / "unresolved_scans.tsv"
+    p.write_text("\ufeffsource\tfile\topys\tspr\twhy\narchium\ta.jpg\t1\t140\t\n",
+                 encoding="utf-8", newline="")
+    W.write_unresolved(p, [("archium", "a.jpg")])
+    assert p.read_text(encoding="utf-8").splitlines()[1] == "archium\ta.jpg\t1\t140\t"
+
+
+def test_blank_in_cp1251_is_refused_not_overwritten(tmp_path: Path) -> None:
+    from nyshporka.fonds.merge import write as W
+    from nyshporka.utils.atomic import CorruptFileError
+
+    p = tmp_path / "unresolved_scans.tsv"
+    raw = "source\tfile\topys\tspr\twhy\narchium\ta.jpg\t1\t140\tобкладинка\n".encode("cp1251")
+    p.write_bytes(raw)
+    with pytest.raises(CorruptFileError, match="UTF-8"):
+        W.write_unresolved(p, [("archium", "a.jpg")])
+    assert p.read_bytes() == raw

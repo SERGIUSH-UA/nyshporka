@@ -14,7 +14,7 @@ from typing import Any
 
 from nyshporka.fonds.merge.sources import COLUMNS
 from nyshporka.fonds.merge.text import opys_sort
-from nyshporka.utils.atomic import atomic_write_text, write_json
+from nyshporka.utils.atomic import CorruptFileError, atomic_write_text, write_json
 
 CONFLICT_COLUMNS = ("opys", "spr", "field", "value_a", "src_a", "value_b",
                     "src_b", "score", "verdict", "note")
@@ -116,10 +116,10 @@ def write_coverage(path: Path, coverage: dict[str, Any]) -> None:
 def _has_human_input(path: Path) -> bool:
     """Чи вписала людина в бланк хоч одну шифру."""
     try:
-        with path.open(encoding="utf-8", newline="") as fh:
+        with path.open(encoding="utf-8-sig", newline="") as fh:
             return any((r.get("opys") or r.get("spr") or "").strip()
                        for r in csv.DictReader(fh, delimiter="	"))
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return True          # прочитати не вдалось — не чіпати
 
 
@@ -157,10 +157,16 @@ def _human_rows(path: Path) -> dict[tuple[str, str], tuple[str, str, str]]:
     if not path.is_file():
         return {}
     out: dict[tuple[str, str], tuple[str, str, str]] = {}
-    with path.open(encoding="utf-8", newline="") as fh:
-        for r in csv.DictReader(fh, delimiter="\t"):
-            vals = tuple((r.get(k) or "").strip() for k in ("opys", "spr", "why"))
-            if any(vals):
-                out[((r.get("source") or "").strip(), (r.get("file") or "").strip())] = (
-                    vals[0], vals[1], vals[2])
+    # `utf-8-sig`: бланк, збережений з Excel, починається з BOM, і без цього
+    # перша колонка звалась би «\ufeffsource» — рядки не знаходили б свого ключа
+    try:
+        with path.open(encoding="utf-8-sig", newline="") as fh:
+            for r in csv.DictReader(fh, delimiter="\t"):
+                vals = tuple((r.get(k) or "").strip() for k in ("opys", "spr", "why"))
+                if any(vals):
+                    out[((r.get("source") or "").strip(), (r.get("file") or "").strip())] = (
+                        vals[0], vals[1], vals[2])
+    except UnicodeDecodeError as exc:
+        raise CorruptFileError(path, f"не UTF-8 — збережено в іншому кодуванні? ({exc.reason}); "
+                                     f"вписане руками в ньому не перенести") from None
     return out
