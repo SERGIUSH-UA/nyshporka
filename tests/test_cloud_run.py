@@ -675,3 +675,22 @@ def test_a_truncated_download_on_the_box_is_refused() -> None:
     with pytest.raises(T.TransferError, match="не цілим: 400 байт із 1000"):
         T.fetch_to_box(_CurlBox(400), "https://r2.example/case.tar", "/w",  # type: ignore[arg-type]
                        expect_bytes=1000)
+
+
+def test_a_failure_right_after_acquire_still_releases(wired, monkeypatch) -> None:
+    """🔴 Між орендою й `connect` теж є кроки (запис стану, попередження про
+    ціну). Виняток там раніше виходив повз `release`: машина тарифікувалась."""
+    plan, backend = wired
+    real = ST.RunState.note
+
+    def note(self, kind, detail):
+        if kind == "acquired":
+            raise KeyboardInterrupt
+        return real(self, kind, detail)
+
+    monkeypatch.setattr(ST.RunState, "note", note)
+    with pytest.raises(KeyboardInterrupt):
+        RUN.start(plan)
+    assert backend.acquired == 1 and backend.released == ["cancelled"]
+    st = ST.load(plan.run_id)
+    assert st is not None and st.box.get("id") == "box-1" and st.released
