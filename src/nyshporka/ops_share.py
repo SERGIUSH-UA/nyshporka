@@ -1123,6 +1123,11 @@ def _push(a: SharePushArgs, *, say: Any) -> Envelope:
                                  f"команду після {koly}{dali}", ALERT)
         env.suggest("share.push", f"решту після {koly}: уже віддане пул упізнає й не "
                                   f"заведе вдруге")
+    if got["summary"].get("pool_broken"):
+        env.warn("pool_broken", f"пул процесів пачки зламався (найчастіше — брак пам'яті): "
+                                f"{got['summary']['pool_broken']} справ не віддано через "
+                                f"нього, а не через себе — повторіть ту саму команду, "
+                                f"краще з меншим --jobs")
     if got["failed"]:
         pershi = ", ".join(got["failed"][:10])
         bilshe = f" і ще {len(got['failed']) - 10}" if len(got["failed"]) > 10 else ""

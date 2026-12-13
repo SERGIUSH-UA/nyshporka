@@ -610,3 +610,29 @@ def test_proba_z_vadamy_kodu_ne_miniaie(pul: Pul) -> None:
     pul.ne_pakuietsia = {"A/1/2"}
     res = CliRunner().invoke(SC.app, ["push", "A/1/1", "A/1/2", "--dry-run", "--json"])
     assert res.exit_code == 0, res.output
+
+
+def test_zlamanyi_pul_ne_vydaie_sebe_za_vadu_sprav(pul: Pul) -> None:
+    """🔴 BrokenProcessPool дістають усі незавершені справи разом: доти кожна
+    писалась «не віддано» з причиною від пулу, як двісті вад справ."""
+    from concurrent.futures import Executor, Future
+    from concurrent.futures.process import BrokenProcessPool
+
+    class Zlamanyi(Executor):
+        def __init__(self) -> None:
+            self.n = 0
+
+        def submit(self, fn, /, *args, **kw):  # type: ignore[no-untyped-def]
+            f: Future[Any] = Future()
+            self.n += 1
+            if self.n == 1:
+                f.set_result(fn(*args, **kw))
+            else:
+                f.set_exception(BrokenProcessPool("процес пулу помер"))
+            return f
+
+    items = [{"case": f"A/1/{i}"} for i in range(1, 5)]
+    got = B.viddaty(items, jobs=2, pool=lambda n: Zlamanyi())
+    assert got["summary"]["viddano"] == 1 and got["summary"]["pool_broken"] == 3
+    bad = [r for r in got["rows"] if not r["ok"]]
+    assert all(r["pool_broken"] and "ні до чого" in r["error"] for r in bad)

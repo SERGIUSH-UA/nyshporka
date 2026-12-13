@@ -24,7 +24,7 @@ import io
 import sys
 import time
 from collections.abc import Callable
-from concurrent.futures import Executor, Future, as_completed
+from concurrent.futures import BrokenExecutor, Executor, Future, as_completed
 from typing import Any
 
 #: Скільки справ іде одночасно, коли не сказано інакше.
@@ -71,6 +71,11 @@ PACK_REFUSAL = "pack_refusal"
 PACK = "pack"
 PUBLISH = "publish"
 WORKER = "worker"
+#: Причина для справ, яких не довів до кінця зламаний пул процесів.
+POOL_BROKEN_TEXT = ("пул процесів пачки зламався, поки ця справа ще чекала чи "
+                    "йшла (найчастіше — брак пам'яті на іншій справі): її не "
+                    "віддано, сама справа тут ні до чого — повторіть, уже віддане "
+                    "пул упізнає; менше --jobs — менше пам'яті")
 
 #: Що сталося з нотатником справи (`--notes`); решта значень — текст відмови.
 NOTES_OK = "ok"
@@ -407,7 +412,17 @@ def viddaty(items: list[Item], *, jobs: int = JOBS, notes: bool = False,
                 i = futs[f]
                 try:
                     row = f.result()
-                except Exception as exc:  # воркер упав (BrokenProcessPool, пам'ять)
+                except BrokenExecutor:
+                    # 🔴 Пул зламано (найчастіше — брак пам'яті на ОДНІЙ справі), і
+                    # цей виняток дістають усі незавершені справи разом, зокрема ті,
+                    # що ще й не починались. Доти кожна писалась «не віддано» з
+                    # причиною «BrokenProcessPool» — двісті «вад справ» там, де вада
+                    # одна й не в них. Позначка `pool_broken` і текст кажуть правду:
+                    # справа не віддана через пул, і її досить повторити.
+                    row = {"case": str(items[i].get("case") or ""), "ok": False,
+                           "stage": WORKER, "warnings": [], "pool_broken": True,
+                           "error": POOL_BROKEN_TEXT}
+                except Exception as exc:  # воркер упав посеред справи
                     row = {"case": str(items[i].get("case") or ""), "ok": False,
                            "stage": WORKER, "warnings": [],
                            "error": f"{type(exc).__name__}: {exc}"}
@@ -512,6 +527,7 @@ def pidsumok(rows: list[Row]) -> dict[str, int]:
         "pack_failed": sum(1 for r in rows if not r.get("ok") and r.get("stage") == PACK),
         "publish_failed": sum(1 for r in rows if not r.get("ok") and r.get("stage") == PUBLISH),
         "worker_failed": sum(1 for r in rows if r.get("stage") == WORKER),
+        "pool_broken": sum(1 for r in rows if r.get("pool_broken")),
         "publish_retries": sum(int(r.get("retries") or 0) for r in rows),
         "notes_sent": sum(1 for r in rows if r.get("notes") == NOTES_OK),
         "notes_failed": sum(1 for r in rows
