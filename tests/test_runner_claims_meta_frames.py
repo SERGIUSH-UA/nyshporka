@@ -211,3 +211,28 @@ def test_two_frames_with_one_stem_are_refused(tmp_path: Path, pair) -> None:
     with pytest.raises(R.StemCollision) as exc:
         R.select_pages(d, "", 0, 0, 1)
     assert "0001" in str(exc.value)
+
+
+def test_orphan_claims_is_linear_in_pages(tmp_path: Path) -> None:
+    """⚡ Справа на тисячі сторінок: перевірка клеймів не квадратна.
+
+    Доти кожен клейм шукався перебором усіх сторінок мети — 4000 сторінок
+    коштували ~18 с на виклик, і платилось це на старті кожного шарда й на
+    кожному колі наглядача."""
+    out = _claims(tmp_path)
+    n = 4000
+    pages = {}
+    for i in range(1, n + 1):
+        stem = f"{i:05d}"
+        (out / R.CLAIMS_DIR / f"{stem}.claim").write_text(str(os.getpid()), encoding="utf-8")
+        (out / f"{stem}.txt").write_text("x\n", encoding="utf-8")
+        pages[f"{stem}.jpg"] = {"lines": 1}
+    # остання сторінка — txt без запису в меті, власник мертвий: сирота
+    del pages[f"{n:05d}.jpg"]
+    (out / R.CLAIMS_DIR / f"{n:05d}.claim").write_text("999999999", encoding="utf-8")
+    (out / "_htr_meta.json").write_text(json.dumps({"pages": pages}), encoding="utf-8")
+    t0 = time.perf_counter()
+    got = R.orphan_claims(out)
+    took = time.perf_counter() - t0
+    assert got == [f"{n:05d}"]
+    assert took < 3.0, f"orphan_claims на {n} сторінок: {took:.1f} с"

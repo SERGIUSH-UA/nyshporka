@@ -3997,11 +3997,13 @@ def orphan_claims(out_dir: Path) -> list[str]:
     # доказ: шард пише txt ДО мети й тек голосів, і смерть між ними лишала
     # клейм мертвого власника на сторінці, якої немає в жодній меті, — її не
     # брав уже ніхто.
-    done = known_pages(out_dir)
+    # ⚡ Множина стемів, а не `any(...)` по всіх сторінках мети на кожен клейм:
+    # те було квадратом (5000 сторінок — 29 с на виклик), а кличеться на
+    # старті кожного шарда й на кожному колі наглядача.
+    done = {Path(p).stem for p in known_pages(out_dir)}
     for c in sorted(d.glob("*.claim")):
         stem = c.name[:-len(".claim")]
-        if (out_dir / f"{stem}.txt").exists() and any(
-                Path(p).stem == stem for p in done):
+        if stem in done and (out_dir / f"{stem}.txt").exists():
             continue
         if not _claim_held(c):
             out.append(stem)
