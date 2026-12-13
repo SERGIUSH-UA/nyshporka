@@ -295,6 +295,54 @@ def completeness(res: FetchResult, want: int | None) -> Completeness:
     return Completeness(want=want, got=got, state=state, errors=len(res.errors))
 
 
+def parse_frames(spec: str) -> tuple[int, int] | None:
+    """`--frames «12-80»` (або одне число) → `(12, 80)`; порожньо — `None`.
+
+    🔴 Один розбір на термінал і чергу демона. Доти кожен розбирав сам, і обидва
+    мовчки приймали нісенітницю: `«5-»` ставало `(5, 5)` (людина просила
+    «з п'ятого до кінця», а отримувала один кадр), а `«80-12»` — діапазоном, у
+    якому немає жодного кадру, тобто вироком «справа порожня».
+    """
+    spec = (spec or "").strip()
+    if not spec:
+        return None
+    lo, sep, hi = spec.partition("-")
+    try:
+        a = int(lo)
+        b = int(hi) if sep else a
+    except ValueError:
+        raise ValueError(f"діапазон кадрів «{spec}» очікується як «12-80» "
+                         f"або одне число") from None
+    if a < 1:
+        raise ValueError(f"діапазон кадрів «{spec}»: кадри рахуються від 1")
+    if b < a:
+        raise ValueError(f"діапазон кадрів «{spec}»: кінець менший за початок — "
+                         f"мабуть, «{b}-{a}»")
+    return a, b
+
+
+def frames_wanted(rng: tuple[int, int] | None, total: int | None) -> int | None:
+    """Знаменник повноти для `rng` у справі з `total` кадрів.
+
+    🔴 Діапазон ОБРІЗАЄТЬСЯ до справи. Джерела беруть зріз (`files[a-1:b]`), тож
+    `--frames 900-1200` на плівці з 991 кадру дає 92 кадри — усе, що є. Без
+    обрізання знаменником ставало 301, і повне взяття записувалось у паспорт
+    теки як `partial` з кодом виходу 1.
+
+    Початок поза справою — `ValueError`: такого діапазону немає взагалі, і
+    відповідь мусить прийти до мережі, а не вироком «порожньо» після неї.
+    """
+    if rng is None:
+        return total
+    a, b = rng
+    if total is None:
+        return b - a + 1
+    if a > total:
+        raise ValueError(f"діапазон кадрів {a}-{b} поза справою: у ній {total} "
+                         f"кадрів")
+    return min(b, total) - a + 1
+
+
 class SourceError(RuntimeError):
     """Джерело не змогло виконати запит — із поясненням для людини."""
 

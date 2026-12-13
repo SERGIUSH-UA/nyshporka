@@ -105,14 +105,10 @@ def _keep(task: asyncio.Task[Any]) -> None:
 
 
 def _parse_frames(spec: str) -> tuple[int, int] | None:
-    spec = (spec or "").strip()
-    if not spec:
-        return None
-    lo, _, hi = spec.partition("-")
-    try:
-        return (int(lo), int(hi or lo))
-    except ValueError:
-        raise ValueError(f"діапазон кадрів «{spec}» очікується як «12-80»") from None
+    """Той самий розбір, що в `nysh get` (`sources.base.parse_frames`)."""
+    from nyshporka.sources.base import parse_frames
+
+    return parse_frames(spec)
 
 
 async def start(bus: JobBus, ws: Workspace, op_name: str,
@@ -396,7 +392,12 @@ async def _start_acquire(bus: JobBus, ws: Workspace,
         man = await asyncio.to_thread(src.manifest, ref)
     except HttpError as exc:
         raise ValueError(explain(exc)) from exc
-    total = man.frames if frames is None else (frames[1] - frames[0] + 1)
+    from nyshporka.sources.base import frames_wanted
+
+    # Діапазон обрізається до справи: зріз за її межею джерело однаково не
+    # візьме, і знаменник 301 на 92 наявних кадрах записав би повне взяття в
+    # паспорт як `partial`.
+    total = frames_wanted(frames, man.frames)
 
     job, created = await bus.enqueue(
         "acquire",

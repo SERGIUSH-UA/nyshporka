@@ -152,3 +152,121 @@ def test_babynyar_fetch_of_a_non_digitised_case_says_so(tmp_path: Path) -> None:
     with pytest.raises(SourceError, match="НЕоцифрована"):
         src.fetch("case:26919", tmp_path / "case")
     assert not (tmp_path / "case").exists()
+
+
+# ── діапазон кадрів: один розбір і знаменник, обрізаний до справи ────────────
+@pytest.mark.parametrize(("spec", "want"), [
+    ("", None), ("  ", None), ("12-80", (12, 80)), ("7", (7, 7)), (" 3-3 ", (3, 3)),
+])
+def test_parse_frames_accepts(spec: str, want: tuple[int, int] | None) -> None:
+    from nyshporka.sources.base import parse_frames
+
+    assert parse_frames(spec) == want
+
+
+@pytest.mark.parametrize("spec", ["5-", "80-12", "0-4", "a-b", "-3", "1-x"])
+def test_parse_frames_refuses_nonsense(spec: str) -> None:
+    """«5-» мовчки ставало одним кадром, «80-12» — вироком «порожньо»."""
+    from nyshporka.sources.base import parse_frames
+
+    with pytest.raises(ValueError):
+        parse_frames(spec)
+
+
+@pytest.mark.parametrize(("rng", "total", "want"), [
+    (None, 991, 991), (None, None, None),
+    ((900, 1200), 991, 92),          # хвіст за межею справи не рахується
+    ((1, 10), 991, 10), ((991, 991), 991, 1),
+    ((900, 1200), None, 301),        # обсягу не знаємо — вірити діапазону
+])
+def test_frames_wanted_clamps_to_the_case(rng: tuple[int, int] | None,
+                                          total: int | None, want: int | None) -> None:
+    from nyshporka.sources.base import frames_wanted
+
+    assert frames_wanted(rng, total) == want
+
+
+def test_frames_wanted_refuses_a_range_past_the_case() -> None:
+    from nyshporka.sources.base import frames_wanted
+
+    with pytest.raises(ValueError, match="поза справою"):
+        frames_wanted((1000, 1200), 991)
+
+
+def _one_source(frames_total: int, got: int) -> Any:
+    class Плівка:
+        id, label, caps = "проба", "Проба", frozenset({"manifest", "fetch"})
+
+        def manifest(self, ref: str) -> Manifest:
+            return Manifest(source=self.id, ref=ref, title="плівка", frames=frames_total)
+
+        def fetch(self, ref, dest, *, frames=None, on_progress=None):  # type: ignore[no-untyped-def]
+            Path(dest).mkdir(parents=True, exist_ok=True)
+            return FetchResult(dest=Path(dest), frames=got)
+
+    class Реєстр:
+        def get(self, sid: str) -> Плівка:
+            return Плівка()
+
+    return Реєстр()
+
+
+def test_the_terminal_range_past_the_end_is_complete(tmp_path: Path,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """`--frames 900-1200` на плівці з 991 кадру: 92 узято — це все, код 0."""
+    import json
+
+    from typer.testing import CliRunner
+
+    from nyshporka import cli as C
+
+    monkeypatch.setattr(C, "_sources_registry", lambda: _one_source(991, 92))
+    out = tmp_path / "куди"
+    res = CliRunner().invoke(C.app, ["get", "проба", "адреса", "--frames", "900-1200",
+                                     "--out", str(out)])
+    assert res.exit_code == 0, res.stdout
+    passport = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+    assert passport.get("fetch_state") == "complete", passport
+
+
+@pytest.mark.parametrize("spec", ["80-12", "1000-1200"])
+def test_the_terminal_refuses_an_impossible_range_before_fetching(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spec: str) -> None:
+    from typer.testing import CliRunner
+
+    from nyshporka import cli as C
+
+    monkeypatch.setattr(C, "_sources_registry", lambda: _one_source(991, 0))
+    res = CliRunner().invoke(C.app, ["get", "проба", "адреса", "--frames", spec,
+                                     "--out", str(tmp_path / "куди")])
+    assert res.exit_code == 2, res.stdout
+    assert not (tmp_path / "куди").exists()
+
+
+@pytest.mark.asyncio
+async def test_the_daemon_clamps_the_range_to_the_case(tmp_path: Path,
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    from nyshporka.daemon import workers as W
+
+    seen: dict[str, Any] = {}
+
+    async def _run(bus, src, job, dest, ref, frames, total):  # type: ignore[no-untyped-def]
+        seen["total"] = total
+
+    monkeypatch.setattr(W, "_run_acquire", _run)
+    reg = _one_source(991, 92)
+    monkeypatch.setattr("nyshporka.sources.load", lambda hub: reg)
+
+    class _Ws:
+        hub = tmp_path
+        raw = tmp_path / "raw"
+
+    bus = JobBus(tmp_path / "jobs.json")
+    await W._start_acquire(bus, _Ws(), {"source": "проба", "ref": "a",  # type: ignore[arg-type]
+                                        "frames": "900-1200"})
+    for t in list(W._ALIVE):
+        await t
+    assert seen["total"] == 92
+    with pytest.raises(ValueError):
+        await W._start_acquire(bus, _Ws(), {"source": "проба", "ref": "b",  # type: ignore[arg-type]
+                                            "frames": "5-"})
