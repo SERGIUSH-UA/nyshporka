@@ -215,6 +215,8 @@ def _refuse_overlap(dest: str | Path, spans: list[_Span], *, shifra: str = "") -
     from nyshporka.cases import owners as OW
 
     # паспорт справи склейка далі переписує: побитий — відмова тут, до кадрів
+    # (і паспорт завантажувача теж: `nysh case` за ним відмовив би вже після них)
+    _check_sidecar(_here(dest))
     passport = _passport_json(_here(dest) / "_source.json")
     want = shifra or str(passport.get("shifra") or "")
     out: list[str] = []

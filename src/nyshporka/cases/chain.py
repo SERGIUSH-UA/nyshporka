@@ -180,6 +180,7 @@ def judge(case_dir: Path, *, frames: int = 0,
     rel = _rel(abs_dir)
     name, meta = sidecar_of(abs_dir)
     mk = partial(Lanka, path=rel, frames=frames, sidecar=name)
+    broken = None
     if name and not meta:
         # Сайдкар є, а вмісту немає: порожній — це «без шифри», побитий — назвати
         # файл. Інакше ланцюг радив `nysh case` поверх битого паспорта (B1).
@@ -188,8 +189,7 @@ def judge(case_dir: Path, *, frames: int = 0,
         try:
             sidecar_of(abs_dir, strict=True)
         except CorruptFileError as exc:
-            return mk(link=NO_PASSPORT, why=str(exc),
-                      fix=f"полагодьте {exc.path} руками (або поверніть з копії)")
+            broken = exc
     cmd, note = _register_cmd(rel, meta)
 
     if not reachable(abs_dir):
@@ -228,6 +228,9 @@ def judge(case_dir: Path, *, frames: int = 0,
                       why=("у теці лише `meta.json` завантажувача — це запис про "
                            "завантаження, а не паспорт справи (`_source.json`)"),
                       fix=f"{cmd}{note}")
+        if broken is not None:
+            return mk(link=NO_PASSPORT, why=str(broken),
+                      fix=f"полагодьте {broken.path} руками (або поверніть з копії)")
         why = (f"у `{name}` немає шифри" if name
                else "паспорта немає, а з імені теки шифру не зібрати")
         return mk(link=NO_PASSPORT, why=why, fix=f"{cmd}{note}")

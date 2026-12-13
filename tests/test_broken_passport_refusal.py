@@ -144,3 +144,30 @@ def test_chain_nazyvaie_bytyi_pasport(space: Path) -> None:
     got = C.judge(d)
     assert got.link == C.NO_PASSPORT
     assert "_source.json" in got.why and "не розбирається" in got.why
+
+
+def test_pryvatnist_bytyi_pasport_zakryvaie(space: Path) -> None:
+    """Позначку private не прочитати — справа не йде з машини (помилка в бік «закрито»)."""
+    from nyshporka.cases import privacy
+
+    d = frames(space, "anrm_211/film-005601999", 2)
+    f = _broken(d)
+    assert privacy.passport_of(d) == f
+    why = privacy.refusal("ANRM/211/1/140", f, "віддача в Супрягу")
+    assert "не читається" in why and "_source.json" in why
+    # цілий паспорт без позначки — відкрита, як і досі
+    f.write_text(json.dumps({"shifra": "ANRM 211-1-140"}), encoding="utf-8")
+    assert privacy.passport_of(d) is None
+
+
+def test_join_bytyi_meta_json_u_tetsi_spravy_vidmova_do_kadriv(space: Path) -> None:
+    from nyshporka.cases import join as J
+
+    d = frames(space, "anrm_211/film-005601999", 2)
+    dest = space / "data" / "raw" / "anrm_211" / "spr-140"
+    dest.mkdir(parents=True)
+    _broken(dest, "meta.json")
+    with pytest.raises(J.JoinError, match=r"meta\.json"):
+        J.join(dest, [J.Piece(src=d, first="0001.jpg", last="0002.jpg")],
+               shifra="ANRM 211-1-140", rebuild=False)
+    assert sorted(p.name for p in dest.iterdir()) == ["meta.json"]

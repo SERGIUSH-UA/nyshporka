@@ -14,8 +14,13 @@
 """
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from nyshporka.utils.atomic import CorruptFileError
 
 #: Поле паспорта. Справжнє лише значення `true`: інше — не приватна.
 FIELD = "private"
@@ -59,13 +64,45 @@ def _dirs_of(key: str) -> list[Path]:
 
 
 def passport_of(case_dir: Path) -> Path | None:
-    """Паспорт теки, якщо вона позначена приватною; інакше `None`."""
-    from nyshporka.cases.register import SIDECAR, read_sidecar
+    """Паспорт теки, якщо вона позначена приватною; інакше `None`.
+
+    Читається так само, як `register.read_sidecar`: перший сайдкар-об'єкт теки.
+
+    🔒 Побитий сайдкар — теж приватна (повертається він сам): позначки не
+    прочитати, а помилка в бік «не приватна» відпустила б справу в Супрягу.
+    Доти терплячий читач давав `{}`, і приватна справа з однією зайвою комою
+    в паспорті йшла як відкрита (рецензія 13.12.2026, B1)."""
+    from nyshporka.cases.register import SIDECAR
 
     d = Path(case_dir)
-    if read_sidecar(d).get(FIELD) is not True:
-        return None
-    return (d.parent if d.name == "pages" else d) / SIDECAR
+    home = d.parent if d.name == "pages" else d
+    for f in _sidecars(d):
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return f
+        if isinstance(data, dict):
+            return home / SIDECAR if data.get(FIELD) is True else None
+    return None
+
+
+def _sidecars(d: Path) -> list[Path]:
+    from nyshporka.cases.register import SIDECAR
+
+    dirs = [d, d.parent] if d.name == "pages" else [d]
+    return [f for x in dirs for f in (x / SIDECAR, x / "meta.json") if f.is_file()]
+
+
+def unreadable_passport(case_dir: Path) -> CorruptFileError | None:
+    """Перший побитий сайдкар теки (паспорт чи паспорт завантажувача) — або `None`."""
+    from nyshporka.utils.atomic import CorruptFileError, read_json_object
+
+    for f in _sidecars(Path(case_dir)):
+        try:
+            read_json_object(f)
+        except CorruptFileError as exc:
+            return exc
+    return None
 
 
 def is_private(key: str) -> Path | None:
@@ -85,6 +122,10 @@ def is_private(key: str) -> Path | None:
 
 def refusal(key: str, passport: Path, what: str) -> str:
     """Одне повідомлення на всі ручні дії: що зупинено, чим віддати, як зняти."""
+    bad = unreadable_passport(passport.parent)
+    if bad is not None and os.path.normcase(str(bad.path)) == os.path.normcase(str(passport)):
+        return (f"паспорт справи {key} не читається, тож позначку private не перевірити — "
+                f"{what} не робиться: {bad}")
     return (f"справа {key} позначена private у паспорті ({passport}) — {what} не "
             f"робиться без явного рішення. Віддати рішенням автора: {OVERRIDE}; "
             f"зняти позначку: nysh case <тека справи> --public")
