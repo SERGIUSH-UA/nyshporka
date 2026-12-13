@@ -351,9 +351,16 @@ def _build(raw: dict[str, Any]) -> Brand:
     )
 
 
+#: Безпечний завантажувач libyaml, якщо він є: `brand.yaml` (52 КБ) читається
+#: на КОЖЕН старт `nysh` (через `brand.console`), і чистий Python брав на це
+#: 60 мс проти 12. Розбір той самий — обидва безпечні; libyaml немає — чистий.
+_SAFE_LOADER: Any = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
 def load(path: Path | None = None) -> Brand:
     src = path or BUILTIN
-    return _build(yaml.safe_load(src.read_text(encoding="utf-8")) or {})
+    return _build(yaml.load(src.read_text(encoding="utf-8"),
+                            Loader=_SAFE_LOADER) or {})
 
 
 @lru_cache(maxsize=1)

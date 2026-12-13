@@ -31,7 +31,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from nyshporka.core.ops import SCOPES, TIERS, Scope, Tier, readonly_refusal
+# Назви рівнів — з `core.tiers`, а не з реєстру оп: цей модуль імпортує кожен
+# старт `nysh`, а `core.ops` тягне pydantic (~150 мс) ще до вибору команди.
+from nyshporka.core.tiers import SCOPES, TIERS, Scope, Tier
 
 #: Службові листки, яким карта агента не потрібна: самі є картою або входом.
 EXEMPT: frozenset[str] = frozenset({
@@ -95,6 +97,8 @@ def route(cli: str, *, op: str = "", tier: Tier = "situational", when: str = "",
 
         @functools.wraps(fn)
         def guarded(*args: Any, **kwargs: Any) -> Any:
+            from nyshporka.core.ops import readonly_refusal
+
             off = readonly_refusal(f"nysh {cli}", True)
             if off is not None:
                 import typer

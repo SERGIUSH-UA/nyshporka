@@ -13,7 +13,6 @@ from typing import Any
 
 import typer
 
-from nyshporka import ops as O
 from nyshporka.cli_emit import answer as _answer
 from nyshporka.cli_emit import notes as _notes
 
@@ -175,6 +174,8 @@ def cmd_find(
     🕍 Три конфесії одного містечка — три окремі парафії, і книги їхні лежать у
     різних справах.
     """
+    from nyshporka import ops as O
+
     env = O.call("parish.find", {"q": village, "also": list(also), "books": books})
     # 🔴 Єдиний вихід команди: у машинному режимі конверт віддається
     #    ЦІЛИМ (з попередженнями й покриттям), а відмова — теж відповідь.
@@ -220,6 +221,8 @@ def cmd_metrics(
     `nysh parish in-case`. Прогалини всередині книги — з нотатника справи
     (`nysh note add --kind about`).
     """
+    from nyshporka import ops as O
+
     env = O.call("parish.metrics", {"q": village, "also": list(also)})
     if _answer(env, as_json):
         return
@@ -254,6 +257,8 @@ def cmd_in_case(
     Три різні відповіді: збіг є — книга вгору черги; збігу немає, але парафії
     перелічені — вниз черги; парафій нуль — знаменника немає й висновку теж.
     """
+    from nyshporka import ops as O
+
     env = O.call("parish.in_case", {"case": case, "match": list(match)})
     # 🔴 Єдиний вихід команди: у машинному режимі конверт віддається
     #    ЦІЛИМ (з попередженнями й покриттям), а відмова — теж відповідь.
@@ -298,6 +303,8 @@ def cmd_near(
 ) -> None:
     """Що є по сусідніх селах — коло одразу справами, а не топонімами."""
     y1, _, y2 = years.partition("-")
+    from nyshporka import ops as O
+
     env = O.call("parish.near",
                 {"lat": lat, "lng": lng, "km": km, "tags": list(tags),
                  "year_from": y1.strip(), "year_to": (y2 or y1).strip(),
@@ -329,6 +336,8 @@ def cmd_mentions(
     Заголовок такої справи про село не каже нічого, тож пошуком по назві вона
     не знаходиться ніколи — а в анотації стоять і село, і прізвища учасників.
     """
+    from nyshporka import ops as O
+
     env = O.call("parish.mentions", {"q": village, "also": list(also)})
     # 🔴 Єдиний вихід команди: у машинному режимі конверт віддається
     #    ЦІЛИМ (з попередженнями й покриттям), а відмова — теж відповідь.

@@ -12,7 +12,6 @@ import typer
 from rich.table import Table
 
 from nyshporka import brand
-from nyshporka import ops as O
 from nyshporka.cli_emit import answer, notes
 from nyshporka.core.routes import route
 
@@ -27,6 +26,8 @@ console = brand.console()
 @route("registry sources", op="registry.collectors")
 def cmd_sources() -> None:
     """Які збирачі є і що кожен уміє."""
+    from nyshporka import ops as O
+
     env = O.call("registry.collectors", {})
     answer(env)
     rows = (env.data or {}).get("collectors") or []
@@ -47,6 +48,8 @@ def cmd_plan(
     opys: str = typer.Option("", "--opys", help="описи через кому"),
 ) -> None:
     """Скільки коштуватиме збирання — до того, як воно почалось."""
+    from nyshporka import ops as O
+
     env = O.call("registry.plan", {"collector": collector, "repo": repo,
                                    "fond": fond, "opys": opys})
     answer(env)
@@ -89,6 +92,8 @@ def cmd_build(
     людини. Джерело, яке не готове, пропускається З поясненням і не валить
     решту; зведення робиться один раз, після всіх обходів.
     """
+    from nyshporka import ops as O
+
     env = O.call("registry.build", {"repo": repo, "fond": fond, "opys": opys,
                                     "refresh": refresh, "fond_id": fond_id})
     answer(env)
@@ -113,6 +118,8 @@ def cmd_collect(
                                 help="внутрішній номер фонду на сайті архіву"),
 ) -> None:
     """Зібрати перелік справ фонду в `registry/<збирач>.tsv`."""
+    from nyshporka import ops as O
+
     env = O.call("registry.collect", {"collector": collector, "repo": repo,
                                       "fond": fond, "opys": opys,
                                       "refresh": refresh, "dry_run": dry_run,
@@ -152,6 +159,8 @@ def cmd_merge(
     ⚠ Працює по фонду цілком: знаменник покриття пофондовий, а зведення одного
     опису лишило б реєстр із одним описом. Тому прапорця `--opys` тут немає.
     """
+    from nyshporka import ops as O
+
     env = O.call("registry.merge", {"repo": repo, "fond": fond,
                                     "dry_run": dry_run, "fond_id": fond_id})
     answer(env)
@@ -208,6 +217,8 @@ def cmd_merge(
 @app.command("remote")
 def cmd_remote() -> None:
     """Які реєстри опису фондів є в Супрязі і станом на коли."""
+    from nyshporka import ops as O
+
     env = O.call("registry.remote", {})
     answer(env)
     rows = (env.data or {}).get("fonds") or []
@@ -233,6 +244,8 @@ def cmd_pull(
     Без `--repo`/`--fond` — дотягнути всі вже взяті фонди. Свій реєстр на диску
     (зібраний `nysh registry build`) сильніший за взятий.
     """
+    from nyshporka import ops as O
+
     env = O.call("registry.pull", {"repo": repo, "fond": fond, "full": full})
     answer(env)
     d = env.data or {}
@@ -254,6 +267,8 @@ def cmd_push(
     force: bool = typer.Option(False, "--force", help="заливати й незмінені від минулої заливки"),
 ) -> None:
     """Залити свої реєстри опису в Супрягу — лише змінене (заливає лише власник)."""
+    from nyshporka import ops as O
+
     env = O.call("registry.push", {"fond_id": fond_id, "force": force})
     answer(env)
     d = env.data or {}

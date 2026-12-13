@@ -34,16 +34,12 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel
 
 from nyshporka.core.envelope import Envelope
-
-Tier = Literal["core", "situational", "rare"]
-Scope = Literal["hub", "project", "mixed"]
-TIERS: tuple[str, ...] = ("core", "situational", "rare")
-SCOPES: tuple[str, ...] = ("hub", "project", "mixed")
+from nyshporka.core.tiers import SCOPES, TIERS, Scope, Tier
 
 
 class NoArgs(BaseModel):
