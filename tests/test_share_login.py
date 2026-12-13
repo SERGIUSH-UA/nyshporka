@@ -331,3 +331,50 @@ def test_publish_z_kliuchem_otochennia_ne_shle_na_chuzhyi_pul(
     paket.write_bytes(b"x")
     with pytest.raises(UploadError, match=catalog.ENV_TRUST):
         upload.publish(paket, base="http://probe.invalid/v1")
+
+
+def test_porozhnie_ziednannia_brauzera_ne_trymaie_kliuch(
+    skhovyshche: _Skhovyshche, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """🔴 Браузер відкриває спекулятивне з'єднання без запиту; однопотоковий
+    приймач чекав на нього, і POST із ключем стояв у черзі до тайм-ауту."""
+    import socket
+
+    seen = _brauzer(monkeypatch)
+    real_open = L.webbrowser.open
+    held: list[socket.socket] = []
+
+    def _open(url: str) -> bool:
+        port = int(parse_qs(urlparse(url).query)["port"][0])
+        s = socket.create_connection(("127.0.0.1", port))             # мовчить
+        held.append(s)
+        # Закрити згодом самим: інакше на старому приймачі тест висів би, а не падав.
+        threading.Timer(6, s.close).start()
+        return real_open(url)
+
+    monkeypatch.setattr(L.webbrowser, "open", _open)
+    assert L.login(site="https://probe.invalid", timeout=4) == "kliuch-z-saitu"
+    seen["thread"].join(timeout=10)
+
+
+def test_kryvyi_content_length_tse_vidmova_a_ne_trasuvannia(
+    skhovyshche: _Skhovyshche, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import socket
+
+    def _open(url: str) -> bool:
+        port = int(parse_qs(urlparse(url).query)["port"][0])
+
+        def _go() -> None:
+            with socket.create_connection(("127.0.0.1", port)) as s:
+                s.sendall(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: abc\r\n\r\n")
+                seen.append(s.recv(100))
+
+        threading.Thread(target=_go, daemon=True).start()
+        return True
+
+    seen: list[bytes] = []
+    monkeypatch.setattr(L.webbrowser, "open", _open)
+    with pytest.raises(UploadError):
+        L.login(site="https://probe.invalid", timeout=1.5)
+    assert seen and seen[0].startswith(b"HTTP/1.0 400")
