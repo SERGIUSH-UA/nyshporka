@@ -381,6 +381,8 @@ def test_blob_z_merezhi_kachaietsia_zi_steleiu(
 # ── чому дзеркало не віддало — причиною, а не рядком «HTTP 403» ───────────────
 
 REF = f"moldova/{PARENT}/2086525"
+#: Найменше тіло, яке перевірка кадру визнає зображенням (сигнатура JPEG).
+JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"\x00" * 32
 
 
 def _z_vidpoviddiu(src: FilmMirrorSource, handler: Any) -> None:
@@ -458,7 +460,7 @@ def test_petlia_na_derevi_tse_vidmova_slovamy(src: FilmMirrorSource) -> None:
 def test_vzyati_kadry_bez_prychyn(src: FilmMirrorSource, tmp_path: Path) -> None:
     import httpx
 
-    _z_vidpoviddiu(src, lambda req: httpx.Response(200, content=b"JPEG"))
+    _z_vidpoviddiu(src, lambda req: httpx.Response(200, content=JPEG))
     res = src.fetch(REF, tmp_path / "out", frames=(1, 2))
 
     assert res.frames == 2 and res.causes == {} and res.why() == ""
@@ -531,3 +533,34 @@ def test_no_region_list_and_silent_catalogue_is_an_error(tmp_path: Path, monkeyp
     monkeypatch.setattr(H.Fetcher, "get", silent)
     with pytest.raises(SourceError):
         FilmMirrorSource(cache_dir=tmp_path).sources()
+
+
+def test_storinka_zamist_kadru_ne_liahaie_kadrom(src: FilmMirrorSource,
+                                                 tmp_path: Path) -> None:
+    """🔴 HTML з кодом 200 (перевірка, помилка CDN) лягав `.jpg` і більше не
+    перекачувався: перевірка «вже є» дивилась лише на розмір."""
+    import httpx
+
+    _z_vidpoviddiu(src, lambda req: httpx.Response(
+        200, content=b"<!DOCTYPE html><html><body>Just a moment...</body></html>"))
+    res = src.fetch(REF, tmp_path / "out", frames=(1, 2))
+
+    assert res.frames == 0 and res.causes == {"not_image": 2}
+    assert not [p for p in (tmp_path / "out").iterdir() if p.is_file()]
+    assert "не зображення" in res.why()
+
+
+def test_storinku_shcho_vzhe_lezhyt_kadrom_perekachuie(src: FilmMirrorSource,
+                                                      tmp_path: Path) -> None:
+    import httpx
+
+    _z_vidpoviddiu(src, lambda req: httpx.Response(200, content=JPEG))
+    out = tmp_path / "out"
+    first = src.fetch(REF, out, frames=(1, 1))
+    assert first.frames == 1
+    kadr = next(p for p in out.iterdir() if p.is_file())
+    kadr.write_bytes(b"<html>Access denied</html>")      # зіпсоване старою версією
+
+    again = src.fetch(REF, out, frames=(1, 1))
+    assert (again.frames, again.skipped) == (1, 0)
+    assert kadr.read_bytes() == JPEG

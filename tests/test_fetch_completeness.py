@@ -270,3 +270,43 @@ async def test_the_daemon_clamps_the_range_to_the_case(tmp_path: Path,
     with pytest.raises(ValueError):
         await W._start_acquire(bus, _Ws(), {"source": "проба", "ref": "b",  # type: ignore[arg-type]
                                             "frames": "5-"})
+
+
+# ── кадр із кодом 200, який не є зображенням ────────────────────────────────
+@pytest.mark.parametrize(("head", "bad"), [
+    (b"\xff\xd8\xff\xe0\x00\x10JFIF", False),
+    (b"\x89PNG\r\n\x1a\n\x00\x00", False),
+    (b"II*\x00\x08\x00", False), (b"MM\x00*\x00\x00", False),
+    (b"\x00\x00\x00\x0cjP  \r\n\x87\n", False), (b"\xffO\xffQ\x00", False),
+    (b"RIFF\x00\x00\x00\x00WEBPVP8 ", False), (b"GIF89a\x01\x00", False),
+    (b"\x00\x01\x02\x03\xfe\xfd rare binary", False),   # невідоме двійкове — не відкидати
+    (b"", True),
+    (b"<!DOCTYPE html><html>", True), (b"\xef\xbb\xbf  \n<html>", True),
+    (b'{"error": "rate limited"}', True), (b"Access denied", True),
+    ("Доступ заборонено".encode(), True),
+])
+def test_frame_problem(head: bytes, bad: bool) -> None:
+    from nyshporka.sources.base import frame_problem
+
+    assert bool(frame_problem(head)) is bad
+
+
+def test_archium_fetch_refuses_a_page_instead_of_a_frame(tmp_path: Path) -> None:
+    import httpx
+
+    from nyshporka.sources import archium as A
+
+    viewer = (Path(__file__).parent / "fixtures" / "sources"
+              / "archium_viewer.html").read_text(encoding="utf-8")
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if "/file-viewer/" in str(req.url):
+            return httpx.Response(200, text=viewer)
+        return httpx.Response(200, content=b"<html>502 Bad Gateway</html>")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    src = A.ArchiumSource(fetcher=A.Fetcher(base="https://x", delay=0.0, attempts=1,
+                                            client=client))
+    res = src.fetch("file:5301", tmp_path / "out", frames=(1, 2))
+    assert res.frames == 0 and res.causes.get("not_image", 0) >= 1, res
+    assert not list((tmp_path / "out").glob("*.jpg"))

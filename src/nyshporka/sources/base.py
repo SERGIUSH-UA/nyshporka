@@ -205,6 +205,7 @@ DENIED = "denied"
 RATE_LIMITED = "rate_limited"
 HOST_DOWN = "host_down"
 REDIRECT_LOOP = "redirect_loop"
+NOT_IMAGE = "not_image"
 LOCAL = "local"
 OTHER = "other"
 
@@ -216,6 +217,8 @@ CAUSE_TEXT = {
     REDIRECT_LOOP: "джерело переадресовує запит по колу (301 сам на себе): зламане "
                    "налаштування сервера, не відсічка й не мережа — повтор не допоможе, "
                    "доки його не виправлять",
+    NOT_IMAGE: "джерело віддало замість кадру не зображення (сторінку помилки чи "
+               "перевірки): кадр не записано, повтор докачає його",
     LOCAL: "не записалось на диск",
     OTHER: "інша відмова джерела",
 }
@@ -225,6 +228,8 @@ def cause_of(exc: BaseException) -> str:
     """Причина збою завантаження за тим, що відповіло джерело."""
     if getattr(exc, "redirect_loop", False):
         return REDIRECT_LOOP
+    if isinstance(exc, NotAnImage):
+        return NOT_IMAGE
     status = getattr(exc, "status", None)
     if isinstance(exc, OSError) and status is None and not hasattr(exc, "body"):
         return LOCAL
@@ -237,6 +242,65 @@ def cause_of(exc: BaseException) -> str:
     if int(status) == 429:
         return RATE_LIMITED
     return OTHER
+
+
+class NotAnImage(Exception):
+    """Тіло відповіді з кодом 200, яке не є кадром (`check_frame`)."""
+
+
+#: Сигнатури форматів, якими справді приходять кадри: JPEG, PNG, TIFF (обидва
+#: порядки байтів), JPEG 2000 (контейнер і голий потік), GIF, BMP.
+_IMAGE_MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"II*\x00", b"MM\x00*",
+                b"\x00\x00\x00\x0cjP  ", b"\xffO\xffQ", b"GIF87a", b"GIF89a", b"BM")
+
+
+def frame_problem(head: bytes) -> str:
+    """Чому ці байти (початок тіла чи файла) — не кадр; порожньо, якщо кадр.
+
+    🔴 Відкидається лише те, що напевно НЕ зображення: порожнеча, розмітка чи
+    JSON, чистий текст. Невідомий ДВІЙКОВИЙ формат пропускається — справжній
+    кадр у рідкісному форматі дорожчий за рідкісне сміття, яке однаково
+    спіткнеться на рушії.
+    """
+    if not head:
+        return "порожня відповідь замість кадру"
+    if head.startswith(_IMAGE_MAGIC) or (head[:4] == b"RIFF" and head[8:12] == b"WEBP"):
+        return ""
+    body = head[:512].lstrip(b"\xef\xbb\xbf \t\r\n")
+    if body[:1] in (b"<", b"{", b"["):
+        return "сервер віддав сторінку (HTML чи JSON), а не зображення"
+    sample = head[:512]
+    for cut in range(4):                      # обрізаний посеред літери UTF-8
+        try:
+            text = sample[:len(sample) - cut].decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if text and all(ch.isprintable() or ch in "\t\r\n" for ch in text):
+            return "сервер віддав текст, а не зображення"
+        break
+    return ""
+
+
+def check_frame(blob: bytes) -> None:
+    """`NotAnImage`, якщо тіло з кодом 200 — не кадр.
+
+    🔴 Кадр без цієї перевірки лягав на диск будь-яким тілом: сторінка
+    перевірки чи помилки CDN ставала `00123.jpg`, рахувалась у «взято N із N»,
+    а перевірка «вже є» (розмір > 0) більше ніколи її не перекачувала.
+    """
+    problem = frame_problem(blob[:512])
+    if problem:
+        raise NotAnImage(problem)
+
+
+def frame_on_disk_ok(path: Path) -> bool:
+    """Кадр уже лежить і він справді кадр — тоді його не качаємо вдруге."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(512)
+    except OSError:
+        return False
+    return not frame_problem(head)
 
 
 @dataclass(frozen=True)
