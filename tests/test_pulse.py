@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -278,6 +279,10 @@ def test_change_during_collect_keeps_registry_stale(space, monkeypatch, what):
             note.write_text('{"pages": {}}', encoding="utf-8")
         else:
             (run / "_htr_meta.json").write_text("{}", encoding="utf-8")
+            # NTFS оновлює дату підтеки в переліку батьківської (його й читає
+            # `scandir`) із запізненням: на CI Windows тест бачив стару дату й
+            # падав. Тут перевіряється порядок «знімок до збору», не ФС.
+            os.utime(run)
         return real(index, **kw)
 
     monkeypatch.setattr(_DB, "collect_rows", collect_and_change)
