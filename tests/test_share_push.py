@@ -580,3 +580,33 @@ def test_dry_run_u_riadku_pereliku_ne_staie_proboiu_pachky(pul: Pul, tmp_path: P
     env = _push(from_file=str(f))
     assert not env.ok and "share push --dry-run" in env.error
     assert pul.packed == [] and pul.sent == []
+
+
+# ── код виходу: віддано не все — не 0 ───────────────────────────────────────
+@pytest.mark.parametrize(("bad", "stelia", "code"), [
+    (set(), None, 0), ({"A/1/2"}, None, 1), (set(), 1, 1)])
+@pytest.mark.parametrize("as_json", [False, True])
+def test_kod_vykhodu_pachky(pul: Pul, monkeypatch: pytest.MonkeyPatch, bad: set[str],
+                            stelia: int | None, code: int, as_json: bool) -> None:
+    """🔴 Справи, що не віддались чи не почались через стелю пулу, друкувались
+    червоним, а код виходу був 0: `share push --ready && …` вважав пачку
+    відданою."""
+    from typer.testing import CliRunner
+
+    from nyshporka.share import cli as SC
+
+    monkeypatch.setattr(SC, "_kliuch_abo_vkhid", lambda as_json: None)
+    pul.ne_pakuietsia, pul.stelia_pislia = bad, stelia
+    args = ["push", "A/1/1", "A/1/2", "A/1/3", "--jobs", "1"] + (["--json"] if as_json else [])
+    res = CliRunner().invoke(SC.app, args)
+    assert res.exit_code == code, res.output
+
+
+def test_proba_z_vadamy_kodu_ne_miniaie(pul: Pul) -> None:
+    from typer.testing import CliRunner
+
+    from nyshporka.share import cli as SC
+
+    pul.ne_pakuietsia = {"A/1/2"}
+    res = CliRunner().invoke(SC.app, ["push", "A/1/1", "A/1/2", "--dry-run", "--json"])
+    assert res.exit_code == 0, res.output
