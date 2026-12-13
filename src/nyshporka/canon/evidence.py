@@ -133,9 +133,10 @@ def _manifest_lock(root: Path) -> Iterator[None]:
     агент і людина): без замка запис, що прочитав маніфест раніше, затирав
     чужий доданий доказ разом із його `cited_by` (рецензія 13.12.2026, B13).
     Файл замка — у похідному хаба (поза git), а не поруч із маніфестом."""
+    from nyshporka.core import workspace as W
     from nyshporka.core.xrate import LockTimeout, _locked
 
-    lock = refs.hub_of(root) / "data" / "derived" / "citations_manifest.lock"
+    lock = W.Workspace(root=refs.hub_of(root)).derived / "citations_manifest.lock"
     try:
         with _locked(lock, timeout=60.0):
             yield

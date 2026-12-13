@@ -830,7 +830,9 @@ def mark_run_states(rows: list[dict[str, Any]]) -> None:
         for lv in LIVE.alive():
             # 🔴 Повний шлях, коли рядок реєстру його несе: ім'я теки однакове
             # у справ різних архівів, і «читається» світилось би на обох.
-            if lv.case_dir:
+            # getattr: один рядок без поля не має гасити весь перелік живих
+            # (виняток тут глушиться разом із рештою реєстру)
+            if getattr(lv, "case_dir", None):
                 live_dirs.add(LIVE.case_id(lv.case_dir))
             elif lv.case:
                 live.add(lv.case)
