@@ -464,6 +464,20 @@ def test_offload_povernuti_kadry_ne_podvoiuiut_znamennyk(space: Path) -> None:
     assert row.frames == 5 and row.state != "partial"
 
 
+def test_offload_vse_zniato_lyshaietsia_archived(space: Path) -> None:
+    """Знято все — справа `archived` з нулем кадрів, навіть коли стара позначка
+    подвоїла лік (кадри повертали й знімали вдруге: `frames` накопичувальне)."""
+    from nyshporka.cases.collect import collect_rows
+
+    d = _case(space, jpgs=5)
+    _run(space, "spr-8433", ["0001.jpg", "0002.jpg", "0003.jpg", "0004.jpg", "0005.jpg"])
+    _library()
+    _offload(d, ["0001.jpg", "0002.jpg", "0003.jpg", "0004.jpg", "0005.jpg"],
+             {"restore": "E:/копія", "frames": 10, "unread_kept": 0})
+    row = _only_case(collect_rows()[0])
+    assert (row.state, row.frames, row.htr_stage) == ("archived", 0, "pysar")
+
+
 def test_rebuild_bachyt_pasport_zminenyi_inshym_protsesom(space: Path) -> None:
     """Рецензія 13.12.2026, B3: довгоживучий процес (демон, наглядач хмари) збирає
     бібліотеку вдруге — і бачить паспорт, який тим часом переписали поза ним."""

@@ -1353,8 +1353,13 @@ def collect_rows(index: LibraryIndex | None = None, *,
             paths: list[str | None] = [row.path, *row.extra_paths]
             frames_known = not _frames_uncertain(paths)
             on_disk = max(row.frames, _best_frames(paths))
-            # знаменник — обсяг справи, а не те, що лишилось на диску після зняття
-            row.frames = max(on_disk, _offloaded_frames(paths, unreadable))
+            # Знаменник — обсяг справи, а не те, що лишилось на диску після зняття.
+            # Лише коли на диску щось лишилось: знято все — справа `archived` з
+            # нулем кадрів, як і досі (знімаються тільки прочитані кадри, тож
+            # недочитаною вона бути не може). Замір на живому 13.12.2026: 688
+            # справ із прогоном і позначкою, жодна не змінила стану.
+            row.frames = (max(on_disk, _offloaded_frames(paths, unreadable)) if on_disk
+                          else on_disk)
         if not on_disk and row.state == "ordered":
             where = _archived([row.path, *row.extra_paths])
             if where is not None:
