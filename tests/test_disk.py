@@ -301,7 +301,22 @@ def test_znimaiutsia_lyshe_prochytani_kadry(ws: W.Workspace, svit: dict[str, Any
     assert got["unread_kept"] == ["0003.jpg"], "непрочитаний кадр лишається й називається"
     marker = json.loads((d / D.OFFLOAD_MARKER).read_text(encoding="utf-8"))
     assert marker["restore"] == "диск Seagate" and marker["frames"] == 2
+    assert marker["frames_total"] == 3, "обсяг теки до зняття — знаменник реєстру (B2)"
     assert "in_progress" not in marker
+
+
+def test_druhe_zniattia_berezhe_obsiah_teky(ws: W.Workspace, svit: dict[str, Any]) -> None:
+    """Друге зняття (дочитали решту) не зменшує обсяг; повернені кадри не подвоюють."""
+    d = _sprava(ws.root)
+    # позначка старого зразка: знято 2, лишено 1, `frames_total` немає
+    (d / "0001.jpg").unlink()
+    (d / "0002.jpg").unlink()
+    (d / D.OFFLOAD_MARKER).write_text(json.dumps(
+        {"restore": "диск", "frames": 2, "unread_kept": 1}), encoding="utf-8")
+    _prohin(svit, d, VSI)
+    D.offload(str(d), restore="диск", apply=True)
+    marker = json.loads((d / D.OFFLOAD_MARKER).read_text(encoding="utf-8"))
+    assert marker["frames"] == 3 and marker["frames_total"] == 3
 
 
 def test_vse_prochytane_sprava_staie_zniatoiu(ws: W.Workspace, svit: dict[str, Any]) -> None:

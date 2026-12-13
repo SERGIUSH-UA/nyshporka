@@ -771,7 +771,7 @@ def _kadriv_offloaded(teka: Path) -> int:
             return 0
         syri = got.get("оригінали")
         orig = syri if isinstance(syri, dict) else {}
-        for value in (orig.get("кадрів"), got.get("frames")):
+        for value in (orig.get("кадрів"), got.get("frames_total"), got.get("frames")):
             try:
                 n = int(value or 0)
             except (TypeError, ValueError):

@@ -463,6 +463,58 @@ def _where_from_passport(d: Path) -> str | None:
     return None
 
 
+def offload_total(marker: dict[str, Any]) -> int:
+    """Скільки кадрів мала тека до зняття, за позначкою `_offloaded.json`.
+
+    `frames_total` пише `nysh disk offload` з 0.53.5. Старіша позначка його не
+    має: тоді знято (`frames`, накопичувальне) плюс лишено непрочитаних
+    (`unread_kept` останнього зняття) — та сама сума, поки кадри не повертали.
+    Викликач бере `max` із кадрами на диску, тож повернені кадри не подвоюють
+    знаменник (рецензія 13.12.2026, B2)."""
+    def _n(v: Any) -> int:
+        if isinstance(v, list):
+            return len(v)
+        try:
+            return max(0, int(v or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    if "frames_total" in marker:
+        return _n(marker.get("frames_total"))
+    return _n(marker.get("frames")) + _n(marker.get("unread_kept"))
+
+
+def _offloaded_frames(paths: list[str | None],
+                      unreadable: list[Unreadable] | None = None) -> int:
+    """Обсяг справи за позначками зняття її тек; 0 — кадрів не знімали.
+
+    🔴 Знято лише прочитані кадри, непрочитані лишились. Без цього знаменник —
+    кадри на диску, тобто саме непрочитані, і недочитана справа ставала
+    «прочитаною» в ту мить, коли з неї звільняли місце: 3 прочитані з 5 →
+    після зняття 3 з 2 (рецензія 13.12.2026, B2)."""
+    best = 0
+    for rel in paths:
+        if not rel:
+            continue
+        d = case_base() / rel
+        where = [d / OFFLOAD_MARKER, d / "pages" / OFFLOAD_MARKER]
+        if d.name == "pages":
+            where.append(d.parent / OFFLOAD_MARKER)
+        for f in where:
+            if not f.is_file():
+                continue
+            try:
+                m = json.loads(f.read_text(encoding="utf-8"))
+            except Exception as exc:
+                _note_unreadable(unreadable, f, exc)
+                continue
+            if isinstance(m, dict):
+                best = max(best, offload_total(m))
+            else:
+                _note_unreadable(unreadable, f, "позначка не є JSON-об'єктом")
+    return best
+
+
 def _archived(paths: list[str | None]) -> str | None:
     """Де копія кадрів справи, якщо їх знято з диска; None — не знімали.
 
@@ -1292,6 +1344,7 @@ def collect_rows(index: LibraryIndex | None = None, *,
 
     for row in rows.values():
         frames_known = True
+        on_disk = row.frames
         if row.htr_runs and row.path:
             # ⏱ Лише для справ із прогоном: знаменник потрібен тільки там, де
             # є що з ним порівнювати. Сторінки PDF рахує той самий кешований
@@ -1299,8 +1352,10 @@ def collect_rows(index: LibraryIndex | None = None, *,
             # файловий лік («1 кадр») тут підміняється справжніми сторінками.
             paths: list[str | None] = [row.path, *row.extra_paths]
             frames_known = not _frames_uncertain(paths)
-            row.frames = max(row.frames, _best_frames(paths))
-        if not row.frames and row.state == "ordered":
+            on_disk = max(row.frames, _best_frames(paths))
+            # знаменник — обсяг справи, а не те, що лишилось на диску після зняття
+            row.frames = max(on_disk, _offloaded_frames(paths, unreadable))
+        if not on_disk and row.state == "ordered":
             where = _archived([row.path, *row.extra_paths])
             if where is not None:
                 row.state = "archived"

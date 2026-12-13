@@ -410,6 +410,59 @@ def test_archived_case_keeps_its_htr_runs(space: Path) -> None:
     assert not [o for o in orphans if o["run"] in ("run-a", "run-b")], orphans
 
 
+
+def _clear_library_caches() -> None:
+    from nyshporka import library as L
+
+    for name in dir(L):
+        f = getattr(L, name, None)
+        if hasattr(f, "cache_clear"):
+            f.cache_clear()
+
+
+def _offload(d: Path, names: list[str], marker: dict[str, Any]) -> None:
+    for n in names:
+        (d / n).unlink()
+    (d / "_offloaded.json").write_text(json.dumps(marker), encoding="utf-8")
+    _clear_library_caches()
+    _library()
+
+
+@pytest.mark.parametrize("marker", [
+    {"restore": "E:/копія", "frames": 3, "unread_kept": 2, "frames_total": 5},
+    # позначка до 0.53.5: `frames_total` немає
+    {"restore": "E:/копія", "frames": 3, "unread_kept": 2},
+], ids=["nova", "stara"])
+def test_offload_ne_robyt_nedochytanu_spravu_prochytanoiu(space: Path,
+                                                         marker: dict[str, Any]) -> None:
+    """Рецензія 13.12.2026, B2: знято 3 прочитані з 5 — справа лишається частковою.
+
+    Знаменником був лік кадрів на диску, тобто саме непрочитані: 3 з 2 — «прочитано»."""
+    from nyshporka.cases.collect import collect_rows
+
+    d = _case(space, jpgs=5)
+    _run(space, "spr-8433", ["0001.jpg", "0002.jpg", "0003.jpg"])
+    _library()
+    before = _only_case(collect_rows()[0])
+    assert (before.frames, before.state) == (5, "partial")
+    _offload(d, ["0001.jpg", "0002.jpg", "0003.jpg"], marker)
+    after = _only_case(collect_rows()[0])
+    assert after.frames == 5
+    assert after.state == "partial" and after.htr_stage == before.htr_stage
+
+
+def test_offload_povernuti_kadry_ne_podvoiuiut_znamennyk(space: Path) -> None:
+    from nyshporka.cases.collect import collect_rows
+
+    d = _case(space, jpgs=5)
+    _run(space, "spr-8433", ["0001.jpg", "0002.jpg", "0003.jpg", "0004.jpg", "0005.jpg"])
+    # кадри повернули з копії, а позначка лишилась (її ніхто не знімає)
+    (d / "_offloaded.json").write_text(json.dumps(
+        {"restore": "E:/копія", "frames": 5, "unread_kept": 0}), encoding="utf-8")
+    _library()
+    row = _only_case(collect_rows()[0])
+    assert row.frames == 5 and row.state != "partial"
+
 # ── 3. PDF у хмарі: перебудова не стягує й не висить ──────────────────────
 
 
