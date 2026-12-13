@@ -171,3 +171,16 @@ def test_join_bytyi_meta_json_u_tetsi_spravy_vidmova_do_kadriv(space: Path) -> N
         J.join(dest, [J.Piece(src=d, first="0001.jpg", last="0002.jpg")],
                shifra="ANRM 211-1-140", rebuild=False)
     assert sorted(p.name for p in dest.iterdir()) == ["meta.json"]
+
+
+def test_describe_ne_pyshe_cherez_spilnyi_tmp(space: Path) -> None:
+    """Рецензія 13.12.2026, B7: tmp паспорта мав одне ім'я на всіх писарів.
+
+    Залишок чужого запису на місці `_source.json.tmp` (тут — тека, яку не
+    перезаписати) валив `nysh case`; tmp із pid його не перетинає."""
+    from nyshporka.cases import register as REG
+
+    d = frames(space, "anrm_211/film-005601999", 2)
+    (d / "_source.json.tmp").mkdir()
+    REG.describe(d, shifra="ANRM 211-1-140")
+    assert json.loads((d / "_source.json").read_text(encoding="utf-8"))["shifra"]

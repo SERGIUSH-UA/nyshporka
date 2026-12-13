@@ -577,9 +577,12 @@ def describe(case_dir: str | Path, *, shifra: str = "", title: str = "",
     elif private is False:
         out.pop(privacy.FIELD, None)
 
-    tmp = d / (SIDECAR + ".tmp")
-    tmp.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(d / SIDECAR)
+    # 🔴 Не спільний `_source.json.tmp` і не голий `replace`: дві паралельні
+    # `nysh case` (сесія й агент) перетирали tmp одна одній, а на Windows заміна
+    # падала PermissionError, поки паспорт читав в'ювер (рецензія 13.12.2026, B7).
+    from nyshporka.utils.atomic import atomic_write_text
+
+    atomic_write_text(d / SIDECAR, json.dumps(out, ensure_ascii=False, indent=1))
     _passport_changed()
     if any((old or {}).get(k) != out.get(k) for k in _OWNER_FIELDS):
         _owners_touch(d, "nysh case")
