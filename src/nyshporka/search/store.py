@@ -964,10 +964,16 @@ def _bound() -> dict[str, str | None]:
     return _BOUND[1]
 
 
-def _hidden_of(run: str) -> frozenset[str]:
-    """Сховані сторінки прогону плівки (`cases.owners`); не плівка — порожньо."""
+def _hidden_of(run: str, stamp: str) -> frozenset[str]:
+    """Сховані сторінки прогону плівки (`cases.owners`); нічого не сховано — порожньо.
+
+    ⚡ Питаємо власників лише тоді, коли штамп прогону несе частину `|o:`: без
+    неї схованого немає за побудовою (`owners.suffix_of`), а питання на кожен
+    прогін коштувало б саме того, чого масова правка мет не має платити."""
     from nyshporka.cases import owners as OW
 
+    if not OW.o_part(stamp):
+        return frozenset()
     return OW.hidden(run) or frozenset()
 
 
@@ -1182,7 +1188,7 @@ def _settle_fresh(conn: sqlite3.Connection, run: str, stamp: str) -> bool:
     # забрані справами сторінки лишились би в сторі вдруге.
     if (row and stamp and d is not None and row[1] == rules_hash()
             and o_part(str(row[0])) == o_part(stamp)
-            and _text_unchanged(d, int(row[3]), str(row[2]), _hidden_of(run))):
+            and _text_unchanged(d, int(row[3]), str(row[2]), _hidden_of(run, stamp))):
         meta = S.load_meta(run) or {}
         conn.execute(
             "update runs set stamp=?, case_key=?, case_dir=?, model=?, script=?, "
@@ -1300,9 +1306,11 @@ def meta_only_check(conn: sqlite3.Connection) -> Callable[[str], bool]:
     def meta_only(run: str) -> bool:
         row = rows.get(run)
         d = D._run_dir(run) if row else None
-        return bool(row and d is not None
-                    and o_part(row[2]) == o_part(stamp_of(run))
-                    and _text_unchanged(d, row[0], row[1], _hidden_of(run)))
+        if not row or d is None:
+            return False
+        now = stamp_of(run)
+        return (o_part(row[2]) == o_part(now)
+                and _text_unchanged(d, row[0], row[1], _hidden_of(run, now)))
 
     return meta_only
 
@@ -1347,7 +1355,7 @@ def restamp_meta_only(runs: list[str], *, conn: sqlite3.Connection | None = None
                 # Змінились власники кадрів — це зміна тексту в сторі, не мети.
                 continue
             d = D._run_dir(r)
-            if d is None or not _text_unchanged(d, row[2], row[1], _hidden_of(r)):
+            if d is None or not _text_unchanged(d, row[2], row[1], _hidden_of(r, s)):
                 continue
             try:
                 if index_run_if_stale(c, r) is None:
