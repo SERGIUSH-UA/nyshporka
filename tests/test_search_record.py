@@ -358,3 +358,27 @@ def test_unreadable_canon_cards_are_named(space: Path, monkeypatch) -> None:
     problems = []
     assert A._from_canon(None, problems=problems) == []
     assert any("канон не прочитався" in p for p in problems), problems
+
+
+def test_find_ledger_takes_stamps_in_bulk(space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """⚡ Журнал `text find` по корпусу рахує «свіжих у сторі» гуртовими штампами.
+
+    Доти — `stamp_of` на кожен прогін корпусу (три `stat` і питання власникам),
+    уже після пошуку, лише заради числа `in_store`. Гуртовий шлях (`stamps_for`)
+    на великій області — один перелік кореня; тут поріг опущено до одиниці,
+    тож будь-який поштучний виклик видно."""
+    from nyshporka.search import store as ST
+    from nyshporka.search import textops as T
+
+    monkeypatch.setattr(ST, "BULK_RUNS", 1)
+    calls: list[str] = []
+    real = ST.stamp_of
+
+    def counting(run: str) -> str:
+        calls.append(run)
+        return real(run)
+
+    monkeypatch.setattr(ST, "stamp_of", counting)
+    got = T.find("Ковальчук", "")
+    assert got["ledger"]["in_store"] == 2, got["ledger"]["in_store"]
+    assert calls == [], f"поштучні штампи: {calls}"

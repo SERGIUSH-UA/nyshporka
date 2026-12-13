@@ -713,11 +713,15 @@ def coverage(scope: str = "", *, unsearched: bool = False, vyrizky: bool = False
         finally:
             conn.close()
     out: list[dict[str, Any]] = []
+    runs_of = {id(r): (json.loads(r["htr_runs"]) if isinstance(r.get("htr_runs"), str)
+                       else list(r.get("htr_runs") or [])) for r in rows}
+    # ⚡ Штампи — гуртом, одним переліком кореня (`stamps_for`), а не `stamp_of`
+    # на кожен прогін серії: поштучно це три `stat` і питання власникам на прогін.
+    now = ST.stamps_for(sorted({x for rr in runs_of.values() for x in rr})) if known else {}
     for r in rows:
         key = str(r.get("key") or "")
-        raw_runs = r.get("htr_runs") or []
-        runs = json.loads(raw_runs) if isinstance(raw_runs, str) else list(raw_runs)
-        fresh = sum(1 for x in runs if known.get(x) and known[x] == ST.stamp_of(x))
+        runs = runs_of[id(r)]
+        fresh = sum(1 for x in runs if known.get(x) and known[x] == now.get(x))
         searched = TRACE.of(key) if key else []
         item = {"key": key, "shifra": r.get("shifra") or "", "frames": int(r.get("frames") or 0),
                 "decoded": int(r.get("htr_pages_max") or 0), "runs": len(runs),
@@ -1340,7 +1344,11 @@ def _find_one(q: str, scope: str = "", *, thresh: int = 78, limit: int = 40,
                 known = ST.stamps(conn)
             finally:
                 conn.close()
-    fresh = sum(1 for r in rows if known.get(str(r["name"])) == ST.stamp_of(str(r["name"])))
+    # ⚡ Гуртом (`stamps_for`): по корпусу поштучний `stamp_of` — секунди `stat`
+    # і питань власникам ще раз, уже після пошуку, лише заради числа в журналі.
+    names = [str(r["name"]) for r in rows]
+    now = ST.stamps_for(names) if known else {}
+    fresh = sum(1 for n in names if known.get(n) and known[n] == now.get(n))
     total = int(res.get("total") or 0)
     shown = list(res.get("hits") or [])
     # Сторінок із хітами — лише коли показано ВСЕ; інакше число брехало б
