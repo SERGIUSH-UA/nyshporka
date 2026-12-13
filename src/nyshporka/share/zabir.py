@@ -78,8 +78,42 @@ def _ime_bezpechne(imia: str) -> bool:
             and imia.split(".")[0].upper() not in _PRYSTROI)
 
 
-def vzhe_ye(teka: Path, fayly: dict[str, str]) -> bool:
-    return all((teka / n).is_file() and sha256(teka / n) == s for n, s in fayly.items())
+def vzhe_ye(teka: Path, fayly: dict[str, str],
+            memo: dict[tuple[str, int, int], str] | None = None) -> bool:
+    """Усі файли пака вже лежать у теці зі своїм sha256.
+
+    `memo` — хеші, уже пораховані цим викликом `zabraty`, за (ім'я, розмір,
+    mtime_ns): `--stezhyty` питає перелік щокілька хвилин, і сервер, що лишає
+    в ньому забрані паки, змушував щоразу перечитувати всі їхні файли.
+    """
+    for n, s in fayly.items():
+        p = teka / n
+        try:
+            st = p.stat()
+        except OSError:
+            return False
+        key = (n, st.st_size, st.st_mtime_ns)
+        got = memo.get(key) if memo is not None else None
+        if got is None:
+            got = sha256(p)
+            if memo is not None:
+                memo[key] = got
+        if got != s:
+            return False
+    return True
+
+
+def _tymchasove_imia(vid: int, imia: str, fayly: dict[str, str]) -> str:
+    """Ім'я тимчасового архіву — від виклику й пака, а не від місця в переліку.
+
+    🔴 Було `{n:04d}.tar` за індексом у переліку сервера, а `Fetcher` дочитує
+    наявний `.part`. Перелік між колами `--stezhyty` і між запусками зсувається
+    (забрані паки зникають), тож `.part` пака A дочитувався байтами пака B:
+    склеєний архів не збігався з sha256, спроби згорали, і пак облишався.
+    Ім'я від сервера як шлях не береться — лише як вхід хешу.
+    """
+    kliuch = imia or json.dumps(sorted(fayly.items()))
+    return hashlib.sha256(f"{vid}/{kliuch}".encode()).hexdigest()[:24] + ".tar"
 
 
 def rozpakuvaty(arkhiv: Path, teka: Path, fayly: dict[str, str]) -> tuple[int, list[str], list[str]]:
@@ -130,7 +164,11 @@ def _zapysaty_provenans(teka: Path, vid: int, pasport: dict[str, Any],
         bulo = {}
     bulo.update(vyklyk=vid, pasport=pasport, zabrano=datetime.now(UTC).isoformat(timespec="seconds"))
     bulo["fayly"] = {**(bulo.get("fayly") or {}), **fayly}
-    p.write_text(json.dumps(bulo, ensure_ascii=False, indent=1), encoding="utf-8")
+    # Атомарно: обрив посеред запису лишав побитий паспорт, і наступне
+    # забирання починало його з порожнього — походження вже забраного зникало.
+    from nyshporka.utils.atomic import atomic_write_text
+
+    atomic_write_text(p, json.dumps(bulo, ensure_ascii=False, indent=1))
 
 
 def _zbii(exc: Exception) -> bool:
@@ -150,6 +188,7 @@ def zabraty(vid: int, teka: Path, *, base: str = "", stezhyty: bool = False,
     kachalka = Fetcher(headers={"User-Agent": app_ua()}, attempts=3, retry_429=True)
     tymchasova = teka / ".zabir"
     nevdachi: dict[str, int] = {}
+    pamiat: dict[tuple[str, int, int], str] = {}
     zboiv = 0
     while True:
         try:
@@ -188,7 +227,7 @@ def zabraty(vid: int, teka: Path, *, base: str = "", stezhyty: bool = False,
         zvit["pakiv"] = len(rez.get("paky") or [])
         zvit["chekaie_paky"] = int(rez.get("chekaie_paky") or 0)
         ne_zbihlos: list[str] = []
-        for n, paka in enumerate(rez.get("paky") or []):
+        for paka in rez.get("paky") or []:
             imia = str(paka.get("imia") or "")
             fayly = {str(k): str(s) for k, s in (paka.get("fayly") or {}).items()
                      if _ime_bezpechne(str(k))}
@@ -197,13 +236,12 @@ def zabraty(vid: int, teka: Path, *, base: str = "", stezhyty: bool = False,
             if nevdachi.get(imia, 0) >= SPROB_ARKHIVU:
                 ne_zbihlos += list(fayly)  # той самий архів не збігся кілька разів поспіль — облишити
                 continue
-            if not vzhe_ye(teka, fayly):
+            if not vzhe_ye(teka, fayly, pamiat):
                 if not paka.get("url"):
                     ne_zbihlos += list(fayly)
                     continue
                 tymchasova.mkdir(parents=True, exist_ok=True)
-                # ім'я тимчасового файла — своє: ім'я архіву від сервера могло б вивести за теку
-                arkhiv = tymchasova / f"{n:04d}.tar"
+                arkhiv = tymchasova / _tymchasove_imia(vid, imia, fayly)
                 log(f"архів {imia}: {len(fayly)} файлів")
                 _skachaty(kachalka, vid, base, paka, arkhiv)
                 try:

@@ -330,3 +330,41 @@ def test_ranishe_zabrane_povtorno_ne_pomylka(monkeypatch: pytest.MonkeyPatch, tm
     pul = Pul(monkeypatch, tmp_path, [("hotovo", [], 0)])
     pul.stan_rez = {"state": "done", "ended": "collected", "fetched": 6, "collected": True}
     assert O.call("share.zabraty", {"vyklyk": 7, "do": str(tmp_path / "s")}).ok
+
+
+def test_tymchasovyi_arkhiv_nazvanyi_za_pakom_a_ne_za_mistsem(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """🔴 Ім'я `{n:04d}.tar` за індексом у переліку: перелік зсувається, а
+    `Fetcher` дочитує наявний `.part` — пак A дочитувався байтами пака B."""
+    pul = Pul(monkeypatch, tmp_path, [])
+    a = pul.paka("c0-b000", {"0001.jpg": b"a" * 30})
+    b = pul.paka("c0-b001", {"0002.jpg": b"b" * 30})
+    pul.kroky = [("hotovo", [a, b], 0)]
+    teka = tmp_path / "sprava"
+    zabir.zabraty(7, teka)
+    pershi = {u: d.name for u, d in zip(pul.skachano, pul.kudy, strict=True)}
+
+    # той самий пак B, але вже першим у переліку (A забрали з іншої машини)
+    (teka / "0002.jpg").unlink()
+    pul.skachano.clear()
+    pul.kudy.clear()
+    pul.kroky = [("hotovo", [b], 0)]
+    zabir.zabraty(7, teka)
+    assert pul.kudy[0].name == pershi[b["url"]], "ім'я не залежить від місця в переліку"
+    assert pershi[a["url"]] != pershi[b["url"]]
+
+
+def test_vzhe_ye_ne_perechytuie_toi_samyi_fail(tmp_path: Path,
+                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "0001.jpg").write_bytes(b"a" * 30)
+    fayly = {"0001.jpg": _sha(b"a" * 30)}
+    lichba: list[Path] = []
+    real = zabir.sha256
+    monkeypatch.setattr(zabir, "sha256", lambda p: lichba.append(p) or real(p))
+    pamiat: dict[tuple[str, int, int], str] = {}
+    assert zabir.vzhe_ye(tmp_path, fayly, pamiat)
+    assert zabir.vzhe_ye(tmp_path, fayly, pamiat)
+    assert len(lichba) == 1
+    (tmp_path / "0001.jpg").write_bytes(b"b" * 31)      # змінився — рахувати знову
+    assert not zabir.vzhe_ye(tmp_path, fayly, pamiat)
+    assert len(lichba) == 2
