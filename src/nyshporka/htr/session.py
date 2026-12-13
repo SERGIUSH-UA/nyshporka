@@ -163,7 +163,8 @@ def read_case(plan: Any, *, case_key: str = "", workers: int = 1, device: str = 
             trees.append(contain(int(proc.pid)))
             # ⚠ Реєструємо ДОЧІРНІЙ pid, а не свій: помирає першим саме він, і
             # по ньому ж видно, чи робота ще йде.
-            R.register(proc.pid, case=plan.case_dir.name, case_key=case_key,
+            R.register(proc.pid, case=plan.case_dir.name, case_dir=plan.case_dir,
+                       case_key=case_key,
                        shard=shard or (f"{k + 1}/{len(cmds)}" if len(cmds) > 1 else ""))
             threading.Thread(target=_pump, args=(k, proc, lines), daemon=True).start()
 

@@ -289,3 +289,52 @@ def test_a_richer_build_still_replaces_the_year(ws: Any) -> None:
     (y,) = PE.assemble("KOLSELO_PYR")
     assert not y.kept and y.complete
     assert (run / "0001.txt").read_text(encoding="utf-8") != "старе\n"
+
+
+def test_a_failed_swap_puts_the_old_year_back(ws: Any, monkeypatch) -> None:
+    """🔴 Підміна теки року йшла двома `os.replace` без відкату: друга заміна, що
+    впала (антивірус тримає щойно записаний файл), лишала рік без теки — лише в
+    `.old`, і наступна збірка першим кроком зносила саме його."""
+    import os
+
+    from nyshporka import print_edition as PE
+    from nyshporka.cloud import printed as PR
+
+    _read_issue(PR.out_root(), "kolselo_pyr_1936-01-06_3", 2)
+    PE.adopt("KOLSELO_PYR")
+    run = PE.run_dir_for("KOLSELO_PYR", 1936)
+    run.mkdir(parents=True)
+    (run / "0001.txt").write_text("старе\n", encoding="utf-8")
+    real = os.replace
+
+    def busy(src, dst):
+        if str(src).endswith(".tmp"):
+            raise PermissionError("файл тримає антивірус")
+        return real(src, dst)
+
+    monkeypatch.setattr(PE.os, "replace", busy)
+    monkeypatch.setattr(PE, "_DIR_REPLACE_PAUSE", 0.0)
+    with pytest.raises(PermissionError):
+        PE.assemble("KOLSELO_PYR")
+    assert (run / "0001.txt").read_text(encoding="utf-8") == "старе\n", "старий рік не повернуто"
+    monkeypatch.setattr(PE.os, "replace", real)
+    (y,) = PE.assemble("KOLSELO_PYR")
+    assert y.complete and (run / "0001.txt").read_text(encoding="utf-8") != "старе\n"
+
+
+def test_a_year_left_only_in_old_is_recovered_not_deleted(ws: Any) -> None:
+    """Лишок обірваної підміни старою версією (теки року немає, є `.old`) наступна
+    збірка повертає на місце, а не зносить."""
+    from nyshporka import print_edition as PE
+    from nyshporka.cloud import printed as PR
+
+    _read_issue(PR.out_root(), "kolselo_pyr_1936-01-06_3", 2)
+    PE.adopt("KOLSELO_PYR")
+    run = PE.run_dir_for("KOLSELO_PYR", 1936)
+    old = run.with_name(run.name + ".old")
+    old.mkdir(parents=True)
+    for k in range(1, 6):    # багатший за збірку з номерів: його й треба лишити
+        (old / f"{k:04d}.txt").write_text(f"з пулу {k}\n", encoding="utf-8")
+    (y,) = PE.assemble("KOLSELO_PYR")
+    assert y.kept == 5
+    assert (run / "0005.txt").read_text(encoding="utf-8") == "з пулу 5\n"

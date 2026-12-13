@@ -123,3 +123,53 @@ def test_daemon_passes_resolved_case_key_to_the_runner() -> None:
         "у команду раннера йде не вирахувана змінна `case_key`")
     assert 'payload.get("case_key") or ""))' not in src, (
         "payload перечитується вдруге — шифра з опису теки губиться")
+
+
+def test_single_process_resume_keeps_fields_stamped_after_the_run() -> None:
+    """🔴 Дочитування БЕЗ шардів (типове, на CPU — єдине) не знімає дописаного.
+
+    Доти одиночний резюм переносив зі старої мети лише `pages`/`failed`/
+    `started`, а решту писав із білого списку процесу: `case_key` з ремонту,
+    `project`, `case_dir_cloud`, `shared`, `case_dir_was` зникали, і прогін
+    знову ставав нічиїм. Шардова перезбірка їх переносила — шляхи розходились.
+    """
+    old = {"version": 1, "case_dir": "/old/frames", "case_key": "DAVO/885/1",
+           "project": "proekt-a", "case_dir_cloud": "/tmp/htrcase/pages_dl",
+           "shared": {"pool": "abc"}, "case_dir_was": "D:/old",
+           "merge_split_lines": {"gap": 1}, "stages_total": {"ocr": 9.0},
+           "pages": {"0001.jpg": {"lines": 5}}, "failed": ["0002.jpg"],
+           "started": "2026-08-13T12:10:31", "done": True,
+           "missing": ["0042"]}
+    meta = {"version": 1, "case_dir": "/new/frames", "case_key": "",
+            "model": "pysar_cyr_v32.pt", "merge_split_lines": None,
+            "started": "2026-12-13T10:00:00", "done": False, "failed": [],
+            "pages": {}}
+
+    got = R.resume_single_meta(meta, old)
+
+    assert got["case_key"] == "DAVO/885/1"
+    for k in ("project", "case_dir_cloud", "shared", "case_dir_was"):
+        assert got[k] == old[k], k
+    assert got["pages"] == old["pages"] and got["failed"] == old["failed"]
+    assert got["started"] == old["started"]
+    # своє процес лишає своїм: шлях кадрів, конфіг злиття, стан
+    assert got["case_dir"] == "/new/frames"
+    assert got["merge_split_lines"] is None
+    assert got["done"] is False
+    # зріз моменту й заміри попереднього запуску не переносяться
+    assert "missing" not in got and "stages_total" not in got
+
+
+def test_single_process_resume_lets_the_process_override_the_key() -> None:
+    """Непорожній `--case-key` цього запуску сильніший за старий у меті."""
+    got = R.resume_single_meta({"case_key": "DAVO/678/64", "pages": {}},
+                               {"case_key": "DAVO/678/4", "pages": {}})
+    assert got["case_key"] == "DAVO/678/64"
+
+
+def test_the_runner_resumes_through_resume_single_meta() -> None:
+    """Перенос перевірено вище на самій функції; тут — що `main` раннера йде через
+    неї. Гілка живе під рушіями, яких у тестах немає, тож перевіряємо текстом."""
+    src = SRC.read_text(encoding="utf-8")
+    assert "resume_single_meta(meta, old_meta)" in src, (
+        "одиночний резюм знову пише мету з білого списку процесу")

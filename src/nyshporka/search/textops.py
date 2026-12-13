@@ -713,11 +713,15 @@ def coverage(scope: str = "", *, unsearched: bool = False, vyrizky: bool = False
         finally:
             conn.close()
     out: list[dict[str, Any]] = []
+    runs_of = {id(r): (json.loads(r["htr_runs"]) if isinstance(r.get("htr_runs"), str)
+                       else list(r.get("htr_runs") or [])) for r in rows}
+    # ⚡ Штампи — гуртом, одним переліком кореня (`stamps_for`), а не `stamp_of`
+    # на кожен прогін серії: поштучно це три `stat` і питання власникам на прогін.
+    now = ST.stamps_for(sorted({x for rr in runs_of.values() for x in rr})) if known else {}
     for r in rows:
         key = str(r.get("key") or "")
-        raw_runs = r.get("htr_runs") or []
-        runs = json.loads(raw_runs) if isinstance(raw_runs, str) else list(raw_runs)
-        fresh = sum(1 for x in runs if known.get(x) and known[x] == ST.stamp_of(x))
+        runs = runs_of[id(r)]
+        fresh = sum(1 for x in runs if known.get(x) and known[x] == now.get(x))
         searched = TRACE.of(key) if key else []
         item = {"key": key, "shifra": r.get("shifra") or "", "frames": int(r.get("frames") or 0),
                 "decoded": int(r.get("htr_pages_max") or 0), "runs": len(runs),
@@ -856,6 +860,9 @@ _NOT_FAMILY = ("запит не про жоден рід із профілів �
 #: Порада до `_NOT_FAMILY` — окремо: агентові й терміналу вона потрібна, а людині
 #: в консолі показувати команду, яку нема куди набрати, не можна.
 _NOT_FAMILY_FIX = "назвати рід явно: `--family <профіль>`, перелік: `nysh profile`"
+#: Чому канали роду не ганяли, коли рід не впізнано через побитий файл профілів.
+_PROFILE_BROKEN = "файл профілів не читається — написання й люди роду не підставлені"
+_PROFILE_BROKEN_FIX = "виправити файл профілів: `nysh profile` покаже, де помилка"
 
 
 def _query_is_profile(q: str, fam: Any = None) -> bool:
@@ -1311,6 +1318,12 @@ def _find_one(q: str, scope: str = "", *, thresh: int = 78, limit: int = 40,
         return {"error": str(res["error"])}
     anchor: dict[str, Any] = res.get("anchor") or {"on": False}
     record: dict[str, Any] = res.get("record") or {"on": False}
+    # 🔴 Побитий файл профілів інакше читався б як «запит не про рід»: пошук ішов
+    # одним набраним словом, а журнал казав, що так і треба.
+    # Пошук питає профіль лише для запиту «про рід», тож причину питаємо й тут.
+    profile_broken = str(res.get("profile_broken") or "") or PROF.config_problem()
+    not_family = _PROFILE_BROKEN if profile_broken and not family else _NOT_FAMILY
+    canon_problems = [str(x) for x in anchor.get("canon_problems") or []]
     key = str(res.get("scope_key") or sc.get("key") or "")
     rows: list[dict[str, Any]] = list(sc["rows"])
     voices = sorted({str(x) for r in rows for x in (r.get("engine_ids") or [])})
@@ -1331,7 +1344,11 @@ def _find_one(q: str, scope: str = "", *, thresh: int = 78, limit: int = 40,
                 known = ST.stamps(conn)
             finally:
                 conn.close()
-    fresh = sum(1 for r in rows if known.get(str(r["name"])) == ST.stamp_of(str(r["name"])))
+    # ⚡ Гуртом (`stamps_for`): по корпусу поштучний `stamp_of` — секунди `stat`
+    # і питань власникам ще раз, уже після пошуку, лише заради числа в журналі.
+    names = [str(r["name"]) for r in rows]
+    now = ST.stamps_for(names) if known else {}
+    fresh = sum(1 for n in names if known.get(n) and known[n] == now.get(n))
     total = int(res.get("total") or 0)
     shown = list(res.get("hits") or [])
     # Сторінок із хітами — лише коли показано ВСЕ; інакше число брехало б
@@ -1352,9 +1369,14 @@ def _find_one(q: str, scope: str = "", *, thresh: int = 78, limit: int = 40,
         {"id": "anchor", "label": "якорі: ім'я + по батькові роду у вікні років",
          "ran": bool(anchor.get("on")) and bool(anchor.get("given")) and bool(anchor.get("patronymic")),
          "hits": int(anchor.get("total") or 0),
+         "canon_problems": canon_problems,
          "why": ("лише в межах однієї справи: вікно якорів береться з її років" if not in_case
-                 else _NOT_FAMILY if not about_profile
-                 else ("у профілі й каноні немає пари ім'я + по батькові у вікні "
+                 else not_family if not about_profile
+                 else ("канон прочитано не весь: " + "; ".join(canon_problems[:3])
+                       + (f" і ще {len(canon_problems) - 3}" if len(canon_problems) > 3 else "")
+                       if anchor.get("on") and canon_problems
+                       and not (anchor.get("given") and anchor.get("patronymic"))
+                       else "у профілі й каноні немає пари ім'я + по батькові у вікні "
                        f"{anchor.get('years') or 'справи'}" if anchor.get("on") else ""))},
         {"id": "record",
          "label": "запис: ознаки родини в межах одного запису, через усі колонки",
@@ -1364,7 +1386,7 @@ def _find_one(q: str, scope: str = "", *, thresh: int = 78, limit: int = 40,
          "common": list(record.get("common") or []),
          "sources": _sign_sources(record),
          "why": ("лише в межах однієї справи: ознаки людей звужуються її роками"
-                 if not in_case else _NOT_FAMILY if not about_profile and not with_terms
+                 if not in_case else not_family if not about_profile and not with_terms
                  else ("менше двох ознак у вікні "
                        f"{record.get('years') or 'справи'}: "
                        + ("додайте ще слово `--with` (ім'я чи прізвище поруч)"
@@ -1381,6 +1403,8 @@ def _find_one(q: str, scope: str = "", *, thresh: int = 78, limit: int = 40,
         why = str(ch.get("why") or "")
         if why == _NOT_FAMILY:
             ch["fix"] = _NOT_FAMILY_FIX
+        elif why == _PROFILE_BROKEN:
+            ch["fix"] = _PROFILE_BROKEN_FIX
         elif why.startswith("лише в межах однієї справи"):
             ch["fix"] = "назвати справу: `--case <справа>`"
     selfcheck: dict[str, Any] | None = None
@@ -1430,7 +1454,7 @@ def _find_one(q: str, scope: str = "", *, thresh: int = 78, limit: int = 40,
               "unindexed": int(res.get("unindexed") or 0), "voices": voices,
               "scripts": scripts, "backend": res.get("backend"),
               "cache": res.get("cache"), "rules_stale": bool(res.get("rules_stale")),
-              "short_stems": short,
+              "short_stems": short, "profile_broken": profile_broken,
               "pages_scoped": res.get("pages"), "channels": channels,
               "searched_before": TRACE.of(key) if key else []}
     if one_run:

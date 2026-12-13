@@ -86,6 +86,9 @@ class Keys:
     people: int = 0
     #: Вікно, під яке звужували; порожнє — років справи не знайшли.
     years: tuple[int, int] | None = None
+    #: Що з канону не прочиталось: картки, пропущені як побиті, або збій
+    #: читання канону цілком. Порожньо — канон прочитано весь (або його немає).
+    canon_problems: tuple[str, ...] = ()
 
     @property
     def empty(self) -> bool:
@@ -95,7 +98,8 @@ class Keys:
 EMPTY = Keys()
 
 
-def people(prof: Any = None, *, surnames: tuple[str, ...] | None = None) -> list[Person]:
+def people(prof: Any = None, *, surnames: tuple[str, ...] | None = None,
+           problems: list[str] | None = None) -> list[Person]:
     """Люди роду з профілю простору, доповнені каноном, якщо він є.
 
     🔴 Профіль головний, і це не смак. Пакет сам про себе каже, що для
@@ -114,6 +118,8 @@ def people(prof: Any = None, *, surnames: tuple[str, ...] | None = None) -> list
     `surnames` — прізвища запиту (нормалізовані), коли профілю в запиту немає:
     тоді профіль не підставляється (його `kin` — чужі люди), а канон
     відбирається за цими прізвищами.
+
+    `problems` — куди дописати, що з канону не прочиталось (див. `_from_canon`).
     """
     if prof is None and surnames is None:
         try:
@@ -134,7 +140,8 @@ def people(prof: Any = None, *, surnames: tuple[str, ...] | None = None) -> list
         want = ()
     else:
         want = tuple(surnames or ()) or _family_keys(prof)
-    canon = _from_canon(prof, surnames=surnames) if surnames else _from_canon(prof)
+    canon = (_from_canon(prof, surnames=surnames, problems=problems) if surnames
+             else _from_canon(prof, problems=problems))
     if want:
         canon = [p for p in canon if _carries_any(p, want)]
     for p in canon:
@@ -175,7 +182,8 @@ def _from_profile(prof: Any) -> list[Person]:
     return out
 
 
-def _from_canon(prof: Any = None, *, surnames: tuple[str, ...] = ()) -> list[Person]:
+def _from_canon(prof: Any = None, *, surnames: tuple[str, ...] = (),
+                problems: list[str] | None = None) -> list[Person]:
     """Особи канону, якщо він у цьому просторі є. Немає — порожньо, не помилка.
 
     🔴 Береться КОЖНА форма імені картки, а не перша. Картка веде «Юрій»
@@ -192,7 +200,13 @@ def _from_canon(prof: Any = None, *, surnames: tuple[str, ...] = ()) -> list[Per
 
     `surnames` — прізвища запиту, що доповнюють «прізвище роду» там, де
     профілю в запиту немає.
+
+    🔴 Що не прочиталось, дописується в `problems`: побита картка (її пропущено)
+    або збій читання канону цілком. Доти обидва випадки давали порожньо мовчки, і
+    канал якорів пояснював нуль тим, що «в каноні немає пари ім'я + по батькові».
     """
+    from nyshporka.core.workspace import NoProjectError
+
     try:
         from nyshporka.core.workspace import workspace
         from nyshporka.storage.files import read_person
@@ -211,12 +225,18 @@ def _from_canon(prof: Any = None, *, surnames: tuple[str, ...] = ()) -> list[Per
             # двічі тут і раз у самоперевірці, 2.3 с із 21 (профіль 21.10.2026).
             person = _person(path, read_person)
             if person is None:
+                if problems is not None:
+                    problems.append(f"картка {path.name} не читається")
                 continue
             got = _canon_person(person, subs, fam)
             if got is not None:
                 out.append(got)
         return out
-    except Exception:
+    except NoProjectError:
+        return []                # простору з каноном немає — це не збій
+    except Exception as exc:
+        if problems is not None:
+            problems.append(f"канон не прочитався: {type(exc).__name__}: {exc}")
         return []
 
 
@@ -363,7 +383,8 @@ def keys(y1: int | None = None, y2: int | None = None, *,
     ⚠ Років справи може не бути. Тоді звужувати нема чим, і беруться всі — але
     це стан «не знаємо», а не «підходять усі», і він теж їде у відповідь.
     """
-    folk = people(prof)
+    problems: list[str] = []
+    folk = people(prof, problems=problems)
     given: set[str] = set()
     patr: set[str] = set()
     undated = 0
@@ -382,7 +403,8 @@ def keys(y1: int | None = None, y2: int | None = None, *,
             patr.add(pt)
     win = (y1, y2) if y1 is not None and y2 is not None else None
     return Keys(given=tuple(sorted(given)), patronymic=tuple(sorted(patr)),
-                undated=undated, people=len(folk), years=win)
+                undated=undated, people=len(folk), years=win,
+                canon_problems=tuple(problems))
 
 
 def _alive(p: Person, y1: int | None, y2: int | None) -> bool:

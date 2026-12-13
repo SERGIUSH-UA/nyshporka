@@ -298,9 +298,11 @@ def _ensure_schema(conn: sqlite3.Connection, *, migrate: bool = False) -> None:
     elif int(row[0]) != SCHEMA:
         # Розкладка інша — перебудова цілком. Індекси попередньої схеми не
         # мають нічого, що варто рятувати: усе відтворюється з прогонів.
+        # 🔴 `sweeps` — теж: його ключ — `runs.id`, а id нової збірки почнуться з
+        # одиниці, тож рядки кешу старої схеми лягли б на чужі прогони.
         conn.executescript("drop table if exists fts; drop table if exists lines;"
                            "drop table if exists pages; drop table if exists runs;"
-                           "delete from meta;")
+                           "drop table if exists sweeps; delete from meta;")
         conn.executescript(_DDL)
         conn.execute("insert into meta(key,value) values('schema',?)", (str(SCHEMA),))
         conn.commit()
@@ -539,8 +541,24 @@ def _norm(s: str) -> str:
     return S._norm(s)
 
 
+def _box4(b: Any) -> list[int] | None:
+    """Рамка рядка `[x0, y0, x1, y1]` або `None`, коли рамки в рядка немає.
+
+    🔴 Схема геометрії раннера прямо дозволяє `null` на місці рамки (рядок без
+    межі й базової лінії, `runner._line_crops`). Доти тут стояло
+    `int(v) for v in b[:4]` для кожної, і одна така рамка давала `TypeError`,
+    який обривав увесь `text index` і доіндексацію в пошуку.
+    """
+    if not isinstance(b, (list, tuple)) or len(b) < 4:
+        return None
+    try:
+        return [int(v) for v in b[:4]]
+    except (TypeError, ValueError):
+        return None
+
+
 def _geometry_for(run_dir: Path, run: str, stem: str, nlines: int,
-                  meta: dict[str, Any] | None = None) -> list[list[int]] | None:
+                  meta: dict[str, Any] | None = None) -> list[list[int] | None] | None:
     """Рамки рядків сторінки: свої, а як їх немає — з прогону-побратима.
 
     🔴 Голос Дяка не пише `.lines.json` — він читає ті самі рядки тією самою
@@ -564,7 +582,9 @@ def _geometry_for(run_dir: Path, run: str, stem: str, nlines: int,
             continue
         boxes = data.get("boxes") or []
         if boxes and len(boxes) == nlines:
-            return [[int(v) for v in b[:4]] for b in boxes]
+            got = [_box4(b) for b in boxes]
+            # Жодної цілої рамки — геометрії немає, а не «є, але порожня».
+            return got if any(b is not None for b in got) else None
     return None
 
 
@@ -944,7 +964,21 @@ def _bound() -> dict[str, str | None]:
     return _BOUND[1]
 
 
-def _text_unchanged(d: Path, pages: int, indexed_at: str) -> bool:
+def _hidden_of(run: str, stamp: str) -> frozenset[str]:
+    """Сховані сторінки прогону плівки (`cases.owners`); нічого не сховано — порожньо.
+
+    ⚡ Питаємо власників лише тоді, коли штамп прогону несе частину `|o:`: без
+    неї схованого немає за побудовою (`owners.suffix_of`), а питання на кожен
+    прогін коштувало б саме того, чого масова правка мет не має платити."""
+    from nyshporka.cases import owners as OW
+
+    if not OW.o_part(stamp):
+        return frozenset()
+    return OW.hidden(run) or frozenset()
+
+
+def _text_unchanged(d: Path, pages: int, indexed_at: str,
+                    hidden: frozenset[str] = frozenset()) -> bool:
     """Чи текст прогону той самий, що ліг у стор, — хоч штамп мети й інший.
 
     🔴 Штамп — час і розмір `_htr_meta.json` та теки, а мету переписує багато
@@ -956,6 +990,12 @@ def _text_unchanged(d: Path, pages: int, indexed_at: str) -> bool:
     скільки `.txt` і чи жоден файл прогону (крім мети) не новіший за збірку.
     Час — файлової системи цієї машини, а не годинника в меті: прогін із хмари
     приходить із часом машини, що його читала.
+
+    `hidden` — сховані сторінки прогону плівки: у стор вони не лягають (`_run_head`),
+    тож і рахуватись проти `pages` не мусять. 🔴 Доти лічились усі `.txt`, і прогін
+    плівки зі схованими сторінками не проходив як «змінилась лише мета» НІКОЛИ:
+    кожна позначка проєкту чи перенесення кадрів давали повне перечитування, а
+    регекс до того бачив його поза стором.
     """
     try:
         # Мікросекунди (з 0.37) відкидаються: секунда вниз — помилка в обережний бік.
@@ -973,7 +1013,7 @@ def _text_unchanged(d: Path, pages: int, indexed_at: str) -> bool:
                 # і прогін переіндексується. Помилка лише в обережний бік.
                 if e.stat().st_mtime >= since:
                     return False
-                if name.endswith(".txt"):
+                if name.endswith(".txt") and name[:-4] not in hidden:
                     n += 1
     except OSError:
         return False
@@ -1148,7 +1188,7 @@ def _settle_fresh(conn: sqlite3.Connection, run: str, stamp: str) -> bool:
     # забрані справами сторінки лишились би в сторі вдруге.
     if (row and stamp and d is not None and row[1] == rules_hash()
             and o_part(str(row[0])) == o_part(stamp)
-            and _text_unchanged(d, int(row[3]), str(row[2]))):
+            and _text_unchanged(d, int(row[3]), str(row[2]), _hidden_of(run, stamp))):
         meta = S.load_meta(run) or {}
         conn.execute(
             "update runs set stamp=?, case_key=?, case_dir=?, model=?, script=?, "
@@ -1266,9 +1306,11 @@ def meta_only_check(conn: sqlite3.Connection) -> Callable[[str], bool]:
     def meta_only(run: str) -> bool:
         row = rows.get(run)
         d = D._run_dir(run) if row else None
-        return bool(row and d is not None
-                    and o_part(row[2]) == o_part(stamp_of(run))
-                    and _text_unchanged(d, row[0], row[1]))
+        if not row or d is None:
+            return False
+        now = stamp_of(run)
+        return (o_part(row[2]) == o_part(now)
+                and _text_unchanged(d, row[0], row[1], _hidden_of(run, now)))
 
     return meta_only
 
@@ -1313,7 +1355,7 @@ def restamp_meta_only(runs: list[str], *, conn: sqlite3.Connection | None = None
                 # Змінились власники кадрів — це зміна тексту в сторі, не мети.
                 continue
             d = D._run_dir(r)
-            if d is None or not _text_unchanged(d, row[2], row[1]):
+            if d is None or not _text_unchanged(d, row[2], row[1], _hidden_of(r, s)):
                 continue
             try:
                 if index_run_if_stale(c, r) is None:
@@ -2667,6 +2709,7 @@ def _block_job(stems: list[str], block: list[int], thresh: int
 
 def _sweep_parallel(conn: sqlite3.Connection, stems: list[str], blocks: list[list[int]],
                     thresh: int, key: str, workers: int, *,
+                    marks: dict[int, str],
                     progress: Callable[[int, int, str], None] | None = None,
                     cancel: Callable[[], bool] | None = None,
                     ) -> tuple[list[dict[int, list[SweepRow]] | None], bool]:
@@ -2702,18 +2745,45 @@ def _sweep_parallel(conn: sqlite3.Connection, stems: list[str], blocks: list[lis
                 if progress:
                     progress(done_n, len(blocks), PHASE_SWEEP)
                 if got is not None:
-                    _sweep_put(conn, key, got)
+                    _sweep_put(conn, key, got, marks)
     finally:
         ex.shutdown(wait=True, cancel_futures=True)
     return out, cancelled
 
 
-def _sweep_put(conn: sqlite3.Connection, key: str, got: dict[int, list[SweepRow]]) -> bool:
-    """Покласти результати блока в кеш; замок іншої сесії — просто без кешу."""
+def _index_marks(conn: sqlite3.Connection, run_ids: list[int]) -> dict[int, str]:
+    """`runs.id` → `indexed_at`: позначка збірки, під якою прогін зараз у сторі."""
+    out: dict[int, str] = {}
+    for i in range(0, len(run_ids), 500):
+        chunk = run_ids[i:i + 500]
+        marks = ",".join("?" * len(chunk))
+        for rid, at in conn.execute(
+                f"select id, coalesce(indexed_at,'') from runs where id in ({marks})", chunk):
+            out[int(rid)] = str(at)
+    return out
+
+
+def _sweep_put(conn: sqlite3.Connection, key: str, got: dict[int, list[SweepRow]],
+               marks: dict[int, str]) -> bool:
+    """Покласти результати блока в кеш; замок іншої сесії — просто без кешу.
+
+    🔴 Кешується лише прогін, який і досі в сторі під тією самою збіркою, що була
+    на початку свіпу (`marks`). Ключ кешу — `runs.id`, а SQLite видає звільнений
+    найбільший id повторно: прогін, перебудований іншою сесією, поки цей свіп
+    рахував, отримував той самий id, і результат СТАРОГО тексту лягав у кеш
+    нового — назавжди, до наступної перебудови. Перевірка й запис — в одній
+    транзакції: збірка, що встигла між ними, зірве запис, а не проскочить.
+    """
+    if not got:
+        return True
     try:
         conn.execute("begin")
-        conn.executemany("insert or replace into sweeps(run_id, key, body) values(?,?,?)",
-                         [(rid, key, _pack(rows)) for rid, rows in got.items()])
+        now = _index_marks(conn, list(got))
+        rows = [(rid, key, _pack(lst)) for rid, lst in got.items()
+                if rid in marks and now.get(rid) == marks[rid]]
+        if rows:
+            conn.executemany("insert or replace into sweeps(run_id, key, body) values(?,?,?)",
+                             rows)
         conn.commit()
         return True
     except sqlite3.OperationalError:
@@ -2800,6 +2870,8 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
                     "computed": 0, "rules_stale": rstale}
         key = _sweep_key(stems, thresh)
         run_ids = list(ids.values())
+        # Позначка збірки кожного прогону ДО свіпу: кеш пишеться лише під неї.
+        built = _index_marks(conn, run_ids)
         cached: dict[int, bytes | None] = {}
         with contextlib.suppress(sqlite3.OperationalError):
             for i in range(0, len(run_ids), 500):
@@ -2832,6 +2904,7 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
         if fast_runs:
             try:
                 got_fast = _sweep_fast_cached(conn, stems, fast_runs, thresh, key,
+                                              built=built,
                                               whole=len(fast_runs) == _runs_total(conn),
                                               progress=progress, cancel=cancel)
             except _FastCancelled:
@@ -2867,6 +2940,7 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
         workers = sweep_workers(len(blocks))
         if workers > 1:
             outs, cancelled = _sweep_parallel(conn, stems, blocks, thresh, key, workers,
+                                              marks=built,
                                               progress=progress, cancel=cancel)
             for got in outs:
                 if got is None:
@@ -2889,7 +2963,7 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
                 break
             for lst in got.values():
                 rows.extend(lst)
-            _sweep_put(conn, key, got)
+            _sweep_put(conn, key, got, built)
         if fast_runs and not fast_rows and not cancelled:
             # 🔴 Нуль не друкується на передфільтрі: швидкий канал губить частину
             # смуги 90–94, тож «немає» по області підтверджує свіп триграмами.
@@ -2905,7 +2979,7 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
                     break
                 for lst in got.values():
                     rows.extend(lst)
-                _sweep_put(conn, key, got)
+                _sweep_put(conn, key, got, built)
             fast_runs = []
         pages = _pages_for(conn, {r[0] for r in rows}, set(run_ids))
         for pid, no, norm, score, stem in rows:
@@ -3059,7 +3133,7 @@ class _FastCancelled(Exception):
 
 
 def _sweep_fast_cached(conn: sqlite3.Connection, stems: list[str], run_ids: list[int],
-                       thresh: int, key: str, *, whole: bool,
+                       thresh: int, key: str, *, whole: bool, built: dict[int, str],
                        progress: Callable[[int, int, str], None] | None = None,
                        cancel: Callable[[], bool] | None = None,
                        ) -> dict[int, list[SweepRow]]:
@@ -3081,7 +3155,7 @@ def _sweep_fast_cached(conn: sqlite3.Connection, stems: list[str], run_ids: list
     if todo:
         got = _sweep_fast(conn, stems, todo, thresh, whole=whole and not out,
                           progress=progress, cancel=cancel)
-        _sweep_put(conn, fkey, got)
+        _sweep_put(conn, fkey, got, built)
         out.update(got)
     return out
 
@@ -4037,6 +4111,20 @@ def grep(pattern: str, runs: list[str], *, ignore_case: bool = True,
     conn = connect(readonly=True)
     try:
         ids = _run_ids(conn, runs, fresh_only=True, stamps=fresh)
+        if not ids:
+            # 🔴 Жодного свіжого прогону в області — шукати нема де. Доти порожній
+            # перелік доходив до FTS як «без обмеження» (`_fts_rows`: [] = увесь
+            # стор), і регекс по справі, яку ще не внесли в стор, прочісував
+            # УВЕСЬ корпус, а на нулі — ще й удруге (`literal_pages`), щоб
+            # зрештою відкинути все чуже. Відповідь та сама — нуль у нуль
+            # сторінок, і `unindexed` каже, чому.
+            return {"hits": [], "total": 0, "runs": 0, "runs_asked": len(runs),
+                    "unindexed": len(runs), "pages": 0, "pages_scanned": 0,
+                    "prefiltered": False, "literals": literals_of(pattern) or [],
+                    "literal_pages": None, "offset": offset, "cursor": cursor,
+                    "returned": 0, "total_at_least": 0, "more": False,
+                    "next_offset": None, "next_cursor": None, "stopped_early": False,
+                    "interrupted": False, "runs_scanned": 0, "stopped_at": None}
         by_id = {v: k for k, v in ids.items()}
         run_list = list(ids.values())
         run_set = set(run_list)

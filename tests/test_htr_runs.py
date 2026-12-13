@@ -167,3 +167,64 @@ def test_parallel_shards_neither_crash_nor_lose_each_other(space) -> None:
         got.append(json.loads(out.strip().splitlines()[-1]))
     assert [g["n_errors"] for g in got] == [0, 0, 0], [g["errors"] for g in got]
     assert [g["lost"] for g in got] == [0, 0, 0]
+
+
+def test_same_folder_name_in_two_archives_is_two_cases(space) -> None:
+    """🔴 Ім'я теки неунікальне: `spr-145` двох архівів — дві справи (саме тому
+    `htr.runname` дописує архів до імені прогону). Реєстр живих розрізняв їх лише
+    за іменем: друга справа вважалась шардом першої й стартувала поруч на тій
+    самій карті."""
+    from nyshporka.htr import runs as R
+
+    R.register(os.getpid(), case="spr-145", case_dir="D:/raw/cdiak_2/spr-145")
+    busy = R.others("spr-145", "D:/raw/cdiak_224/spr-145")
+    assert [r.case_dir for r in busy] == ["D:/raw/cdiak_2/spr-145"]
+    # шард тієї самої справи — і з іншим записом шляху (регістр, роздільники, /pages)
+    assert R.others("spr-145", r"d:\RAW\cdiak_2\spr-145\pages") == []
+
+
+def test_rows_written_before_the_path_field_still_match_by_name(space) -> None:
+    """Реєстр, записаний старою версією (без `case_dir`), не ламається: такий рядок
+    розрізняє справу за іменем теки, як і було."""
+    import json
+
+    from nyshporka.htr import runs as R
+
+    R.path().parent.mkdir(parents=True, exist_ok=True)
+    R.path().write_text(json.dumps([{"pid": os.getpid(), "created": R.process_started(),
+                                     "case": "spr-100", "case_key": "", "shard": "",
+                                     "since": 0.0}]), encoding="utf-8")
+    assert len(R.alive()) == 1
+    assert R.others("spr-100", "D:/raw/x/spr-100") == []
+    assert [r.case for r in R.others("spr-200", "D:/raw/x/spr-200")] == ["spr-100"]
+
+
+def test_read_stop_does_not_stop_a_namesake_case(space, monkeypatch) -> None:
+    """🔴 `read.stop spr-145` гасив читання обох однойменних справ."""
+    from nyshporka import ops_reading as O
+    from nyshporka.htr import runs as R
+    from nyshporka.htr import session as SS
+
+    R.register(os.getpid(), case="spr-145", case_dir="D:/raw/cdiak_2/spr-145")
+    R.register(os.getpid() + 100000, case="spr-145", case_dir="D:/raw/cdiak_224/spr-145",
+               created=0.0)
+    monkeypatch.setattr(R, "alive", lambda: [r for r in (R._row(d) for d in R._read(R.path()))
+                                             if r is not None])
+    killed: list[int] = []
+    monkeypatch.setattr(SS, "kill_tree", lambda pid: killed.append(pid) or [])
+    monkeypatch.setattr("nyshporka.core.lock.process_alive", lambda pid, created: True)
+
+    env = O.read_stop(O.ReadStopArgs(case="spr-145"))
+    assert not env.ok and killed == [], "однойменні справи не розрізнено"
+    env = O.read_stop(O.ReadStopArgs(case="D:/raw/cdiak_224/spr-145"))
+    assert env.ok and killed == [os.getpid() + 100000]
+
+
+def test_a_relative_path_of_the_same_case_is_the_same_case(space, monkeypatch) -> None:
+    """Той самий шард, названий відносним шляхом, — не чужа справа."""
+    from nyshporka.htr import runs as R
+
+    (space / "raw" / "spr-7").mkdir(parents=True)
+    R.register(os.getpid(), case="spr-7", case_dir=space / "raw" / "spr-7")
+    monkeypatch.chdir(space)
+    assert R.others("spr-7", "raw/spr-7") == []

@@ -68,6 +68,16 @@ class Live:
     shard: str
     #: Коли записано (не те саме, що `created`: процес живе довше за запис).
     since: float
+    #: Повний шлях теки кадрів. 🔴 Ім'я теки (`case`) неунікальне: `spr-145`
+    #: двох архівів — дві справи (див. `htr.runname`). Рядки, записані до цього
+    #: поля, його не мають — тоді справу розрізняє лише ім'я, як і було.
+    case_dir: str = ""
+
+    def same_case(self, case: str, case_dir: str = "") -> bool:
+        """Чи це та сама справа: за повним шляхом, коли він є з обох боків."""
+        if self.case_dir and case_dir:
+            return case_id(self.case_dir) == case_id(case_dir)
+        return self.case == case
 
     @property
     def minutes(self) -> int:
@@ -77,6 +87,15 @@ class Live:
         what = self.case_key or self.case
         tail = f" · шард {self.shard}" if self.shard else ""
         return f"{what}{tail} · pid {self.pid} · {self.minutes} хв"
+
+
+def case_id(case_dir: str | Path) -> str:
+    """Тека кадрів у порівнюваній формі: абсолютний шлях (без звернення до диска),
+    регістр і роздільники Windows, `…/pages`."""
+    from nyshporka.htr.runname import _norm
+
+    s = str(case_dir or "").strip()
+    return _norm(os.path.abspath(s)) if s else ""
 
 
 def path() -> Path:
@@ -122,7 +141,8 @@ def _row(d: dict[str, Any]) -> Live | None:
                     case=str(d.get("case") or ""),
                     case_key=str(d.get("case_key") or ""),
                     shard=str(d.get("shard") or ""),
-                    since=float(d.get("since") or 0.0))
+                    since=float(d.get("since") or 0.0),
+                    case_dir=str(d.get("case_dir") or ""))
     except (KeyError, TypeError, ValueError):
         return None
 
@@ -155,13 +175,17 @@ def alive() -> list[Live]:
     return out
 
 
-def others(case: str) -> list[Live]:
-    """Живі прогони ІНШИХ справ. Шарди тієї самої сюди не потрапляють."""
-    return [r for r in alive() if r.case != case]
+def others(case: str, case_dir: str | Path = "") -> list[Live]:
+    """Живі прогони ІНШИХ справ. Шарди тієї самої сюди не потрапляють.
+
+    `case_dir` — повний шлях теки кадрів: без нього однойменна тека іншого
+    архіву вважалась би шардом тієї самої справи, і два читання стартували б
+    разом на одній карті."""
+    return [r for r in alive() if not r.same_case(case, str(case_dir or ""))]
 
 
 def register(pid: int, *, case: str, case_key: str = "", shard: str = "",
-             created: float | None = None) -> None:
+             created: float | None = None, case_dir: str | Path = "") -> None:
     """Записати прогін як живий.
 
     ⚠ `created` — час старту ТОГО процесу, чий pid записуємо. Для власного це
@@ -174,7 +198,8 @@ def register(pid: int, *, case: str, case_key: str = "", shard: str = "",
     with _transaction() as p:
         rows = [d for d in _read(p) if int(d.get("pid") or 0) != pid]
         rows.append({"pid": pid, "created": created, "case": case,
-                     "case_key": case_key, "shard": shard, "since": time.time()})
+                     "case_key": case_key, "shard": shard, "since": time.time(),
+                     "case_dir": str(case_dir or "")})
         _write(p, rows)
 
 

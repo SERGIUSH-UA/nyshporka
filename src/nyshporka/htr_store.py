@@ -822,19 +822,28 @@ def mark_run_states(rows: list[dict[str, Any]]) -> None:
     недочитаний прогін без живого процесу. Тому стан один, `stopped`, а
     екран каже «не дочитано» й радить «Дочитати».
     """
-    live: set[str] = set()
-    with contextlib.suppress(Exception):
-        from nyshporka.htr import runs as LIVE
+    from nyshporka.htr import runs as LIVE
 
-        live = {r.case for r in LIVE.alive() if r.case}
+    live: set[str] = set()
+    live_dirs: set[str] = set()
+    with contextlib.suppress(Exception):
+        for lv in LIVE.alive():
+            # 🔴 Повний шлях, коли рядок реєстру його несе: ім'я теки однакове
+            # у справ різних архівів, і «читається» світилось би на обох.
+            if lv.case_dir:
+                live_dirs.add(LIVE.case_id(lv.case_dir))
+            elif lv.case:
+                live.add(lv.case)
     for r in rows:
         n = int(r.get("frames") or 0)
         done = bool(r.get("done")) or (n > 0 and int(r.get("pages_done") or 0) >= n)
         if done:
             r["state"] = RUN_DONE
             continue
-        case = Path(str(r.get("case_dir") or "")).name
-        r["state"] = RUN_READING if case and case in live else RUN_STOPPED
+        cdir = str(r.get("case_dir") or "")
+        reading = bool(cdir) and (Path(cdir).name in live
+                                  or (bool(live_dirs) and LIVE.case_id(cdir) in live_dirs))
+        r["state"] = RUN_READING if reading else RUN_STOPPED
 
 
 def list_cases(*, all_runs: bool = False) -> list[dict[str, Any]]:
@@ -2075,7 +2084,8 @@ def read_page_text(name: str, page: str) -> dict[str, Any] | None:
     txt = d / (Path(page).stem + ".txt") if d else None
     if txt is None or not txt.is_file() or txt.parent != d:
         return None
-    lines = txt.read_text(encoding="utf-8").splitlines()
+    # `errors="replace"`, як і стор: один `.txt` не в UTF-8 не валить показ сторінки.
+    lines = txt.read_text(encoding="utf-8", errors="replace").splitlines()
     return {"page": page, "lines": lines, "orient": info.get("orient", 0),
             "conf": info.get("conf"), "detector": info.get("detector")}
 
@@ -2549,7 +2559,7 @@ def _case_index(name: str) -> list[Any]:
     for txt in txts:
         page = stem2page.get(txt.stem, txt.name)
         for ln_no, raw, cands in page_candidates(
-                txt.read_text(encoding="utf-8").splitlines()):
+                txt.read_text(encoding="utf-8", errors="replace").splitlines()):
             index.append((page, ln_no, raw, cands))
     _CACHE[name] = (key, index)
     _CACHE.move_to_end(name)
@@ -2686,7 +2696,8 @@ def query_stems(q: str, *, given: bool = True, folk: bool = False, profile: bool
     """Стеми запиту, як їх шукає `search`: набране, гніздо імен, написання роду.
 
     Повертає `stems`, `origin` (стем → звідки), `asked` (набране), `whose`
-    (чиє написання підмішано), `fam` (профіль роду або None) — або `error`.
+    (чиє написання підмішано), `fam` (профіль роду або None), `profile_broken`
+    (чому файл профілів не читається; "" — читається) — або `error`.
     """
     stems = [_norm(w) for w in _TOKEN_RE.findall(q) if len(w) >= 3]
     stems = [s for s in stems if len(s) >= 3]
@@ -2715,12 +2726,17 @@ def query_stems(q: str, *, given: bool = True, folk: bool = False, profile: bool
     elif profile:
         with contextlib.suppress(Exception):
             fam = PROF.family_for_query(q)
+    broken = ""
     if profile or family:
         forms, whose = PROF.forms_for_query(q, prof=fam if family else None)
         if forms:
             stems, origin = NAMES.add_stems(stems, origin, forms,
                                             NAMES.ORIGIN_PROFILE)
-    return {"stems": stems, "origin": origin, "asked": asked, "whose": whose, "fam": fam}
+        # Побитий файл профілів інакше неможливо відрізнити від «запит не про
+        # рід»: обидва дають порожнє `whose`.
+        broken = PROF.config_problem()
+    return {"stems": stems, "origin": origin, "asked": asked, "whose": whose, "fam": fam,
+            "profile_broken": broken}
 
 
 def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
@@ -2766,6 +2782,7 @@ def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
         return {"hits": [], "cases": 0, "error": qs["error"]}
     stems, origin, asked = qs["stems"], qs["origin"], qs["asked"]
     whose, fam = qs["whose"], qs["fam"]
+    profile_broken = str(qs.get("profile_broken") or "")
     from nyshporka.core import progress as P
     from nyshporka.search import decode as D
 
@@ -2928,7 +2945,8 @@ def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
         anchor.update({"hits": found[:limit], "total": len(found),
                        "given": list(keys.given), "patronymic": list(keys.patronymic),
                        "people": keys.people, "undated": keys.undated,
-                       "years": list(keys.years) if keys.years else []})
+                       "years": list(keys.years) if keys.years else [],
+                       "canon_problems": list(keys.canon_problems)})
     # 🏠 Третій канал — теж окремим списком і з тієї самої причини. Він дивиться
     # не на рядок, а на запис: ознаки родини з різних колонок одного запису.
     rec: dict[str, Any] = {"on": bool(record)}
@@ -2962,6 +2980,8 @@ def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
             # Чиї написання підмішано. Порожньо — профіль не впізнав запит
             # своїм, і це теж відповідь: шукали лише набраним.
             "profile_of": whose, "anchor": anchor, "record": rec,
+            # Чому профіль не допоміг, коли причина — побитий файл, а не запит.
+            "profile_broken": profile_broken,
             "family": ({"name": fam.name, "display": fam.display or fam.name}
                        if fam is not None else None),
             # Чим цю справу вже шукали. `stale` — записи іншими моделями: вони
@@ -3339,6 +3359,7 @@ def _add_context(hits: list[dict[str, Any]], *, side: int) -> None:
     """
     pairs: dict[str, str | None] = {}
     alt_pages: dict[tuple[str, str], list[str]] = {}
+    own_len: dict[tuple[str, str], int] = {}
     for h in hits:
         nm, page, idx = h["name"], h["page"], h["line_index"]
         win = line_window(nm, page, idx, side=side)
@@ -3352,10 +3373,14 @@ def _add_context(hits: list[dict[str, Any]], *, side: int) -> None:
         if key not in alt_pages:
             alt_pages[key] = list((read_page_text(other, page) or {}).get("lines") or [])
         alt = alt_pages[key]
-        if 0 <= idx < len(alt):
-            # 🔴 Рядок другого голосу беремо за тим самим індексом. Це коректно
-            # лише тому, що обидва прогони йдуть по спільному кешу сегментації,
-            # тобто ділять ті самі рамки рядків. Якби сегментація рахувалась
-            # заново, індекси розійшлись би — і «другий голос» показував би
-            # сусідній рядок, що гірше за його відсутність.
+        if (nm, page) not in own_len:
+            own_len[(nm, page)] = len((read_page_text(nm, page) or {}).get("lines") or [])
+        # 🔴 Рядок другого голосу беремо за тим самим індексом. Це коректно лише
+        # тоді, коли обидва прогони ділять ті самі рамки рядків (спільний кеш
+        # сегментації). Доти це припускалось без перевірки, а сторінка, яку
+        # голос сегментував наново (інший кеш, дочитана окремо, рятунок), дає
+        # інше число рядків — і «другий голос» показував сусідній рядок, що
+        # гірше за його відсутність. Той самий критерій, що в `text ctx` і
+        # `_geometry_for` стору: рівна кількість рядків.
+        if len(alt) == own_len[(nm, page)] and 0 <= idx < len(alt):
             h["alt"] = {"run": other, "line": alt[idx]}

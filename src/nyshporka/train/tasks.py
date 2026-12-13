@@ -39,7 +39,7 @@ from typing import Any
 from nyshporka.core.workspace import Workspace, workspace
 from nyshporka.train import gate as G
 from nyshporka.train import sets as S
-from nyshporka.utils.atomic import CorruptFileError, read_json, write_json
+from nyshporka.utils.atomic import CorruptFileError, atomic_write_text, read_json, write_json
 
 TASKS_DIR = "_tasks"
 SHEETS_DIR = "_sheets"
@@ -543,6 +543,19 @@ def import_answers(name: str, *, tasks_dir: Path | None = None, keep_old: bool =
 
     roster_st = RO.state(reg, spec)
     own_all = spec.own_lines()
+    # 🔴 Обрив посеред прийому не сміє пустити в трен рядок без вироку воріт.
+    # Доти мітки сторінок писались по одній, а `conf` — у мету лише після циклу;
+    # рядок без `conf` корпус бере (так поводяться старі набори без поля), тож
+    # обрив лишав нові мітки «прийнятими» в обхід воріт. Тепер спершу всі
+    # торкнуті рядки йдуть у мету як `low` (з трену випадають), далі кожна
+    # сторінка: мітки атомарно, і одразу її вирок воріт у мету.
+    for pg, lines in by_page.items():
+        pm = meta["pages"].setdefault(pg, {})
+        pend = {str(k): str(v) for k, v in (pm.get("conf") or {}).items()}
+        pend.update({str(i): "low" for i in lines})
+        pm["conf"] = dict(sorted(pend.items(), key=lambda kv: int(kv[0])))
+    if by_page:
+        write_json(out / S.META_FILE, meta)
     for pg, lines in by_page.items():
         f = out / f"{pg}.txt"
         # 🔴 Дописуємо В НАЯВНЕ, а не перезаписуємо: другий захід доливає те,
@@ -570,12 +583,13 @@ def import_answers(name: str, *, tasks_dir: Path | None = None, keep_old: bool =
         if roster_st:
             rep.roster_demoted += RO.gate_page(roster_st, pg, cur, conf_all, set(lines), vlines,
                                                own_all.get(pg))
-        f.write_text("\n".join(cur) + "\n", encoding="utf-8")
+        atomic_write_text(f, "\n".join(cur) + "\n")
         page_meta["conf"] = {str(k): v for k, v in sorted(conf_all.items())}
         if source:
             page_meta["source"] = dict(source)
         if gate.shift_blocks:
             page_meta["shift_blocks"] = [list(b) for b in gate.shift_blocks]
+        write_json(out / S.META_FILE, meta)
         rep.pages.append(pg)
         for i in by_conf.get(pg, {}):
             rep.conf[conf_all.get(i, "low")] = rep.conf.get(conf_all.get(i, "low"), 0) + 1

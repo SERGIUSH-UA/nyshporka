@@ -1702,7 +1702,7 @@ def read(
     # ⚠ Шарди ТІЄЇ САМОЇ справи проходять: це штатний спосіб її прочитати.
     from nyshporka.htr import runs as R
 
-    busy = R.others(p.case_dir.name)
+    busy = R.others(p.case_dir.name, p.case_dir)
     if busy and not force:
         console.print("[warn]![/warn] карту вже читає інша справа:")
         for r in busy:
