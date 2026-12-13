@@ -468,7 +468,8 @@ def _upload_frames(session: Session, plan: CloudPlan, remote_dir: str, *,
             key = storage.key_for(plan.run_id, "case.tar")
             T.upload(storage, tar_path, key)
             url = T.presign(storage, key)
-            remote_tar = T.fetch_to_box(session, url, remote_dir)
+            remote_tar = T.fetch_to_box(session, url, remote_dir,
+                                        expect_bytes=tar_path.stat().st_size)
             if on_line:
                 on_line("кадри доїхали через сховище")
         else:

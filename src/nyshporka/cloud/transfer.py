@@ -235,17 +235,33 @@ def name_from_url(url: str) -> str:
     return Path(urlparse(url).path).name or "download.bin"
 
 
+#: Нижче цієї швидкості `STALL_SEC` секунд поспіль curl кидає спробу й
+#: повторює: з'єднання, що стікає по краплі, інакше їло б оплачувану годину.
+STALL_BPS = 64 * 1024
+STALL_SEC = 120
+
+
 def fetch_to_box(session: Session, url: str, remote_dir: str, *,
-                 timeout: float = 3600.0) -> str:
+                 timeout: float = 3600.0, expect_bytes: int = 0) -> str:
     """Хай машина сама забере файл із посилання. Повертає шлях на машині.
 
     ⚠ `rc=28` від `curl` — це спрацював `--max-time`, а не збій каналу; тому
     приймач тут — розмір файла на диску машини, а не код повернення.
+
+    🔴 Стелі часу — у самого curl (`--max-time`, `--retry-max-time`, на
+    хвилину коротші за `timeout` сесії) і поріг застою (`--speed-limit`):
+    без них curl, що завис, жив на машині й після того, як ми перестали
+    чекати, а кожна хвилина там оплачена. `expect_bytes` — скільки ми
+    поклали в сховище: обрізаний файл — відмова тут, а не «доїхало N із M
+    кадрів» після розпакування.
     """
     name = name_from_url(url)
     remote = f"{remote_dir.rstrip('/')}/{name}"
+    budget = max(60, int(timeout) - 60)
     cmd = (f"mkdir -p {shlex.quote(remote_dir)} && "
            f"curl -sSL --fail --retry 3 --retry-delay 5 "
+           f"--max-time {budget} --retry-max-time {budget} "
+           f"--speed-limit {STALL_BPS} --speed-time {STALL_SEC} "
            f"-o {shlex.quote(remote)} {shlex.quote(url)}; "
            f"stat -c '%s' {shlex.quote(remote)} 2>/dev/null || echo 0")
     got = session.run(cmd, timeout=timeout)
@@ -259,6 +275,11 @@ def fetch_to_box(session: Session, url: str, remote_dir: str, *,
             f"машина не змогла забрати {name}: rc={got.rc} "
             f"{got.err.strip()[:200] or 'файл порожній'}. Найчастіша причина — "
             f"протухле посилання, а не поганий канал машини")
+    if expect_bytes and size != expect_bytes:
+        raise TransferError(
+            f"машина забрала {name} не цілим: {size} байт із {expect_bytes} "
+            f"(rc={got.rc} {got.err.strip()[:200]}). Канал обірвався чи застиг — "
+            f"заливку треба повторити")
     return remote
 
 

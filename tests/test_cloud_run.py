@@ -644,3 +644,34 @@ def test_a_host_built_for_an_old_kraken_is_rebuilt_not_trusted() -> None:
 
     got = CR.engine_state(_Sess(), "work/run")  # type: ignore[arg-type]
     assert not got.ready and "7.0.2" in got.detail
+
+
+# ── забір кадрів машиною: стелі curl і звірка розміру ───────────────────────
+class _CurlBox:
+    def __init__(self, size: int) -> None:
+        self.size, self.cmds = size, []
+
+    def run(self, cmd: str, *, timeout=None, on_line=None) -> Completed:
+        self.cmds.append((cmd, timeout))
+        return Completed(rc=28 if self.size < 1000 else 0, out=str(self.size))
+
+
+def test_curl_on_the_box_has_its_own_ceilings() -> None:
+    """🔴 Без `--max-time` curl, що завис, жив на машині й після того, як ми
+    перестали чекати; без порогу застою — їв оплачену годину по краплі."""
+    from nyshporka.cloud import transfer as T
+
+    box = _CurlBox(1000)
+    T.fetch_to_box(box, "https://r2.example/case.tar?sig=x", "/w", timeout=600,  # type: ignore[arg-type]
+                   expect_bytes=1000)
+    cmd, timeout = box.cmds[0]
+    assert "--max-time 540" in cmd and "--retry-max-time 540" in cmd and timeout == 600
+    assert f"--speed-limit {T.STALL_BPS} --speed-time {T.STALL_SEC}" in cmd
+
+
+def test_a_truncated_download_on_the_box_is_refused() -> None:
+    from nyshporka.cloud import transfer as T
+
+    with pytest.raises(T.TransferError, match="не цілим: 400 байт із 1000"):
+        T.fetch_to_box(_CurlBox(400), "https://r2.example/case.tar", "/w",  # type: ignore[arg-type]
+                       expect_bytes=1000)
