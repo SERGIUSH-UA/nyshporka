@@ -155,6 +155,11 @@ def build_index(db_path: Path | None = None,
             # Скільки тек прогонів бачила збірка: перевірка свіжості порівнює
             # з цим числом, а не з кількістю прив'язаних прогонів (див. там).
             ("htr_dirs", str(sources_at_start["htr_dirs"])),
+            # 🔴 Знімок джерел ДО збору (дати файлів самої ФС): свіжість
+            # порівнює з ним, а не з часом кінця збірки. Інакше зміна, що
+            # сталася, поки збірка читала диск, мала дату раніше за `built` і
+            # вважалась урахованою (рецензія 13.12.2026, B6).
+            ("sources", json.dumps(sources_at_start, ensure_ascii=False)),
             # Борг стору пошуку на момент збірки (`store_debt`).
             ("store_debt", json.dumps(debt, ensure_ascii=False)),
         ])
@@ -639,10 +644,32 @@ def _newest_note(pages: Path) -> float:
     return newest
 
 
+def _targets() -> list[tuple[str, Path]]:
+    """Файли-джерела реєстру, чию дату зміни звіряє перевірка свіжості."""
+    ws = workspace()
+    out = [("каталог справ", ws.derived / "case_library.json"),
+           ("ручні прив'язки", ws.cases / "overrides.json")]
+    # Пошук роду й канон — шар проєкту: у чистій Майстерні їх немає, і
+    # перевірка не має права падати «вкажіть проєкт» (так падав `cases.list`
+    # з кореня Майстерні, 22.10.2026).
+    if ws.project is not None or not ws.hub_only:
+        out += [("пошук роду", ws.clan_hunt / "state.json"),
+                ("канон", ws.project_derived / "nyshporka.sqlite")]
+    return out
+
+
+def _mtime(p: Path) -> float | None:
+    try:
+        return p.stat().st_mtime
+    except OSError:
+        return None
+
+
 def _sources_snapshot() -> dict[str, Any]:
     ws = workspace()
     n, newest = _newest_dir(ws.htr_reports)
-    return {"htr_dirs": n, "htr_newest": newest, "pages_newest": _newest_note(ws.pages)}
+    return {"htr_dirs": n, "htr_newest": newest, "pages_newest": _newest_note(ws.pages),
+            "files": {label: _mtime(f) for label, f in _targets()}}
 
 
 def staleness(db_path: Path | None = None, *, quick: bool = False) -> dict[str, Any]:
@@ -665,14 +692,14 @@ def staleness(db_path: Path | None = None, *, quick: bool = False) -> dict[str, 
     ухвалюють по ньому. Тому свіжість перевіряється **приймачем** — часом зміни
     самих файлів, а не обіцянкою перебудувати.
 
-    Порівнюємо час збірки з найновішою зміною джерел; `reports/htr` рахуємо ще й
+    Порівнюємо дати джерел зі знімком, який збірка зняла ДО збору (`sources` у
+    меті; реєстр без нього — з часом збірки); `reports/htr` рахуємо ще й
     кількістю тек, бо новий прогін може бути старішим за файлом, ніж перебудова
     (розпакований архів зберігає час створення).
     """
     path = Path(db_path or index_path())
     if not path.is_file():
         return {"built": None, "stale": True, "reasons": ["реєстру ще немає"]}
-    ws = workspace()
     meta = index_meta(path)
     built_raw = meta.get("built") or ""
     try:
@@ -709,36 +736,16 @@ def staleness(db_path: Path | None = None, *, quick: bool = False) -> dict[str, 
         # нічого не міняли»
         return {"built": built_raw, "stale": False, "unknown": True, "reasons": []}
 
-    # 🔴 Допуск в одну секунду, і він не «про всяк випадок». Мітка збірки
-    # пишеться з `timespec="seconds"`, тобто обрізається вниз, а mtime
-    # порівнюється з мікросекундами. `cases build --rescan` сам перезаписує
-    # `case_library.json` — і той опиняється на частку секунди «пізніше» за
-    # власну збірку: щойно зібраний реєстр одразу звітував «зріз застарів».
-    # Заміряно на чистому просторі: built 13:47:16, mtime 13:47:16.745.
-    # Ворота, які завжди червоні, вимикають — і тоді вони не ловлять нічого.
-    built = built + timedelta(seconds=1)
-
     reasons: list[str] = [incomplete] if incomplete else []
-    targets = [("каталог справ", ws.derived / "case_library.json"),
-               ("ручні прив'язки", ws.cases / "overrides.json")]
-    # Пошук роду й канон — шар проєкту: у чистій Майстерні їх немає, і
-    # перевірка не має права падати «вкажіть проєкт» (так падав `cases.list`
-    # з кореня Майстерні, 22.10.2026).
-    if ws.project is not None or not ws.hub_only:
-        targets += [("пошук роду", ws.clan_hunt / "state.json"),
-                    ("канон", ws.project_derived / "nyshporka.sqlite")]
-    for label, target in targets:
-        try:
-            mtime = datetime.fromtimestamp(target.stat().st_mtime, tz=UTC)
-        except OSError:
-            continue
-        if mtime > built:
-            reasons.append(f"{label} змінено {mtime.astimezone():%d.%m %H:%M}")
     snap = _sources_snapshot()
-    if snap["htr_newest"] and datetime.fromtimestamp(snap["htr_newest"], tz=UTC) > built:
-        # Місцевий час і день.місяць, як усюди в консолі (доти «10-23 00:27» у UTC).
-        reasons.append(f"є прогін, оновлений "
-                       f"{datetime.fromtimestamp(snap['htr_newest'], tz=UTC).astimezone():%d.%m %H:%M}")
+    try:
+        then = json.loads(meta.get("sources") or "null")
+    except ValueError:
+        then = None
+    if isinstance(then, dict):
+        reasons += _changed_since(then, snap)
+    else:
+        reasons += _changed_since_built(built, snap)
     # 🔴 Порівнюємо з числом тек, яке бачила САМА збірка, а не з кількістю
     # прив'язаних прогонів. Частину тек збірка свідомо не бере (порожні,
     # перервані, службові), і «на диску 15922, у реєстрі 15884» висіло навіть
@@ -747,10 +754,58 @@ def staleness(db_path: Path | None = None, *, quick: bool = False) -> dict[str, 
     seen = meta.get("htr_dirs")
     if seen not in (None, "") and snap["htr_dirs"] > int(seen):
         reasons.append(f"нових тек прогонів: {snap['htr_dirs'] - int(seen)}")
-    if snap["pages_newest"] and datetime.fromtimestamp(snap["pages_newest"], tz=UTC) > built:
-        reasons.append("сховище сторінок оновлено")
     return {"built": built_raw, "stale": bool(reasons), "unknown": False,
             "reasons": reasons}
+
+
+def _when(ts: float) -> str:
+    # Місцевий час і день.місяць, як усюди в консолі (доти «10-23 00:27» у UTC).
+    return f"{datetime.fromtimestamp(ts, tz=UTC).astimezone():%d.%m %H:%M}"
+
+
+def _changed_since(then: dict[str, Any], now: dict[str, Any]) -> list[str]:
+    """Що змінилось після знімка, який збірка зняла ДО збору.
+
+    Дати ФС порівнюються з датами ФС: без годинника процесу, без допуску на
+    обрізані секунди мітки й без вікна «поки збірка читала диск». Каталог справ,
+    який `cases build --rescan` пише сам, записано до знімка — він не червоніє."""
+    out: list[str] = []
+    raw = then.get("files")
+    files: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    for label, f in _targets():
+        cur = _mtime(f)
+        was = files.get(label)
+        if cur is not None and (was is None or cur > float(was)):
+            out.append(f"{label} змінено {_when(cur)}")
+    if now["htr_newest"] and now["htr_newest"] > float(then.get("htr_newest") or 0):
+        out.append(f"є прогін, оновлений {_when(now['htr_newest'])}")
+    if now["pages_newest"] and now["pages_newest"] > float(then.get("pages_newest") or 0):
+        out.append("сховище сторінок оновлено")
+    return out
+
+
+def _changed_since_built(built: datetime, now: dict[str, Any]) -> list[str]:
+    """Реєстр, зібраний до знімка джерел у меті (до 0.53.5), — за часом збірки."""
+    # 🔴 Допуск в одну секунду, і він не «про всяк випадок». Мітка збірки
+    # пишеться з `timespec="seconds"`, тобто обрізається вниз, а mtime
+    # порівнюється з мікросекундами. `cases build --rescan` сам перезаписує
+    # `case_library.json` — і той опиняється на частку секунди «пізніше» за
+    # власну збірку: щойно зібраний реєстр одразу звітував «зріз застарів».
+    # Заміряно на чистому просторі: built 13:47:16, mtime 13:47:16.745.
+    built = built + timedelta(seconds=1)
+    out: list[str] = []
+    for label, target in _targets():
+        try:
+            mtime = datetime.fromtimestamp(target.stat().st_mtime, tz=UTC)
+        except OSError:
+            continue
+        if mtime > built:
+            out.append(f"{label} змінено {mtime.astimezone():%d.%m %H:%M}")
+    if now["htr_newest"] and datetime.fromtimestamp(now["htr_newest"], tz=UTC) > built:
+        out.append(f"є прогін, оновлений {_when(now['htr_newest'])}")
+    if now["pages_newest"] and datetime.fromtimestamp(now["pages_newest"], tz=UTC) > built:
+        out.append("сховище сторінок оновлено")
+    return out
 
 
 def index_meta(db_path: Path | None = None) -> dict[str, Any]:
