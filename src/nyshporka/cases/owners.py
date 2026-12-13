@@ -163,6 +163,11 @@ def touch(why: str = "", folders: Iterable[str | Path] | None = None) -> None:
         # епоха однаково нова, але індекс мусить обійти `data/raw` цілком — інакше
         # змінена тека лишилась би невидимою до наступного обходу (рецензія 09.12).
         full = True
+        # Позначка в епосі не тримається: наступне вдале торкання (інший процес,
+        # `folders=[…]`) переписує епоху без неї, і повний обхід губився
+        # (рецензія 13.12.2026, B11). Окремий файл знімає лише сам повний обхід.
+        with contextlib.suppress(OSError):
+            atomic_write_text(full_path(), uuid.uuid4().hex + "\n")
     with contextlib.suppress(OSError):
         atomic_write_text(p, json.dumps({"token": uuid.uuid4().hex,
                                          "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -251,6 +256,23 @@ def _file_sig(p: Path) -> str:
     except OSError:
         return "-"
     return f"{st.st_mtime_ns:x}-{st.st_size:x}"
+
+
+#: Позначка «потрібен повний обхід» (журнал змінених тек не дописався); знімає її
+#: лише сам повний обхід — наступні торкання її не переписують.
+FULL_NAME = "owners.full"
+
+
+def full_path() -> Path:
+    return _derived() / FULL_NAME
+
+
+def _full_pending() -> str:
+    """Вміст позначки повного обходу (унікальний токен) або порожньо."""
+    try:
+        return full_path().read_text(encoding="utf-8").strip() or "-"
+    except OSError:
+        return ""
 
 
 def _epoch_full() -> bool:
@@ -1105,6 +1127,7 @@ def index(*, fresh: bool = False) -> Index:
     if ok and not fresh and data.get("sig") == s:
         pass
     elif ok and not fresh and head and data.get("gen") == head and not _epoch_full() \
+            and not _full_pending() \
             and 0 < int(data.get("off") or 0) <= size:
         # Лише теки з журналу: розкладка в пачці коштує мілісекунди, не обхід.
         _apply_dirty(data, int(data["off"]), size)
@@ -1116,9 +1139,15 @@ def index(*, fresh: bool = False) -> Index:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 head = _new_generation()
             head, size = _dirty_state()
+        pending = _full_pending()
         data = _build_index(data if ok else None)
         data.update({"sig": s, "raw": raw, "gen": head, "off": size})
         _index_save(path, data, atomic_write_text)
+        # знімається лише та позначка, яку обхід застав: поставлену під час
+        # обходу (новий токен) лишаємо до наступного
+        if pending and not _READ_ONLY.get() and _full_pending() == pending:
+            with contextlib.suppress(OSError):
+                full_path().unlink()
     _INDEX = _classify(data, load_reels())
     _INDEX.sig = s
     with contextlib.suppress(OSError, ValueError):
