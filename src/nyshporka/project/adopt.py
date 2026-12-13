@@ -888,11 +888,15 @@ def rollback(hub: Path, stamp: str | None = None) -> dict[str, Any]:
         from nyshporka import project as PR
 
         # копія: оригінал лишився в хабі — але лише те, що досі нею є
-        mem_kept = _drop_memory_copy(Path(journal["memory"]), PR.memory_dir(hub),
-                                     home / "after-rollback" / "memory")
+        mem_kept, mem_stuck = _drop_memory_copy(Path(journal["memory"]), PR.memory_dir(hub),
+                                                home / "after-rollback" / "memory")
         if mem_kept:
             journal["memory_kept_after_rollback"] = {
                 "dir": str(home / "after-rollback" / "memory"), "files": mem_kept}
+        if mem_stuck:
+            # файл не вдалося покласти вбік — він лишився на місці, відкат іде далі
+            journal["memory_left_in_place"] = {
+                "dir": journal["memory"], "files": mem_stuck}
     moved = list(journal.get("moved") or [])
     for rel in reversed(moved):
         src = root / rel
@@ -942,20 +946,30 @@ def rollback(hub: Path, stamp: str | None = None) -> dict[str, Any]:
     _journal(home, journal)
     return {"stamp": home.name, "restored": moved,
             "kept": journal.get("kept_after_rollback") or {},
-            "memory_kept": journal.get("memory_kept_after_rollback") or {}}
+            "memory_kept": journal.get("memory_kept_after_rollback") or {},
+            "memory_left": journal.get("memory_left_in_place") or {}}
 
 
-def _drop_memory_copy(copy: Path, src: Path, aside: Path) -> list[str]:
+def _drop_memory_copy(copy: Path, src: Path, aside: Path) -> tuple[list[str], list[str]]:
     """Прибрати копію пам'яті, зроблену переїздом: файл, що досі збігається з
     оригіналом хаба, видаляється; змінений чи новий — переїжджає в `aside`.
 
     🔴 Доти відкат зносив теку пам'яті проєкту цілком (`rmtree`), а за час між
     переїздом і відкатом агент проєкту дописує туди нові нотатки — вони зникали
     без сліду (рецензія 13.12.2026, B8). Тепер так само, як файли проєкту:
-    знести лише те, що створив сам переїзд."""
+    знести лише те, що створив сам переїзд.
+
+    🔴 Копія пам'яті лежить у профілі (диск C:), а `aside` — у хабі, часто на
+    іншому томі: `os.replace` там кидає `WinError 17`, і відкат обривався на
+    півдорозі, вже переписавши маркер (повторна рецензія 13.12.2026). Тому
+    `shutil.move` (копіює між томами), а файл, який не вдалося покласти вбік,
+    лишається на місці й повертається другим списком — відкат не обривається.
+
+    Повертає `(покладене вбік, лишене на місці)`."""
     import filecmp
 
     kept: list[str] = []
+    stuck: list[str] = []
     for f in sorted(x for x in copy.rglob("*") if x.is_file()):
         rel = f.relative_to(copy).as_posix()
         orig = src / rel
@@ -963,12 +977,16 @@ def _drop_memory_copy(copy: Path, src: Path, aside: Path) -> list[str]:
             f.unlink()
             continue
         dst = aside / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(f, dst)
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(f, dst)
+        except OSError:
+            stuck.append(rel)
+            continue
         kept.append(rel)
     for d in sorted((x for x in copy.rglob("*") if x.is_dir()), key=lambda x: -len(x.parts)):
         if not any(d.iterdir()):
             d.rmdir()
     if not any(copy.iterdir()):
         copy.rmdir()
-    return kept
+    return kept, stuck

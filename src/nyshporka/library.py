@@ -712,7 +712,10 @@ def split_into(rel: str) -> list[str]:
     if not f.is_file():
         return []
     try:
-        side = json.loads(f.read_text(encoding="utf-8"))
+        raw = f.read_text(encoding="utf-8")
+        if not raw.strip():   # порожній паспорт = паспорта немає, не «побитий»
+            return []
+        side = json.loads(raw)
     except Exception as exc:
         _note_bad_passport(f, exc)
         return []

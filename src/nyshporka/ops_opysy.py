@@ -914,8 +914,16 @@ def _dochyt(d: Path, a: ReadOpysArgs, *, hmara: bool = False
     # 🔴 Побитий відбиток — відмова з назвою файла, а не «метадані змінились»: за
     # ним `rmtree` зносив теку дочиту разом із прочитаними кропами (у хмарі —
     # оплаченими). Пишеться атомарно (рецензія 13.12.2026, B10).
+    sha_f = dd / "meta_sha.json"
     try:
-        staryi = read_json_object(dd / "meta_sha.json").get("sha")
+        # Порожній відбиток (обрізаний до нуля старий запис) `read_json` вважає
+        # відсутнім, і далі йшов би той самий `rmtree`. Якщо прочитане вже є —
+        # це теж побитий відбиток (повторна рецензія 13.12.2026).
+        out = dd / DC.KROPY_OUT
+        if (sha_f.is_file() and not sha_f.read_text(encoding="utf-8").strip()
+                and out.is_dir() and any(out.iterdir())):
+            raise CorruptFileError(sha_f, "порожній файл")
+        staryi = read_json_object(sha_f).get("sha")
     except CorruptFileError as exc:
         # Не «відсуньте вбік»: без файла дочит вирішить, що метадані змінились, і
         # знесе теку дочиту разом із прочитаними кропами.

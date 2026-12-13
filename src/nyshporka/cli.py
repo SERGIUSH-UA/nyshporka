@@ -4949,6 +4949,10 @@ def project_adopt_cmd(name: str = typer.Argument(..., help="ім'я майбут
         if mem.get("files"):
             console.print(f"  пам'ять агента, дописана після переїзду, збережена: "
                           f"{len(mem['files'])} — {mem['dir']}", markup=False)
+        left = d.get("memory_left") or {}
+        if left.get("files"):
+            console.print(f"  ⚠ пам'ять агента не вдалося покласти вбік — лишилась на місці: "
+                          f"{len(left['files'])} — {left['dir']}", markup=False)
     else:
         console.print(f"🧳 рід переїхав у {d['project']} (журнал {d['stamp']}, "
                       f"архів {d['archive']['zip']})", markup=False)

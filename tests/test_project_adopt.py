@@ -745,3 +745,67 @@ def test_rollback_keeps_memory_written_after_adopt(legacy: Path, tmp_path: Path)
     assert "Нове" in (aside / "MEMORY.md").read_text(encoding="utf-8")
     assert not mem.exists(), "незмінна копія прибрана, тека пам'яті проєкту — теж"
     assert (hub_mem / "rid.md").is_file()
+
+
+def _adopt_with_new_memory(legacy: Path, tmp_path: Path) -> tuple[dict, Path]:
+    from nyshporka import project as PR
+
+    hub_mem = PR.memory_dir(legacy)
+    hub_mem.mkdir(parents=True)
+    (hub_mem / "rid.md").write_text("рід\n", encoding="utf-8")
+    got = A.apply(legacy, "rid", archive=tmp_path / "arch")
+    mem = PR.memory_dir(legacy / "projects" / "rid")
+    (mem / "nove.md").write_text("знахідка після переїзду\n", encoding="utf-8")
+    W.reset()
+    W.use(W._build(legacy, "test"))
+    return got, mem
+
+
+def test_rollback_memory_aside_across_volumes(legacy: Path, tmp_path: Path, monkeypatch) -> None:
+    """🔴 Повторна рецензія 13.12.2026: копія пам'яті лежить у профілі (C:), а
+    `after-rollback` — у хабі (E:); `os.replace` між томами кидає `WinError 17`,
+    і відкат обривався на півдорозі. Між томами переїзд — лише копією."""
+    got, mem = _adopt_with_new_memory(legacy, tmp_path)
+    real_rename, real_replace = os.rename, os.replace
+
+    def cross(a, b, *k, **kw):  # як між дисками: перейменування з копії пам'яті — ні
+        if Path(a).is_relative_to(mem):
+            raise OSError(17, "інший диск", str(a))
+        return real_rename(a, b, *k, **kw)
+
+    def cross_replace(a, b, *k, **kw):
+        if Path(a).is_relative_to(mem):
+            raise OSError(17, "інший диск", str(a))
+        return real_replace(a, b, *k, **kw)
+
+    monkeypatch.setattr(os, "rename", cross)
+    monkeypatch.setattr(os, "replace", cross_replace)
+    res = A.rollback(legacy)
+    W.reset()
+    aside = legacy / A.ADOPT_DIR / got["stamp"] / "after-rollback" / "memory"
+    assert res["memory_kept"]["files"] == ["nove.md"]
+    assert (aside / "nove.md").read_text(encoding="utf-8") == "знахідка після переїзду\n"
+    assert not (legacy / "projects" / "rid").exists(), "відкат дійшов до кінця"
+    journal = json.loads((legacy / A.ADOPT_DIR / got["stamp"] / "journal.json")
+                         .read_text(encoding="utf-8"))
+    assert journal.get("rolled_back")
+
+
+def test_rollback_memory_stuck_file_does_not_abort(legacy: Path, tmp_path: Path,
+                                                   monkeypatch) -> None:
+    """Файл пам'яті, який не вдалося покласти вбік, лишається на місці з приміткою
+    в журналі, а відкат іде далі: інакше повтор падав би на тому самому файлі."""
+    got, mem = _adopt_with_new_memory(legacy, tmp_path)
+
+    def busy(a, b, *k, **kw):
+        raise PermissionError(32, "зайнятий", str(a))
+
+    monkeypatch.setattr(A.shutil, "move", busy)
+    res = A.rollback(legacy)
+    W.reset()
+    assert res["memory_left"]["files"] == ["nove.md"]
+    assert (mem / "nove.md").read_text(encoding="utf-8") == "знахідка після переїзду\n"
+    journal = json.loads((legacy / A.ADOPT_DIR / got["stamp"] / "journal.json")
+                         .read_text(encoding="utf-8"))
+    assert journal.get("rolled_back")
+    assert journal["memory_left_in_place"]["files"] == ["nove.md"]

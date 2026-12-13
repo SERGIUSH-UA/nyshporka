@@ -1193,8 +1193,6 @@ def test_sweep_cache_does_not_outlive_a_rebuild_during_the_sweep(
 def test_schema_migration_drops_the_sweep_cache(space: Path) -> None:
     """Міграція схеми скидає й кеш свіпів: id прогонів нової збірки почнуться з
     одиниці, і старі рядки кешу лягли б на чужі прогони."""
-    import sqlite3
-
     from nyshporka.search import store as ST
 
     list(ST.ensure_all(["проба"]))
@@ -1205,9 +1203,9 @@ def test_schema_migration_drops_the_sweep_cache(space: Path) -> None:
     conn.close()
     conn = ST.connect(migrate=True)
     try:
+        # Таблиця має бути (знесена й створена наново) і порожня: «drop без
+        # create» лишав би кеш вічно промахуватись (повторна рецензія 13.12.2026).
         assert conn.execute("select count(*) from sweeps").fetchone()[0] == 0
-    except sqlite3.OperationalError:
-        pass                     # таблицю знесено й створено наново — теж порожня
     finally:
         conn.close()
 

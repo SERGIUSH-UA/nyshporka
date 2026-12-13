@@ -109,7 +109,15 @@ def finalize(con: sqlite3.Connection, tmp: Path, out: Path, *,
     # читає каталог) падав, і збірка обривалась (рецензія 13.12.2026, B12).
     from nyshporka.utils.atomic import replace_retrying
 
-    replace_retrying(tmp, out)
+    try:
+        replace_retrying(tmp, out, keep_tmp=True)
+    except PermissionError as exc:
+        # На Windows пак, відкритий пошуком (`sqlite3`), не замінити, хоч скільки
+        # чекай: чесна відмова, зібране лишається поруч, старий пак цілий.
+        raise PermissionError(
+            f"пак {out} зайнятий іншим процесом (найчастіше — пошуком, що його читає): "
+            f"закрийте його й повторіть збірку. Старий пак цілий; щойно зібраний "
+            f"лежить у {tmp} — його можна покласти на місце руками") from exc
     size = out.stat().st_size
     return {"path": str(out), "pack_id": pack_id, "rows": rows, "size": size}
 

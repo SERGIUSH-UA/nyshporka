@@ -152,6 +152,13 @@ def write_unresolved(path: Path, unresolved: list[tuple[str, str]]) -> bool:
     return True
 
 
+def check_unresolved(path: Path) -> None:
+    """Бланк розбирається — або `CorruptFileError`. Кличеться ДО запису реєстру:
+    інакше відмова на бланку приходила вже після переписаних `merged`,
+    `conflicts` і `coverage` (повторна рецензія 13.12.2026)."""
+    _human_rows(path)
+
+
 def _human_rows(path: Path) -> dict[tuple[str, str], tuple[str, str, str]]:
     """Рядки бланка, у які людина щось вписала: (джерело, файл) → (опис, справа, чому)."""
     if not path.is_file():

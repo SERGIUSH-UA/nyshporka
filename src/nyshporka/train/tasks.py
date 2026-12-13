@@ -478,6 +478,9 @@ class ImportReport:
     warnings: list[str] = field(default_factory=list)
 
 
+_META_EVERY = 25  # сторінок між проміжними записами мети прийому
+
+
 def import_answers(name: str, *, tasks_dir: Path | None = None, keep_old: bool = False,
                    ws: Workspace | None = None,
                    source: dict[str, Any] | None = None) -> ImportReport:
@@ -556,43 +559,55 @@ def import_answers(name: str, *, tasks_dir: Path | None = None, keep_old: bool =
         pm["conf"] = dict(sorted(pend.items(), key=lambda kv: int(kv[0])))
     if by_page:
         write_json(out / S.META_FILE, meta)
-    for pg, lines in by_page.items():
-        f = out / f"{pg}.txt"
-        # 🔴 Дописуємо В НАЯВНЕ, а не перезаписуємо: другий захід доливає те,
-        # чого бракувало, і затирання коштувало б усього першого.
-        cur = f.read_text(encoding="utf-8").splitlines() if f.is_file() else []
-        n = max([*lines, len(cur) - 1]) + 1
-        cur += [""] * (n - len(cur))
-        for i, t in lines.items():
-            cur[i] = t
-            rep.rows += 1
-        page_meta = meta["pages"].setdefault(pg, {})
-        conf_all = {int(k): str(v) for k, v in (page_meta.get("conf") or {}).items()}
-        conf_all.update(by_conf.get(pg, {}))
-        vlines = [reg.draft_lines(spec, d, pg) or [] for d in voices]
+    try:
+        for pg, lines in by_page.items():
+            f = out / f"{pg}.txt"
+            # 🔴 Дописуємо В НАЯВНЕ, а не перезаписуємо: другий захід доливає те,
+            # чого бракувало, і затирання коштувало б усього першого.
+            cur = f.read_text(encoding="utf-8").splitlines() if f.is_file() else []
+            n = max([*lines, len(cur) - 1]) + 1
+            cur += [""] * (n - len(cur))
+            for i, t in lines.items():
+                cur[i] = t
+                rep.rows += 1
+            page_meta = meta["pages"].setdefault(pg, {})
+            conf_all = {int(k): str(v) for k, v in (page_meta.get("conf") or {}).items()}
+            conf_all.update(by_conf.get(pg, {}))
+            vlines = [reg.draft_lines(spec, d, pg) or [] for d in voices]
 
-        def _ink(i: int, _pg: str = pg) -> float | None:
-            p = reg.crop_path(spec, _pg, i)
-            return G.ink_fraction(p) if p is not None else None
+            def _ink(i: int, _pg: str = pg) -> float | None:
+                p = reg.crop_path(spec, _pg, i)
+                return G.ink_fraction(p) if p is not None else None
 
-        gate = G.gate_page(pg, cur, vlines, conf_all, ink_of=_ink,
-                           crop_of=lambda i, _pg=pg: reg.crop_path(spec, _pg, i),
-                           support=literal_support(reg, spec, pg))
-        rep.gates.append(gate)
-        rep.twin_demoted += twin_gate(reg, spec, pg, cur, conf_all, set(lines))
-        if roster_st:
-            rep.roster_demoted += RO.gate_page(roster_st, pg, cur, conf_all, set(lines), vlines,
-                                               own_all.get(pg))
-        atomic_write_text(f, "\n".join(cur) + "\n")
-        page_meta["conf"] = {str(k): v for k, v in sorted(conf_all.items())}
-        if source:
-            page_meta["source"] = dict(source)
-        if gate.shift_blocks:
-            page_meta["shift_blocks"] = [list(b) for b in gate.shift_blocks]
-        write_json(out / S.META_FILE, meta)
-        rep.pages.append(pg)
-        for i in by_conf.get(pg, {}):
-            rep.conf[conf_all.get(i, "low")] = rep.conf.get(conf_all.get(i, "low"), 0) + 1
+            gate = G.gate_page(pg, cur, vlines, conf_all, ink_of=_ink,
+                               crop_of=lambda i, _pg=pg: reg.crop_path(spec, _pg, i),
+                               support=literal_support(reg, spec, pg))
+            rep.gates.append(gate)
+            rep.twin_demoted += twin_gate(reg, spec, pg, cur, conf_all, set(lines))
+            if roster_st:
+                rep.roster_demoted += RO.gate_page(roster_st, pg, cur, conf_all, set(lines), vlines,
+                                                   own_all.get(pg))
+            atomic_write_text(f, "\n".join(cur) + "\n")
+            page_meta["conf"] = {str(k): v for k, v in sorted(conf_all.items())}
+            if source:
+                page_meta["source"] = dict(source)
+            if gate.shift_blocks:
+                page_meta["shift_blocks"] = [list(b) for b in gate.shift_blocks]
+            rep.pages.append(pg)
+            # Мета росте з набором (`conf` на кожен рядок), і запис на кожній сторінці
+            # робив прийом O(сторінок²) за байтами (повторна рецензія 13.12.2026).
+            # Раз на пачку досить: сторінка, чий вирок не встиг у мету, після обриву
+            # лишається `low` з попереднього запису — з трену випадає, а не проходить.
+            if len(rep.pages) % _META_EVERY == 0:
+                write_json(out / S.META_FILE, meta)
+            for i in by_conf.get(pg, {}):
+                rep.conf[conf_all.get(i, "low")] = rep.conf.get(conf_all.get(i, "low"), 0) + 1
+    except BaseException:
+        # Обрив (Ctrl+C, збій воріт) — вироки вже пройдених сторінок не губляться:
+        # проміжний запис іде лише раз на пачку.
+        if rep.pages:
+            write_json(out / S.META_FILE, meta)
+        raise
     meta["gate"] = {"demoted": sum(len(g.demoted) for g in rep.gates),
                     "marks_stripped": sum(len(g.marks_stripped) for g in rep.gates),
                     "shift_pages": [g.page for g in rep.gates if g.shift_blocks],

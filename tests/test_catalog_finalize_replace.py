@@ -25,10 +25,12 @@ def test_zbii_zaminy_lyshaie_staryi_pak(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(os, "replace", locked)
     monkeypatch.setattr(Path, "replace", locked)
     monkeypatch.setattr(atomic, "_REPLACE_PAUSE", 0)
-    with pytest.raises(PermissionError):
+    with pytest.raises(PermissionError, match="закрийте") as exc:
         B.finalize(con, tmp, out, domain="geog", pack_id="t", taken="2026-12-13",
                    source="тест", built_from="x", rows=0)
     assert out.read_bytes() == b"old pack"
+    # Повторна рецензія 13.12.2026: зібраний пак не видаляється, відмова його називає.
+    assert tmp.is_file() and str(tmp) in str(exc.value)
 
 
 def test_novyi_pak_stae_na_mistse_staroho(tmp_path: Path) -> None:

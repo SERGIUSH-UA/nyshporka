@@ -605,3 +605,18 @@ def test_blank_in_cp1251_is_refused_not_overwritten(tmp_path: Path) -> None:
     with pytest.raises(CorruptFileError, match="UTF-8"):
         W.write_unresolved(p, [("archium", "a.jpg")])
     assert p.read_bytes() == raw
+
+
+def test_blank_in_cp1251_refused_before_register_written(tmp_path: Path) -> None:
+    """Повторна рецензія 13.12.2026: відмова на бланку приходила вже після
+    переписаних реєстру, конфліктів і покриття. Тепер — до будь-якого запису."""
+    d = tmp_path / "registry"
+    shutil.copytree(DATA / "registry", d)
+    raw = "source\tfile\topys\tspr\twhy\narchium\ta.jpg\t1\t140\tобкладинка\n".encode("cp1251")
+    (d / "unresolved_scans.tsv").write_bytes(raw)
+    before = {p.name: p.read_bytes() for p in d.iterdir()}
+    out = d.parent / "f999_opys_merged.tsv"
+    with pytest.raises(MergeError, match="UTF-8"):
+        merge_fond(Target(repo="CDIAK", fond="999"), dest=d, out=out)
+    assert not out.exists()
+    assert {p.name: p.read_bytes() for p in d.iterdir()} == before

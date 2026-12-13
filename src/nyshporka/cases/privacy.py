@@ -78,7 +78,10 @@ def passport_of(case_dir: Path) -> Path | None:
     home = d.parent if d.name == "pages" else d
     for f in _sidecars(d):
         try:
-            data = json.loads(f.read_text(encoding="utf-8"))
+            raw = f.read_text(encoding="utf-8")
+            if not raw.strip():   # порожній паспорт = паспорта немає (як `read_json`)
+                continue
+            data = json.loads(raw)
         except (OSError, ValueError):
             return f
         if isinstance(data, dict):

@@ -280,7 +280,12 @@ def read_sidecar(case_dir: Path, *, strict: bool = False) -> dict[str, Any]:
         if not f.is_file():
             continue
         try:
-            data = json.loads(f.read_text(encoding="utf-8"))
+            raw = f.read_text(encoding="utf-8")
+            if not raw.strip():
+                # Порожній файл = паспорта немає (як `utils.atomic.read_json`):
+                # втрачати нічого, тож `describe` пише паспорт, а не відмовляє.
+                continue
+            data = json.loads(raw)
         except (OSError, ValueError) as exc:
             if strict:
                 raise RegisterError(_corrupt_reason(f, exc)) from None

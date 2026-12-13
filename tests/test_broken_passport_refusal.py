@@ -185,3 +185,27 @@ def test_describe_ne_pyshe_cherez_spilnyi_tmp(space: Path) -> None:
     (d / "_source.json.tmp").mkdir()
     REG.describe(d, shifra="ANRM 211-1-140")
     assert json.loads((d / "_source.json").read_text(encoding="utf-8"))["shifra"]
+
+
+@pytest.mark.parametrize("empty", ["", "  \n"])
+def test_porozhnii_pasport_tse_nemaie_pasporta(space: Path, empty: str) -> None:
+    """Повторна рецензія 13.12.2026: 0-байтовий паспорт (обрив старого запису,
+    `New-Item`) читачі тлумачили по-різному — `nysh case` відмовляв «не
+    видаляйте, втратите шифру» (а втрачати нічого), віддача вважала справу
+    приватною, реєстр стояв неповним. Порожній = паспорта немає, як у `read_json`."""
+    from nyshporka import library as L
+    from nyshporka.cases import db, privacy
+    from nyshporka.cases import register as REG
+
+    d = frames(space, "anrm_211/film-005601999", 2)
+    f = d / "_source.json"
+    f.write_text(empty, encoding="utf-8")
+    assert privacy.passport_of(d) is None
+    assert privacy.unreadable_passport(d) is None
+    assert REG.read_sidecar(d, strict=True) == {}
+    res = db.rebuild(rescan=True)
+    assert not [u for u in res.get("unreadable") or []
+                if u["path"].endswith("film-005601999/_source.json")]
+    assert not L.unreadable_passports()
+    REG.describe(d, shifra="ANRM 211-1-140")
+    assert json.loads(f.read_text(encoding="utf-8"))["shifra"] == "ANRM 211-1-140"

@@ -48,26 +48,30 @@ class CorruptFileError(RuntimeError):
             f"відсуньте вбік, і повторіть дію.")
 
 
-def _replace(tmp: Path, path: Path) -> None:
-    """`os.replace` із перечікуванням: на Windows ціль може саме читати в'ювер."""
+def _replace(tmp: Path, path: Path, *, keep_tmp: bool = False) -> None:
+    """`os.replace` із перечікуванням: на Windows ціль може саме читати в'ювер.
+
+    `keep_tmp` — не видаляти tmp, коли всі спроби не вдались: дороге зібране
+    (пак каталогу) лишається, щоб його можна було покласти руками."""
     for attempt in range(_REPLACE_TRIES):
         try:
             os.replace(tmp, path)
             return
         except PermissionError:
             if attempt == _REPLACE_TRIES - 1:
-                tmp.unlink(missing_ok=True)
+                if not keep_tmp:
+                    tmp.unlink(missing_ok=True)
                 raise
             time.sleep(_REPLACE_PAUSE)
 
 
-def replace_retrying(tmp: Path | str, path: Path | str) -> None:
+def replace_retrying(tmp: Path | str, path: Path | str, *, keep_tmp: bool = False) -> None:
     """Публічне ім'я `_replace` — для писачів, що готують tmp самі (SQLite).
 
     База реєстру збирається в tmp-файлі з'єднанням `sqlite3`, тож текстовий
     писач тут не підходить, а заміна з перечікуванням потрібна та сама.
     """
-    _replace(Path(tmp), Path(path))
+    _replace(Path(tmp), Path(path), keep_tmp=keep_tmp)
 
 
 def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8",

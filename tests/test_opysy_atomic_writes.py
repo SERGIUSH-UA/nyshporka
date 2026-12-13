@@ -73,3 +73,21 @@ def test_bytyi_vidbytok_dochytu_ne_znosyt_teku(tmp_path: Path) -> None:
     assert "meta_sha.json" in zbii and kroky == [] and hm is None
     assert "Не видаляйте" in zbii and '{"sha": ""}' in zbii
     assert (dd / DC.KROPY_OUT / "0001.txt").is_file()
+
+
+def test_porozhnii_vidbytok_dochytu_ne_znosyt_prochytane(tmp_path: Path) -> None:
+    """Повторна рецензія 13.12.2026: обрізаний до нуля `meta_sha.json`
+    `read_json` вважає відсутнім, і дочит зносив теку разом із прочитаним."""
+    from nyshporka import ops_opysy as O
+    from nyshporka.opysy import dochyt as DC
+    from nyshporka.opysy import workdir as W
+
+    d = _teka(tmp_path)
+    dd = W.dochyt_dir(d)
+    (dd / DC.KROPY_OUT).mkdir(parents=True)
+    (dd / DC.KROPY_OUT / "0001.txt").write_text("прочитано в хмарі", encoding="utf-8")
+    (dd / DC.MAPA).write_text("{}", encoding="utf-8")
+    (dd / "meta_sha.json").write_text("", encoding="utf-8")
+    kroky, zbii, hm = O._dochyt(d, SimpleNamespace(script="cyrillic"))
+    assert "meta_sha.json" in zbii and kroky == [] and hm is None
+    assert (dd / DC.KROPY_OUT / "0001.txt").is_file()
