@@ -714,6 +714,7 @@ def _assemble_year(rec: dict[str, Any], ed: VI.Edition, by_dir: dict[str, Path],
                    year: int) -> Year:
     code = str(rec["code"])
     run = run_dir_for(code, year)
+    _recover_year(run)
     tmp = run.with_name(run.name + ".tmp")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True, exist_ok=True)
@@ -771,15 +772,59 @@ def _assemble_year(rec: dict[str, Any], ed: VI.Edition, by_dir: dict[str, Path],
                     read=len(pages_meta), missing_pages=missing,
                     missing_numbers=ed.missing(year), kept=have)
     # Підміна цілим каталогом: напівзібраний рік у сторі гірший за старий.
-    old = run.with_name(run.name + ".old")
-    shutil.rmtree(old, ignore_errors=True)
-    if run.exists():
-        os.replace(run, old)
-    os.replace(tmp, run)
-    shutil.rmtree(old, ignore_errors=True)
+    _swap_year(tmp, run)
     return Year(code=code, year=year, run_dir=run, issues=len(issues), pages=k,
                 read=len(pages_meta), missing_pages=missing,
                 missing_numbers=ed.missing(year))
+
+
+#: Повтори заміни теки року на Windows і пауза між ними, с.
+_DIR_REPLACE_TRIES = 5
+_DIR_REPLACE_PAUSE = 0.3
+
+
+def _replace_dir(src: Path, dst: Path) -> None:
+    """`os.replace` теки з перечікуванням. Не `utils.atomic.replace_retrying`: той
+    на останній невдачі видаляє джерело як тимчасовий файл, а тут джерело — рік."""
+    for attempt in range(_DIR_REPLACE_TRIES):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == _DIR_REPLACE_TRIES - 1:
+                raise
+            time.sleep(_DIR_REPLACE_PAUSE)
+
+
+def _recover_year(run: Path) -> None:
+    """Лишок обірваної підміни: теки року немає, а `.old` є — повернути її.
+
+    🔴 Доти наступна збірка першим кроком підміни зносила `.old`, тобто єдину
+    копію року, яку лишила невдала заміна (антивірус тримав щойно записаний файл).
+    """
+    old = run.with_name(run.name + ".old")
+    if not run.exists() and old.is_dir():
+        _replace_dir(old, run)
+
+
+def _swap_year(tmp: Path, run: Path) -> None:
+    """Поставити зібраний рік `tmp` на місце `run` цілим каталогом, з відкатом.
+
+    Заміна — з повторами (антивірус чи індексатор на мить тримає свіжий файл).
+    Якщо друга заміна таки не вдалась, старий рік повертається на місце: рік без
+    теки випадав би з пошуку й реєстру до наступної збірки.
+    """
+    old = run.with_name(run.name + ".old")
+    shutil.rmtree(old, ignore_errors=True)
+    if run.exists():
+        _replace_dir(run, old)
+    try:
+        _replace_dir(tmp, run)
+    except OSError:
+        if old.is_dir() and not run.exists():
+            _replace_dir(old, run)
+        raise
+    shutil.rmtree(old, ignore_errors=True)
 
 
 def status(code: str = "") -> list[dict[str, Any]]:
