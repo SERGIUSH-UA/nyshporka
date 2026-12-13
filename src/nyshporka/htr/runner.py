@@ -3311,6 +3311,47 @@ def run_config(args: Any, device: str, shard_n: int) -> dict[str, Any]:
     }
 
 
+#: Поля мети, які процес завжди виставляє сам: зріз моменту, а не дописане після.
+_META_VOLATILE = ("pages", "failed", "done", "updated", "started",
+                  "missing", "quarantined")
+#: Заміри й стан одного запуску: одиночний резюм рахує їх наново, як і було.
+_META_RUN_MEASURES = ("guard", "stages_total", "stages_pages", "geom_lost_pages",
+                      "rescue", "ceiling_adapted", "run_config")
+
+
+def carry_post_run(prev: dict, base: dict, skip: tuple[str, ...] = ()) -> dict:
+    """Поля старої мети, дописані після прогону, яких цей процес не знає.
+
+    Порожнє поле процесу поступається непорожньому попередньому, непорожнє —
+    виграє (див. коментар у `merge_meta`).
+    """
+    drop = set(_META_VOLATILE) | set(skip)
+    return {k: v for k, v in prev.items()
+            if k not in drop and v not in ("", None) and base.get(k) in ("", None)}
+
+
+def resume_single_meta(meta: dict, old: dict) -> dict:
+    """Мета одиночного (не шардованого) резюму поверх старої `_htr_meta.json`.
+
+    🔴 Доти звідси переносились лише `pages`/`failed`/`started`, а решта мети
+    писалась із білого списку процесу. Тобто дочитування без шардів (типове, а
+    на CPU — єдине) мовчки знімало все, що дописали після прогону: `case_key`
+    з ремонту, `project`, `case_dir_cloud`, `shared`, `case_dir_was`. Шардова
+    перезбірка (`merge_meta`) їх уже переносила — тепер обидва шляхи однакові.
+
+    Поля, які процес виставив сам (конфігурація прогону), лишаються його, навіть
+    порожні: `merge_split_lines: None` цього запуску не має ставати чужим
+    словником старого. Виняток — `case_key`: порожній ключ без `--case-key`
+    поступається проставленому раніше, як і в `merge_meta`.
+    """
+    meta["pages"] = old.get("pages") or {}
+    meta["failed"] = old.get("failed") or []
+    meta["started"] = old.get("started") or meta.get("started")
+    own = tuple(k for k in meta if k != "case_key")
+    meta.update(carry_post_run(old, meta, skip=_META_RUN_MEASURES + own))
+    return meta
+
+
 def merge_meta(out_dir: Path, base: dict) -> None:
     """Звести `_htr_meta.part*.json` шардів у спільний `_htr_meta.json`.
 
@@ -3371,11 +3412,7 @@ def merge_meta(out_dir: Path, base: dict) -> None:
         # вони переживали б догін шардами й казали «без тексту 0042» про
         # сторінку, яку щойно дочитали. Обидва поля процес виставляє сам після
         # злиття, з диска.
-        _volatile = ("pages", "failed", "done", "updated", "started",
-                     "missing", "quarantined")
-        carried = {k: v for k, v in prev.items()
-                   if k not in _volatile and v not in ("", None)
-                   and base.get(k) in ("", None)}
+        carried = carry_post_run(prev, base)
         merged = {**base, **carried, "started": started, "pages": pages,
                   "failed": failed, "done": done_all and bool(parts),
                   "updated": datetime.now().isoformat(timespec="seconds")}
@@ -4910,9 +4947,15 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
     if meta_path.exists():
         try:
             old_meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            meta["pages"] = old_meta.get("pages") or {}
-            meta["failed"] = old_meta.get("failed") or []
-            meta["started"] = old_meta.get("started") or meta["started"]
+            if not isinstance(old_meta, dict):
+                raise json.JSONDecodeError("мета не словник", "", 0)
+            if shard_n > 1:
+                # парт шарду: дописане після прогону переносить `merge_meta`
+                meta["pages"] = old_meta.get("pages") or {}
+                meta["failed"] = old_meta.get("failed") or []
+                meta["started"] = old_meta.get("started") or meta["started"]
+            else:
+                resume_single_meta(meta, old_meta)
         except (json.JSONDecodeError, OSError):
             old_meta = {}
     # 🔢 Дочитування прогону — з тим самим правилом кропів вузьких рядків, з яким його почато.
