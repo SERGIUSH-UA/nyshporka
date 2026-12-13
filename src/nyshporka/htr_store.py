@@ -2686,7 +2686,8 @@ def query_stems(q: str, *, given: bool = True, folk: bool = False, profile: bool
     """Стеми запиту, як їх шукає `search`: набране, гніздо імен, написання роду.
 
     Повертає `stems`, `origin` (стем → звідки), `asked` (набране), `whose`
-    (чиє написання підмішано), `fam` (профіль роду або None) — або `error`.
+    (чиє написання підмішано), `fam` (профіль роду або None), `profile_broken`
+    (чому файл профілів не читається; "" — читається) — або `error`.
     """
     stems = [_norm(w) for w in _TOKEN_RE.findall(q) if len(w) >= 3]
     stems = [s for s in stems if len(s) >= 3]
@@ -2715,12 +2716,17 @@ def query_stems(q: str, *, given: bool = True, folk: bool = False, profile: bool
     elif profile:
         with contextlib.suppress(Exception):
             fam = PROF.family_for_query(q)
+    broken = ""
     if profile or family:
         forms, whose = PROF.forms_for_query(q, prof=fam if family else None)
         if forms:
             stems, origin = NAMES.add_stems(stems, origin, forms,
                                             NAMES.ORIGIN_PROFILE)
-    return {"stems": stems, "origin": origin, "asked": asked, "whose": whose, "fam": fam}
+        # Побитий файл профілів інакше неможливо відрізнити від «запит не про
+        # рід»: обидва дають порожнє `whose`.
+        broken = PROF.config_problem()
+    return {"stems": stems, "origin": origin, "asked": asked, "whose": whose, "fam": fam,
+            "profile_broken": broken}
 
 
 def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
@@ -2766,6 +2772,7 @@ def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
         return {"hits": [], "cases": 0, "error": qs["error"]}
     stems, origin, asked = qs["stems"], qs["origin"], qs["asked"]
     whose, fam = qs["whose"], qs["fam"]
+    profile_broken = str(qs.get("profile_broken") or "")
     from nyshporka.core import progress as P
     from nyshporka.search import decode as D
 
@@ -2928,7 +2935,8 @@ def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
         anchor.update({"hits": found[:limit], "total": len(found),
                        "given": list(keys.given), "patronymic": list(keys.patronymic),
                        "people": keys.people, "undated": keys.undated,
-                       "years": list(keys.years) if keys.years else []})
+                       "years": list(keys.years) if keys.years else [],
+                       "canon_problems": list(keys.canon_problems)})
     # 🏠 Третій канал — теж окремим списком і з тієї самої причини. Він дивиться
     # не на рядок, а на запис: ознаки родини з різних колонок одного запису.
     rec: dict[str, Any] = {"on": bool(record)}
@@ -2962,6 +2970,8 @@ def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
             # Чиї написання підмішано. Порожньо — профіль не впізнав запит
             # своїм, і це теж відповідь: шукали лише набраним.
             "profile_of": whose, "anchor": anchor, "record": rec,
+            # Чому профіль не допоміг, коли причина — побитий файл, а не запит.
+            "profile_broken": profile_broken,
             "family": ({"name": fam.name, "display": fam.display or fam.name}
                        if fam is not None else None),
             # Чим цю справу вже шукали. `stale` — записи іншими моделями: вони

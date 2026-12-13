@@ -138,3 +138,24 @@ def test_no_profile_is_not_a_failure(tmp_path, monkeypatch) -> None:
     finally:
         P.reset()
         W.reset()
+
+
+def test_a_broken_profile_file_is_named_not_taken_for_a_foreign_query(space) -> None:
+    """🔴 Побитий файл профілів доти виглядав як «запит не про рід»: пошук ішов
+    одним набраним словом (уламок «корскаго» зникав), `profile_of` порожній,
+    і жодне поле відповіді не казало, що профіль просто не прочитався."""
+    from nyshporka import htr_store as S
+    from nyshporka.core import profile as P
+
+    cfg = space / "config" / "research_profile.yaml"
+    cfg.write_text(PROFILE + "  : зайва двокрапка\n   bad: [\n", encoding="utf-8")
+    P.reset()
+
+    res = S.search("Сікорський", thresh=80)
+    assert res["profile_of"] == ""
+    assert res["profile_broken"], "причина звуження мусить бути у відповіді"
+    assert "research_profile.yaml" in res["profile_broken"]
+
+    cfg.write_text(PROFILE, encoding="utf-8")
+    P.reset()
+    assert S.search("Сікорський", thresh=80)["profile_broken"] == ""

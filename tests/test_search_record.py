@@ -142,7 +142,7 @@ def test_the_home_canon_is_not_kin_of_another_family(space: Path,
     from nyshporka.search import anchors as A
 
     monkeypatch.setattr(A, "_from_canon",
-                        lambda prof=None: [A.Person(given="Ѳеодоръ", patronymic="Ѳеодоровъ",
+                        lambda prof=None, **_kw: [A.Person(given="Ѳеодоръ", patronymic="Ѳеодоровъ",
                                                     born=1762)])
     home = {p.given for p in A.people(P.resolve("rid"))}
     other = {p.given for p in A.people(P.resolve("kovalenko"))}
@@ -318,3 +318,43 @@ def test_a_sign_weighs_less_in_a_longer_band() -> None:
     assert w(0, 10) > w(0, 100) > w(0, 1000)
     assert w(1, 100) > w(0, 100)          # рідша ознака важить більше
     assert w(0, 100_000) < 0.01           # у дуже довгій смузі — майже нуль
+
+
+def test_find_with_a_broken_profile_file_says_so(space: Path) -> None:
+    """🔴 Канали роду не ганялись, а журнал пояснював це «запит не про рід» —
+    хоча причина в побитому файлі профілів, і виправляти треба саме його."""
+    from nyshporka.core import profile as P
+    from nyshporka.search import textops as T
+
+    (space / "config" / "research_profile.yaml").write_text(
+        PROFILE + "\n  : [\n", encoding="utf-8")
+    P.reset()
+    got = T.find("Коваленко", "метрика")
+    assert got["ledger"]["profile_broken"]
+    ids = {ch["id"]: ch for ch in got["ledger"]["channels"]}
+    assert not ids["record"]["ran"]
+    assert "файл профілів" in ids["record"]["why"]
+    assert "nysh profile" in ids["record"]["fix"]
+
+
+def test_unreadable_canon_cards_are_named(space: Path, monkeypatch) -> None:
+    """🔴 Побита картка канону пропускалась мовчки, а збій читання канону цілком
+    давав порожньо — і канал якорів казав «у каноні немає пари». Тепер обидва
+    випадки їдуть у `canon_problems`."""
+    from nyshporka.core import workspace as WS
+    from nyshporka.search import anchors as A
+
+    persons = WS.workspace().canonical / "persons"
+    persons.mkdir(parents=True)
+    (persons / "bad.md").write_text("---\nnames: [\n---\n", encoding="utf-8")
+    problems: list[str] = []
+    A._from_canon(None, problems=problems)
+    assert any("bad.md" in p for p in problems), problems
+
+    def boom(*_a, **_k):
+        raise RuntimeError("диск відпав")
+
+    monkeypatch.setattr(A, "_surname_substrings", boom)
+    problems = []
+    assert A._from_canon(None, problems=problems) == []
+    assert any("канон не прочитався" in p for p in problems), problems
