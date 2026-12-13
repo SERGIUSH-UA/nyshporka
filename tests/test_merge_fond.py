@@ -412,6 +412,41 @@ def test_hand_filled_blank_is_kept_and_named(run, tmp_path: Path) -> None:
     assert any("вписані руками" in n for n in res.notes)
 
 
+def test_hand_filled_blank_survives_rebuild_with_live_queue(run, tmp_path: Path) -> None:
+    """Черга жива, бланк переписується — вписане людиною переїжджає в новий.
+
+    🔴 Рецензія 13.12.2026, B4: захищена була лише гілка «черга порожня», а
+    збірка з непорожньою чергою переписувала бланк порожніми колонками.
+    """
+    d = tmp_path / "registry"
+    run(dest=d)
+    blank = d / "unresolved_scans.tsv"
+    rows = blank.read_text(encoding="utf-8").splitlines()
+    rows[1] = rows[1].replace("\t\t\t", "\t1\t20\tобкладинка", 1)
+    blank.write_text("\n".join(rows) + "\n", encoding="utf-8", newline="")
+    src, name = rows[1].split("\t")[:2]
+
+    run(dest=d)
+    with blank.open(encoding="utf-8", newline="") as fh:
+        got = {(r["source"], r["file"]): r for r in csv.DictReader(fh, delimiter="\t")}
+    assert (got[(src, name)]["opys"], got[(src, name)]["spr"], got[(src, name)]["why"]) == (
+        "1", "20", "обкладинка")
+
+
+def test_hand_filled_row_kept_when_scan_left_queue(tmp_path: Path) -> None:
+    from nyshporka.fonds.merge import write as W
+
+    p = tmp_path / "unresolved_scans.tsv"
+    W.write_unresolved(p, [("archium", "a.jpg"), ("archium", "b.jpg")])
+    rows = p.read_text(encoding="utf-8").splitlines()
+    rows[1] = "archium\ta.jpg\t1\t140\t"
+    p.write_text("\n".join(rows) + "\n", encoding="utf-8", newline="")
+    W.write_unresolved(p, [("archium", "b.jpg"), ("archium", "c.jpg")])
+    assert p.read_text(encoding="utf-8").splitlines() == [
+        "source\tfile\topys\tspr\twhy", "archium\tb.jpg\t\t\t", "archium\tc.jpg\t\t\t",
+        "archium\ta.jpg\t1\t140\t"]
+
+
 # ── диск і канали ───────────────────────────────────────────────────────────
 
 def test_disk_does_not_leak_from_another_fond(run) -> None:

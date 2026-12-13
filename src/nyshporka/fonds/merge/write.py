@@ -138,6 +138,29 @@ def write_unresolved(path: Path, unresolved: list[tuple[str, str]]) -> bool:
         if path.is_file() and not _has_human_input(path):
             path.unlink()
         return False
-    _write_tsv(path, UNRESOLVED_COLUMNS,
-               [[source, name, "", "", ""] for source, name in unresolved])
+    # 🔴 Вписане людиною переїжджає в новий бланк (рецензія 13.12.2026, B4): доти
+    # кожна збірка з непорожньою чергою переписувала бланк порожніми колонками, і
+    # шифри, вписані руками, зникали. Рядок, якого в черзі вже немає, лишається в
+    # кінці: вписане — єдина копія тієї роботи.
+    filled = _human_rows(path)
+    body: list[list[str]] = []
+    for source, name in unresolved:
+        opys, spr, why = filled.pop((source, name), ("", "", ""))
+        body.append([source, name, opys, spr, why])
+    body += [[source, name, *vals] for (source, name), vals in filled.items()]
+    _write_tsv(path, UNRESOLVED_COLUMNS, body)
     return True
+
+
+def _human_rows(path: Path) -> dict[tuple[str, str], tuple[str, str, str]]:
+    """Рядки бланка, у які людина щось вписала: (джерело, файл) → (опис, справа, чому)."""
+    if not path.is_file():
+        return {}
+    out: dict[tuple[str, str], tuple[str, str, str]] = {}
+    with path.open(encoding="utf-8", newline="") as fh:
+        for r in csv.DictReader(fh, delimiter="\t"):
+            vals = tuple((r.get(k) or "").strip() for k in ("opys", "spr", "why"))
+            if any(vals):
+                out[((r.get("source") or "").strip(), (r.get("file") or "").strip())] = (
+                    vals[0], vals[1], vals[2])
+    return out
