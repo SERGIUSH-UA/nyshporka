@@ -3349,6 +3349,7 @@ def _add_context(hits: list[dict[str, Any]], *, side: int) -> None:
     """
     pairs: dict[str, str | None] = {}
     alt_pages: dict[tuple[str, str], list[str]] = {}
+    own_len: dict[tuple[str, str], int] = {}
     for h in hits:
         nm, page, idx = h["name"], h["page"], h["line_index"]
         win = line_window(nm, page, idx, side=side)
@@ -3362,10 +3363,14 @@ def _add_context(hits: list[dict[str, Any]], *, side: int) -> None:
         if key not in alt_pages:
             alt_pages[key] = list((read_page_text(other, page) or {}).get("lines") or [])
         alt = alt_pages[key]
-        if 0 <= idx < len(alt):
-            # 🔴 Рядок другого голосу беремо за тим самим індексом. Це коректно
-            # лише тому, що обидва прогони йдуть по спільному кешу сегментації,
-            # тобто ділять ті самі рамки рядків. Якби сегментація рахувалась
-            # заново, індекси розійшлись би — і «другий голос» показував би
-            # сусідній рядок, що гірше за його відсутність.
+        if (nm, page) not in own_len:
+            own_len[(nm, page)] = len((read_page_text(nm, page) or {}).get("lines") or [])
+        # 🔴 Рядок другого голосу беремо за тим самим індексом. Це коректно лише
+        # тоді, коли обидва прогони ділять ті самі рамки рядків (спільний кеш
+        # сегментації). Доти це припускалось без перевірки, а сторінка, яку
+        # голос сегментував наново (інший кеш, дочитана окремо, рятунок), дає
+        # інше число рядків — і «другий голос» показував сусідній рядок, що
+        # гірше за його відсутність. Той самий критерій, що в `text ctx` і
+        # `_geometry_for` стору: рівна кількість рядків.
+        if len(alt) == own_len[(nm, page)] and 0 <= idx < len(alt):
             h["alt"] = {"run": other, "line": alt[idx]}
