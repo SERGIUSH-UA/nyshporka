@@ -852,6 +852,13 @@ def _publish_segments(teka: Any, a: SharePublishArgs, say: Any) -> Envelope:
     if a.replaces is not None:
         return fail("--replaces стосується одного внеску; сегмент замінюється "
                     "новим пакуванням тієї самої справи")
+    from nyshporka.share.publish import SEGMENTS_UNFINISHED
+
+    if (teka / SEGMENTS_UNFINISHED).exists():
+        # Обірване пакування: у теці нові сегменти поруч зі старими.
+        return fail(f"пакування сегментів у теці {teka} не завершилось — у ній можуть "
+                    f"лежати сегменти двох різних поділів. Перепакуйте справу "
+                    f"(nysh share pack --segments) і віддайте теку знову")
     paky = sorted(p for p in teka.glob("*" + bundle.SUFFIX)
                   if not p.name.endswith(bundle.GEOM_SUFFIX))
     if not paky:

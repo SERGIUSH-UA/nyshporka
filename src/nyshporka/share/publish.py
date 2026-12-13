@@ -1475,6 +1475,10 @@ def pack(scope: str, dest: Path | None = None, *, geometry: bool = True,
 #: Тека сегментів справи в outbox: `<справа>~segments/`. Публікується цілою
 #: (`nysh share publish <тека>`), тож у ній лежить лише чинний поділ.
 SEGMENTS_DIR_SUFFIX = "~segments"
+#: Позначка в теці сегментів, поки її пакування не завершилось (`pack_segments`).
+#: Тека з нею — суміш нових сегментів і старих від попереднього поділу, тож
+#: віддавати її (`share publish <тека>`) не можна.
+SEGMENTS_UNFINISHED = ".pakuvannia-ne-zaversheno"
 
 
 def _catagrafii() -> Any:
@@ -1756,6 +1760,16 @@ def pack_segments(scope: str, dest_dir: Path | None = None, *,
             if target is None:
                 stem = bundle.suggest_name(m)[: -len(bundle.SUFFIX)]
                 target = journal.share_dir() / journal.OUTBOX / (stem + SEGMENTS_DIR_SUFFIX)
+            if not written:
+                # 🔴 Старі сегменти прибираються лише ПІСЛЯ повного пакування;
+                # обрив посередині лишав теку з новими й старими разом, і
+                # `share publish <тека>` віддав би обидва поділи. Позначка
+                # знімається в кінці, після прибирання.
+                target.mkdir(parents=True, exist_ok=True)
+                (target / SEGMENTS_UNFINISHED).write_text(
+                    "пакування сегментів не завершилось — перепакуйте справу "
+                    "(nysh share pack --segments), перш ніж віддавати теку\n",
+                    encoding="utf-8")
             # Вирізка — за своїм ключем, а не номером: номер зсувається з
             # кожним доданим селом, а ім'я файла мусить лишатись тим самим.
             tail = (f"~{bundle.safe_name(seg.key)}" if extracts
@@ -1799,6 +1813,7 @@ def pack_segments(scope: str, dest_dir: Path | None = None, *,
             if f.resolve() not in keep:
                 f.unlink()
                 stale.append(f.name)
+        (target / SEGMENTS_UNFINISHED).unlink(missing_ok=True)
     out.update(segments=rows, dir=str(target) if target else "", set=set_key,
                removed_stale=stale)
     return out
