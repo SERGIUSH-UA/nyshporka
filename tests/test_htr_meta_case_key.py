@@ -165,3 +165,11 @@ def test_single_process_resume_lets_the_process_override_the_key() -> None:
     got = R.resume_single_meta({"case_key": "DAVO/678/64", "pages": {}},
                                {"case_key": "DAVO/678/4", "pages": {}})
     assert got["case_key"] == "DAVO/678/64"
+
+
+def test_the_runner_resumes_through_resume_single_meta() -> None:
+    """Перенос перевірено вище на самій функції; тут — що `main` раннера йде через
+    неї. Гілка живе під рушіями, яких у тестах немає, тож перевіряємо текстом."""
+    src = SRC.read_text(encoding="utf-8")
+    assert "resume_single_meta(meta, old_meta)" in src, (
+        "одиночний резюм знову пише мету з білого списку процесу")

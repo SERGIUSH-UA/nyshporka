@@ -235,4 +235,5 @@ def test_orphan_claims_is_linear_in_pages(tmp_path: Path) -> None:
     got = R.orphan_claims(out)
     took = time.perf_counter() - t0
     assert got == [f"{n:05d}"]
-    assert took < 3.0, f"orphan_claims на {n} сторінок: {took:.1f} с"
+    # квадрат давав 23 с; запас під паралельний повний пак
+    assert took < 8.0, f"orphan_claims на {n} сторінок: {took:.1f} с"
