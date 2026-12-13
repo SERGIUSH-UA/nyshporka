@@ -34,6 +34,7 @@
 """
 from __future__ import annotations
 
+import glob
 import gzip
 import hashlib
 import os
@@ -204,9 +205,13 @@ def _run_dir(run: str) -> Path | None:
     return d
 
 
+#: Довжина дайджесту штампа в імені файлу індексу (шістнадцяткових знаків).
+DIGEST_LEN = 12
+
+
 def _digest(stamp: str) -> str:
     """Коротке ім'я штампа для імені файлу."""
-    return hashlib.blake2b(stamp.encode("utf-8"), digest_size=6).hexdigest()
+    return hashlib.blake2b(stamp.encode("utf-8"), digest_size=DIGEST_LEN // 2).hexdigest()
 
 
 def index_path(run: str, stamp: str = "") -> Path:
@@ -268,7 +273,11 @@ def build(run: str) -> int:
     # Індекси попередніх станів цього прогону більше ніколи не знадобляться:
     # штамп у їхньому імені вже не збігається ні з чим. Лишити їх означало б
     # тримати на диску стільки копій, скільки разів справу дочитували.
-    for old in index_dir().glob(f"{run}.*.v{VERSION}.idx.gz"):
+    # 🔴 Шаблон — точний: ім'я прогону, екрановане, і рівно дайджест штампа.
+    # Доти `{run}.*` захоплював і індекс сусіда, чиє ім'я починається з
+    # `{run}.` (`spr-12` → `spr-12.lat`), і кожна збірка одного зносила другий.
+    pattern = f"{glob.escape(run)}.{'[0-9a-f]' * DIGEST_LEN}.v{VERSION}.idx.gz"
+    for old in index_dir().glob(pattern):
         if old != path:
             try:
                 old.unlink()

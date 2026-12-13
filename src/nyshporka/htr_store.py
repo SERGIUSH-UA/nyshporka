@@ -2084,7 +2084,8 @@ def read_page_text(name: str, page: str) -> dict[str, Any] | None:
     txt = d / (Path(page).stem + ".txt") if d else None
     if txt is None or not txt.is_file() or txt.parent != d:
         return None
-    lines = txt.read_text(encoding="utf-8").splitlines()
+    # `errors="replace"`, як і стор: один `.txt` не в UTF-8 не валить показ сторінки.
+    lines = txt.read_text(encoding="utf-8", errors="replace").splitlines()
     return {"page": page, "lines": lines, "orient": info.get("orient", 0),
             "conf": info.get("conf"), "detector": info.get("detector")}
 
@@ -2558,7 +2559,7 @@ def _case_index(name: str) -> list[Any]:
     for txt in txts:
         page = stem2page.get(txt.stem, txt.name)
         for ln_no, raw, cands in page_candidates(
-                txt.read_text(encoding="utf-8").splitlines()):
+                txt.read_text(encoding="utf-8", errors="replace").splitlines()):
             index.append((page, ln_no, raw, cands))
     _CACHE[name] = (key, index)
     _CACHE.move_to_end(name)

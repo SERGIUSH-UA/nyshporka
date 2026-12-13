@@ -1298,3 +1298,44 @@ def test_meta_only_change_of_a_film_run_with_hidden_pages_is_not_a_reread(
     monkeypatch.setattr(ST, "_delete_run", lambda c, i: (dropped.append(i), real(c, i)))
     list(ST.ensure_all(["проба"]))
     assert ST.is_fresh("проба") and dropped == [], "текст плівки перечитано даремно"
+
+
+def test_gzip_index_build_does_not_delete_a_namesake_prefix_run(space: Path) -> None:
+    """🔴 Збірка запасного індексу прибирала старі файли шаблоном `{run}.*`, а він
+    захоплював і індекс прогону, чиє ім'я починається з `{run}.`: кожна збірка
+    одного зносила індекс другого."""
+    import shutil
+
+    from nyshporka import htr_store as S
+    from nyshporka.search import decode as D
+
+    src = space / "reports" / "htr" / "проба"
+    shutil.copytree(src, src.parent / "проба.lat")
+    S._RUNS_CACHE = None
+    D.build("проба.lat")
+    sib = D.index_path("проба.lat", D.stamp_of("проба.lat"))
+    assert sib.is_file()
+    D.build("проба")
+    (src / "0003.txt").write_text("нове\n", encoding="utf-8")
+    meta = json.loads((src / "_htr_meta.json").read_text(encoding="utf-8"))
+    meta["pages"]["0003.jpg"] = {"lines": 1}
+    (src / "_htr_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    S._CACHE.clear()
+    D.build("проба")                    # перебудова зі старим індексом поруч
+    assert sib.is_file(), "індекс сусіднього прогону знесено"
+    olds = [f for f in D.index_dir().glob("проба.*.idx.gz")
+            if not f.name.startswith("проба.lat.")]
+    assert len(olds) == 1, olds
+
+
+def test_a_non_utf8_page_does_not_break_the_fallback_index(space: Path) -> None:
+    """Стор читає `.txt` з `errors="replace"`, а запасний шлях — суворо: одна
+    сторінка в cp1251 валила `decode.build` і показ сторінки винятком."""
+    from nyshporka import htr_store as S
+    from nyshporka.search import decode as D
+
+    run = space / "reports" / "htr" / "проба"
+    (run / "0002.txt").write_bytes("Липовенькомъ приходѣ\n".encode("cp1251", "replace"))
+    S._CACHE.clear()
+    assert D.build("проба") > 0
+    assert S.read_page_text("проба", "0002.jpg") is not None
