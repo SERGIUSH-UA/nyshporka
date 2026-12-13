@@ -600,14 +600,13 @@ def get(source: str = typer.Argument(..., help="id джерела"),
     if from_zip is not None and not from_zip.is_file():
         console.print(f"[err]--from-zip: файла немає — {from_zip}[/err]")
         raise typer.Exit(code=2)
-    rng: tuple[int, int] | None = None
-    if frames:
-        try:
-            a, _, b = frames.partition("-")
-            rng = (int(a), int(b or a))
-        except ValueError:
-            console.print("[err]--frames очікує «12-80»[/err]")
-            raise typer.Exit(code=2) from None
+    from nyshporka.sources.base import frames_wanted, parse_frames
+
+    try:
+        rng = parse_frames(frames or "")
+    except ValueError as exc:
+        console.print(f"[err]--frames: {exc}[/err]")
+        raise typer.Exit(code=2) from None
     try:
         need(src, "manifest")
         need(src, "fetch")
@@ -619,6 +618,13 @@ def get(source: str = typer.Argument(..., help="id джерела"),
     except HttpError as exc:
         console.print(f"[err]{escape(explain(exc))}[/err]")
         raise typer.Exit(code=1) from None
+    # Знаменник — до завантаження: діапазон поза справою відмовляється тут,
+    # а не вироком «порожньо» після походу в мережу.
+    try:
+        want = frames_wanted(rng, man.frames)
+    except ValueError as exc:
+        console.print(f"[err]--frames: {exc}[/err]")
+        raise typer.Exit(code=2) from None
     console.print(f"[bold]{man.title or ref}[/bold] — кадрів "
                   + (str(man.frames) if man.frames is not None else "невідомо")
                   + (f", беремо {rng[0]}-{rng[1]}" if rng else ""))
@@ -666,8 +672,8 @@ def get(source: str = typer.Argument(..., help="id джерела"),
     # самий клас вади, що обірваний zip, який браузер записує як успіх.
     #
     # 🔴 Просити діапазон — не те саме, що просити все: там знаменником стає
-    # сам діапазон, а не обсяг справи.
-    want = (rng[1] - rng[0] + 1) if rng else man.frames
+    # сам діапазон, а не обсяг справи (`want` вище, обрізаний до справи —
+    # `frames_wanted`).
 
     # 🔴 Той самий приймач лягає на диск, а не лише на екран. Числа «обіцяно /
     # взято» живуть рівно одну сесію, а тека лишається — і без них наступний,

@@ -19,6 +19,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -191,25 +192,34 @@ def fetch(src: str, dest_dir: Path, *, sha256: str = "") -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".dl")
     try:
-        # Свій рядок, а не браузерний: качається пакет із нашого ж сховища,
-        # і в його логах клієнт мусить бути відрізнимий від людини. Докладно
-        # — у `share/upload.py`.
-        Fetcher(headers={"User-Agent": app_ua(), **_kliuch_vydachi(src)}).download(
-            src, tmp, max_bytes=bundle.MAX_DOWNLOAD_BYTES)
-    except HttpError as exc:
+        try:
+            # Свій рядок, а не браузерний: качається пакет із нашого ж сховища,
+            # і в його логах клієнт мусить бути відрізнимий від людини.
+            # Докладно — у `share/upload.py`.
+            # `keep_partial=False`: тека одноразова (`_download_dir`), дочитувати
+            # з неї нікому — недокачане прибирається, а не лежить до 2 ГБ.
+            Fetcher(headers={"User-Agent": app_ua(), **_kliuch_vydachi(src)}).download(
+                src, tmp, max_bytes=bundle.MAX_DOWNLOAD_BYTES, keep_partial=False)
+        except HttpError as exc:
+            norma = _norma(exc) if exc.status == 429 and "/v1/d/" in src else None
+            if norma is not None:
+                raise norma from exc
+            raise AcceptError(f"не завантажити {src}: {exc}") from exc
+        except OSError as exc:
+            raise AcceptError(f"не завантажити {src}: {exc}") from exc
+        if sha256 and bundle.sha256_of(tmp) != sha256.strip().lower():
+            raise AcceptError(f"завантажене з {src} не збігається з каталогом "
+                              f"(sha256) — пакет підмінений або обірваний")
+        tmp.replace(dest)
+    except BaseException:
+        # 🔴 І `.dl`, і його `.part`, і саму теку: доти прибирався лише `.dl`,
+        # якого на обриві ще не існувало, а `.dl.part` до 2 ГБ лишався в
+        # `derived/share-incoming` назавжди — і нова тека на кожен запуск.
         tmp.unlink(missing_ok=True)
-        norma = _norma(exc) if exc.status == 429 and "/v1/d/" in src else None
-        if norma is not None:
-            raise norma from exc
-        raise AcceptError(f"не завантажити {src}: {exc}") from exc
-    except OSError as exc:
-        tmp.unlink(missing_ok=True)
-        raise AcceptError(f"не завантажити {src}: {exc}") from exc
-    if sha256 and bundle.sha256_of(tmp) != sha256.strip().lower():
-        tmp.unlink(missing_ok=True)
-        raise AcceptError(f"завантажене з {src} не збігається з каталогом "
-                          f"(sha256) — пакет підмінений або обірваний")
-    tmp.replace(dest)
+        tmp.with_name(tmp.name + ".part").unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            dest.parent.rmdir()
+        raise
     return dest
 
 

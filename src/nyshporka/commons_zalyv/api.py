@@ -240,11 +240,23 @@ class Commons:
         imia = nazva[len("File:"):] if nazva.startswith("File:") else nazva
         sha1 = sha1 or sha1_faila(path)
         filekey = self._stash(path, imia, rozmir, on_chunk)
-        d = self._zapyt("POST", {"action": "upload", "filename": imia, "filekey": filekey,
-                                 "comment": komentar, "text": tekst, "async": "1",
-                                 "token": self._token()})
-        u = d.get("upload") or {}
-        u = self._dochekatys(u, str(u.get("filekey") or filekey))
+        try:
+            d = self._zapyt("POST", {"action": "upload", "filename": imia, "filekey": filekey,
+                                     "comment": komentar, "text": tekst, "async": "1",
+                                     "token": self._token()})
+            u = d.get("upload") or {}
+            u = self._dochekatys(u, str(u.get("filekey") or filekey))
+        except Poperedzhennia:
+            raise
+        except ZalyvError:
+            # 🔴 Обрив після публікації: Commons файл уже опублікував, відповідь
+            # загубилась, а повтор того самого ключа тимчасового файла дістає
+            # відмову (ключ спожито). Перш ніж назвати заливку збоєм, глянути,
+            # чи не лежить під цією назвою саме наш файл.
+            zapys = self._yak_opublikovano(imia, sha1)
+            if zapys is None:
+                raise
+            return zapys
         if u.get("result") == "Warning":
             raise Poperedzhennia(u.get("warnings") or {})
         if u.get("result") != "Success":
@@ -254,6 +266,16 @@ class Commons:
             raise ZalyvError(f"Commons сказав «Success», але файла File:{imia} не видно")
         if zapys.sha1 != sha1:
             raise ZalyvError(f"на Commons під {zapys.nazva} інший файл: SHA-1 не збігся з локальним")
+        return Zalyto(nazva=zapys.nazva, url=zapys.url, sha1=zapys.sha1, nove=True)
+
+    def _yak_opublikovano(self, imia: str, sha1: str) -> Zalyto | None:
+        """Файл під цією назвою з тим самим SHA-1 — наша публікація, чию відповідь загублено."""
+        try:
+            zapys = self.fail("File:" + imia)
+        except ZalyvError:
+            return None
+        if zapys is None or zapys.sha1 != sha1:
+            return None
         return Zalyto(nazva=zapys.nazva, url=zapys.url, sha1=zapys.sha1, nove=True)
 
     def _stash(self, path: Path, imia: str, rozmir: int,

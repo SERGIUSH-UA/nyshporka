@@ -22,7 +22,7 @@ import secrets
 import threading
 import webbrowser
 from collections.abc import Callable
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlencode
 
@@ -104,7 +104,16 @@ def forget() -> bool:
     return True
 
 
-class _Pryimach(HTTPServer):
+class _Pryimach(ThreadingHTTPServer):
+    """Приймач ключа на 127.0.0.1.
+
+    🔴 Багатопотоковий: браузер відкриває спекулятивні з'єднання без запиту, а
+    однопотоковий сервер чекав на таке, поки браузер його не закриє, — і
+    справжній POST із ключем стояв у черзі, хоча людина вже натиснула
+    «дозволити».
+    """
+
+    daemon_threads = True
     site: str
     state: str
     token: str
@@ -113,6 +122,8 @@ class _Pryimach(HTTPServer):
 
 class _Handler(BaseHTTPRequestHandler):
     server: _Pryimach
+    #: Тайм-аут сокета: з'єднання без запиту не тримає потік вічно.
+    timeout = 10
 
     def log_message(self, format: str, *args: object) -> None:
         # Типовий обробник пише кожен запит у stderr — посеред виводу команди.
@@ -141,7 +152,10 @@ class _Handler(BaseHTTPRequestHandler):
                    "Поверніться на вкладку nyshporka.online і завершіть вхід.")
 
     def do_POST(self) -> None:
-        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
         if n <= 0 or n > _MAX_BODY:
             self._page(400, "Не вийшло", "Нишпорка отримала не те, на що чекала.")
             return

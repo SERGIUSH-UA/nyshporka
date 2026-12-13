@@ -164,3 +164,58 @@ def test_summarize_groups_by_publisher_and_fond() -> None:
     assert got["pages"] == 150
     assert got["publishers"][0] == {"publisher": "sergiy", "cases": 1, "pages": 100}
     assert got["fonds"][0] == {"fond": "DAHMO 315", "cases": 2}
+
+
+# ── розбір журналу: хвіст, а не весь файл щоразу ────────────────────────────
+def test_reading_again_parses_only_what_was_appended(space: Path,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 Журнал 13 МБ розбирався цілком на кожен `read` (0,26 с), а
+    `share suggest` кликав його чотири рази."""
+    for i in range(50):
+        journal.record(journal.PACKED, shifra=f"S{i}")
+    assert len(journal.read()) == 50
+
+    parsed: list[int] = []
+    real = journal._parse
+    monkeypatch.setattr(journal, "_parse", lambda b: parsed.append(len(b)) or real(b))
+    assert len(journal.read()) == 50
+    assert parsed == [], "незмінений журнал не розбирається вдруге"
+
+    before = journal.journal_path().stat().st_size
+    journal.record(journal.IMPORTED, shifra="NEW")
+    rows = journal.read()
+    assert [r["shifra"] for r in rows[:2]] == ["NEW", "S49"] and len(rows) == 51
+    grown = journal.journal_path().stat().st_size - before
+    assert sum(parsed) == grown, "дописане — лише хвіст"
+
+
+def test_a_rewritten_journal_is_parsed_again(space: Path) -> None:
+    for i in range(3):
+        journal.record(journal.PACKED, shifra=f"S{i}")
+    assert len(journal.read()) == 3
+    path = journal.journal_path()
+    import json
+
+    other = "".join(json.dumps({"at": "x", "event": "pack", "shifra": f"Z{i}"}) + "\n"
+                    for i in range(5))
+    path.write_text(other, encoding="utf-8")          # більший, але інший
+    assert [r["shifra"] for r in journal.read()] == ["Z4", "Z3", "Z2", "Z1", "Z0"]
+    path.write_text(other[: len(other) // 2].rsplit("\n", 1)[0] + "\n", encoding="utf-8")
+    assert [r["shifra"] for r in journal.read()][-1] == "Z0"
+
+
+def test_rows_are_copies(space: Path) -> None:
+    journal.record(journal.PACKED, shifra="A")
+    journal.read()[0]["shifra"] = "зіпсовано"
+    assert journal.read()[0]["shifra"] == "A"
+
+
+def test_a_half_written_last_line_is_picked_up_later(space: Path) -> None:
+    journal.record(journal.PACKED, shifra="A")
+    path = journal.journal_path()
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write('{"at": "x", "event": "pack", "shi')
+    assert [r["shifra"] for r in journal.read()] == ["A"]
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write('fra": "B"}\n')
+    assert [r["shifra"] for r in journal.read()] == ["B", "A"]

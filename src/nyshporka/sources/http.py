@@ -239,6 +239,15 @@ def explain(exc: HttpError) -> str:
     return f"{why.format(c=code)}. Адреса: {where}"
 
 
+def _range_total(resp: Any) -> int:
+    """Повний розмір із `Content-Range: bytes */N` відповіді 416; невідомо — -1."""
+    raw = str(getattr(resp, "headers", {}).get("Content-Range") or "")
+    head, _, total = raw.partition("/")
+    if head.strip().lower().startswith("bytes") and total.strip().isdigit():
+        return int(total.strip())
+    return -1
+
+
 def retry_after_of(r: Any) -> float | None:
     """`Retry-After` у секундах: число або HTTP-дата. Нечитне — `None`."""
     raw = str(getattr(r, "headers", {}).get("Retry-After") or "").strip()
@@ -452,7 +461,8 @@ class Fetcher:
 
     def download(self, url: str, dest: Path, *, client: Any = None,
                  on_chunk: Callable[[int], None] | None = None,
-                 chunk: int = 1 << 20, max_bytes: int = 0) -> int:
+                 chunk: int = 1 << 20, max_bytes: int = 0,
+                 keep_partial: bool = True) -> int:
         """Завантажити у файл потоком. Повертає число байтів.
 
         🔴 Пишемо в сусідній `.part` і перейменовуємо в кінці. Справа архіву —
@@ -487,6 +497,10 @@ class Fetcher:
         заповнити диск. Перевищення обриває качання й прибирає `.part`. Вона ж
         відсіює `.part`, довший за весь файл, — від іншої версії, дочитувати
         його не можна.
+
+        `keep_partial=False` — для того, хто качає в одноразову теку
+        (`share.accept`): дочитувати там нема кому, тож `.part` прибирається
+        на будь-якій відмові, а текст помилки не обіцяє дочитування.
         """
         import httpx
 
@@ -509,9 +523,11 @@ class Fetcher:
                 resp = exc.response
                 code = int(getattr(resp, "status_code", 0) or 0)
                 have = part.stat().st_size if part.exists() else 0
-                if code == 416 and have and have == max_bytes:
+                if code == 416 and have and have in (max_bytes, _range_total(resp)):
                     # Узяте вже ціле: попередній запуск обірвався між
-                    # останнім байтом і перейменуванням.
+                    # останнім байтом і перейменуванням. Розмір файла сервер
+                    # каже в `Content-Range: bytes */N` (RFC 9110, 416), тож
+                    # без стелі цілий `.part` теж не качається наново.
                     part.replace(dest)
                     return have
                 if code == 416:
@@ -525,11 +541,13 @@ class Fetcher:
                 if code == 429:
                     ra = retry_after_of(resp)
                     if ra is not None and ra > RETRY_AFTER_MAX_S:
+                        if not keep_partial:
+                            part.unlink(missing_ok=True)
+                        kept = (f" Узяте ({have} байт) лежить у {part.name} — повторний "
+                                f"запуск після паузи дочитає" if keep_partial else "")
                         raise HttpError(
-                            f"{url}: HTTP 429, сервер просить зачекати {ra:.0f} с. "
-                            f"Узяте ({have} байт) лежить у {part.name} — повторний "
-                            f"запуск після паузи дочитає", status=429,
-                            body=_body_of(resp), retry_after=ra) from exc
+                            f"{url}: HTTP 429, сервер просить зачекати {ra:.0f} с.{kept}",
+                            status=429, body=_body_of(resp), retry_after=ra) from exc
                     if ra is not None:
                         wait = ra + RETRY_AFTER_PAD_S
                 last, status, body = f"HTTP {code}", code, _body_of(resp)
@@ -538,6 +556,8 @@ class Fetcher:
                 raise
             except httpx.TooManyRedirects as exc:
                 # До тіла не дійшло, тож `.part` лишається для наступного запуску.
+                if not keep_partial:
+                    part.unlink(missing_ok=True)
                 raise RedirectLoop(url) from exc
             except httpx.HTTPError as exc:
                 # Обрив з'єднання посеред потоку — узяте лишається в `.part`.
@@ -548,6 +568,10 @@ class Fetcher:
             if attempt < self.attempts:
                 time.sleep(wait)
         have = part.stat().st_size if part.exists() else 0
+        if not keep_partial:
+            part.unlink(missing_ok=True)
+            raise HttpError(f"{url}: {last} після {self.attempts} спроб",
+                            status=status, body=body)
         raise HttpError(
             f"{url}: {last} після {self.attempts} спроб. Узяте ({have} байт) "
             f"лежить у {part.name} — повторний запуск дочитає з того самого місця",

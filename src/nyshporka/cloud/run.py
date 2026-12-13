@@ -23,6 +23,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import shlex
 import shutil
 import tarfile
@@ -468,7 +469,8 @@ def _upload_frames(session: Session, plan: CloudPlan, remote_dir: str, *,
             key = storage.key_for(plan.run_id, "case.tar")
             T.upload(storage, tar_path, key)
             url = T.presign(storage, key)
-            remote_tar = T.fetch_to_box(session, url, remote_dir)
+            remote_tar = T.fetch_to_box(session, url, remote_dir,
+                                        expect_bytes=tar_path.stat().st_size)
             if on_line:
                 on_line("кадри доїхали через сховище")
         else:
@@ -726,55 +728,61 @@ def _start(plan: CloudPlan, *, workers: int = 0, seg_height: int = 0,
     # до нього — стає живою, невидимою й оплачуваною.
     st.enter("acquiring", why=f"беремо машину через «{plan.backend}»")
     box = backend.acquire(plan.need, target=plan.target)
-    st.box = box.as_dict()
-    # 🔴 Нова машина — новий лічильник і чистий вирок. Запис заходу переживає
-    # невдалі спроби, і `released=True` від попередньої робив щойно орендовану
-    # машину невидимою для `needs_release`: жива, оплачувана й відсутня в
-    # `nysh cloud state --all`. Так само й старий pid: він із чужого боксу.
-    st.released = False
-    st.verdict = ""
-    st.pid = 0
-    st.catchups = 0
-    st.rent_started = time.time()
-    st.rent_ended = 0.0
-    st.run_started = 0.0
-    st.note("acquired", f"машина {box.label or box.id}")
-    # 🔴 Ціни бекенд не назвав — бюджет стежити нема чим: `spent_usd()` дає
-    # None, і стеля грошей мовчки не діє (аудит 29.09.2026). Кажемо вголос і
-    # в стан, а тримає захід лише стеля часу.
-    if st.bills and st.budget_usd is not None and st.price_usd_h is None:
-        warn = (f"бекенд не назвав ціни машини — бюджет ${st.budget_usd:.2f} "
-                f"стежити нема чим; захід обмежує лише стеля часу"
-                + (f" ({st.max_hours:g} год)" if st.max_hours is not None
-                   else ", а її не задано — задайте `--max-hours`"))
-        st.note("warning", warn)
-        say(f"⚠ {warn}")
-    ST.save(st)
-
-    def guard(where: str) -> None:
-        """Стеля між платними кроками підготовки (аудит 29.09.2026).
-
-        Доти стелі перевірялись лише в нагляді, ПІСЛЯ пуску: підготовка (до
-        1800 с на пакет) і заливка без стелі часу йшли за будь-яку ціну.
-        Роботи ще немає, тож забирати нічого — виняток іде в обробник нижче,
-        а той гасить машину.
-        """
-        if not st.bills:
-            return
-        kind, why = ceiling_hit(st, time.time())
-        if kind:
-            raise CeilingHit(kind, f"{why} — {where}; роботу ще не пущено, "
-                                   f"машину гасимо")
-
-    def watched(line: str) -> None:
-        say(line)
-        guard("під час підготовки")
-
-    # 🔴 `connect` УСЕРЕДИНІ `try`: свіжий бокс часто ще не приймає SSH, і
-    # `BoxNotReady` звідси раніше виходив повз `release` — машина лишалась
-    # орендованою у фазі `acquiring`, доки людина не помічала.
+    # 🔴 `try` починається одразу після оренди, а не з `connect`: будь-який
+    # виняток між ними (запис стану, Ctrl+C) раніше виходив повз `release`, і
+    # машина лишалась орендованою. `connect` теж усередині: свіжий бокс часто
+    # ще не приймає SSH, і `BoxNotReady` звідси колись так само лишав машину
+    # живою у фазі `acquiring`.
     session: Session | None = None
     try:
+        st.box = box.as_dict()
+        # 🔴 Нова машина — новий лічильник і чистий вирок. Запис заходу переживає
+        # невдалі спроби, і `released=True` від попередньої робив щойно орендовану
+        # машину невидимою для `needs_release`: жива, оплачувана й відсутня в
+        # `nysh cloud state --all`. Так само й старий pid: він із чужого боксу.
+        st.released = False
+        st.verdict = ""
+        st.pid = 0
+        st.catchups = 0
+        st.rent_started = time.time()
+        st.rent_ended = 0.0
+        st.run_started = 0.0
+        # 🔴 Машина вже тарифікується: її адреса — на диск ОДРАЗУ, до будь-якого
+        # іншого кроку. Лише за записом `_last_line_of_defence` і
+        # `nysh cloud stop` знайдуть її, якщо процес помре посеред наступних рядків.
+        ST.save(st)
+        st.note("acquired", f"машина {box.label or box.id}")
+        # 🔴 Ціни бекенд не назвав — бюджет стежити нема чим: `spent_usd()` дає
+        # None, і стеля грошей мовчки не діє (аудит 29.09.2026). Кажемо вголос і
+        # в стан, а тримає захід лише стеля часу.
+        if st.bills and st.budget_usd is not None and st.price_usd_h is None:
+            warn = (f"бекенд не назвав ціни машини — бюджет ${st.budget_usd:.2f} "
+                    f"стежити нема чим; захід обмежує лише стеля часу"
+                    + (f" ({st.max_hours:g} год)" if st.max_hours is not None
+                       else ", а її не задано — задайте `--max-hours`"))
+            st.note("warning", warn)
+            say(f"⚠ {warn}")
+        ST.save(st)
+
+        def guard(where: str) -> None:
+            """Стеля між платними кроками підготовки (аудит 29.09.2026).
+
+            Доти стелі перевірялись лише в нагляді, ПІСЛЯ пуску: підготовка (до
+            1800 с на пакет) і заливка без стелі часу йшли за будь-яку ціну.
+            Роботи ще немає, тож забирати нічого — виняток іде в обробник нижче,
+            а той гасить машину.
+            """
+            if not st.bills:
+                return
+            kind, why = ceiling_hit(st, time.time())
+            if kind:
+                raise CeilingHit(kind, f"{why} — {where}; роботу ще не пущено, "
+                                       f"машину гасимо")
+
+        def watched(line: str) -> None:
+            say(line)
+            guard("під час підготовки")
+
         session = backend.connect(box)
         probe = measure(session)
         st.probe = probe.as_dict()
@@ -853,9 +861,20 @@ def _start(plan: CloudPlan, *, workers: int = 0, seg_height: int = 0,
         # машину тарифікованою.
         at = st.phase
         st.note("failed", f"{type(exc).__name__}: {exc}")
-        st.enter("failed", why=str(exc) or type(exc).__name__)
+        # `enter` пише стан на диск; якщо збій саме в записі (повний диск),
+        # він не має забрати з собою гасіння машини нижче.
+        with contextlib.suppress(Exception):
+            st.enter("failed", why=str(exc) or type(exc).__name__)
         # 🔴 Машину, яка тарифікується, не лишаємо живою через власну помилку:
         # це рівно той стан, у якому гроші течуть, а роботи не робиться.
+        # `try` стоїть одразу після `acquire`, тож `box` цей виклик тримає
+        # напевно, а запис (`st.box`, `st.released`) міг ще не встигнути
+        # оновитись: на повторі заходу там лежить `released=True` попередньої
+        # машини. Гасимо за фактом оренди, не за записом.
+        if st.bills:
+            with contextlib.suppress(Exception):
+                st.box = box.as_dict()
+            st.released = False
         if st.needs_release:
             try:
                 # Причина — коротким машинним словом: бекенд пише її у власний

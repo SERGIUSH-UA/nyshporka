@@ -316,3 +316,37 @@ def test_kartka_spravy_ne_pidminiaie_znamennyk_segmenta(
         m = bundle.read_manifest(Path(s["path"]))
         assert m.case["frames_total"] == 272_288
         assert m.frames_total == m.pages
+
+
+def test_obirvane_perepakuvannia_ne_viddaietsia(tmp_path: Path,
+                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 Старий поділ прибирається лише після повного пакування; обрив
+    посередині лишав теку з новими й старими сегментами разом, і
+    `share publish <тека>` віддав би обидва поділи."""
+    from nyshporka import ops as O
+
+    runs = _kartoteka(_prostir(tmp_path), LETTERS, pages=12)
+    out = tmp_path / "out"
+    _pakuvaty(monkeypatch, runs, out, max_files=60)
+    assert not (out / publish.SEGMENTS_UNFINISHED).exists()
+
+    real = bundle.write
+    calls = {"n": 0}
+
+    def _obryv(*a: Any, **kw: Any) -> Any:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError("диск заповнено")
+        return real(*a, **kw)
+
+    monkeypatch.setattr(bundle, "write", _obryv)
+    with pytest.raises(OSError):
+        _pakuvaty(monkeypatch, runs, out, max_files=200)
+    assert (out / publish.SEGMENTS_UNFINISHED).exists()
+    env = O.call("share.publish", {"path": str(out)})
+    assert not env.ok and "не завершилось" in env.error
+
+    monkeypatch.setattr(bundle, "write", real)
+    second = _pakuvaty(monkeypatch, runs, out, max_files=200)
+    assert not (out / publish.SEGMENTS_UNFINISHED).exists()
+    assert len(list(out.glob("*" + bundle.SUFFIX))) == len(second["segments"])

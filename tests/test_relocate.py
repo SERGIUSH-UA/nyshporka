@@ -176,3 +176,41 @@ def test_finish_needs_the_record_of_the_move(tmp_path: Path) -> None:
     with pytest.raises(R.RelocateError, match="НОВОЮ програмою"):
         R.leftovers(tmp_path)
     assert json
+
+
+def test_old_uv_cache_reads_a_cyrillic_path_on_an_ansi_machine(tmp_path: Path,
+                                                               monkeypatch) -> None:
+    """🔴 uv пише шлях у UTF-8, а `text=True` без кодування читав його кодовою
+    сторінкою ANSI: на cp1251 `…\\Олена\\…` ставало `…\\РћР»РµРЅР°\\…`, кеш не
+    знаходився, і перенос качав torch наново."""
+    import subprocess
+    import sys
+
+    from nyshporka.setup import relocate as R
+
+    cache = tmp_path / "Олена" / "uv" / "cache"
+    cache.mkdir(parents=True)
+    real = subprocess.run
+    child = ("import sys; sys.stdout.buffer.write("
+             f"{(str(cache) + chr(10)).encode('utf-8')!r})")
+
+    def run(cmd, **kw):  # type: ignore[no-untyped-def]
+        # Машина з ANSI cp1251: так текстовий режим декодує без явного кодування.
+        kw.setdefault("encoding", "cp1251")
+        return real([sys.executable, "-c", child], **kw)
+
+    monkeypatch.setattr(R.subprocess, "run", run)
+    assert R._old_uv_cache("uv") == str(cache)
+
+
+def test_old_uv_cache_ignores_a_path_that_does_not_exist(tmp_path: Path,
+                                                         monkeypatch) -> None:
+    import subprocess
+
+    from nyshporka.setup import relocate as R
+
+    def run(cmd, **kw):  # type: ignore[no-untyped-def]
+        return subprocess.CompletedProcess(cmd, 0, stdout=str(tmp_path / "нема") + "\n")
+
+    monkeypatch.setattr(R.subprocess, "run", run)
+    assert R._old_uv_cache("uv") == ""

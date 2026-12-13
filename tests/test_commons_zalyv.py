@@ -507,3 +507,45 @@ def test_movnyi_shablon_za_nazvoiu() -> None:
     a = T.arkhiv("CDIAK")
     assert "{{ru|1=<nowiki>ЦДІАК" in T.storinka(a, opys_tekst="ЦДІАК 442-300-3. Сведения",
                                                 fond="442", opys="300", mova="ru")
+
+
+class _ObryvPislia(FakeCommons):
+    """Commons публікує файл, а відповідь на публікацію губиться в дорозі."""
+
+    def __init__(self, *, chuzhyi: bool = False) -> None:
+        super().__init__()
+        self.chuzhyi = chuzhyi
+        self.obryvy = 0
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        f = _polia(request)
+        publikatsiia = (f.get("action") == "upload" and f.get("filekey")
+                        and not f.get("stash") and not f.get("checkstatus"))
+        if publikatsiia and f["filekey"] == self.key:
+            super().__call__(request)
+            if self.chuzhyi:
+                self.files["File:" + f["filename"]] = b"%PDF-1.7 not ours"
+            self.key = "FK-spozhyto"          # тимчасовий файл спожито публікацією
+            self.obryvy += 1
+            raise httpx.ReadTimeout("відповідь загубилась", request=request)
+        return super().__call__(request)
+
+
+def test_obryv_pislia_publikatsii_ne_zbii(tmp_path: Path) -> None:
+    """🔴 Повтор публікації після обриву дістає «ключ не знайдено»: файл уже
+    опубліковано. Доти це звалось збоєм, і людина заливала справу вдруге."""
+    fail = tmp_path / "x.pdf"
+    fail.write_bytes(b"%PDF-1.7 abc")
+    fake = _ObryvPislia()
+    with _commons(fake) as c:
+        c.uviity("Ivan@b", "p")
+        z = c.zalyty(fail, "File:X.pdf", "T", "c")
+    assert fake.obryvy == 1 and z.nove and z.sha1 == A.sha1_faila(fail)
+
+
+def test_obryv_i_chuzhyi_fail_pid_nazvoiu_tse_zbii(tmp_path: Path) -> None:
+    fail = tmp_path / "x.pdf"
+    fail.write_bytes(b"%PDF-1.7 abc")
+    with _commons(_ObryvPislia(chuzhyi=True)) as c, pytest.raises(A.ZalyvError):
+        c.uviity("Ivan@b", "p")
+        c.zalyty(fail, "File:X.pdf", "T", "c")

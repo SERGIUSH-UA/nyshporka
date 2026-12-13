@@ -86,13 +86,18 @@ def record(event: str, **fields: Any) -> dict[str, Any]:
     return row
 
 
-def read(event: str = "") -> list[dict[str, Any]]:
-    """Події журналу, найновіші спершу. Побитий рядок пропускається мовчки."""
-    path = journal_path()
-    if not path.is_file():
-        return []
+#: Розібраний журнал за шляхом: (mtime_ns, розмір, зсув кінця останнього
+#: цілого рядка, байти перед цим зсувом, рядки за порядком файла). Журнал лише
+#: дописується, тож при зростанні розбирається тільки хвіст. Без цього кожен
+#: `read` розбирав увесь файл (13 МБ, 38 тис. рядків — 0,26 с), а
+#: `share suggest` кликав його чотири рази за виклик.
+_CACHE: dict[str, tuple[int, int, int, bytes, list[dict[str, Any]]]] = {}
+_SIG = 64
+
+
+def _parse(blob: bytes) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in blob.decode("utf-8", errors="replace").splitlines():
         line = line.strip()
         if not line:
             continue
@@ -100,8 +105,52 @@ def read(event: str = "") -> list[dict[str, Any]]:
             row = json.loads(line)
         except ValueError:
             continue
-        if isinstance(row, dict) and (not event or row.get("event") == event):
+        if isinstance(row, dict):
             out.append(row)
+    return out
+
+
+def _rows(path: Path) -> list[dict[str, Any]]:
+    """Усі події файла за порядком запису — з кешу, дочитуючи лише хвіст.
+
+    Хвіст дочитується, лише якщо файл ВИРІС і байти перед старим зсувом ті
+    самі: переписаний чи підмінений журнал (відновлення з копії, інша гілка
+    git) розбирається наново цілком.
+    """
+    st = path.stat()
+    key = str(path)
+    hit = _CACHE.get(key)
+    if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+        return hit[4]
+    with path.open("rb") as fh:
+        start, rows = 0, []
+        if hit is not None and st.st_size > hit[1] and hit[2] >= len(hit[3]):
+            fh.seek(hit[2] - len(hit[3]))
+            if fh.read(len(hit[3])) == hit[3]:
+                start, rows = hit[2], list(hit[4])   # дописано — лише хвіст
+        fh.seek(start)
+        blob = fh.read()
+    # Недописаний останній рядок (запис іде просто зараз) лишається на потім:
+    # зсув кешу — кінець останнього ЦІЛОГО рядка.
+    cut = blob.rfind(b"\n") + 1
+    rows += _parse(blob[:cut])
+    if cut >= _SIG or hit is None or start == 0:
+        sig = blob[max(0, cut - _SIG):cut]
+    else:                                   # коротке дописане — добрати зі старого
+        sig = (hit[3] + blob[:cut])[-_SIG:]
+    _CACHE[key] = (st.st_mtime_ns, st.st_size, start + cut, sig, rows)
+    return rows + _parse(blob[cut:]) if cut < len(blob) else rows
+
+
+def read(event: str = "") -> list[dict[str, Any]]:
+    """Події журналу, найновіші спершу. Побитий рядок пропускається мовчки.
+
+    Рядки — копії: викликач може їх правити, не псуючи кешу (`_rows`).
+    """
+    path = journal_path()
+    if not path.is_file():
+        return []
+    out = [dict(r) for r in _rows(path) if not event or r.get("event") == event]
     out.reverse()
     return out
 

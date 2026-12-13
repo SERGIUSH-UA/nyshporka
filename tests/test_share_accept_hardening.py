@@ -690,3 +690,53 @@ def test_ta_sama_sprava_inshym_zapysom_kliucha_lyshaie_vidmovu(
     with pytest.raises(accept.AcceptError, match="ВАШІ"):
         accept.accept(str(handmade(tmp_path / "p.nyshtext")))
     assert not (root / "dahmo-spr-8433").exists()
+
+
+# ── обірване завантаження не лишає `.part` в одноразовій теці ───────────────
+
+def test_obirvane_zavantazhennia_ne_lyshaie_smittia(tmp_path: Path,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 Прибирався `.dl`, якого на обриві ще не було; `.dl.part` до 2 ГБ
+    лишався в `derived/share-incoming` назавжди, а тека — нова щоразу."""
+    import nyshporka.sources.http as H
+
+    def _download(self: Any, url: str, dest: Path, **kw: Any) -> int:
+        assert kw.get("keep_partial") is False, "дочитувати з одноразової теки нікому"
+        dest.with_name(dest.name + ".part").write_bytes(b"x" * 1000)
+        raise H.HttpError(f"{url}: ReadError після 3 спроб", status=None)
+
+    monkeypatch.delenv(H.ENV_OFFLINE, raising=False)
+    monkeypatch.setattr(H.Fetcher, "download", _download)
+    teka = tmp_path / "in" / "123-456"
+    with pytest.raises(accept.AcceptError):
+        accept.fetch("https://x.example/b/1/text.nyshtext", teka)
+    assert not teka.exists(), list(teka.iterdir()) if teka.exists() else None
+
+
+def test_download_bez_dochytuvannia_prybyraie_part_i_ne_obitsiaie(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    import nyshporka.sources.http as H
+
+    class _Cut(httpx.SyncByteStream):
+        def __iter__(self):  # type: ignore[no-untyped-def]
+            yield b"a" * 100
+            raise httpx.ReadError("обрив")
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"Content-Length": "1000"}, stream=_Cut())
+
+    monkeypatch.setattr(H.time, "sleep", lambda s: None)
+    f = H.Fetcher(delay=0.0, attempts=2,
+                  client=httpx.Client(transport=httpx.MockTransport(handler)))
+    dest = tmp_path / "p.nyshtext"
+    with pytest.raises(H.HttpError) as ei:
+        f.download("https://x.example/p", dest, keep_partial=False)
+    assert "дочитає" not in str(ei.value)
+    assert not dest.with_name(dest.name + ".part").exists()
+
+    with pytest.raises(H.HttpError) as ei:
+        f.download("https://x.example/p", dest)          # типово — лишає й обіцяє
+    assert "дочитає" in str(ei.value)
+    assert dest.with_name(dest.name + ".part").exists()

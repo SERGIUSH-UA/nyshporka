@@ -580,3 +580,59 @@ def test_dry_run_u_riadku_pereliku_ne_staie_proboiu_pachky(pul: Pul, tmp_path: P
     env = _push(from_file=str(f))
     assert not env.ok and "share push --dry-run" in env.error
     assert pul.packed == [] and pul.sent == []
+
+
+# ── код виходу: віддано не все — не 0 ───────────────────────────────────────
+@pytest.mark.parametrize(("bad", "stelia", "code"), [
+    (set(), None, 0), ({"A/1/2"}, None, 1), (set(), 1, 1)])
+@pytest.mark.parametrize("as_json", [False, True])
+def test_kod_vykhodu_pachky(pul: Pul, monkeypatch: pytest.MonkeyPatch, bad: set[str],
+                            stelia: int | None, code: int, as_json: bool) -> None:
+    """🔴 Справи, що не віддались чи не почались через стелю пулу, друкувались
+    червоним, а код виходу був 0: `share push --ready && …` вважав пачку
+    відданою."""
+    from typer.testing import CliRunner
+
+    from nyshporka.share import cli as SC
+
+    monkeypatch.setattr(SC, "_kliuch_abo_vkhid", lambda as_json: None)
+    pul.ne_pakuietsia, pul.stelia_pislia = bad, stelia
+    args = ["push", "A/1/1", "A/1/2", "A/1/3", "--jobs", "1"] + (["--json"] if as_json else [])
+    res = CliRunner().invoke(SC.app, args)
+    assert res.exit_code == code, res.output
+
+
+def test_proba_z_vadamy_kodu_ne_miniaie(pul: Pul) -> None:
+    from typer.testing import CliRunner
+
+    from nyshporka.share import cli as SC
+
+    pul.ne_pakuietsia = {"A/1/2"}
+    res = CliRunner().invoke(SC.app, ["push", "A/1/1", "A/1/2", "--dry-run", "--json"])
+    assert res.exit_code == 0, res.output
+
+
+def test_zlamanyi_pul_ne_vydaie_sebe_za_vadu_sprav(pul: Pul) -> None:
+    """🔴 BrokenProcessPool дістають усі незавершені справи разом: доти кожна
+    писалась «не віддано» з причиною від пулу, як двісті вад справ."""
+    from concurrent.futures import Executor, Future
+    from concurrent.futures.process import BrokenProcessPool
+
+    class Zlamanyi(Executor):
+        def __init__(self) -> None:
+            self.n = 0
+
+        def submit(self, fn, /, *args, **kw):  # type: ignore[no-untyped-def]
+            f: Future[Any] = Future()
+            self.n += 1
+            if self.n == 1:
+                f.set_result(fn(*args, **kw))
+            else:
+                f.set_exception(BrokenProcessPool("процес пулу помер"))
+            return f
+
+    items = [{"case": f"A/1/{i}"} for i in range(1, 5)]
+    got = B.viddaty(items, jobs=2, pool=lambda n: Zlamanyi())
+    assert got["summary"]["viddano"] == 1 and got["summary"]["pool_broken"] == 3
+    bad = [r for r in got["rows"] if not r["ok"]]
+    assert all(r["pool_broken"] and "ні до чого" in r["error"] for r in bad)

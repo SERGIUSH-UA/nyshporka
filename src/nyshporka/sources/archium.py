@@ -48,9 +48,12 @@ from nyshporka.sources.base import (
     Hits,
     Manifest,
     Node,
+    NotAnImage,
     ProgressFn,
     SourceError,
+    check_frame,
     crawl_complete,
+    frame_on_disk_ok,
     mark_crawl,
 )
 from nyshporka.sources.http import Fetcher, HttpError, offline
@@ -60,6 +63,11 @@ BASE = "https://archium.dahmo.gov.ua"
 
 #: Сервер не обмежує; більшість описів влазить в один запит.
 PAGE_LIMIT = 2000
+#: Стеля одного кадру — та сама, що в дзеркалі плівок: аркуш у JPEG 1–4 МБ.
+MAX_FRAME_BYTES = 64 * 1024 * 1024
+#: Стеля часу на одну спробу кадру: без неї сервер, що віддає по краплі,
+#: тримав завантаження справи без кінця.
+FRAME_DEADLINE_S = 120.0
 
 _ARK_RE = re.compile(r"(\d+)\s*арк")
 _PAGE_RE = re.compile(r"[?&]Page=(\d+)")
@@ -1100,19 +1108,25 @@ class ArchiumSource:
                 # по порядку, за id знаходять той самий кадр на сайті, коли
                 # прочитане треба звірити з оригіналом.
                 dst = dest / f"{framename.build(page, image_id)}.jpg"
-                if dst.exists() and dst.stat().st_size > 0:
+                if dst.is_file() and frame_on_disk_ok(dst):
                     res.skipped += 1
                 else:
                     try:
-                        blob = self.http.get(image_url(image_id, self.base),
-                                             client=c).content
+                        # Стелі розміру й часу — як у `fsfilm.fetch`: сервер,
+                        # що віддає кадр по краплі чи нескінченно, не має
+                        # тримати завантаження годинами.
+                        blob = self.http.get(image_url(image_id, self.base), client=c,
+                                             max_bytes=MAX_FRAME_BYTES,
+                                             deadline_s=FRAME_DEADLINE_S).content
+                        check_frame(blob)
                         # `.part` — див. коментар у `fsfilm.fetch`: кадр
                         # ненульового розміру більше ніколи не докачується.
                         atomic_write_bytes(dst, blob)
                         res.frames += 1
                         res.bytes += len(blob)
-                    except (HttpError, OSError) as exc:
+                    except (HttpError, OSError, NotAnImage) as exc:
                         res.errors.append(f"кадр {page} (f{image_id}): {exc}")
+                        res.blame(exc)
                 if on_progress:
                     on_progress(done=done, total=total, unit="кадр")
         return res

@@ -373,3 +373,45 @@ def test_without_a_deadline_a_slow_body_is_still_read_whole(monkeypatch) -> None
     f = H.Fetcher(delay=0.0)
     r = f.get("https://приклад/0001.jpg", client=_TrickleClient(clock), max_bytes=1000)
     assert r.content == b"x" * 100
+
+
+def test_tsilyi_part_bez_steli_ne_kachaietsia_znovu(tmp_path: Path, naps: list[float]) -> None:
+    """416 з `Content-Range: bytes */N`, а `.part` має рівно N байтів: попередній
+    запуск обірвався між останнім байтом і перейменуванням. Без стелі
+    (`max_bytes=0`) цілий `.part` доти стирався й качався з нуля."""
+    import httpx
+
+    dest = tmp_path / "справа.pdf"
+    dest.with_name(dest.name + ".part").write_bytes(_FILE)
+    seen: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req.headers.get("Range") or "")
+        if req.headers.get("Range"):
+            return httpx.Response(416, headers={"Content-Range": f"bytes */{len(_FILE)}"})
+        return httpx.Response(200, content=_FILE)
+
+    got = H.Fetcher(delay=0.0).download(
+        "https://x/f.pdf", dest, client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert got == len(_FILE) and dest.read_bytes() == _FILE
+    assert seen == [f"bytes={len(_FILE)}-"], "цілий .part качався наново"
+
+
+def test_obirvanyi_zapys_ne_lyshaie_tmp(tmp_path: Path, monkeypatch) -> None:
+    from nyshporka.utils import atomic
+
+    ciel = tmp_path / "x.json"
+
+    def _povnyi_dysk(self, *a, **kw):  # type: ignore[no-untyped-def]
+        with open(self, "wb") as fh:          # півфайла встигло лягти
+            fh.write(b"{")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", _povnyi_dysk)
+    monkeypatch.setattr(Path, "write_bytes", _povnyi_dysk)
+    with pytest.raises(OSError):
+        atomic.atomic_write_text(ciel, "{}")
+    with pytest.raises(OSError):
+        atomic.atomic_write_bytes(ciel, b"{}")
+    monkeypatch.undo()
+    assert list(tmp_path.iterdir()) == []

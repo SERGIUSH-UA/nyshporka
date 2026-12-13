@@ -746,6 +746,9 @@ def push_cmd(
     друкується рядком на справу; справа, що не спакувалась чи не залилась,
     решти не зупиняє, зупиняє лише стеля пулу. Повторити ту саму команду
     безпечно: уже віддане пул упізнає за хешем змісту й не заведе вдруге.
+
+    Код виходу 1, якщо віддано не все: є справи, що не віддались
+    (`failed`) або не почались через стелю пулу (`not_started`).
     """
     from nyshporka import ops as O
 
@@ -758,6 +761,7 @@ def push_cmd(
                                 "stub_title_ok": stub_title_ok,
                                 "replace_own": replace_own, "why": why})
     if _answer(env, as_json):
+        _push_exit(env, dry_run=dry_run)
         return
     d = env.data or {}
     if not d.get("total"):
@@ -799,6 +803,22 @@ def push_cmd(
                       f"{_e(first)}")
     console.print("\n[dim]що справді в пулі: nysh share sync[/dim]")
     _notes(env)
+    _push_exit(env, dry_run=dry_run)
+
+
+def _push_exit(env: Any, *, dry_run: bool) -> None:
+    """Код 1, якщо пачку віддано не всю.
+
+    🔴 Справи, що не спакувались чи не залились, і непочаті через стелю пулу
+    друкувались червоним рядком, а код виходу лишався 0: нічний
+    `nysh share push --ready && …` вважав пачку відданою. `nysh get` і
+    `share zabraty` на неповноті виходять з 1 — тут так само. Конверт не
+    міняється: `ok` — команда відпрацювала, правда про справи — у `failed`
+    і `not_started`.
+    """
+    d = env.data or {}
+    if not dry_run and (d.get("failed") or d.get("not_started")):
+        raise typer.Exit(code=1)
 
 
 def _proba_tablytsia(d: dict[str, Any]) -> None:

@@ -359,3 +359,31 @@ def test_engines_and_models_are_one_console_action_each() -> None:
         op = O.get(name)
         assert op is not None and op.long and op.mutates, name
         assert [e.kind for e in M.entries() if e.name == name] == ["op"], name
+
+
+def test_the_root_cli_does_not_load_the_ops_registry_on_import() -> None:
+    """🔴 Старт `nysh` не платить за реєстр оп і pydantic до вибору команди.
+
+    `parish/cli.py` і `fonds/cli.py` імпортували `nyshporka.ops` на рівні
+    модуля, а `core.routes` — `core.ops` разом із pydantic: кожен виклик
+    (`nysh version`, `nysh text grep`) платив ~0,4 с ще до роботи. Реєстр
+    вантажать самі команди, яким він потрібен.
+    """
+    import subprocess
+    import sys
+
+    code = ("import sys, nyshporka.cli; "
+            "print([m for m in ('nyshporka.ops', 'nyshporka.core.ops', 'pydantic') "
+            "if m in sys.modules])")
+    res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         encoding="utf-8", check=True)
+    assert res.stdout.strip().splitlines()[-1] == "[]", res.stdout
+
+
+def test_brand_reads_the_same_with_the_fast_loader() -> None:
+    import yaml
+
+    from nyshporka.brand import manifest as M
+
+    text = M.BUILTIN.read_text(encoding="utf-8")
+    assert yaml.load(text, Loader=M._SAFE_LOADER) == yaml.safe_load(text)

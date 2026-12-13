@@ -46,11 +46,14 @@ from nyshporka.sources.base import (
     Hit,
     Manifest,
     Node,
+    NotAnImage,
     ProgressFn,
     Sheet,
     SourceAbout,
     SourceError,
     SourceScope,
+    check_frame,
+    frame_on_disk_ok,
 )
 from nyshporka.sources.http import Fetcher, HttpError, TooLarge
 from nyshporka.utils.atomic import atomic_write_bytes
@@ -610,13 +613,16 @@ class FilmMirrorSource:
                     res.errors.append(str(exc))
                     continue
                 dst = dest / name
-                if dst.exists() and dst.stat().st_size > 0:
+                # Лежить і справді кадр — не качаємо. Сторінку помилки, що
+                # лягла кадром до цієї перевірки, повтор перекачує.
+                if dst.is_file() and frame_on_disk_ok(dst):
                     res.skipped += 1
                 else:
                     try:
                         blob = self.http.get(self.frame_url(slug, path, name), client=c,
                                              max_bytes=MAX_FRAME_BYTES,
                                              deadline_s=FRAME_DEADLINE_S).content
+                        check_frame(blob)
                         # 🔴 Через `.part`: обрив посеред запису лишав кадр
                         # ненульового розміру, і перевірка «вже є» вище
                         # рахувала його завантаженим назавжди — недокачаний
@@ -625,7 +631,7 @@ class FilmMirrorSource:
                         res.frames += 1
                         res.bytes += len(blob)
                         misses = 0
-                    except (HttpError, OSError) as exc:
+                    except (HttpError, OSError, NotAnImage) as exc:
                         res.errors.append(f"{name}: {exc}")
                         if res.blame(exc) == REDIRECT_LOOP:
                             # Петля — налаштування сховища, а не кадру: решта

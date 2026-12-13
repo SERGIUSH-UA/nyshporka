@@ -83,7 +83,13 @@ def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8",
     # pid у назві: паралельні шарди й агентські сесії інакше перетирають tmp
     # один одному, і в ціль їде чужа половина.
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text, encoding=encoding, newline=newline)
+    try:
+        tmp.write_text(text, encoding=encoding, newline=newline)
+    except BaseException:
+        # Повний диск чи Ctrl+C посеред запису: обрізаний tmp інакше лишався
+        # поруч із ціллю назавжди.
+        tmp.unlink(missing_ok=True)
+        raise
     _replace(tmp, path)
     return path
 
@@ -93,7 +99,11 @@ def atomic_write_bytes(path: Path | str, blob: bytes) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.part")
-    tmp.write_bytes(blob)
+    try:
+        tmp.write_bytes(blob)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     _replace(tmp, path)
     return path
 

@@ -593,35 +593,58 @@ def test_htr_env_op_looks_where_doctor_looks(monkeypatch, tmp_path: Path) -> Non
 def test_pak_bilshyi_za_rozmir_z_manifestu_obryvaietsia(tmp_path, monkeypatch) -> None:
     """🔴 Розмір пака — стеля качання (аудит 29.09.2026): підмінена чи
     зациклена відповідь не заповнює диск до звірки sha256."""
-    from contextlib import contextmanager
-
     import httpx
 
     monkeypatch.setattr(packs, "target_dir", lambda kind: tmp_path)
     monkeypatch.setattr(packs, "PACK_SIZE_SLACK", 0)
     served: list[int] = []
 
-    @contextmanager
-    def _stream(method: str, url: str, **_: object):
-        class R:
-            @staticmethod
-            def raise_for_status() -> None:
-                pass
+    class _Endless(httpx.SyncByteStream):
+        def __iter__(self):  # type: ignore[no-untyped-def]
+            # Порції по 1 МБ, як читає `Fetcher.download`: стеля звіряється
+            # на кожній порції.
+            for _ in range(1000):
+                served.append(1)
+                yield b"x" * (1 << 20)
 
-            @staticmethod
-            def iter_bytes():
-                for _ in range(1000):
-                    served.append(1)
-                    yield b"x" * 100
-        yield R()
-
-    monkeypatch.setattr(httpx, "stream", _stream)
+    _net(monkeypatch, lambda req: (httpx.Response(404)
+                                   if str(req.url).startswith(packs.COUNTER_URL)
+                                   else httpx.Response(200, stream=_Endless())))
     pack = packs.Pack(id="x", kind="model", filename="x.pt", sha256="0" * 64,
                       size=250, release="r")
     with pytest.raises(RuntimeError, match="понад 250"):
         packs.fetch(pack)
     assert len(served) < 10, "качання не обірвалось на стелі"
     assert not list(tmp_path.iterdir())
+
+
+def _net(monkeypatch, handler) -> list[object]:
+    """Мережа Нишпорки — двійником: `sources.http.transport` віддає
+    MockTransport. Через нього ж ідуть і лічильник, і байти пака, тож тест
+    бачить те, що бачив би проксі. Повертає перелік проксі, з якими
+    просили транспорт."""
+    import httpx
+
+    from nyshporka.sources import http as H
+
+    asked: list[object] = []
+
+    def _transport(proxy=None):
+        asked.append(proxy)
+        return httpx.MockTransport(handler)
+
+    monkeypatch.setattr(H, "transport", _transport)
+    monkeypatch.setattr(H.time, "sleep", lambda s: None)
+    return asked
+
+
+#: Заголовки, які httpx ставить сам; лічильник їх не «чує» від нас.
+_HTTPX_OWN = {"host", "accept", "accept-encoding", "connection", "content-length"}
+
+
+def _ours(req) -> dict[str, str]:
+    return {k.decode(): v.decode() for k, v in req.headers.raw
+            if k.decode().lower() not in _HTTPX_OWN}
 
 
 # ── лічильник завантажень ваг ────────────────────────────────────────────────
@@ -633,7 +656,6 @@ def _counted(tmp_path, monkeypatch, counter):
     """Пак із каталогу в tmp, мережа «увімкнена», стрім віддає тіло, а
     `counter(url, headers)` — відповідь лічильника або виняток."""
     import hashlib
-    from contextlib import contextmanager
 
     import httpx
 
@@ -652,26 +674,19 @@ def _counted(tmp_path, monkeypatch, counter):
     monkeypatch.setattr(packs, "catalog", lambda: [new, old, other])
     log: dict[str, list] = {"get": [], "stream": []}
 
-    def _get(url, *, headers=None, follow_redirects=True, **_):
-        log["get"].append((url, dict(headers or {}), follow_redirects))
-        return counter(url, headers)
+    def handler(req: httpx.Request) -> httpx.Response:
+        url, mine = str(req.url), _ours(req)
+        if url.startswith(packs.COUNTER_URL):
+            # третє поле — «чи пішов клієнт лічильника за редиректом»
+            log["get"].append([url, mine, False])
+            return counter(url, mine)
+        if any(k.startswith("X-Nysh") for k in mine) and log["get"]:
+            log["get"][-1][2] = True        # байти з заголовками лічильника
+        log["stream"].append((url, {k: v for k, v in mine.items()
+                                    if k.startswith("X-Nysh")}))
+        return httpx.Response(200, content=_BODY)
 
-    @contextmanager
-    def _stream(method, url, headers=None, **_):
-        log["stream"].append((url, dict(headers or {})))
-
-        class R:
-            @staticmethod
-            def raise_for_status() -> None:
-                pass
-
-            @staticmethod
-            def iter_bytes():
-                yield _BODY
-        yield R()
-
-    monkeypatch.setattr(httpx, "get", _get)
-    monkeypatch.setattr(httpx, "stream", _stream)
+    _net(monkeypatch, handler)
     return new, old, other, log
 
 
@@ -832,3 +847,46 @@ def test_outside_docker_the_advice_is_unchanged(monkeypatch) -> None:
     monkeypatch.setattr(gpu, "detect_card", lambda *a, **k: _card())
     got = doctor._torch()
     assert "htr install" in got.fix and "cu126" in got.fix
+
+
+def test_pak_ide_cherez_proksi_nyshporky_i_dochytuie_obryv(tmp_path, monkeypatch) -> None:
+    """🔴 Пак качався власним `httpx.stream`: повз `NYSHPORKA_PROXY_URL` і
+    «спершу IPv4», без повторів і дочитування — обрив на 80 МБ зі 100
+    починав усе з нуля."""
+    import hashlib
+
+    import httpx
+
+    monkeypatch.delenv("NYSHPORKA_NO_NETWORK", raising=False)
+    monkeypatch.setenv("NYSHPORKA_PROXY_URL", "http://proksi.example:3128")
+    monkeypatch.setattr(packs, "target_dir", lambda kind: tmp_path)
+    body = bytes(range(256)) * (3 * 4096)               # 3 МБ
+    pack = packs.Pack(id="x", kind="model", filename="x.pt",
+                      sha256=hashlib.sha256(body).hexdigest(), size=len(body),
+                      release="r")
+    ranges: list[str] = []
+    half = 1 << 20          # `download` пише порціями по 1 МБ — дочитує з межі порції
+
+    class _Cut(httpx.SyncByteStream):
+        def __iter__(self):  # type: ignore[no-untyped-def]
+            yield body[: half + 1000]
+            raise httpx.ReadError("обрив")
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if str(req.url).startswith(packs.COUNTER_URL):
+            return httpx.Response(404)
+        rng = req.headers.get("Range", "")
+        ranges.append(rng)
+        if not rng:
+            return httpx.Response(200, headers={"Content-Length": str(len(body))},
+                                  stream=_Cut())
+        start = int(rng.split("=")[1].rstrip("-"))
+        return httpx.Response(206, content=body[start:], headers={
+            "Content-Range": f"bytes {start}-{len(body) - 1}/{len(body)}"})
+
+    proxies = _net(monkeypatch, handler)
+    assert packs.fetch(pack) == tmp_path / "x.pt"
+    assert packs.verify(pack)
+    assert ranges == ["", f"bytes={half}-"], "друга спроба дочитує, а не з нуля"
+    assert proxies and set(proxies) == {"http://proksi.example:3128"}
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["x.pt"]

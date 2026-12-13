@@ -644,3 +644,81 @@ def test_a_host_built_for_an_old_kraken_is_rebuilt_not_trusted() -> None:
 
     got = CR.engine_state(_Sess(), "work/run")  # type: ignore[arg-type]
     assert not got.ready and "7.0.2" in got.detail
+
+
+# ── забір кадрів машиною: стелі curl і звірка розміру ───────────────────────
+class _CurlBox:
+    def __init__(self, size: int) -> None:
+        self.size, self.cmds = size, []
+
+    def run(self, cmd: str, *, timeout=None, on_line=None) -> Completed:
+        self.cmds.append((cmd, timeout))
+        return Completed(rc=28 if self.size < 1000 else 0, out=str(self.size))
+
+
+def test_curl_on_the_box_has_its_own_ceilings() -> None:
+    """🔴 Без `--max-time` curl, що завис, жив на машині й після того, як ми
+    перестали чекати; без порогу застою — їв оплачену годину по краплі."""
+    from nyshporka.cloud import transfer as T
+
+    box = _CurlBox(1000)
+    T.fetch_to_box(box, "https://r2.example/case.tar?sig=x", "/w", timeout=600,  # type: ignore[arg-type]
+                   expect_bytes=1000)
+    cmd, timeout = box.cmds[0]
+    assert "timeout -k 10 540 curl " in cmd, "стеля на весь curl із повторами"
+    assert "--max-time 540" in cmd and "--retry-max-time 540" in cmd and timeout == 600
+    assert f"--speed-limit {T.STALL_BPS} --speed-time {T.STALL_SEC}" in cmd
+
+
+def test_a_truncated_download_on_the_box_is_refused() -> None:
+    from nyshporka.cloud import transfer as T
+
+    with pytest.raises(T.TransferError, match="не цілим: 400 байт із 1000"):
+        T.fetch_to_box(_CurlBox(400), "https://r2.example/case.tar", "/w",  # type: ignore[arg-type]
+                       expect_bytes=1000)
+
+
+def test_a_failure_right_after_acquire_still_releases(wired, monkeypatch) -> None:
+    """🔴 Між орендою й `connect` теж є кроки (запис стану, попередження про
+    ціну). Виняток там раніше виходив повз `release`: машина тарифікувалась."""
+    plan, backend = wired
+    real = ST.RunState.note
+
+    def note(self, kind, detail):
+        if kind == "acquired":
+            raise KeyboardInterrupt
+        return real(self, kind, detail)
+
+    monkeypatch.setattr(ST.RunState, "note", note)
+    with pytest.raises(KeyboardInterrupt):
+        RUN.start(plan)
+    assert backend.acquired == 1 and backend.released == ["cancelled"]
+    st = ST.load(plan.run_id)
+    assert st is not None and st.box.get("id") == "box-1" and st.released
+
+
+def test_retry_failure_before_state_reset_still_releases(wired, monkeypatch) -> None:
+    """Повтор заходу: запис ще каже `released=True` про попередню машину. Збій
+    до того, як стан скинуто, не має зробити нову машину невидимою для гасіння."""
+    from nyshporka.cloud.base import Box
+
+    plan, backend = wired
+    monkeypatch.setattr(backend, "connect", lambda box: (_ for _ in ()).throw(OSError("ssh")))
+    with pytest.raises(OSError):
+        RUN.start(plan)
+    st = ST.load(plan.run_id)
+    assert st is not None and st.released and backend.released == ["failed:acquiring"]
+
+    real = Box.as_dict
+    calls = {"n": 0}
+
+    def as_dict(self):  # type: ignore[no-untyped-def]
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise KeyboardInterrupt
+        return real(self)
+
+    monkeypatch.setattr(Box, "as_dict", as_dict)
+    with pytest.raises(KeyboardInterrupt):
+        RUN.start(plan)
+    assert backend.acquired == 2 and backend.released == ["failed:acquiring", "cancelled"]

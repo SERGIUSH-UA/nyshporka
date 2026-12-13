@@ -79,7 +79,6 @@ def test_cloud_runs_join_the_same_list(monkeypatch: pytest.MonkeyPatch) -> None:
             return "читає"
 
     monkeypatch.setattr(LIVE, "alive", lambda: [])
-    monkeypatch.setattr(CST, "all_runs", lambda: [Run()])
-    monkeypatch.setattr(CST, "is_live", lambda s: True)
+    monkeypatch.setattr(CST, "live", lambda: [Run()])
     items: list[dict[str, Any]] = O.call("reading.now", {}).data["items"]
     assert [(i["where"], i["run"], i["done"], i["total"]) for i in items] == [("cloud", "r1", 40, 120)]
