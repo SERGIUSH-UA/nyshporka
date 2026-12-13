@@ -298,9 +298,11 @@ def _ensure_schema(conn: sqlite3.Connection, *, migrate: bool = False) -> None:
     elif int(row[0]) != SCHEMA:
         # Розкладка інша — перебудова цілком. Індекси попередньої схеми не
         # мають нічого, що варто рятувати: усе відтворюється з прогонів.
+        # 🔴 `sweeps` — теж: його ключ — `runs.id`, а id нової збірки почнуться з
+        # одиниці, тож рядки кешу старої схеми лягли б на чужі прогони.
         conn.executescript("drop table if exists fts; drop table if exists lines;"
                            "drop table if exists pages; drop table if exists runs;"
-                           "delete from meta;")
+                           "drop table if exists sweeps; delete from meta;")
         conn.executescript(_DDL)
         conn.execute("insert into meta(key,value) values('schema',?)", (str(SCHEMA),))
         conn.commit()
@@ -2685,6 +2687,7 @@ def _block_job(stems: list[str], block: list[int], thresh: int
 
 def _sweep_parallel(conn: sqlite3.Connection, stems: list[str], blocks: list[list[int]],
                     thresh: int, key: str, workers: int, *,
+                    marks: dict[int, str],
                     progress: Callable[[int, int, str], None] | None = None,
                     cancel: Callable[[], bool] | None = None,
                     ) -> tuple[list[dict[int, list[SweepRow]] | None], bool]:
@@ -2720,18 +2723,45 @@ def _sweep_parallel(conn: sqlite3.Connection, stems: list[str], blocks: list[lis
                 if progress:
                     progress(done_n, len(blocks), PHASE_SWEEP)
                 if got is not None:
-                    _sweep_put(conn, key, got)
+                    _sweep_put(conn, key, got, marks)
     finally:
         ex.shutdown(wait=True, cancel_futures=True)
     return out, cancelled
 
 
-def _sweep_put(conn: sqlite3.Connection, key: str, got: dict[int, list[SweepRow]]) -> bool:
-    """Покласти результати блока в кеш; замок іншої сесії — просто без кешу."""
+def _index_marks(conn: sqlite3.Connection, run_ids: list[int]) -> dict[int, str]:
+    """`runs.id` → `indexed_at`: позначка збірки, під якою прогін зараз у сторі."""
+    out: dict[int, str] = {}
+    for i in range(0, len(run_ids), 500):
+        chunk = run_ids[i:i + 500]
+        marks = ",".join("?" * len(chunk))
+        for rid, at in conn.execute(
+                f"select id, coalesce(indexed_at,'') from runs where id in ({marks})", chunk):
+            out[int(rid)] = str(at)
+    return out
+
+
+def _sweep_put(conn: sqlite3.Connection, key: str, got: dict[int, list[SweepRow]],
+               marks: dict[int, str]) -> bool:
+    """Покласти результати блока в кеш; замок іншої сесії — просто без кешу.
+
+    🔴 Кешується лише прогін, який і досі в сторі під тією самою збіркою, що була
+    на початку свіпу (`marks`). Ключ кешу — `runs.id`, а SQLite видає звільнений
+    найбільший id повторно: прогін, перебудований іншою сесією, поки цей свіп
+    рахував, отримував той самий id, і результат СТАРОГО тексту лягав у кеш
+    нового — назавжди, до наступної перебудови. Перевірка й запис — в одній
+    транзакції: збірка, що встигла між ними, зірве запис, а не проскочить.
+    """
+    if not got:
+        return True
     try:
         conn.execute("begin")
-        conn.executemany("insert or replace into sweeps(run_id, key, body) values(?,?,?)",
-                         [(rid, key, _pack(rows)) for rid, rows in got.items()])
+        now = _index_marks(conn, list(got))
+        rows = [(rid, key, _pack(lst)) for rid, lst in got.items()
+                if rid in marks and now.get(rid) == marks[rid]]
+        if rows:
+            conn.executemany("insert or replace into sweeps(run_id, key, body) values(?,?,?)",
+                             rows)
         conn.commit()
         return True
     except sqlite3.OperationalError:
@@ -2818,6 +2848,8 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
                     "computed": 0, "rules_stale": rstale}
         key = _sweep_key(stems, thresh)
         run_ids = list(ids.values())
+        # Позначка збірки кожного прогону ДО свіпу: кеш пишеться лише під неї.
+        built = _index_marks(conn, run_ids)
         cached: dict[int, bytes | None] = {}
         with contextlib.suppress(sqlite3.OperationalError):
             for i in range(0, len(run_ids), 500):
@@ -2850,6 +2882,7 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
         if fast_runs:
             try:
                 got_fast = _sweep_fast_cached(conn, stems, fast_runs, thresh, key,
+                                              built=built,
                                               whole=len(fast_runs) == _runs_total(conn),
                                               progress=progress, cancel=cancel)
             except _FastCancelled:
@@ -2885,6 +2918,7 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
         workers = sweep_workers(len(blocks))
         if workers > 1:
             outs, cancelled = _sweep_parallel(conn, stems, blocks, thresh, key, workers,
+                                              marks=built,
                                               progress=progress, cancel=cancel)
             for got in outs:
                 if got is None:
@@ -2907,7 +2941,7 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
                 break
             for lst in got.values():
                 rows.extend(lst)
-            _sweep_put(conn, key, got)
+            _sweep_put(conn, key, got, built)
         if fast_runs and not fast_rows and not cancelled:
             # 🔴 Нуль не друкується на передфільтрі: швидкий канал губить частину
             # смуги 90–94, тож «немає» по області підтверджує свіп триграмами.
@@ -2923,7 +2957,7 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
                     break
                 for lst in got.values():
                     rows.extend(lst)
-                _sweep_put(conn, key, got)
+                _sweep_put(conn, key, got, built)
             fast_runs = []
         pages = _pages_for(conn, {r[0] for r in rows}, set(run_ids))
         for pid, no, norm, score, stem in rows:
@@ -3077,7 +3111,7 @@ class _FastCancelled(Exception):
 
 
 def _sweep_fast_cached(conn: sqlite3.Connection, stems: list[str], run_ids: list[int],
-                       thresh: int, key: str, *, whole: bool,
+                       thresh: int, key: str, *, whole: bool, built: dict[int, str],
                        progress: Callable[[int, int, str], None] | None = None,
                        cancel: Callable[[], bool] | None = None,
                        ) -> dict[int, list[SweepRow]]:
@@ -3099,7 +3133,7 @@ def _sweep_fast_cached(conn: sqlite3.Connection, stems: list[str], run_ids: list
     if todo:
         got = _sweep_fast(conn, stems, todo, thresh, whole=whole and not out,
                           progress=progress, cancel=cancel)
-        _sweep_put(conn, fkey, got)
+        _sweep_put(conn, fkey, got, built)
         out.update(got)
     return out
 

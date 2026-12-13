@@ -1154,3 +1154,83 @@ def test_a_null_box_does_not_break_the_index(space: Path) -> None:
     conn.close()
     got = ST.sweep([S._norm("Липовеньке")], ["проба"], thresh=78)
     assert {h["page"] for h in got["hits"]} >= {"0001.jpg"}
+
+
+def test_sweep_cache_does_not_outlive_a_rebuild_during_the_sweep(
+        space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 Ключ кешу свіпів — `runs.id`, а SQLite видає звільнений найбільший id
+    повторно. Прогін, перебудований іншою сесією, поки свіп рахував, отримував
+    той самий id, і результат СТАРОГО тексту лягав у кеш нового — наступні
+    пошуки знаходили рядки, яких у тексті вже немає."""
+    from nyshporka import htr_store as S
+    from nyshporka.search import store as ST
+
+    run = space / "reports" / "htr" / "проба"
+    stem = S._norm("Липовеньке")
+    list(ST.ensure_all(["проба"]))
+    real = ST._sweep_block
+
+    def racing(conn, stems, block, thresh, **kw):
+        got = real(conn, stems, block, thresh, **kw)
+        # інша сесія перечитала справу, поки цей свіп рахував
+        (run / "0001.txt").write_text("иное село\nродился Петръ\n", encoding="utf-8")
+        (run / "0002.txt").write_text("приходъ\nКривое село\n", encoding="utf-8")
+        meta = json.loads((run / "_htr_meta.json").read_text(encoding="utf-8"))
+        meta["model"] = "pysar_cyr_v32.pt"
+        (run / "_htr_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+        list(ST.ensure_all(["проба"]))
+        return got
+
+    monkeypatch.setattr(ST, "_sweep_block", racing)
+    ST.sweep([stem], ["проба"], thresh=78)
+    monkeypatch.undo()
+
+    again = ST.sweep([stem], ["проба"], thresh=78)
+    assert again["hits"] == [], "кеш старого тексту ліг на перебудований прогін"
+    assert again["cached"] == 0
+
+
+def test_schema_migration_drops_the_sweep_cache(space: Path) -> None:
+    """Міграція схеми скидає й кеш свіпів: id прогонів нової збірки почнуться з
+    одиниці, і старі рядки кешу лягли б на чужі прогони."""
+    import sqlite3
+
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all(["проба"]))
+    conn = ST.connect()
+    conn.execute("insert or replace into sweeps(run_id, key, body) values(1, 'k', x'00')")
+    conn.execute("update meta set value=? where key='schema'", (str(ST.SCHEMA - 1),))
+    conn.commit()
+    conn.close()
+    conn = ST.connect(migrate=True)
+    try:
+        assert conn.execute("select count(*) from sweeps").fetchone()[0] == 0
+    except sqlite3.OperationalError:
+        pass                     # таблицю знесено й створено наново — теж порожня
+    finally:
+        conn.close()
+
+
+def test_fast_channel_cache_obeys_the_build_mark(space: Path,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """Кеш швидкого каналу пишеться за тим самим правилом: лише під збірку, що
+    була на початку свіпу (Tantivy в тестовому середовищі може не стояти —
+    сам канал підмінено)."""
+    from nyshporka.search import store as ST
+
+    list(ST.ensure_all(["проба"]))
+    conn = ST.connect()
+    try:
+        rid = ST._run_ids(conn, ["проба"])["проба"]
+        mark = ST._index_marks(conn, [rid])[rid]
+        monkeypatch.setattr(ST, "_sweep_fast", lambda *_a, **_k: {rid: []})
+        ST._sweep_fast_cached(conn, ["x"], [rid], 78, "k1", whole=False,
+                              built={rid: "інша збірка"})
+        ST._sweep_fast_cached(conn, ["x"], [rid], 78, "k2", whole=False,
+                              built={rid: mark})
+        keys = {k for (k,) in conn.execute("select key from sweeps where run_id=?", (rid,))}
+    finally:
+        conn.close()
+    assert not any(k.startswith("k1") for k in keys)
+    assert any(k.startswith("k2") for k in keys)
