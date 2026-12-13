@@ -239,6 +239,15 @@ def explain(exc: HttpError) -> str:
     return f"{why.format(c=code)}. Адреса: {where}"
 
 
+def _range_total(resp: Any) -> int:
+    """Повний розмір із `Content-Range: bytes */N` відповіді 416; невідомо — -1."""
+    raw = str(getattr(resp, "headers", {}).get("Content-Range") or "")
+    head, _, total = raw.partition("/")
+    if head.strip().lower().startswith("bytes") and total.strip().isdigit():
+        return int(total.strip())
+    return -1
+
+
 def retry_after_of(r: Any) -> float | None:
     """`Retry-After` у секундах: число або HTTP-дата. Нечитне — `None`."""
     raw = str(getattr(r, "headers", {}).get("Retry-After") or "").strip()
@@ -514,9 +523,11 @@ class Fetcher:
                 resp = exc.response
                 code = int(getattr(resp, "status_code", 0) or 0)
                 have = part.stat().st_size if part.exists() else 0
-                if code == 416 and have and have == max_bytes:
+                if code == 416 and have and have in (max_bytes, _range_total(resp)):
                     # Узяте вже ціле: попередній запуск обірвався між
-                    # останнім байтом і перейменуванням.
+                    # останнім байтом і перейменуванням. Розмір файла сервер
+                    # каже в `Content-Range: bytes */N` (RFC 9110, 416), тож
+                    # без стелі цілий `.part` теж не качається наново.
                     part.replace(dest)
                     return have
                 if code == 416:
