@@ -277,13 +277,17 @@ def _count(pack: Pack, reason: str, frm: str) -> bool:
     """
     import httpx
 
-    from nyshporka.sources.http import offline
+    from nyshporka.sources.http import offline, proxy_url, transport
 
     if offline():
         return False
     try:
-        r = httpx.get(pack.counter_url, headers=counter_headers(reason, frm),
-                      follow_redirects=False, timeout=COUNTER_TIMEOUT)
+        # Той самий транспорт, що й решта мережі Нишпорки: проксі з
+        # `NYSHPORKA_PROXY_URL` і «спершу IPv4».
+        with httpx.Client(transport=transport(proxy_url()),
+                          timeout=COUNTER_TIMEOUT) as c:
+            r = c.get(pack.counter_url, headers=counter_headers(reason, frm),
+                      follow_redirects=False)
     except (httpx.HTTPError, OSError):
         return False
     return r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location") == pack.url
@@ -291,26 +295,33 @@ def _count(pack: Pack, reason: str, frm: str) -> bool:
 
 def _stream_to(pack: Pack, url: str, tmp: Path,
                on_progress: Callable[..., None] | None) -> None:
-    import httpx
+    """Скачати пак у `tmp` спільним `Fetcher.download`.
 
-    got = 0
-    # 🔴 Розмір пака відомий з маніфесту — він і стеля (із запасом на
-    # округлення в маніфесті). Доти качання читало скільки дадуть, і підмінена
-    # чи зациклена відповідь заповнювала диск раніше, ніж звірка sha256
-    # встигала відмовити (аудит 29.09.2026).
+    🔴 Доти тут був власний `httpx.stream`: повз проксі Нишпорки
+    (`NYSHPORKA_PROXY_URL`) і «спершу IPv4», без повторів і без дочитування.
+    Людина за проксі мала робочі `get` і `share`, а моделі не качались; обрив
+    на 80 МБ із 100 починав усе з нуля. `download` дочитує недокачане з
+    `<tmp>.part` (і в наступному запуску теж), повторює 5xx/429 з відступом.
+
+    🔴 Розмір пака відомий з маніфесту — він і стеля (із запасом на
+    округлення в маніфесті): підмінена чи зациклена відповідь не заповнить
+    диск раніше, ніж звірка sha256 встигне відмовити (аудит 29.09.2026).
+    """
+    from nyshporka.sources.http import Fetcher, TooLarge, app_ua
+
     cap = pack.size + PACK_SIZE_SLACK if pack.size else 0
-    with httpx.stream("GET", url, follow_redirects=True, timeout=120) as r:
-        r.raise_for_status()
-        with tmp.open("wb") as fh:
-            for chunk in r.iter_bytes():
-                got += len(chunk)
-                if cap and got > cap:
-                    raise RuntimeError(
-                        f"{pack.filename}: сервер віддає понад {cap} байт при "
-                        f"заявлених {pack.size} — це не той файл, качання обірвано")
-                fh.write(chunk)
-                if on_progress:
-                    on_progress(done=got, total=pack.size, unit="Б")
+
+    def chunk(got: int) -> None:
+        if on_progress:
+            on_progress(done=got, total=pack.size, unit="Б")
+
+    try:
+        Fetcher(delay=0.0, timeout=120.0, headers={"User-Agent": app_ua()}).download(
+            url, tmp, on_chunk=chunk, max_bytes=cap)
+    except TooLarge as exc:
+        raise RuntimeError(
+            f"{pack.filename}: сервер віддає понад {cap} байт при заявлених "
+            f"{pack.size} — це не той файл, качання обірвано") from exc
 
 
 def fetch(pack: Pack, *, on_progress: Callable[..., None] | None = None,
@@ -334,7 +345,9 @@ def fetch(pack: Pack, *, on_progress: Callable[..., None] | None = None,
     reason, frm = download_reason(pack, force=force)
     _count(pack, reason, frm)
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_suffix(dst.suffix + ".part")
+    # Готовий, але ще не звірений файл; недокачане лежить поруч у `<tmp>.part`
+    # і дочитується наступною спробою (`Fetcher.download`).
+    tmp = dst.with_suffix(dst.suffix + ".dl")
     try:
         _stream_to(pack, pack.url, tmp, on_progress)
         digest = sha256_of(tmp)
@@ -345,6 +358,8 @@ def fetch(pack: Pack, *, on_progress: Callable[..., None] | None = None,
                 f"Найімовірніше — обірвана закачка; спробуйте ще раз.")
         tmp.replace(dst)
     finally:
+        # Звірений файл уже під бойовим іменем; незвірений — геть. `.part`
+        # лишається тільки після обриву: його дочитає наступний запуск.
         tmp.unlink(missing_ok=True)
     return dst
 
