@@ -94,6 +94,34 @@ def _label(src: Path) -> str:
     return m.group(1) if m else src.name
 
 
+def _passport_json(path: Path) -> dict[str, Any]:
+    """Паспорт, який склейка ПЕРЕПИСУЄ: немає — `{}`, побитий — відмова з назвою файла.
+
+    🔴 Не `_read_json`: той на помилці дає `{}`, і запис поверх клав на місце
+    паспорта заглушку — шифра, DGS і `private` зникали (рецензія 13.12.2026, B1)."""
+    from nyshporka.utils.atomic import CorruptFileError, read_json_object
+
+    try:
+        return read_json_object(path)
+    except CorruptFileError as exc:
+        from nyshporka.cases.register import passport_refusal
+
+        raise JoinError(passport_refusal(exc)) from None
+
+
+def _check_sidecar(d: Path) -> None:
+    """Кожен наявний сайдкар теки читається — інакше відмова до першого запису."""
+    from nyshporka.cases.chain import sidecar_of
+    from nyshporka.utils.atomic import CorruptFileError
+
+    try:
+        sidecar_of(d, strict=True)
+    except CorruptFileError as exc:
+        from nyshporka.cases.register import passport_refusal
+
+        raise JoinError(passport_refusal(exc)) from None
+
+
 def _read_json(path: Path) -> dict[str, Any]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -143,6 +171,7 @@ def _spans(pieces: list[Piece]) -> list[_Span]:
     for piece in pieces:
         if not piece.src.is_dir():
             raise JoinError(f"теки {piece.src} немає")
+        _check_sidecar(piece.src)
         frames_dir = align._frames_dir(piece.src)
         local = [p.name for p in align.frames_sorted(frames_dir)] if frames_dir else []
         try:
@@ -189,7 +218,11 @@ def _refuse_overlap(dest: str | Path, spans: list[_Span], *, shifra: str = "") -
     справи з тим самим ключем — попередження (→ перелік)."""
     from nyshporka.cases import owners as OW
 
-    want = shifra or str(_read_json(_here(dest) / "_source.json").get("shifra") or "")
+    # паспорт справи склейка далі переписує: побитий — відмова тут, до кадрів
+    # (і паспорт завантажувача теж: `nysh case` за ним відмовив би вже після них)
+    _check_sidecar(_here(dest))
+    passport = _passport_json(_here(dest) / "_source.json")
+    want = shifra or str(passport.get("shifra") or "")
     out: list[str] = []
     for s in spans:
         try:
@@ -320,7 +353,7 @@ def _retire(spans: list[_Span], runs: dict[str, str], key: str) -> list[str]:
         if (src / SPL.JOURNAL).exists():
             continue        # розкладена тека: її вже зняла `cases split`
         side = src / "_source.json"
-        meta = _read_json(side)
+        meta = _passport_json(side)
         if s.whole:
             if meta.get("joined_into") != key or meta.get("joined_runs") != s.runs:
                 _write_json(side, {**meta, "joined_into": key, "joined_runs": s.runs})
@@ -373,7 +406,7 @@ def retire_if_covered(src: Path, names: list[str], film_runs: list[str],
     from nyshporka.cases import split as SPL
 
     side = src / "_source.json"
-    meta = _read_json(side)
+    meta = _passport_json(side)
     taken = claimed(meta, names) | OW.claimed_names(src, names)
     if not taken or set(names) - taken - (outside or set()):
         return False
@@ -453,7 +486,7 @@ def _passport(d: Path, spans: list[_Span], rows: list[dict[str, Any]], *, shifra
     REG.describe(d, shifra=shifra, title=title, year_from=years[0], year_to=years[1],
                  one_case=True)
     side = d / "_source.json"
-    meta = _read_json(side)
+    meta = _passport_json(side)
     meta["join_from"] = [{"dir": _rel(s.piece.src, root), "film": s.label, "first": s.piece.first,
                           "last": s.piece.last, "frames": len(s.names)} for s in spans]
     if spans[0].remote is not None:
@@ -463,7 +496,7 @@ def _passport(d: Path, spans: list[_Span], rows: list[dict[str, Any]], *, shifra
             meta["r2_bucket"] = bucket
         meta["r2_keys"] = sorted({str(p["key"]) for s in spans for p in (s.remote or {})["parts"]
                                   if set(p["frames"]) & set(s.names)})
-    old = _read_json(spans[0].piece.src / "_source.json")
+    old = _passport_json(spans[0].piece.src / "_source.json")
     if old.get("fetched_from") and "fetched_from" not in meta:
         meta["fetched_from"] = old["fetched_from"]
     if old.get("private") and "private" not in meta:
@@ -754,6 +787,9 @@ def _undo(dest: str | Path, *, write: bool, rebuild: bool = True) -> dict[str, A
     rows = _undo_rows(journal)
     pieces = [_here(str(p.get("src") or "")) for p in journal["pieces"]]
     kept: list[str] = []
+    # паспорти частин — до першого кроку: побитий зупиняє зняття, а не лишає його навпіл
+    for src in pieces:
+        _passport_json(src / "_source.json")
 
     # 1. прогони справи — лише дослівні копії прогонів частин
     gone: list[str] = []
@@ -777,7 +813,7 @@ def _undo(dest: str | Path, *, write: bool, rebuild: bool = True) -> dict[str, A
     pieces_out: list[dict[str, Any]] = []
     for src in pieces:
         side = src / "_source.json"
-        meta = _read_json(side)
+        meta = _passport_json(side)
         did: list[str] = []
         film_runs: list[str] = []
         if key and meta.get("joined_into") == key:

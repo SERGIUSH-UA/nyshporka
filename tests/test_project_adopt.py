@@ -719,3 +719,29 @@ def test_rollback_after_use_clears_the_project_and_allows_a_second_move(legacy: 
     assert A.plan(legacy, "rid").problems == []
     A.apply(legacy, "rid", archive=tmp_path / "arch2")
     assert (rid / "data" / "canonical" / "persons" / "I9001.md").is_file()
+
+
+def test_rollback_keeps_memory_written_after_adopt(legacy: Path, tmp_path: Path) -> None:
+    """🔴 Рецензія 13.12.2026, B8: відкат зносив теку пам'яті проєкту цілком, разом
+    із нотатками, які агент проєкту дописав уже після переїзду."""
+    from nyshporka import project as PR
+
+    hub_mem = PR.memory_dir(legacy)
+    hub_mem.mkdir(parents=True)
+    (hub_mem / "MEMORY.md").write_text("- [Рід](rid.md)\n", encoding="utf-8")
+    (hub_mem / "rid.md").write_text("рід\n", encoding="utf-8")
+    got = A.apply(legacy, "rid", archive=tmp_path / "arch")
+    mem = PR.memory_dir(legacy / "projects" / "rid")
+    (mem / "MEMORY.md").write_text("- [Рід](rid.md)\n- [Нове](nove.md)\n", encoding="utf-8")
+    (mem / "nove.md").write_text("знахідка після переїзду\n", encoding="utf-8")
+
+    W.reset()
+    W.use(W._build(legacy, "test"))
+    res = A.rollback(legacy)
+    W.reset()
+    aside = legacy / A.ADOPT_DIR / got["stamp"] / "after-rollback" / "memory"
+    assert sorted(res["memory_kept"]["files"]) == ["MEMORY.md", "nove.md"]
+    assert (aside / "nove.md").read_text(encoding="utf-8") == "знахідка після переїзду\n"
+    assert "Нове" in (aside / "MEMORY.md").read_text(encoding="utf-8")
+    assert not mem.exists(), "незмінна копія прибрана, тека пам'яті проєкту — теж"
+    assert (hub_mem / "rid.md").is_file()

@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
+from nyshporka.utils.atomic import CorruptFileError, atomic_write_text, read_json_object
+
 PASSPORT = "opys.json"
 #: Форми, які вміє цей шлях: рукопис на розграфленому від руки аркуші, читаний цілими сторінками.
 FORMS = ("hand_ruled",)
@@ -176,17 +178,26 @@ def init(d: Path, pdf: Path, *, repo: str, fond: str, opys: str, url: str = "", 
         pas["published"] = str(orig)
     d = Path(d)
     d.mkdir(parents=True, exist_ok=True)
-    (d / PASSPORT).write_text(json.dumps(pas, ensure_ascii=False, indent=1), encoding="utf-8",
-                              newline="\n")
+    _write_passport(d, pas)
     return pas
+
+
+def _write_passport(d: Path, pas: dict[str, Any]) -> None:
+    """Паспорт теки опису — атомарно: обрив посеред запису лишав обрізаний JSON,
+    і тека опису (платне читання, ручна нормалізація) ставала «без паспорта»
+    (рецензія 13.12.2026, B10)."""
+    atomic_write_text(Path(d) / PASSPORT, json.dumps(pas, ensure_ascii=False, indent=1),
+                      newline="\n")
 
 
 def load(d: Path) -> dict[str, Any]:
     p = Path(d) / PASSPORT
     if not p.exists():
         raise WorkdirError(f"{d}: немає паспорта {PASSPORT} — спершу `nysh opys init`")
-    pas: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
-    return pas
+    try:
+        return read_json_object(p)
+    except CorruptFileError as exc:
+        raise WorkdirError(str(exc)) from None
 
 
 def bez_adresy(pas: dict[str, Any]) -> bool:
@@ -229,7 +240,7 @@ def zapysaty_skan_zghodu(d: Path) -> dict[str, Any]:
                            f"{pas.get('published') or pas['pdf']}")
     z = {"sha256": (pas.get("source") or {}).get("sha256"), "fail": f.name,
          "at": datetime.now(UTC).isoformat(timespec="seconds")}
-    (Path(d) / SKAN_ZGODA).write_text(json.dumps(z, ensure_ascii=False), encoding="utf-8")
+    atomic_write_text(Path(d) / SKAN_ZGODA, json.dumps(z, ensure_ascii=False))
     return z
 
 
@@ -266,8 +277,7 @@ def set_source(d: Path, *, url: str, kind: str = "", page_link: str = "",
     except ValueError as exc:
         raise WorkdirError(f"адреса не годиться: {exc}") from exc
     pas["source"] = src
-    (Path(d) / PASSPORT).write_text(json.dumps(pas, ensure_ascii=False, indent=1), encoding="utf-8",
-                                    newline="\n")
+    _write_passport(Path(d), pas)
     return {"source": src, "bulo": bulo}
 
 

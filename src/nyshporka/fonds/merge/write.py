@@ -14,7 +14,7 @@ from typing import Any
 
 from nyshporka.fonds.merge.sources import COLUMNS
 from nyshporka.fonds.merge.text import opys_sort
-from nyshporka.utils.atomic import atomic_write_text, write_json
+from nyshporka.utils.atomic import CorruptFileError, atomic_write_text, write_json
 
 CONFLICT_COLUMNS = ("opys", "spr", "field", "value_a", "src_a", "value_b",
                     "src_b", "score", "verdict", "note")
@@ -116,10 +116,10 @@ def write_coverage(path: Path, coverage: dict[str, Any]) -> None:
 def _has_human_input(path: Path) -> bool:
     """Чи вписала людина в бланк хоч одну шифру."""
     try:
-        with path.open(encoding="utf-8", newline="") as fh:
+        with path.open(encoding="utf-8-sig", newline="") as fh:
             return any((r.get("opys") or r.get("spr") or "").strip()
                        for r in csv.DictReader(fh, delimiter="	"))
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return True          # прочитати не вдалось — не чіпати
 
 
@@ -138,6 +138,35 @@ def write_unresolved(path: Path, unresolved: list[tuple[str, str]]) -> bool:
         if path.is_file() and not _has_human_input(path):
             path.unlink()
         return False
-    _write_tsv(path, UNRESOLVED_COLUMNS,
-               [[source, name, "", "", ""] for source, name in unresolved])
+    # 🔴 Вписане людиною переїжджає в новий бланк (рецензія 13.12.2026, B4): доти
+    # кожна збірка з непорожньою чергою переписувала бланк порожніми колонками, і
+    # шифри, вписані руками, зникали. Рядок, якого в черзі вже немає, лишається в
+    # кінці: вписане — єдина копія тієї роботи.
+    filled = _human_rows(path)
+    body: list[list[str]] = []
+    for source, name in unresolved:
+        opys, spr, why = filled.pop((source, name), ("", "", ""))
+        body.append([source, name, opys, spr, why])
+    body += [[source, name, *vals] for (source, name), vals in filled.items()]
+    _write_tsv(path, UNRESOLVED_COLUMNS, body)
     return True
+
+
+def _human_rows(path: Path) -> dict[tuple[str, str], tuple[str, str, str]]:
+    """Рядки бланка, у які людина щось вписала: (джерело, файл) → (опис, справа, чому)."""
+    if not path.is_file():
+        return {}
+    out: dict[tuple[str, str], tuple[str, str, str]] = {}
+    # `utf-8-sig`: бланк, збережений з Excel, починається з BOM, і без цього
+    # перша колонка звалась би «\ufeffsource» — рядки не знаходили б свого ключа
+    try:
+        with path.open(encoding="utf-8-sig", newline="") as fh:
+            for r in csv.DictReader(fh, delimiter="\t"):
+                vals = tuple((r.get(k) or "").strip() for k in ("opys", "spr", "why"))
+                if any(vals):
+                    out[((r.get("source") or "").strip(), (r.get("file") or "").strip())] = (
+                        vals[0], vals[1], vals[2])
+    except UnicodeDecodeError as exc:
+        raise CorruptFileError(path, f"не UTF-8 — збережено в іншому кодуванні? ({exc.reason}); "
+                                     f"вписане руками в ньому не перенести") from None
+    return out

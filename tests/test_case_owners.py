@@ -3646,6 +3646,30 @@ def test_zhurnal_ne_dopysavsia_epokha_nova_i_obkhid_povnyi(space: Path, plivka: 
     assert any(r.get("split_from") for r in idx.folders.values())
 
 
+def test_povnyi_obkhid_ne_hubytsia_pislia_nastupnoho_torkannia(
+        space: Path, plivka: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Рецензія 13.12.2026, B11: позначку `full` в епосі переписувало наступне вдале
+    # торкання іншої теки — індекс брав лише журнал і не бачив теки з невдалого запису.
+    _fresh()
+    OW.index()
+
+    def boom(_folders: Any) -> None:
+        raise PermissionError("тримає інший процес")
+
+    monkeypatch.setattr(OW, "_mark_dirty", boom)
+    _part(space, plivka, "50", "0001.jpg", "0002.jpg", read=["0001.jpg", "0002.jpg"])
+    OW.touch("тест", folders=[space / "data/raw/anrm_211/op3-spr-50"])
+    monkeypatch.undo()
+    other = space / "data/raw/arch/insha"
+    other.mkdir(parents=True)
+    OW.touch("інший процес", folders=[other])        # вдале торкання — епоха без `full`
+    assert not OW._epoch_full() and OW._full_pending()
+    OW.forget()
+    idx = OW.index()
+    assert any(r.get("split_from") for r in idx.folders.values())
+    assert not OW._full_pending(), "позначку знімає сам повний обхід"
+
+
 def test_avtooszhennia_bez_zhorstkoho_posylannia_ne_lyshaie_zhurnalu(
         space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # Рецензія 09.12: кадри за junction на іншому томі — os.link падав ПІСЛЯ запису журналу

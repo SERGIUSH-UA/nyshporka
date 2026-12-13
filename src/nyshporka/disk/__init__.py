@@ -778,9 +778,16 @@ def offload(case: str, *, restore: str, apply: bool = False,
     if not apply:
         return out
     poperedni = int(staryi.get("frames") or 0)
+    from nyshporka.cases.collect import offload_total
+
     marker: dict[str, Any] = {
         "restore": restore, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "frames": poperedni, "bytes": int(staryi.get("bytes") or 0),
+        "frames": poperedni,
+        # 🔴 Обсяг теки до зняття — знаменник прочитаного (`cases build`): на диску
+        # лишаються самі непрочитані кадри, і без цього числа недочитана справа
+        # ставала «прочитаною» (рецензія B2). `max` — повернені кадри не подвоюють.
+        "frames_total": max(len(kadry), offload_total(staryi) if staryi else 0),
+        "bytes": int(staryi.get("bytes") or 0),
         "runs": sorted(set(staryi.get("runs") or []) | set(runs)),
         "by": "nysh disk offload", "in_progress": True}
     if za_linkom:

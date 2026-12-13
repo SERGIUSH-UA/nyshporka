@@ -410,6 +410,96 @@ def test_archived_case_keeps_its_htr_runs(space: Path) -> None:
     assert not [o for o in orphans if o["run"] in ("run-a", "run-b")], orphans
 
 
+
+def _clear_library_caches() -> None:
+    from nyshporka import library as L
+
+    for name in dir(L):
+        f = getattr(L, name, None)
+        if hasattr(f, "cache_clear"):
+            f.cache_clear()
+
+
+def _offload(d: Path, names: list[str], marker: dict[str, Any]) -> None:
+    for n in names:
+        (d / n).unlink()
+    (d / "_offloaded.json").write_text(json.dumps(marker), encoding="utf-8")
+    _clear_library_caches()
+    _library()
+
+
+@pytest.mark.parametrize("marker", [
+    {"restore": "E:/копія", "frames": 3, "unread_kept": 2, "frames_total": 5},
+    # позначка до 0.53.5: `frames_total` немає
+    {"restore": "E:/копія", "frames": 3, "unread_kept": 2},
+], ids=["nova", "stara"])
+def test_offload_ne_robyt_nedochytanu_spravu_prochytanoiu(space: Path,
+                                                         marker: dict[str, Any]) -> None:
+    """Рецензія 13.12.2026, B2: знято 3 прочитані з 5 — справа лишається частковою.
+
+    Знаменником був лік кадрів на диску, тобто саме непрочитані: 3 з 2 — «прочитано»."""
+    from nyshporka.cases.collect import collect_rows
+
+    d = _case(space, jpgs=5)
+    _run(space, "spr-8433", ["0001.jpg", "0002.jpg", "0003.jpg"])
+    _library()
+    before = _only_case(collect_rows()[0])
+    assert (before.frames, before.state) == (5, "partial")
+    _offload(d, ["0001.jpg", "0002.jpg", "0003.jpg"], marker)
+    after = _only_case(collect_rows()[0])
+    assert after.frames == 5
+    assert after.state == "partial" and after.htr_stage == before.htr_stage
+
+
+def test_offload_povernuti_kadry_ne_podvoiuiut_znamennyk(space: Path) -> None:
+    from nyshporka.cases.collect import collect_rows
+
+    d = _case(space, jpgs=5)
+    _run(space, "spr-8433", ["0001.jpg", "0002.jpg", "0003.jpg", "0004.jpg", "0005.jpg"])
+    # кадри повернули з копії, а позначка лишилась (її ніхто не знімає)
+    (d / "_offloaded.json").write_text(json.dumps(
+        {"restore": "E:/копія", "frames": 5, "unread_kept": 0}), encoding="utf-8")
+    _library()
+    row = _only_case(collect_rows()[0])
+    assert row.frames == 5 and row.state != "partial"
+
+
+def test_offload_vse_zniato_lyshaietsia_archived(space: Path) -> None:
+    """Знято все — справа `archived` з нулем кадрів, навіть коли стара позначка
+    подвоїла лік (кадри повертали й знімали вдруге: `frames` накопичувальне)."""
+    from nyshporka.cases.collect import collect_rows
+
+    d = _case(space, jpgs=5)
+    _run(space, "spr-8433", ["0001.jpg", "0002.jpg", "0003.jpg", "0004.jpg", "0005.jpg"])
+    _library()
+    _offload(d, ["0001.jpg", "0002.jpg", "0003.jpg", "0004.jpg", "0005.jpg"],
+             {"restore": "E:/копія", "frames": 10, "unread_kept": 0})
+    row = _only_case(collect_rows()[0])
+    assert (row.state, row.frames, row.htr_stage) == ("archived", 0, "pysar")
+
+
+def test_rebuild_bachyt_pasport_zminenyi_inshym_protsesom(space: Path) -> None:
+    """Рецензія 13.12.2026, B3: довгоживучий процес (демон, наглядач хмари) збирає
+    бібліотеку вдруге — і бачить паспорт, який тим часом переписали поза ним."""
+    from nyshporka.library import load_library
+
+    d = space / "data" / "raw" / "dacho" / "тека-без-шифри-в-імені"
+    d.mkdir(parents=True)
+    for i in (1, 2):
+        (d / f"{i:04d}.jpg").write_bytes(b"x")
+    side = d / "_source.json"
+    side.write_text(json.dumps({"shifra": "ДАХмО 315-1-8433"}, ensure_ascii=False),
+                    encoding="utf-8")
+    _library()
+    keys = {e["key"] for e in load_library() if "dacho" in str(e.get("path"))}
+    assert keys == {"DAHMO/315/1/8433"}
+    # інший процес виправив опис сирим записом — без скидання кешів цього процесу
+    side.write_text(json.dumps({"shifra": "ДАХмО 315-2-8433"}, ensure_ascii=False),
+                    encoding="utf-8")
+    _library()
+    keys = {e["key"] for e in load_library() if "dacho" in str(e.get("path"))}
+    assert keys == {"DAHMO/315/2/8433"}
+
 # ── 3. PDF у хмарі: перебудова не стягує й не висить ──────────────────────
 
 

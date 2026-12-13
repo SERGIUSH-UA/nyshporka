@@ -3745,7 +3745,7 @@ def canon_index_cmd(
     console.print(f"✅ осіб {d['persons']} · родин {d['families']} · місць {d['places']} · "
                   f"джерел {d['sources']} · фактів {d['facts']} → {d['sqlite']}")
     ev = d["evidence"]
-    if ev["records"]:
+    if ev and ev["records"]:
         console.print(f"[dim]доказів у маніфесті {ev['records']} · дописано посилань "
                       f"{ev['added']}[/dim]")
     _notes(env)
@@ -4939,6 +4939,10 @@ def project_adopt_cmd(name: str = typer.Argument(..., help="ім'я майбут
         if kept.get("files"):
             console.print(f"  з'явилось після переїзду й збережено (не видалено): "
                           f"{len(kept['files'])} — {kept['dir']}", markup=False)
+        mem = d.get("memory_kept") or {}
+        if mem.get("files"):
+            console.print(f"  пам'ять агента, дописана після переїзду, збережена: "
+                          f"{len(mem['files'])} — {mem['dir']}", markup=False)
     else:
         console.print(f"🧳 рід переїхав у {d['project']} (журнал {d['stamp']}, "
                       f"архів {d['archive']['zip']})", markup=False)

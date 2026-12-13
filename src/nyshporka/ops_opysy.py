@@ -909,13 +909,25 @@ def _dochyt(d: Path, a: ReadOpysArgs, *, hmara: bool = False
     vidbytok = M.vidbytok_dochytu(mt) if mt is not None else ""
     mapa = dd / DC.MAPA
     kroky = []
-    staryi = json.loads((dd / "meta_sha.json").read_text(encoding="utf-8")).get("sha") \
-        if (dd / "meta_sha.json").exists() else None
+    from nyshporka.utils.atomic import CorruptFileError, atomic_write_text, read_json_object
+
+    # 🔴 Побитий відбиток — відмова з назвою файла, а не «метадані змінились»: за
+    # ним `rmtree` зносив теку дочиту разом із прочитаними кропами (у хмарі —
+    # оплаченими). Пишеться атомарно (рецензія 13.12.2026, B10).
+    try:
+        staryi = read_json_object(dd / "meta_sha.json").get("sha")
+    except CorruptFileError as exc:
+        # Не «відсуньте вбік»: без файла дочит вирішить, що метадані змінились, і
+        # знесе теку дочиту разом із прочитаними кропами.
+        return [], (f"відбиток дочиту {exc.path} не розбирається, тож теку дочиту не чіпаю. "
+                    f"Не видаляйте його: без нього дочит переріже кропи наново й прочитане в "
+                    f"{DC.KROPY_OUT}/ загубиться. Якщо метадані опису після дочиту не "
+                    f"міняли, запишіть у нього {json.dumps({'sha': vidbytok})} і повторіть"), None
     if not mapa.exists() or staryi != vidbytok:
         if dd.exists():
             shutil.rmtree(dd)
         DC.kropy(W.run_dir(d), W.pages_dir(d), dd, M.load(d))
-        (dd / "meta_sha.json").write_text(json.dumps({"sha": vidbytok}), encoding="utf-8")
+        atomic_write_text(dd / "meta_sha.json", json.dumps({"sha": vidbytok}))
         kroky.append("кропи колонки №")
     hotovo = dd / "_chytannia_zaversheno.json"
     vsi, gotovi = _prochytano_teky(dd / DC.KROPY, dd / DC.KROPY_OUT)

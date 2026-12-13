@@ -83,15 +83,30 @@ class Lanka:
 
 # ── одна тека ─────────────────────────────────────────────────────────────────
 
-def sidecar_of(case_dir: Path) -> tuple[str, dict[str, Any]]:
+def sidecar_of(case_dir: Path, *, strict: bool = False) -> tuple[str, dict[str, Any]]:
     """Найсильніший сайдкар теки: `(ім'я, вміст)` або `("", {})`.
 
     Кадри в `pages/` (так кладе ARCHIUM) — сайдкар лежить на рівень вище.
+
+    `strict` — для тих, хто за прочитаним ПИШЕ (розкладка, склейка): будь-який
+    наявний сайдкар теки, що не читається чи не є об'єктом, — `CorruptFileError`
+    з назвою файла, а не `{}`. Інакше паспорт переписувався заглушкою, і шифра,
+    DGS та `private` зникали (рецензія 13.12.2026, B1).
     """
     from nyshporka.cases.walk import SIDECAR_NAMES
 
     d = Path(case_dir)
     dirs = [d, d.parent] if d.name == "pages" else [d]
+    if strict:
+        from nyshporka.utils.atomic import read_json_object
+
+        found: list[tuple[str, dict[str, Any]]] = []
+        for name in SIDECAR_NAMES:
+            for x in dirs:
+                f = x / name
+                if f.is_file():
+                    found.append((name, read_json_object(f)))
+        return found[0] if found else ("", {})
     for name in SIDECAR_NAMES:
         for x in dirs:
             f = x / name
@@ -165,6 +180,16 @@ def judge(case_dir: Path, *, frames: int = 0,
     rel = _rel(abs_dir)
     name, meta = sidecar_of(abs_dir)
     mk = partial(Lanka, path=rel, frames=frames, sidecar=name)
+    broken = None
+    if name and not meta:
+        # Сайдкар є, а вмісту немає: порожній — це «без шифри», побитий — назвати
+        # файл. Інакше ланцюг радив `nysh case` поверх битого паспорта (B1).
+        from nyshporka.utils.atomic import CorruptFileError
+
+        try:
+            sidecar_of(abs_dir, strict=True)
+        except CorruptFileError as exc:
+            broken = exc
     cmd, note = _register_cmd(rel, meta)
 
     if not reachable(abs_dir):
@@ -203,6 +228,11 @@ def judge(case_dir: Path, *, frames: int = 0,
                       why=("у теці лише `meta.json` завантажувача — це запис про "
                            "завантаження, а не паспорт справи (`_source.json`)"),
                       fix=f"{cmd}{note}")
+        if broken is not None:
+            from nyshporka.cases.register import passport_refusal
+
+            return mk(link=NO_PASSPORT, why=passport_refusal(broken),
+                      fix=f"полагодьте {broken.path} руками (або поверніть з копії)")
         why = (f"у `{name}` немає шифри" if name
                else "паспорта немає, а з імені теки шифру не зібрати")
         return mk(link=NO_PASSPORT, why=why, fix=f"{cmd}{note}")

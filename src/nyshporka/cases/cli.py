@@ -71,6 +71,10 @@ def print_owners(h: dict[str, Any]) -> None:
         console.print(f"[err]🔴 облік власників кадрів не зібрався: {h['error']} — пошук може "
                       f"давати хіти плівок двічі. Подробиці: nysh cases owners --audit[/err]")
         return
+    if h.get("reels_unreadable"):
+        # облік іде так, ніби декларацій немає: дзеркала й покриття не діють
+        console.print(f"[err]🔴 декларації плівок (reels.json) не читаються, облік іде без "
+                      f"них: {h['reels_unreadable']}[/err]")
     if h.get("o_stale"):
         ex = ", ".join(h.get("o_stale_examples") or [])
         console.print(f"[err]🔴 прогони плівок у сторі не відповідають власникам кадрів: "

@@ -249,3 +249,78 @@ def test_page_note_written_in_place_makes_it_stale(space):
     _later(note)
     full = _DB.staleness(space / "idx.sqlite")
     assert full["stale"] and "сховище сторінок оновлено" in full["reasons"]
+
+
+@pytest.mark.parametrize("what", ["overrides", "note", "run"])
+def test_change_during_collect_keeps_registry_stale(space, monkeypatch, what):
+    """🔴 Рецензія 13.12.2026, B6: зміна джерела, поки збірка читала диск, мала дату
+    раніше за `built` (мітку пишуть після збору) і вважалась урахованою."""
+    from nyshporka.cases import collect as _C
+    from nyshporka.cases import db as _DB
+    from nyshporka.core import workspace as W
+
+    ws = W.workspace()
+    note = ws.pages / "TEST" / "1-1-1.json"
+    note.parent.mkdir(parents=True)
+    note.write_text("{}", encoding="utf-8")
+    run = ws.htr_reports / "a"
+    run.mkdir(parents=True)
+    _later(note, -60)
+    _later(note.parent, -60)
+    _later(run, -60)
+    real = _C.collect_rows
+
+    def collect_and_change(index=None, **kw):
+        if what == "overrides":
+            ws.cases.mkdir(parents=True, exist_ok=True)
+            (ws.cases / "overrides.json").write_text("{}", encoding="utf-8")
+        elif what == "note":
+            note.write_text('{"pages": {}}', encoding="utf-8")
+        else:
+            (run / "_htr_meta.json").write_text("{}", encoding="utf-8")
+        return real(index, **kw)
+
+    monkeypatch.setattr(_DB, "collect_rows", collect_and_change)
+    _DB.build_index(db_path=space / "idx.sqlite")
+    full = _DB.staleness(space / "idx.sqlite")
+    assert full["stale"] is True, full
+
+
+def test_fresh_right_after_build_with_library_written_by_build(space):
+    """Збірка сама пише `case_library.json` (до знімка) — і не червоніє від цього."""
+    from nyshporka.cases import db as _DB
+    from nyshporka.core import workspace as W
+    from nyshporka.library import build_library, write_library
+
+    ws = W.workspace()
+    (ws.htr_reports / "a").mkdir(parents=True)
+    note = ws.pages / "TEST" / "1-1-1.json"
+    note.parent.mkdir(parents=True)
+    note.write_text("{}", encoding="utf-8")
+    write_library(build_library())
+    _DB.build_index(db_path=space / "idx.sqlite")
+    full = _DB.staleness(space / "idx.sqlite")
+    assert full["stale"] is False, full["reasons"]
+    write_library(build_library())
+    _later(ws.derived / "case_library.json")   # той самий такт годинника ФС — не зміна
+    full = _DB.staleness(space / "idx.sqlite")
+    assert full["stale"] and any("каталог справ" in r for r in full["reasons"])
+
+
+
+def test_hub_build_project_check_is_fresh(space, monkeypatch):
+    """Реєстр один на Майстерню: збірка з кореня (наглядач хмари, демон) не знає
+    канону й пошуку роду проєкту — і перевірка з проєкту не червоніє від цього,
+    а звіряє такий файл із часом збірки, як до знімків."""
+    from nyshporka.cases import db as _DB
+
+    clan = space / "projects" / "rid" / "data" / "clan_hunt" / "state.json"
+    clan.parent.mkdir(parents=True)
+    clan.write_text("{}", encoding="utf-8")
+    _later(clan, -120)
+    _DB.build_index(db_path=space / "idx.sqlite")        # з кореня: файла в знімку немає
+    monkeypatch.setattr(_DB, "_targets", lambda: [("пошук роду", clan)])   # питає проєкт
+    assert _DB.staleness(space / "idx.sqlite")["stale"] is False
+    _later(clan, 120)
+    full = _DB.staleness(space / "idx.sqlite")
+    assert full["stale"] and any("пошук роду" in r for r in full["reasons"])

@@ -109,7 +109,7 @@ def test_no_cards_one_case(tmp_path: Path) -> None:
 
 
 def test_split_refuses_unfilled_number(film: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("nyshporka.cases.chain.sidecar_of", lambda d: (None, {}))
+    monkeypatch.setattr("nyshporka.cases.chain.sidecar_of", lambda d, **kw: (None, {}))
     with pytest.raises(SPL.SplitError, match="не заповнено"):
         SPL.plan(film, [("?", "0007.jpg", "0010.jpg")])
 

@@ -196,7 +196,13 @@ def merge_fond(target: Target, *, dest: Path, out: Path,
         W.write_coverage(dest / "coverage.json", cov)
         extra = (dest / "conflicts.tsv", dest / "coverage.json")
         unres = dest / "unresolved_scans.tsv"
-        if W.write_unresolved(unres, unresolved):
+        from nyshporka.utils.atomic import CorruptFileError
+
+        try:
+            wrote = W.write_unresolved(unres, unresolved)
+        except CorruptFileError as exc:
+            raise MergeError(str(exc)) from None
+        if wrote:
             extra += (unres,)
         elif unres.is_file():
             # Бланк лишився, бо в нього вписували руками, — а розбирати вже

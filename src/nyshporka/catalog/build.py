@@ -104,8 +104,12 @@ def finalize(con: sqlite3.Connection, tmp: Path, out: Path, *,
     con.commit()
     con.execute("VACUUM")
     con.close()
-    out.unlink(missing_ok=True)
-    tmp.replace(out)
+    # 🔴 Заміна поверх, а не «видалити, тоді перейменувати»: між двома кроками
+    # пака не було зовсім, а на Windows `unlink` відкритої бази (пошук саме
+    # читає каталог) падав, і збірка обривалась (рецензія 13.12.2026, B12).
+    from nyshporka.utils.atomic import replace_retrying
+
+    replace_retrying(tmp, out)
     size = out.stat().st_size
     return {"path": str(out), "pack_id": pack_id, "rows": rows, "size": size}
 
