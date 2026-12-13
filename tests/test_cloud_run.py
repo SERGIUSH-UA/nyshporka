@@ -665,6 +665,7 @@ def test_curl_on_the_box_has_its_own_ceilings() -> None:
     T.fetch_to_box(box, "https://r2.example/case.tar?sig=x", "/w", timeout=600,  # type: ignore[arg-type]
                    expect_bytes=1000)
     cmd, timeout = box.cmds[0]
+    assert "timeout -k 10 540 curl " in cmd, "стеля на весь curl із повторами"
     assert "--max-time 540" in cmd and "--retry-max-time 540" in cmd and timeout == 600
     assert f"--speed-limit {T.STALL_BPS} --speed-time {T.STALL_SEC}" in cmd
 

@@ -349,7 +349,9 @@ def test_porozhnie_ziednannia_brauzera_ne_trymaie_kliuch(
         s = socket.create_connection(("127.0.0.1", port))             # мовчить
         held.append(s)
         # Закрити згодом самим: інакше на старому приймачі тест висів би, а не падав.
-        threading.Timer(6, s.close).start()
+        zakryty = threading.Timer(6, s.close)
+        zakryty.daemon = True              # не тримати інтерпретатор після тесту
+        zakryty.start()
         return real_open(url)
 
     monkeypatch.setattr(L.webbrowser, "open", _open)

@@ -248,10 +248,11 @@ def fetch_to_box(session: Session, url: str, remote_dir: str, *,
     ⚠ `rc=28` від `curl` — це спрацював `--max-time`, а не збій каналу; тому
     приймач тут — розмір файла на диску машини, а не код повернення.
 
-    🔴 Стелі часу — у самого curl (`--max-time`, `--retry-max-time`, на
-    хвилину коротші за `timeout` сесії) і поріг застою (`--speed-limit`):
-    без них curl, що завис, жив на машині й після того, як ми перестали
-    чекати, а кожна хвилина там оплачена. `expect_bytes` — скільки ми
+    🔴 Стеля часу — на самій машині: `timeout` з coreutils на весь curl разом
+    із повторами (на хвилину коротша за `timeout` сесії; `--max-time` curl
+    діє на одну спробу, а `--retry-max-time` лише не починає нових), плюс
+    поріг застою (`--speed-limit`). Без них curl, що завис, жив на машині й
+    після того, як ми перестали чекати, а кожна хвилина там оплачена. `expect_bytes` — скільки ми
     поклали в сховище: обрізаний файл — відмова тут, а не «доїхало N із M
     кадрів» після розпакування.
     """
@@ -259,7 +260,7 @@ def fetch_to_box(session: Session, url: str, remote_dir: str, *,
     remote = f"{remote_dir.rstrip('/')}/{name}"
     budget = max(60, int(timeout) - 60)
     cmd = (f"mkdir -p {shlex.quote(remote_dir)} && "
-           f"curl -sSL --fail --retry 3 --retry-delay 5 "
+           f"timeout -k 10 {budget} curl -sSL --fail --retry 3 --retry-delay 5 "
            f"--max-time {budget} --retry-max-time {budget} "
            f"--speed-limit {STALL_BPS} --speed-time {STALL_SEC} "
            f"-o {shlex.quote(remote)} {shlex.quote(url)}; "
