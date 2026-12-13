@@ -261,11 +261,18 @@ def parse_shifra(text: str, *, repo_hint: str = "") -> Shifra:
                   opys=m.group("opys"), spr=spr)
 
 
-def read_sidecar(case_dir: Path) -> dict[str, Any]:
+def read_sidecar(case_dir: Path, *, strict: bool = False) -> dict[str, Any]:
     """Наявний опис теки — або порожньо. Помилка читання = порожньо, не виняток.
 
     Кадри в підтеці `pages/` (так кладе `cases take` з ARCHIUM) — опис лежить
     на рівень вище, поруч із нею.
+
+    `strict` — для того, хто за прочитаним ПИШЕ паспорт (`describe`): наявний,
+    але побитий сайдкар — `RegisterError` з назвою файла. Без цього битий
+    `_source.json` мовчки пропускався, і новий паспорт лягав поверх нього з
+    самих аргументів команди: DGS, походження й `private` зникали
+    (рецензія 13.12.2026, B1). Читачі без запису лишаються терплячими, а файл
+    називає реєстр (`unreadable`).
     """
     d = Path(case_dir)
     dirs = [d, d.parent] if d.name == "pages" else [d]
@@ -274,11 +281,21 @@ def read_sidecar(case_dir: Path) -> dict[str, Any]:
             continue
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            if strict:
+                raise RegisterError(_corrupt_reason(f, exc)) from None
             continue
         if isinstance(data, dict):
             return data
+        if strict:
+            raise RegisterError(_corrupt_reason(f, "у корені не об'єкт"))
     return {}
+
+
+def _corrupt_reason(f: Path, why: object) -> str:
+    return (f"паспорт {f} не читається ({why}), тож поверх нього нічого не пишу. "
+            f"Полагодьте файл руками (або поверніть з копії) і повторіть команду; "
+            f"видалити його — значить втратити шифру, DGS і позначку private")
 
 
 def case_path(case_dir: str | Path) -> Path:
@@ -466,7 +483,7 @@ def describe(case_dir: str | Path, *, shifra: str = "", title: str = "",
     if not d.is_dir():
         raise RegisterError(_no_dir_reason(case_dir, d))
 
-    old = read_sidecar(d)
+    old = read_sidecar(d, strict=True)
     sh: Shifra | None = None
     if shifra:
         sh = parse_shifra(shifra, repo_hint=repo_hint)

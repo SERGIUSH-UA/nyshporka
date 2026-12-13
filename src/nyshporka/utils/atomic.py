@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 __all__ = ["CorruptFileError", "atomic_write_bytes", "atomic_write_text",
-           "read_json", "replace_retrying", "write_json"]
+           "read_json", "read_json_object", "replace_retrying", "write_json"]
 
 #: Скільки разів перечекати зайнятий файл на Windows.
 _REPLACE_TRIES = 4
@@ -129,3 +129,17 @@ def read_json(path: Path | str, default: Any = None) -> Any:
         return json.loads(raw)
     except json.JSONDecodeError as e:
         raise CorruptFileError(path, f"рядок {e.lineno}: {e.msg}") from e
+
+
+def read_json_object(path: Path | str) -> dict[str, Any]:
+    """JSON-об'єкт для запису поверх: немає файла — `{}`; побитий чи не об'єкт — виняток.
+
+    Для паспортів і реєстрів, які читають, щоб дописати поле й записати назад
+    (`meta = read(); meta[k] = v; write(meta)`). Читач, що на помилці дає `{}`, у
+    такій парі переписує файл заглушкою, і шифра, DGS чи позначка `private`
+    зникають без сліду (рецензія 13.12.2026, B1).
+    """
+    got = read_json(path, default={})
+    if not isinstance(got, dict):
+        raise CorruptFileError(Path(path), "у корені не об'єкт")
+    return got

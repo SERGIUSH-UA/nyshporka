@@ -401,9 +401,23 @@ def reel_of(meta: dict[str, Any], dirname: str = "") -> tuple[str, str]:
 
 
 # ── декларації ───────────────────────────────────────────────────────────────
-def load_reels() -> dict[str, Any]:
-    """`reels.json`: {"mirrors": [...], "coverage": [...]}; немає файла — порожньо."""
-    raw = _read_json(reels_path())
+def load_reels(*, strict: bool = False) -> dict[str, Any]:
+    """`reels.json`: {"mirrors": [...], "coverage": [...]}; немає файла — порожньо.
+
+    `strict` — для того, хто злитий результат ЗАПИСУЄ (`declare`): побитий файл —
+    `OwnersError` з назвою файла. Без цього `declare` клав на місце побитого
+    `reels.json` лише нові записи, і всі ручні декларації зникали (рецензія
+    13.12.2026, B5). Читачі лишаються терплячими (облік не сміє зірвати збірку),
+    а файл називає червоний рядок обліку (`health` → `reels_unreadable`)."""
+    if strict:
+        from nyshporka.utils.atomic import CorruptFileError, read_json_object
+
+        try:
+            raw = read_json_object(reels_path())
+        except CorruptFileError as exc:
+            raise OwnersError(f"декларації не прочитано, тож нічого не дописую: {exc}") from None
+    else:
+        raw = _read_json(reels_path())
     return {"version": 1, "mirrors": list(raw.get("mirrors") or []),
             "coverage": list(raw.get("coverage") or [])}
 
@@ -413,6 +427,17 @@ def _int(v: Any, what: str) -> int:
         return int(str(v).strip().split(".")[0])
     except (TypeError, ValueError):
         raise OwnersError(f"{what}: «{v}» — не число кадру") from None
+
+
+def reels_problem() -> str:
+    """Чому `reels.json` не читається — або порожньо (файла немає чи він цілий)."""
+    from nyshporka.utils.atomic import CorruptFileError, read_json_object
+
+    try:
+        read_json_object(reels_path())
+    except CorruptFileError as exc:
+        return str(exc)
+    return ""
 
 
 def validate_reels(data: dict[str, Any]) -> list[str]:
@@ -543,7 +568,7 @@ def declare(path: str | Path, *, dry_run: bool = False) -> dict[str, Any]:
     if not isinstance(incoming, dict):
         raise OwnersError(f"декларація «{path}» мусить бути об'єктом "
                           f"{{\"mirrors\": [...], \"coverage\": [...]}}")
-    cur = load_reels()
+    cur = load_reels(strict=True)
     added = removed = 0
     for kind in ("mirrors", "coverage"):
         rows = list(cur.get(kind) or [])
@@ -3549,6 +3574,9 @@ def health(*, verify: bool = False) -> dict[str, Any]:
     film_l, parts_l = _hidable(idx, rs)
     film = sorted(set(film_l) | set(parts_l))
     out: dict[str, Any] = {"film_runs": len(film_l), "joined_case_runs": len(parts_l)}
+    # побиті декларації облік терпить як порожні — тож мовчати про них не можна
+    if bad := reels_problem():
+        out["reels_unreadable"] = bad
     if verify:
         out["folders_changed_outside"] = len(out_v)
     if ST.exists() and film:

@@ -52,6 +52,7 @@ from nyshporka.library import (
     parse_source_id,
     skip_slugs,
     split_into,
+    unreadable_passports,
 )
 
 
@@ -938,6 +939,10 @@ def collect_rows(index: LibraryIndex | None = None, *,
     «замовлене без кадрів», «матеріал без справи» і лічильник кадрів.
     """
     idx = index or LibraryIndex()
+    if unreadable is not None:
+        # паспорти, які не прочитала бібліотека (розкладена плівка з битим
+        # `_source.json` інакше мовчки стала б справою; рецензія 13.12.2026, B14)
+        unreadable.extend(unreadable_passports())
     scans = _raw_scans()
     global _FRAMES_INDEX
     _FRAMES_INDEX = _frames_index(scans)

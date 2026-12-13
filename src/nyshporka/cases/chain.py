@@ -83,15 +83,30 @@ class Lanka:
 
 # ── одна тека ─────────────────────────────────────────────────────────────────
 
-def sidecar_of(case_dir: Path) -> tuple[str, dict[str, Any]]:
+def sidecar_of(case_dir: Path, *, strict: bool = False) -> tuple[str, dict[str, Any]]:
     """Найсильніший сайдкар теки: `(ім'я, вміст)` або `("", {})`.
 
     Кадри в `pages/` (так кладе ARCHIUM) — сайдкар лежить на рівень вище.
+
+    `strict` — для тих, хто за прочитаним ПИШЕ (розкладка, склейка): будь-який
+    наявний сайдкар теки, що не читається чи не є об'єктом, — `CorruptFileError`
+    з назвою файла, а не `{}`. Інакше паспорт переписувався заглушкою, і шифра,
+    DGS та `private` зникали (рецензія 13.12.2026, B1).
     """
     from nyshporka.cases.walk import SIDECAR_NAMES
 
     d = Path(case_dir)
     dirs = [d, d.parent] if d.name == "pages" else [d]
+    if strict:
+        from nyshporka.utils.atomic import read_json_object
+
+        found: list[tuple[str, dict[str, Any]]] = []
+        for name in SIDECAR_NAMES:
+            for x in dirs:
+                f = x / name
+                if f.is_file():
+                    found.append((name, read_json_object(f)))
+        return found[0] if found else ("", {})
     for name in SIDECAR_NAMES:
         for x in dirs:
             f = x / name
@@ -165,6 +180,16 @@ def judge(case_dir: Path, *, frames: int = 0,
     rel = _rel(abs_dir)
     name, meta = sidecar_of(abs_dir)
     mk = partial(Lanka, path=rel, frames=frames, sidecar=name)
+    if name and not meta:
+        # Сайдкар є, а вмісту немає: порожній — це «без шифри», побитий — назвати
+        # файл. Інакше ланцюг радив `nysh case` поверх битого паспорта (B1).
+        from nyshporka.utils.atomic import CorruptFileError
+
+        try:
+            sidecar_of(abs_dir, strict=True)
+        except CorruptFileError as exc:
+            return mk(link=NO_PASSPORT, why=str(exc),
+                      fix=f"полагодьте {exc.path} руками (або поверніть з копії)")
     cmd, note = _register_cmd(rel, meta)
 
     if not reachable(abs_dir):

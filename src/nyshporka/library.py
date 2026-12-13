@@ -674,19 +674,50 @@ def _sidecar_village(rel: str | None) -> str:
         return ""
 
 
+#: Паспорти, які бібліотека не змогла прочитати під час останньої збірки:
+#: `{шлях від кореня справ: причина}`. Їде в `case_library.json` (`unreadable`), а
+#: звідти — у червоний рядок реєстру (`cases.collect`).
+_BAD_PASSPORTS: dict[str, str] = {}
+
+
+def _note_bad_passport(f: Path, why: object) -> None:
+    try:
+        rel = str(f.relative_to(case_base())).replace("\\", "/")
+    except ValueError:
+        rel = str(f)
+    reason = f"{type(why).__name__}: {why}" if isinstance(why, BaseException) else str(why)
+    _BAD_PASSPORTS[rel] = reason
+
+
+def unreadable_passports() -> list[dict[str, str]]:
+    """Нечитані паспорти останньої збірки, записаної в `case_library.json`."""
+    data = read_json(library_path(), default={})
+    got = data.get("unreadable") if isinstance(data, dict) else None
+    return [x for x in got if isinstance(x, dict)] if isinstance(got, list) else []
+
+
 def split_into(rel: str) -> list[str]:
     """Ключі справ, на які теку розкладено (`nysh cases split`); порожньо — не розкладено.
 
     🔴 Без цього розкладена тека лишалась би записом під ключем першої справи,
     а нова тека тієї справи стала б її «другим ракурсом»: кадрів у справі —
     як у всій збірці, і вона вічно «прочитана частково».
+
+    Побитий паспорт — теж порожньо (позначки не прочитати), але не мовчки: файл
+    іде в `unreadable` бібліотеки, і реєстр стоїть неповним, доки його не
+    полагодять. Доти розкладена плівка з битим паспортом поверталась справою без
+    жодної ознаки (рецензія 13.12.2026, B14).
     """
     f = case_base() / rel / "_source.json"
     if not f.is_file():
         return []
     try:
         side = json.loads(f.read_text(encoding="utf-8"))
-    except Exception:
+    except Exception as exc:
+        _note_bad_passport(f, exc)
+        return []
+    if not isinstance(side, dict):
+        _note_bad_passport(f, "паспорт не є JSON-об'єктом")
         return []
     got = side.get("split_into") if isinstance(side, dict) else None
     if isinstance(got, list):
@@ -1871,6 +1902,7 @@ def build_library() -> list[CaseEntry]:
     by_raw: dict[str, CaseEntry] = {}
     by_rfs: dict[tuple[str, str, str], list[CaseEntry]] = {}
     disk: list[CaseEntry] = []
+    _BAD_PASSPORTS.clear()
 
     def index(e: CaseEntry) -> None:
         by_rfs.setdefault((e.repo or "", e.fond or "", e.spr or ""), []).append(e)
@@ -2199,6 +2231,9 @@ def write_library(entries: list[CaseEntry]) -> Path:
                      "Статус скану рахується наживо (не тут)."),
         "count": len(entries),
         "cases": [asdict(e) for e in entries],
+        # паспорти, які збірка не прочитала (`split_into`): реєстр каже про них
+        # червоним рядком, а не мовчки рахує розкладену плівку справою
+        "unreadable": [{"path": k, "why": v} for k, v in sorted(_BAD_PASSPORTS.items())],
     }
     # tmp тепер із pid: спільний `.json.tmp` дві перебудови поспіль (кнопка в
     # консолі + `cases build` у терміналі) писали одночасно й перетирали одна одну.

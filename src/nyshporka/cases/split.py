@@ -133,6 +133,31 @@ def _write_json(path: Path, data: Any) -> None:
     atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=1) + "\n")
 
 
+def _passport_json(path: Path) -> dict[str, Any]:
+    """Паспорт, який далі ПЕРЕПИСУЄТЬСЯ: немає — `{}`, побитий — відмова з назвою файла.
+
+    🔴 Не `_read_json`: той на помилці дає `{}`, і `meta[k] = v; write(meta)` клав
+    на місце паспорта заглушку — шифра, DGS і `private` плівки зникали без сліду
+    (рецензія 13.12.2026, B1)."""
+    from nyshporka.utils.atomic import CorruptFileError, read_json_object
+
+    try:
+        return read_json_object(path)
+    except CorruptFileError as exc:
+        raise SplitError(f"паспорт не читається, тож розкладка його не чіпає: {exc}") from None
+
+
+def _sidecar_strict(d: Path) -> tuple[str, dict[str, Any]]:
+    """`sidecar_of(strict=True)` з відмовою розкладки замість винятку файла."""
+    from nyshporka.cases.chain import sidecar_of
+    from nyshporka.utils.atomic import CorruptFileError
+
+    try:
+        return sidecar_of(d, strict=True)
+    except CorruptFileError as exc:
+        raise SplitError(f"паспорт не читається, тож розкладка його не чіпає: {exc}") from None
+
+
 def _read_json(path: Path) -> dict[str, Any]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -233,7 +258,6 @@ def rest_only(case_dir: str | Path, specs: list[tuple[str, str, str]], *,
     «поза справами», а решту мусять покривати шматки склейок (`joined_parts`).
     Не та карта (є справи або склейок немає) — `None`, і далі звичайний план."""
     from nyshporka.cases import join as J
-    from nyshporka.cases.chain import sidecar_of
     from nyshporka.cases.register import case_path
     from nyshporka.core.workspace import workspace
     from nyshporka.share import align
@@ -241,7 +265,7 @@ def rest_only(case_dir: str | Path, specs: list[tuple[str, str, str]], *,
     if not specs or any(what != "-" for what, _a, _b in specs):
         return None
     d = case_path(case_dir)
-    _, meta = sidecar_of(d)
+    _, meta = _sidecar_strict(d)
     if not meta.get(J.JOINED_PARTS):
         return None
     frames_dir = align._frames_dir(d)
@@ -285,7 +309,6 @@ def plan(case_dir: str | Path, specs: list[tuple[str, str, str]]) -> Plan:
     from nyshporka import htr_store as S
     from nyshporka import library as L
     from nyshporka.cases import take
-    from nyshporka.cases.chain import sidecar_of
     from nyshporka.cases.register import case_path
     from nyshporka.cloud.verify import own_voice_dirs
     from nyshporka.core.workspace import workspace
@@ -308,7 +331,7 @@ def plan(case_dir: str | Path, specs: list[tuple[str, str, str]]) -> Plan:
     if not specs:
         raise SplitError("карти немає: назвіть частини — --part "
                          "«<справа>=<перший файл>..<останній файл>» або --map <файл>")
-    _, meta = sidecar_of(d)
+    _, meta = _sidecar_strict(d)
     base = _base_shifra(meta)
     pos = {n: i for i, n in enumerate(names)}
     taken: dict[str, str] = {}
@@ -607,7 +630,6 @@ def add_plan(case_dir: str | Path, spec: tuple[str, str, str]) -> Plan:
     from nyshporka import htr_store as S
     from nyshporka import library as L
     from nyshporka.cases import take
-    from nyshporka.cases.chain import sidecar_of
     from nyshporka.cases.register import case_path
     from nyshporka.cloud.verify import own_voice_dirs
     from nyshporka.core.workspace import workspace
@@ -637,7 +659,7 @@ def add_plan(case_dir: str | Path, spec: tuple[str, str, str]) -> Plan:
     a, b = pos[first], pos[last]
     if a > b:
         raise SplitError(f"частина «{what}»: «{first}» стоїть після «{last}»")
-    _, meta = sidecar_of(d)
+    _, meta = _sidecar_strict(d)
     sh = _shifra_of(what, _base_shifra(meta))
     p = Part(spr=sh.spr, first=first, last=last, names=names[a:b + 1], pos=(a + 1, b + 1),
              shifra=sh.as_text(), key=str(L._mk_key(sh.repo, sh.fond, sh.spr, sh.opys) or ""))
@@ -868,7 +890,7 @@ def add_part(case_dir: str | Path, spec: tuple[str, str, str], *, copy: bool = F
     assert pl is not None
     p = pl.parts[0]
     side = here / "_source.json"
-    before = _read_json(side).get("split_into")
+    before = _passport_json(side).get("split_into")
     entry = {**p.as_json(root), ADDED: _now()}
     if resume:
         data = old
@@ -901,7 +923,7 @@ def add_part(case_dir: str | Path, spec: tuple[str, str, str], *, copy: bool = F
     for run in pl.runs:
         if run in p.runs:
             _split_run(pl, p, run, root)
-    meta = _read_json(side)
+    meta = _passport_json(side)
     meta["split_into"] = list(dict.fromkeys([*(meta.get("split_into") or []), p.key]))
     meta.setdefault("split_at", _now())
     _write_json(side, meta)
@@ -1033,14 +1055,15 @@ def undo_part(case_dir: str | Path, what: str, *, dry_run: bool = False,
     frames_dir = align._frames_dir(d) or d
     kept: list[str] = []
     gone_runs: list[str] = []
+    # паспорт — до першого кроку: побитий зупиняє зняття, а не лишає його навпіл
+    passport = d / "_source.json"
+    meta = _passport_json(passport)
     _remove_part(e, d, root, frames_dir, _pagestore_ref(str(journal.get("old_key") or "")),
                  kept, gone_runs)
     journal["parts"] = left
     drop = set(e.get("runs_added") or [])
     journal["runs"] = [r for r in journal.get("runs") or [] if r not in drop]
     _write_json(d / JOURNAL, journal)
-    passport = d / "_source.json"
-    meta = _read_json(passport)
     key = str(e.get("key") or "")
     if not any(str(x.get("key") or "") == key for x in left):
         # ключ лишається, поки під ним стоїть інша частина (освіжена — старша)
@@ -1261,15 +1284,14 @@ def _remote_part(pl: Plan, p: Part) -> None:
 
 def _passport(pl: Plan, p: Part, root: Path) -> None:
     from nyshporka.cases import register as REG
-    from nyshporka.cases.chain import sidecar_of
 
     assert p.dir is not None
     REG.describe(p.dir, shifra=p.shifra, title=p.title, year_from=p.years[0],
                  year_to=p.years[1])
     side = p.dir / "_source.json"
-    meta = _read_json(side)
-    _, old = sidecar_of(pl.case_dir)
-    loader = _read_json(pl.case_dir / "meta.json")
+    meta = _passport_json(side)
+    _, old = _sidecar_strict(pl.case_dir)
+    loader = _passport_json(pl.case_dir / "meta.json")
     for key in _PROVENANCE:
         value = old.get(key) or loader.get(key)
         if value and key not in meta:
@@ -1388,7 +1410,7 @@ def _mark_old(pl: Plan, root: Path) -> None:
     """Стара тека — не справа (`split_into`). Прогони плівки позначок не мають:
     живість їхніх сторінок рахує `cases.owners` із паспортів частин."""
     side = pl.case_dir / "_source.json"
-    meta = _read_json(side)
+    meta = _passport_json(side)
     meta["split_into"] = [p.key for p in pl.parts if not p.leftover]
     meta["split_at"] = _now()
     _write_json(side, meta)
@@ -1633,12 +1655,13 @@ def undo(case_dir: str | Path, *, rebuild: bool = True) -> dict[str, Any]:
     kept: list[str] = []
     gone_runs: list[str] = []
     src_ref = _pagestore_ref(str(journal.get("old_key") or ""))
+    # паспорт — до першого кроку: побитий зупиняє зняття, а не лишає його навпіл
+    passport = d / "_source.json"
+    meta = _passport_json(passport)
     for part in journal.get("parts") or []:
         if not part.get("dir"):
             continue
         _remove_part(part, d, root, frames_dir, src_ref, kept, gone_runs)
-    passport = d / "_source.json"
-    meta = _read_json(passport)
     meta.pop("split_into", None)
     meta.pop("split_at", None)
     # журнал завела додана частина (`add_part`) на вже знятій склейками чи
