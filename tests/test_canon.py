@@ -693,3 +693,46 @@ def test_no_project_workspace_keeps_error_for_foreign_looking_cited_by(family: P
             "secured_to": "data/source/citations/test/gone.pdf",
             "cited_by": ["rid-sosidy:I9037.md"]}}), encoding="utf-8")
     assert "manifest_missing" in _codes(C.check(family), "ERROR")
+
+
+
+def test_evidence_add_ne_zatyraie_chuzhyi_dokaz(space: Path,
+                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """Рецензія 13.12.2026, B13: два `evidence add` (дві сесії) правили маніфест без
+    замка — той, що прочитав раніше, записував поверх і губив доданий іншим доказ."""
+    import threading
+
+    real = E.read_json
+    read_first = threading.Event()
+    go_on = threading.Event()
+
+    def slow_read(path, default=None):
+        got = real(path, default)
+        if threading.current_thread().name == "A":
+            read_first.set()
+            go_on.wait(5)
+        return got
+
+    monkeypatch.setattr(E, "read_json", slow_read)
+    a_src, b_src = _png(space / "a.png"), _png(space / "b.png", noise=True)
+    errors: list[BaseException] = []
+
+    def run(src: Path, name: str) -> None:
+        try:
+            E.add(space, src, "test", name=name)
+        except BaseException as exc:      # pragma: no cover — видно в assert
+            errors.append(exc)
+
+    ta = threading.Thread(target=run, args=(a_src, "a"), name="A")
+    tb = threading.Thread(target=run, args=(b_src, "b"), name="B")
+    ta.start()
+    assert read_first.wait(5)
+    tb.start()
+    tb.join(0.5)              # без замка B устигає записати, поки A чекає
+    go_on.set()
+    ta.join(10)
+    tb.join(10)
+    assert not errors, errors
+    man = json.loads(E.manifest_path(space).read_text(encoding="utf-8"))
+    names = sorted(Path(v["secured_to"]).name for v in man.values())
+    assert names == ["a.jpg", "b.jpg"], names

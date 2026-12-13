@@ -20,6 +20,8 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -110,16 +112,35 @@ def add(root: Path, src: Path, provenance: str, *, name: str = "",
         atomic_write_bytes(dest, blob)
 
     man = manifest_path(root)
-    records: dict[str, Any] = read_json(man, default={}) or {}
-    key = next((k for k, v in records.items() if (v.get("secured_to") or k) == rel), rel)
-    rec = records.get(key, {})
-    rec.update({"secured_to": rel, "sha256": sha, "size": len(blob)})
-    if origin:
-        rec["origin"] = origin
-    rec.setdefault("cited_by", [])
-    records[key] = rec
-    write_json(man, records, indent=1)
+    with _manifest_lock(root):
+        records: dict[str, Any] = read_json(man, default={}) or {}
+        key = next((k for k, v in records.items() if (v.get("secured_to") or k) == rel), rel)
+        rec = records.get(key, {})
+        rec.update({"secured_to": rel, "sha256": sha, "size": len(blob)})
+        if origin:
+            rec["origin"] = origin
+        rec.setdefault("cited_by", [])
+        records[key] = rec
+        write_json(man, records, indent=1)
     return Secured(path=rel, sha256=sha, size=len(blob), existed=existed)
+
+
+@contextmanager
+def _manifest_lock(root: Path) -> Iterator[None]:
+    """Замок маніфесту доказів на весь цикл «прочитав → дописав → записав».
+
+    🔴 Маніфест один на Майстерню, а дописують у нього кілька сесій (два проєкти,
+    агент і людина): без замка запис, що прочитав маніфест раніше, затирав
+    чужий доданий доказ разом із його `cited_by` (рецензія 13.12.2026, B13).
+    Файл замка — у похідному хаба (поза git), а не поруч із маніфестом."""
+    from nyshporka.core.xrate import LockTimeout, _locked
+
+    lock = refs.hub_of(root) / "data" / "derived" / "citations_manifest.lock"
+    try:
+        with _locked(lock, timeout=60.0):
+            yield
+    except LockTimeout as exc:
+        raise EvidenceError(f"маніфест доказів зайнятий іншим записом: {exc}") from None
 
 
 def refresh_cited_by(root: Path, files: dict[str, Path]) -> dict[str, Any]:
@@ -134,6 +155,11 @@ def refresh_cited_by(root: Path, files: dict[str, Path]) -> dict[str, Any]:
     man = manifest_path(root)
     if not man.is_file():
         return {"records": 0, "added": 0, "unreferenced": []}
+    with _manifest_lock(root):
+        return _refresh_cited_by(root, man, files)
+
+
+def _refresh_cited_by(root: Path, man: Path, files: dict[str, Path]) -> dict[str, Any]:
     records: dict[str, Any] = read_json(man, default={}) or {}
     # Руками `cited_by` писали трьома способами («I…», «I….md», повний шлях до
     # картки). Галерея сайту бере з нього ID сторінки, тож форма одна: ім'я
