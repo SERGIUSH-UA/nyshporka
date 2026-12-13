@@ -262,11 +262,18 @@ def _old_uv_cache(uv: str) -> str:
     """Тека кешу uv старого місця — з неї рушії зберуться без нового завантаження."""
     env = {k: v for k, v in os.environ.items() if k != "UV_CACHE_DIR"}
     try:
+        # 🔴 `encoding="utf-8"`: uv пише шлях у UTF-8, а `text=True` без
+        # кодування читав його кодовою сторінкою ANSI. На Windows з cp1251 і
+        # кириличним профілем (`…\Users\<ім'я кирилицею>\…`) шлях ставав мозаїкою, кеш не
+        # знаходився, і перенос качав torch (~2,5 ГБ) наново.
         r = subprocess.run([uv, "cache", "dir"], env=env, capture_output=True,
-                           text=True, check=False, timeout=60)
+                           text=True, encoding="utf-8", errors="replace",
+                           check=False, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return ""
-    return r.stdout.strip() if r.returncode == 0 else ""
+    got = r.stdout.strip() if r.returncode == 0 else ""
+    # Шлях, якого немає (зіпсований чи кеш ще не створено), — не підказка.
+    return got if got and Path(got).is_dir() else ""
 
 
 def _rewrite_case_roots(marker: Path, old: Path, new: Path) -> None:
