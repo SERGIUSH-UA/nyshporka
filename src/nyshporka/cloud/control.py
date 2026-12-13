@@ -37,7 +37,7 @@ def need_run(run_id: str) -> RunState:
         return st
     alive = ST.live()
     if not alive:
-        recent = ST.all_runs()
+        recent = ST.recent(1)
         if not recent:
             raise NoRun("жодного заходу ще не було")
         return recent[0]

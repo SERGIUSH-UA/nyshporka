@@ -1271,7 +1271,8 @@ def settle_session(session: str) -> dict[str, Any]:
 
     Без закриття за віком: кличе сам наглядач на виході, і відповідь у нього є.
     """
-    runs = [s for s in ST.all_runs() if s.supervisor == session]
+    # Закриваються лише відкриті записи, а вони — підмножина живих.
+    runs = [s for s in ST.live() if s.supervisor == session]
     return settle_open(runs, age_close_sec=None)
 
 

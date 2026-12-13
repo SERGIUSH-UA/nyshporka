@@ -517,7 +517,8 @@ def _settle_open_quietly(*, as_json: bool = False) -> None:
     from nyshporka.cloud import state as ST
     from nyshporka.cloud import supervised as SUP
 
-    res = SUP.settle_open(ST.all_runs())
+    # Відкриті записи — підмножина живих: перебирати тисячі закритих не треба.
+    res = SUP.settle_open(ST.live())
     if as_json:
         return
     if res["settled"] or res["aged"]:
@@ -1007,7 +1008,7 @@ def cmd_settle(
     if gpurunner:
         os.environ["NYSH_GPURUNNER"] = gpurunner
     res = (SUP.settle_session(session) if session
-           else SUP.settle_open(ST.all_runs()))
+           else SUP.settle_open(ST.live()))
     console.print(f"закрито: {res['settled']} за словом наглядача, {res['aged']} за віком; "
                   f"ще працюють: {res['running']}; без стану в наглядача: "
                   f"{res['silent'] - res['aged']}; не відповіли: {res['failed']}",
@@ -1463,7 +1464,7 @@ class _Account:
 
         deadline = time.monotonic() + ASK_SUPERVISORS_SEC
         asked: dict[str, str] = {}
-        for st in ST.all_runs():
+        for st in ST.live():
             if not stranger:
                 return
             if not st.supervisor or st.phase in ("done", "failed"):

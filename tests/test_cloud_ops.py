@@ -264,3 +264,57 @@ def test_settling_keeps_the_text_store_fresh(space: Path, monkeypatch) -> None: 
     O.call("cloud.state", {})
     assert got == [[out]]
     assert "project" in json.loads((out / "_htr_meta.json").read_text(encoding="utf-8"))
+
+
+# ── живі заходи без перебору всієї історії ──────────────────────────────────
+def test_live_skips_closed_records_by_index_but_never_hides_a_live_one(
+        space: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """🔴 13 159 записів розбирались на кожен `cloud go`/`cloud state` (4 с).
+
+    Індекс пропускає лише незмінені НЕживі записи; захід, який після закриття
+    знову взяв машину (той самий `run_id` — справа й модель), живий одразу.
+    """
+    for i in range(5):
+        _run(f"old{i}", phase="done", released=True)
+    burning = _run("burning", phase="running", bills=True, box={"id": "b1"})
+    assert [s.run_id for s in ST.live()] == ["burning"]
+
+    loads: list[str] = []
+    real = ST.load
+    monkeypatch.setattr(ST, "load", lambda rid: loads.append(rid) or real(rid))
+    assert [s.run_id for s in ST.live()] == ["burning"]
+    assert sorted(loads) == ["burning"], "закриті й незмінені не розбираються вдруге"
+
+    again = real("old3")
+    assert again is not None
+    again.phase, again.released, again.bills = "acquiring", False, True
+    again.box = {"id": "b2"}
+    ST.save(again)
+    assert {s.run_id for s in ST.live()} == {"burning", "old3"}
+
+    burning.released, burning.phase = True, "done"
+    ST.save(burning)
+    assert {s.run_id for s in ST.live()} == {"old3"}
+
+
+def test_live_survives_a_broken_index(space: Path) -> None:  # noqa: F811
+    _run("a", phase="done", released=True)
+    _run("b", phase="running")
+    ST.live()
+    (ST.runs_dir() / ST.LIVE_INDEX).write_text("{не json", encoding="utf-8")
+    assert [s.run_id for s in ST.live()] == ["b"]
+    import json
+
+    assert isinstance(json.loads((ST.runs_dir() / ST.LIVE_INDEX).read_text(encoding="utf-8")),
+                      dict), "побитий індекс переписано цілим"
+
+
+def test_state_of_one_run_does_not_read_the_others(space: Path,  # noqa: F811
+                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    for i in range(3):
+        _run(f"x{i}", phase="done", released=True)
+    loads: list[str] = []
+    real = ST.load
+    monkeypatch.setattr(ST, "load", lambda rid: loads.append(rid) or real(rid))
+    one = O.call("cloud.state", {"run_id": "x1"}).data
+    assert one["live"] == 0 and loads == ["x1"]

@@ -381,9 +381,111 @@ def is_live(s: RunState) -> bool:
     return s.phase not in ("done", "failed") or s.needs_release
 
 
+#: Відбитки записів, що вже НЕ живі, між процесами: ім'я → [mtime_ns, розмір,
+#: ctime_ns, живий]. Не `.json`, щоб обходи теки його не брали за захід.
+LIVE_INDEX = "_live.idx"
+
+
+def _fingerprints() -> list[tuple[str, int, int, int]]:
+    """(ім'я, mtime_ns, розмір, ctime_ns) усіх записів заходів — з обходу теки.
+
+    `ctime_ns` — третій вимір відбитка: атомарний запис (`os.replace`) дає
+    файлу новий час створення на Windows і новий ctime деінде, тож перезапис
+    упізнається навіть там, де mtime грубий (FAT, мережеві диски — 2 с).
+    """
+    try:
+        d = runs_dir()
+    except Exception:
+        return []
+    if not d.is_dir():
+        return []
+    out: list[tuple[str, int, int, int]] = []
+    with os.scandir(d) as it:
+        for e in it:
+            if not e.name.endswith(".json"):
+                continue
+            try:
+                if not e.is_file():
+                    continue
+                fst = e.stat()
+            except OSError:
+                continue
+            out.append((e.name, fst.st_mtime_ns, fst.st_size, fst.st_ctime_ns))
+    return out
+
+
 def live() -> list[RunState]:
-    """Заходи, які ще щось тримають: незавершені або з незвільненою машиною."""
-    return [s for s in all_runs() if is_live(s)]
+    """Заходи, які ще щось тримають: незавершені або з незвільненою машиною.
+
+    🔴 Розбирається лише те, що МОЖЕ бути живим. Записи накопичуються (13 159
+    на просторі дослідника, 12.2026), і перебір усіх коштував 4 с на кожен
+    `cloud go` і `cloud state` у новому процесі. Індекс між процесами
+    (`LIVE_INDEX`) пам'ятає записи, які вже були неживими, за їхнім відбитком
+    файла; будь-який запис у файл міняє відбиток, і запис розбирається знову.
+    Тому живий захід сховатись не може: пропускається лише файл, що не
+    змінився відтоді, як його прочитали неживим. Індекс побитий чи зник —
+    повний перебір, як раніше.
+    """
+    try:
+        d = runs_dir()
+    except Exception:
+        return []
+    from nyshporka.utils.atomic import read_json, write_json
+
+    try:
+        raw = read_json(d / LIVE_INDEX, default={})
+    except Exception:
+        raw = {}
+    idx: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    fresh: dict[str, list[Any]] = {}
+    out: list[RunState] = []
+    for name, mtime, size, ctime in _fingerprints():
+        hit = idx.get(name)
+        if (isinstance(hit, list) and len(hit) == 4 and hit[3] is False
+                and hit[:3] == [mtime, size, ctime]):
+            fresh[name] = hit
+            continue
+        try:
+            st = load(name[:-5])
+        except Exception:
+            continue                      # побитий — як і в `all_runs`; не індексуємо
+        if st is None:
+            continue
+        alive = is_live(st)
+        # Відбиток — з обходу, ДО читання: якщо файл змінився між ними, він
+        # не збіжеться наступного разу, і запис розберуть знову.
+        fresh[name] = [mtime, size, ctime, alive]
+        if alive:
+            out.append(st)
+    if fresh != idx:
+        with contextlib.suppress(OSError):
+            write_json(d / LIVE_INDEX, fresh)
+    return sorted(out, key=lambda s: s.updated, reverse=True)
+
+
+def recent(limit: int) -> list[RunState]:
+    """Останні `limit` записів за часом запису файла, новіші першими.
+
+    Для «живі й кілька останніх» у `cloud state`: розбирати тисячі старих
+    заходів, щоб показати двадцять, не треба.
+    """
+    rows = sorted(_fingerprints(), key=lambda r: r[1], reverse=True)
+    out: list[RunState] = []
+    for name, *_ in rows:
+        if len(out) >= limit:
+            break
+        try:
+            st = load(name[:-5])
+        except Exception:
+            continue
+        if st is not None:
+            out.append(st)
+    return sorted(out, key=lambda s: s.updated, reverse=True)
+
+
+def count() -> int:
+    """Скільки записів заходів лежить у просторі."""
+    return len(_fingerprints())
 
 
 def remove(run_id: str) -> bool:

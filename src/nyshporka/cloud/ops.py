@@ -69,20 +69,25 @@ def cloud_state(a: StateArgs) -> Envelope:
         st = ST.load(a.run_id)
         if st is None:
             return fail(f"немає заходу «{a.run_id}»")
-        is_live = any(s.run_id == st.run_id for s in ST.live())
-        return ok({"runs": [_row(st, now)], "live": int(is_live)})
+        # Сам запис і каже, чи він живий: перебір усіх заходів заради одного
+        # коштував секунди на кожне опитування (13 159 записів, 12.2026).
+        return ok({"runs": [_row(st, now)], "live": int(ST.is_live(st))})
     from nyshporka.cloud import supervised as SUP
 
-    runs = ST.all_runs()
-    settle = SUP.settle_open(runs)
-    # Живі — з того самого переліку: другий `live()` перечитував з диска всі
-    # тисячі заходів удруге, і екран «Хмара» чекав на це 1,5 с (22.10.2026).
-    alive = {s.run_id for s in runs if ST.is_live(s)}
+    # Живі — з індексу (`ST.live`), решта — лише останні `limit`: розбирати
+    # тисячі закритих заходів, щоб показати двадцять, — 4 с на кожен виклик
+    # (13 159 записів, 12.2026). Закриття відкритих — по живих: відкриті є
+    # їхньою підмножиною.
+    live_runs = ST.live()
+    settle = SUP.settle_open(live_runs)
+    # Після закриття частина вже не жива — питаємо самі записи.
+    alive = {s.run_id for s in live_runs if ST.is_live(s)}
     # Живі — завжди, навіть старі: машина, що горить, не може випасти за межу.
-    shown = [s for s in runs if s.run_id in alive]
-    shown += [s for s in runs if s.run_id not in alive][:max(0, a.limit - len(shown))]
+    shown = [s for s in live_runs if s.run_id in alive]
+    rest = [s for s in ST.recent(a.limit + len(live_runs)) if s.run_id not in alive]
+    shown += rest[:max(0, a.limit - len(shown))]
     env = ok({"runs": [_row(s, now) for s in shown], "live": len(alive),
-              "total": len(runs), "settled": settle["settled"],
+              "total": ST.count(), "settled": settle["settled"],
               "aged": settle["aged"]})
     still = settle["open"] - settle["settled"] - settle["aged"]
     if settle["unreachable"] and still:

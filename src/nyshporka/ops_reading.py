@@ -107,7 +107,7 @@ def cloud_items() -> list[dict[str, Any]]:
     try:
         from nyshporka.cloud import state as CST
 
-        runs = [s for s in CST.all_runs() if CST.is_live(s)]
+        runs = CST.live()
     except Exception:
         return []
     out: list[dict[str, Any]] = []
