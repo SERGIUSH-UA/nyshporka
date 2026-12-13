@@ -36,7 +36,6 @@ import hashlib
 import io
 import json
 import re
-import shutil
 import time
 import zipfile
 from collections.abc import Sequence
@@ -1040,17 +1039,20 @@ def rollback(stamp: str | None = None, *, force: bool = False) -> dict[str, Any]
         p = root / rel
         if p.is_file():
             p.unlink()
+    # 🔴 Кожен файл — цілим через tmp і заміну: розпаковка просто в ціль
+    # (`open("wb")`) при обриві лишала файл обрізаним, тобто відкат псував те,
+    # що мав повернути (рецензія 13.12.2026, B9).
+    from nyshporka.utils.atomic import atomic_write_bytes
+
     with zipfile.ZipFile(home / "backup.zip") as z:
         for name in z.namelist():
-            dst = root / name
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            with z.open(name) as src, dst.open("wb") as out:
-                shutil.copyfileobj(src, out)
+            atomic_write_bytes(root / name, z.read(name))
     W.refresh_keys()
     legacy.reset()
     journal["rolled_back"] = datetime.now(UTC).isoformat(timespec="seconds")
-    (home / "journal.json").write_text(json.dumps(journal, ensure_ascii=False, indent=1),
-                                       encoding="utf-8")
+    from nyshporka.utils.atomic import atomic_write_text
+
+    atomic_write_text(home / "journal.json", json.dumps(journal, ensure_ascii=False, indent=1))
     return {"stamp": home.name, "restored": len(journal.get("kept") or []),
             "removed": len(journal.get("created") or [])}
 
