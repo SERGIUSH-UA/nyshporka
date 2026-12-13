@@ -326,3 +326,41 @@ def test_page_hint_reaches_only_its_page_task(space: W.Workspace, tmp_path: Path
     bare = T.export_tasks("demo", pages_per_file=1, sheets=False, hints=False, ws=space)
     assert all("СТОРОННЄ ПРОЧИТАННЯ" not in f.read_text(encoding="utf-8") for f in bare.files)
     assert O.call("train.hint", {"name": "demo", "clear": True}).data["hints"] == 0
+
+
+def test_import_broken_off_midway_leaves_no_ungated_label(
+        space: W.Workspace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 Обрив посеред прийому відповідей не пускає в трен рядок без вироку воріт.
+
+    Доти мітки сторінок писались по одній, а `conf` — у мету лише після циклу.
+    Рядок без `conf` корпус бере (так поводяться старі набори), тож обрив на
+    другій сторінці лишав мітки першої в трені в обхід воріт."""
+    from nyshporka.train import gate as G
+
+    T.export_tasks("demo", pages_per_file=3, ws=space, image_of=_img, sheets=False)
+    reg = S.registry(space)
+    tasks = reg.set_dir("demo") / T.TASKS_DIR
+    (tasks / "demo_part01.answer.json").write_text(json.dumps({
+        "0001:0": {"m": "Николай Ивановъ сынъ", "c": "high"},
+        "0002:0": {"m": "Иванъ Петровъ", "c": "high"},
+        "0002:2": {"m": "Дьячокъ Ѳадоръ", "c": "high"},
+    }, ensure_ascii=False), encoding="utf-8")
+    real = G.gate_page
+
+    def gate_then_die(pg, *a, **k):
+        if pg == "0002":
+            raise KeyboardInterrupt
+        return real(pg, *a, **k)
+
+    monkeypatch.setattr(G, "gate_page", gate_then_die)
+    with pytest.raises(KeyboardInterrupt):
+        T.import_answers("demo", ws=space)
+
+    out = reg.merge_dir(reg.load("demo"))
+    meta = json.loads((out / S.META_FILE).read_text(encoding="utf-8"))
+    # сторінка, що пройшла ворота, — з вироком
+    assert meta["pages"]["0001"]["conf"]["0"] == "high"
+    assert (out / "0001.txt").read_text(encoding="utf-8").splitlines()[0] == "Николай Ивановъ сынъ"
+    # сторінка, на якій обірвалось, — у трен не йде, поки ворота її не пройдуть
+    assert meta["pages"]["0002"]["conf"]["0"] == "low"
+    assert meta["pages"]["0002"]["conf"]["2"] == "low"
