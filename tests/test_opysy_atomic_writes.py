@@ -71,4 +71,5 @@ def test_bytyi_vidbytok_dochytu_ne_znosyt_teku(tmp_path: Path) -> None:
     (dd / "meta_sha.json").write_text('{"sha": "ab', encoding="utf-8")
     kroky, zbii, hm = O._dochyt(d, SimpleNamespace(script="cyrillic"))
     assert "meta_sha.json" in zbii and kroky == [] and hm is None
+    assert "Не видаляйте" in zbii and '{"sha": ""}' in zbii
     assert (dd / DC.KROPY_OUT / "0001.txt").is_file()

@@ -917,7 +917,12 @@ def _dochyt(d: Path, a: ReadOpysArgs, *, hmara: bool = False
     try:
         staryi = read_json_object(dd / "meta_sha.json").get("sha")
     except CorruptFileError as exc:
-        return [], str(exc), None
+        # Не «відсуньте вбік»: без файла дочит вирішить, що метадані змінились, і
+        # знесе теку дочиту разом із прочитаними кропами.
+        return [], (f"відбиток дочиту {exc.path} не розбирається, тож теку дочиту не чіпаю. "
+                    f"Не видаляйте його: без нього дочит переріже кропи наново й прочитане в "
+                    f"{DC.KROPY_OUT}/ загубиться. Якщо метадані опису після дочиту не "
+                    f"міняли, запишіть у нього {json.dumps({'sha': vidbytok})} і повторіть"), None
     if not mapa.exists() or staryi != vidbytok:
         if dd.exists():
             shutil.rmtree(dd)
