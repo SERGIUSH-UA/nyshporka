@@ -159,3 +159,35 @@ def test_a_broken_profile_file_is_named_not_taken_for_a_foreign_query(space) -> 
     cfg.write_text(PROFILE, encoding="utf-8")
     P.reset()
     assert S.search("Сікорський", thresh=80)["profile_broken"] == ""
+
+
+def test_search_in_the_hub_without_a_project_still_answers(tmp_path, monkeypatch) -> None:
+    """Корінь Майстерні без проєкту: профілю немає за побудовою, а питання «чи не
+    побитий файл профілів» не сміє валити пошук (`NoProjectError`)."""
+    from nyshporka import htr_store as S
+    from nyshporka.core import profile as P
+    from nyshporka.core import workspace as W
+
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / W.MARKER).write_text('[workspace]\nname = "М"\nhub_only = true\n',
+                                encoding="utf-8")
+    W.reset()
+    W.use(W._build(hub, "test"))
+    P.reset()
+    run = hub / "reports" / "htr" / "проба"
+    run.mkdir(parents=True)
+    (run / "0001.txt").write_text("Сикорскій Петръ\n", encoding="utf-8")
+    (run / "_htr_meta.json").write_text(json.dumps({
+        "model": "pysar_cyr_v17.pt", "pages": {"0001.jpg": {"lines": 1}}}), encoding="utf-8")
+    monkeypatch.setattr(S, "case_base", lambda: hub)
+    monkeypatch.setattr(S, "htr_root", lambda: hub / "reports" / "htr")
+    S._CACHE.clear()
+    S._RUNS_CACHE = None
+    try:
+        assert P.config_problem() == ""
+        res = S.search("Сікорський", thresh=80)
+        assert not res.get("error") and res["profile_broken"] == ""
+    finally:
+        P.reset()
+        W.reset()
