@@ -218,3 +218,13 @@ def test_read_stop_does_not_stop_a_namesake_case(space, monkeypatch) -> None:
     assert not env.ok and killed == [], "однойменні справи не розрізнено"
     env = O.read_stop(O.ReadStopArgs(case="D:/raw/cdiak_224/spr-145"))
     assert env.ok and killed == [os.getpid() + 100000]
+
+
+def test_a_relative_path_of_the_same_case_is_the_same_case(space, monkeypatch) -> None:
+    """Той самий шард, названий відносним шляхом, — не чужа справа."""
+    from nyshporka.htr import runs as R
+
+    (space / "raw" / "spr-7").mkdir(parents=True)
+    R.register(os.getpid(), case="spr-7", case_dir=space / "raw" / "spr-7")
+    monkeypatch.chdir(space)
+    assert R.others("spr-7", "raw/spr-7") == []

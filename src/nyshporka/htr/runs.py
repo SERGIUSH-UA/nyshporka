@@ -90,10 +90,12 @@ class Live:
 
 
 def case_id(case_dir: str | Path) -> str:
-    """Тека кадрів у порівнюваній формі: регістр і роздільники Windows, `…/pages`."""
+    """Тека кадрів у порівнюваній формі: абсолютний шлях (без звернення до диска),
+    регістр і роздільники Windows, `…/pages`."""
     from nyshporka.htr.runname import _norm
 
-    return _norm(case_dir)
+    s = str(case_dir or "").strip()
+    return _norm(os.path.abspath(s)) if s else ""
 
 
 def path() -> Path:
