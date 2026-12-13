@@ -1234,3 +1234,34 @@ def test_fast_channel_cache_obeys_the_build_mark(space: Path,
         conn.close()
     assert not any(k.startswith("k1") for k in keys)
     assert any(k.startswith("k2") for k in keys)
+
+
+def test_grep_over_a_scope_with_nothing_fresh_does_not_comb_the_corpus(
+        space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 Область, у якій жоден прогін не свіжий у сторі (справу ще не внесли),
+    доти давала порожній перелік id, а порожній перелік FTS читав як «увесь
+    стор»: регекс прочісував корпус, а на нулі — ще й удруге, щоб відкинути
+    чуже. Тепер — нуль без жодного проходу й `unindexed` з причиною."""
+    import shutil
+
+    from nyshporka import htr_store as S
+    from nyshporka.search import store as ST
+
+    src = space / "reports" / "htr" / "проба"
+    shutil.copytree(src, src.parent / "свіжа")
+    S._RUNS_CACHE = None
+    list(ST.ensure_all(["проба"]))      # «свіжа» в стор не внесена
+    seen: list[object] = []
+    real = ST._fts_rows
+
+    def spy(conn, expr, run_ids, *a, **k):
+        seen.append(list(run_ids))
+        return real(conn, expr, run_ids, *a, **k)
+
+    monkeypatch.setattr(ST, "_fts_rows", spy)
+    got = ST.grep("Липовень", ["свіжа"])
+    assert got["hits"] == [] and got["total"] == 0
+    assert got["runs"] == 0 and got["unindexed"] == 1 and got["pages"] == 0
+    assert [] not in seen, "порожня область пішла в FTS як увесь стор"
+    # контроль: та сама справа в сторі знаходиться
+    assert ST.grep("Липовень", ["проба"])["total"] >= 1

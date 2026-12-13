@@ -4089,6 +4089,20 @@ def grep(pattern: str, runs: list[str], *, ignore_case: bool = True,
     conn = connect(readonly=True)
     try:
         ids = _run_ids(conn, runs, fresh_only=True, stamps=fresh)
+        if not ids:
+            # 🔴 Жодного свіжого прогону в області — шукати нема де. Доти порожній
+            # перелік доходив до FTS як «без обмеження» (`_fts_rows`: [] = увесь
+            # стор), і регекс по справі, яку ще не внесли в стор, прочісував
+            # УВЕСЬ корпус, а на нулі — ще й удруге (`literal_pages`), щоб
+            # зрештою відкинути все чуже. Відповідь та сама — нуль у нуль
+            # сторінок, і `unindexed` каже, чому.
+            return {"hits": [], "total": 0, "runs": 0, "runs_asked": len(runs),
+                    "unindexed": len(runs), "pages": 0, "pages_scanned": 0,
+                    "prefiltered": False, "literals": literals_of(pattern) or [],
+                    "literal_pages": None, "offset": offset, "cursor": cursor,
+                    "returned": 0, "total_at_least": 0, "more": False,
+                    "next_offset": None, "next_cursor": None, "stopped_early": False,
+                    "interrupted": False, "runs_scanned": 0, "stopped_at": None}
         by_id = {v: k for k, v in ids.items()}
         run_list = list(ids.values())
         run_set = set(run_list)
