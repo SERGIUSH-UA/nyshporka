@@ -305,3 +305,22 @@ def test_fresh_right_after_build_with_library_written_by_build(space):
     _later(ws.derived / "case_library.json")   # той самий такт годинника ФС — не зміна
     full = _DB.staleness(space / "idx.sqlite")
     assert full["stale"] and any("каталог справ" in r for r in full["reasons"])
+
+
+
+def test_hub_build_project_check_is_fresh(space, monkeypatch):
+    """Реєстр один на Майстерню: збірка з кореня (наглядач хмари, демон) не знає
+    канону й пошуку роду проєкту — і перевірка з проєкту не червоніє від цього,
+    а звіряє такий файл із часом збірки, як до знімків."""
+    from nyshporka.cases import db as _DB
+
+    clan = space / "projects" / "rid" / "data" / "clan_hunt" / "state.json"
+    clan.parent.mkdir(parents=True)
+    clan.write_text("{}", encoding="utf-8")
+    _later(clan, -120)
+    _DB.build_index(db_path=space / "idx.sqlite")        # з кореня: файла в знімку немає
+    monkeypatch.setattr(_DB, "_targets", lambda: [("пошук роду", clan)])   # питає проєкт
+    assert _DB.staleness(space / "idx.sqlite")["stale"] is False
+    _later(clan, 120)
+    full = _DB.staleness(space / "idx.sqlite")
+    assert full["stale"] and any("пошук роду" in r for r in full["reasons"])

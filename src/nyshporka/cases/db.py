@@ -665,11 +665,30 @@ def _mtime(p: Path) -> float | None:
         return None
 
 
+def _file_key(p: Path) -> str:
+    return os.path.normcase(os.path.abspath(str(p)))
+
+
 def _sources_snapshot() -> dict[str, Any]:
+    """Дати джерел реєстру. Ключ файлів — шлях, а не назва: реєстр один на
+    Майстерню, а набір джерел залежить від того, звідки питають (у проєкті —
+    ще канон і пошук роду саме цього проєкту).
+
+    Дата з майбутнього (збитий годинник, архів з чужої машини) обрізається:
+    інакше вона стала б точкою відліку й сховала б наступні зміни. Запас у
+    хвилину — щоб частки секунди, на які дата ФС буває попереду годинника
+    процесу, не робили щойно записаний каталог справ «зміненим після збірки»."""
+    import time
+
     ws = workspace()
+    now = time.time() + 60
     n, newest = _newest_dir(ws.htr_reports)
-    return {"htr_dirs": n, "htr_newest": newest, "pages_newest": _newest_note(ws.pages),
-            "files": {label: _mtime(f) for label, f in _targets()}}
+    files = {}
+    for _label, f in _targets():
+        m = _mtime(f)
+        files[_file_key(f)] = None if m is None else min(m, now)
+    return {"htr_dirs": n, "htr_newest": min(newest, now),
+            "pages_newest": min(_newest_note(ws.pages), now), "files": files}
 
 
 def staleness(db_path: Path | None = None, *, quick: bool = False) -> dict[str, Any]:
@@ -743,7 +762,7 @@ def staleness(db_path: Path | None = None, *, quick: bool = False) -> dict[str, 
     except ValueError:
         then = None
     if isinstance(then, dict):
-        reasons += _changed_since(then, snap)
+        reasons += _changed_since(then, snap, built)
     else:
         reasons += _changed_since_built(built, snap)
     # 🔴 Порівнюємо з числом тек, яке бачила САМА збірка, а не з кількістю
@@ -763,19 +782,31 @@ def _when(ts: float) -> str:
     return f"{datetime.fromtimestamp(ts, tz=UTC).astimezone():%d.%m %H:%M}"
 
 
-def _changed_since(then: dict[str, Any], now: dict[str, Any]) -> list[str]:
+def _changed_since(then: dict[str, Any], now: dict[str, Any], built: datetime) -> list[str]:
     """Що змінилось після знімка, який збірка зняла ДО збору.
 
     Дати ФС порівнюються з датами ФС: без годинника процесу, без допуску на
     обрізані секунди мітки й без вікна «поки збірка читала диск». Каталог справ,
-    який `cases build --rescan` пише сам, записано до знімка — він не червоніє."""
+    який `cases build --rescan` пише сам, записано до знімка — він не червоніє.
+
+    Файл, якого знімок не знає (збирали з кореня Майстерні, а питає проєкт, або
+    інший проєкт), звіряється з часом збірки, як до знімків. `null` у знімку —
+    інше: файла тоді не було, і його поява — зміна."""
     out: list[str] = []
     raw = then.get("files")
     files: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    edge = built + timedelta(seconds=1)
     for label, f in _targets():
         cur = _mtime(f)
-        was = files.get(label)
-        if cur is not None and (was is None or cur > float(was)):
+        if cur is None:
+            continue
+        key = _file_key(f)
+        if key not in files:
+            changed = datetime.fromtimestamp(cur, tz=UTC) > edge
+        else:
+            was = files[key]
+            changed = was is None or cur > float(was)
+        if changed:
             out.append(f"{label} змінено {_when(cur)}")
     if now["htr_newest"] and now["htr_newest"] > float(then.get("htr_newest") or 0):
         out.append(f"є прогін, оновлений {_when(now['htr_newest'])}")
