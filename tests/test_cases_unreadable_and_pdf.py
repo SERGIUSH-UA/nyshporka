@@ -463,6 +463,29 @@ def test_offload_povernuti_kadry_ne_podvoiuiut_znamennyk(space: Path) -> None:
     row = _only_case(collect_rows()[0])
     assert row.frames == 5 and row.state != "partial"
 
+
+def test_rebuild_bachyt_pasport_zminenyi_inshym_protsesom(space: Path) -> None:
+    """Рецензія 13.12.2026, B3: довгоживучий процес (демон, наглядач хмари) збирає
+    бібліотеку вдруге — і бачить паспорт, який тим часом переписали поза ним."""
+    from nyshporka.library import load_library
+
+    d = space / "data" / "raw" / "dacho" / "тека-без-шифри-в-імені"
+    d.mkdir(parents=True)
+    for i in (1, 2):
+        (d / f"{i:04d}.jpg").write_bytes(b"x")
+    side = d / "_source.json"
+    side.write_text(json.dumps({"shifra": "ДАХмО 315-1-8433"}, ensure_ascii=False),
+                    encoding="utf-8")
+    _library()
+    keys = {e["key"] for e in load_library() if "dacho" in str(e.get("path"))}
+    assert keys == {"DAHMO/315/1/8433"}
+    # інший процес виправив опис сирим записом — без скидання кешів цього процесу
+    side.write_text(json.dumps({"shifra": "ДАХмО 315-2-8433"}, ensure_ascii=False),
+                    encoding="utf-8")
+    _library()
+    keys = {e["key"] for e in load_library() if "dacho" in str(e.get("path"))}
+    assert keys == {"DAHMO/315/2/8433"}
+
 # ── 3. PDF у хмарі: перебудова не стягує й не висить ──────────────────────
 
 

@@ -1896,8 +1896,26 @@ def _same_case(by_rfs: dict[tuple[str, str, str], list[CaseEntry]], repo: str,
     return loose[0] if len(loose) == 1 else None
 
 
+def forget_disk_caches() -> None:
+    """Скинути кеші того, що бібліотека прочитала з диска: паспорти тек і каталоги.
+
+    🔴 Кеші живуть на процес, а збірку просять і довгоживучі процеси: демон,
+    наглядач хмари (`cloud go` → `db.rebuild`). Паспорт, переписаний іншим
+    процесом (`nysh case` у сусідній сесії), такий процес не бачив до
+    перезапуску, і бібліотека збиралась зі старою шифрою (рецензія 13.12.2026,
+    B3). Скидається на початку кожної збірки: у межах однієї збірки кеш і далі
+    економить повторні читання, а свіжий процес (`nysh cases build`) нічого
+    не платить — його кеші й так порожні.
+    """
+    for fn in (_sidecar_case, _sidecar_village, _archium_cases, _wikisource_meta,
+               _opys_merged, _master_index, _klirovi_index, _davo_f904_catalog,
+               _dahmo_226_catalog):
+        fn.cache_clear()
+
+
 def build_library() -> list[CaseEntry]:
     """Зібрати бібліотеку: канон ∪ диск, злиття за справою (архів, фонд, опис, справа)."""
+    forget_disk_caches()
     by_key: dict[str, CaseEntry] = {}
     by_raw: dict[str, CaseEntry] = {}
     by_rfs: dict[tuple[str, str, str], list[CaseEntry]] = {}
