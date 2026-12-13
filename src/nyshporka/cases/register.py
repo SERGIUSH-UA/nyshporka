@@ -298,6 +298,12 @@ def _corrupt_reason(f: Path, why: object) -> str:
             f"видалити його — значить втратити шифру, DGS і позначку private")
 
 
+def passport_refusal(exc: Any) -> str:
+    """Відмова на побитому паспорті (`CorruptFileError`) — однаковими словами
+    для `nysh case`, розкладки й склейки: полагодити, а не відсунути вбік."""
+    return _corrupt_reason(exc.path, getattr(exc, "why", exc))
+
+
 def case_path(case_dir: str | Path) -> Path:
     """Тека справи як абсолютний шлях.
 

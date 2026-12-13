@@ -229,7 +229,9 @@ def judge(case_dir: Path, *, frames: int = 0,
                            "завантаження, а не паспорт справи (`_source.json`)"),
                       fix=f"{cmd}{note}")
         if broken is not None:
-            return mk(link=NO_PASSPORT, why=str(broken),
+            from nyshporka.cases.register import passport_refusal
+
+            return mk(link=NO_PASSPORT, why=passport_refusal(broken),
                       fix=f"полагодьте {broken.path} руками (або поверніть з копії)")
         why = (f"у `{name}` немає шифри" if name
                else "паспорта немає, а з імені теки шифру не зібрати")

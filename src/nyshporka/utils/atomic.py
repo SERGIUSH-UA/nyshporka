@@ -41,6 +41,7 @@ class CorruptFileError(RuntimeError):
 
     def __init__(self, path: Path, why: str) -> None:
         self.path = Path(path)
+        self.why = why
         super().__init__(
             f"{path} не розбирається ({why}). Файл не перезаписано, щоб не "
             f"втратити те, що в ньому лишилось: полагодьте його руками або "

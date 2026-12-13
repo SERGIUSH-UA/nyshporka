@@ -437,7 +437,10 @@ def load_reels(*, strict: bool = False) -> dict[str, Any]:
         try:
             raw = read_json_object(reels_path())
         except CorruptFileError as exc:
-            raise OwnersError(f"декларації не прочитано, тож нічого не дописую: {exc}") from None
+            raise OwnersError(
+                f"декларації {exc.path} не розбираються ({exc.why}), тож нічого не дописую. "
+                f"Полагодьте файл руками (або поверніть з копії) і повторіть; без нього "
+                f"облік іде так, ніби дзеркал і покриття не оголошено") from None
     else:
         raw = _read_json(reels_path())
     return {"version": 1, "mirrors": list(raw.get("mirrors") or []),

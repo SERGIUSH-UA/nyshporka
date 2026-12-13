@@ -124,8 +124,10 @@ def refusal(key: str, passport: Path, what: str) -> str:
     """Одне повідомлення на всі ручні дії: що зупинено, чим віддати, як зняти."""
     bad = unreadable_passport(passport.parent)
     if bad is not None and os.path.normcase(str(bad.path)) == os.path.normcase(str(passport)):
-        return (f"паспорт справи {key} не читається, тож позначку private не перевірити — "
-                f"{what} не робиться: {bad}")
+        return (f"паспорт справи {key} ({bad.path}) не читається ({bad.why}), тож позначку "
+                f"private не перевірити — {what} не робиться. Полагодьте файл руками (або "
+                f"поверніть з копії); не видаляйте й не відсувайте його: без паспорта "
+                f"справа піде як відкрита")
     return (f"справа {key} позначена private у паспорті ({passport}) — {what} не "
             f"робиться без явного рішення. Віддати рішенням автора: {OVERRIDE}; "
             f"зняти позначку: nysh case <тека справи> --public")

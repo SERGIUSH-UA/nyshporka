@@ -144,7 +144,9 @@ def _passport_json(path: Path) -> dict[str, Any]:
     try:
         return read_json_object(path)
     except CorruptFileError as exc:
-        raise SplitError(f"паспорт не читається, тож розкладка його не чіпає: {exc}") from None
+        from nyshporka.cases.register import passport_refusal
+
+        raise SplitError(passport_refusal(exc)) from None
 
 
 def _sidecar_strict(d: Path) -> tuple[str, dict[str, Any]]:
@@ -155,7 +157,9 @@ def _sidecar_strict(d: Path) -> tuple[str, dict[str, Any]]:
     try:
         return sidecar_of(d, strict=True)
     except CorruptFileError as exc:
-        raise SplitError(f"паспорт не читається, тож розкладка його не чіпає: {exc}") from None
+        from nyshporka.cases.register import passport_refusal
+
+        raise SplitError(passport_refusal(exc)) from None
 
 
 def _read_json(path: Path) -> dict[str, Any]:

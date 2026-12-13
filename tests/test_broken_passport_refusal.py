@@ -143,7 +143,8 @@ def test_chain_nazyvaie_bytyi_pasport(space: Path) -> None:
     _broken(d)
     got = C.judge(d)
     assert got.link == C.NO_PASSPORT
-    assert "_source.json" in got.why and "не розбирається" in got.why
+    assert "_source.json" in got.why and "не читається" in got.why
+    assert "відсуньте" not in got.why
 
 
 def test_pryvatnist_bytyi_pasport_zakryvaie(space: Path) -> None:
@@ -154,7 +155,7 @@ def test_pryvatnist_bytyi_pasport_zakryvaie(space: Path) -> None:
     f = _broken(d)
     assert privacy.passport_of(d) == f
     why = privacy.refusal("ANRM/211/1/140", f, "віддача в Супрягу")
-    assert "не читається" in why and "_source.json" in why
+    assert "не читається" in why and "_source.json" in why and "не видаляйте" in why
     # цілий паспорт без позначки — відкрита, як і досі
     f.write_text(json.dumps({"shifra": "ANRM 211-1-140"}), encoding="utf-8")
     assert privacy.passport_of(d) is None

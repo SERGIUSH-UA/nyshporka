@@ -104,7 +104,9 @@ def _passport_json(path: Path) -> dict[str, Any]:
     try:
         return read_json_object(path)
     except CorruptFileError as exc:
-        raise JoinError(f"паспорт не читається, тож склейка його не чіпає: {exc}") from None
+        from nyshporka.cases.register import passport_refusal
+
+        raise JoinError(passport_refusal(exc)) from None
 
 
 def _check_sidecar(d: Path) -> None:
@@ -115,7 +117,9 @@ def _check_sidecar(d: Path) -> None:
     try:
         sidecar_of(d, strict=True)
     except CorruptFileError as exc:
-        raise JoinError(f"паспорт не читається, тож склейка його не чіпає: {exc}") from None
+        from nyshporka.cases.register import passport_refusal
+
+        raise JoinError(passport_refusal(exc)) from None
 
 
 def _read_json(path: Path) -> dict[str, Any]:
