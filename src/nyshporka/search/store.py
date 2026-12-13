@@ -964,7 +964,15 @@ def _bound() -> dict[str, str | None]:
     return _BOUND[1]
 
 
-def _text_unchanged(d: Path, pages: int, indexed_at: str) -> bool:
+def _hidden_of(run: str) -> frozenset[str]:
+    """Сховані сторінки прогону плівки (`cases.owners`); не плівка — порожньо."""
+    from nyshporka.cases import owners as OW
+
+    return OW.hidden(run) or frozenset()
+
+
+def _text_unchanged(d: Path, pages: int, indexed_at: str,
+                    hidden: frozenset[str] = frozenset()) -> bool:
     """Чи текст прогону той самий, що ліг у стор, — хоч штамп мети й інший.
 
     🔴 Штамп — час і розмір `_htr_meta.json` та теки, а мету переписує багато
@@ -976,6 +984,12 @@ def _text_unchanged(d: Path, pages: int, indexed_at: str) -> bool:
     скільки `.txt` і чи жоден файл прогону (крім мети) не новіший за збірку.
     Час — файлової системи цієї машини, а не годинника в меті: прогін із хмари
     приходить із часом машини, що його читала.
+
+    `hidden` — сховані сторінки прогону плівки: у стор вони не лягають (`_run_head`),
+    тож і рахуватись проти `pages` не мусять. 🔴 Доти лічились усі `.txt`, і прогін
+    плівки зі схованими сторінками не проходив як «змінилась лише мета» НІКОЛИ:
+    кожна позначка проєкту чи перенесення кадрів давали повне перечитування, а
+    регекс до того бачив його поза стором.
     """
     try:
         # Мікросекунди (з 0.37) відкидаються: секунда вниз — помилка в обережний бік.
@@ -993,7 +1007,7 @@ def _text_unchanged(d: Path, pages: int, indexed_at: str) -> bool:
                 # і прогін переіндексується. Помилка лише в обережний бік.
                 if e.stat().st_mtime >= since:
                     return False
-                if name.endswith(".txt"):
+                if name.endswith(".txt") and name[:-4] not in hidden:
                     n += 1
     except OSError:
         return False
@@ -1168,7 +1182,7 @@ def _settle_fresh(conn: sqlite3.Connection, run: str, stamp: str) -> bool:
     # забрані справами сторінки лишились би в сторі вдруге.
     if (row and stamp and d is not None and row[1] == rules_hash()
             and o_part(str(row[0])) == o_part(stamp)
-            and _text_unchanged(d, int(row[3]), str(row[2]))):
+            and _text_unchanged(d, int(row[3]), str(row[2]), _hidden_of(run))):
         meta = S.load_meta(run) or {}
         conn.execute(
             "update runs set stamp=?, case_key=?, case_dir=?, model=?, script=?, "
@@ -1288,7 +1302,7 @@ def meta_only_check(conn: sqlite3.Connection) -> Callable[[str], bool]:
         d = D._run_dir(run) if row else None
         return bool(row and d is not None
                     and o_part(row[2]) == o_part(stamp_of(run))
-                    and _text_unchanged(d, row[0], row[1]))
+                    and _text_unchanged(d, row[0], row[1], _hidden_of(run)))
 
     return meta_only
 
@@ -1333,7 +1347,7 @@ def restamp_meta_only(runs: list[str], *, conn: sqlite3.Connection | None = None
                 # Змінились власники кадрів — це зміна тексту в сторі, не мети.
                 continue
             d = D._run_dir(r)
-            if d is None or not _text_unchanged(d, row[2], row[1]):
+            if d is None or not _text_unchanged(d, row[2], row[1], _hidden_of(r)):
                 continue
             try:
                 if index_run_if_stale(c, r) is None:

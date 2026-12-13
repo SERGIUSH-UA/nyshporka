@@ -1265,3 +1265,36 @@ def test_grep_over_a_scope_with_nothing_fresh_does_not_comb_the_corpus(
     assert [] not in seen, "порожня область пішла в FTS як увесь стор"
     # контроль: та сама справа в сторі знаходиться
     assert ST.grep("Липовень", ["проба"])["total"] >= 1
+
+
+def test_meta_only_change_of_a_film_run_with_hidden_pages_is_not_a_reread(
+        space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 Прогін плівки лягає в стор лише живими сторінками, а «змінилась лише
+    мета» лічило ВСІ `.txt` теки. Сховане робило лічбу нерівною завжди, і будь-
+    яка правка мети такого прогону йшла на повне перечитування (а регекс до того
+    бачив його поза стором)."""
+    import os
+    import time
+
+    from nyshporka.cases import owners as OW
+    from nyshporka.search import store as ST
+
+    hid = frozenset({"0002"})
+    monkeypatch.setattr(OW, "hidden", lambda run: hid if run == "проба" else None)
+    monkeypatch.setattr(OW, "hidden_bulk",
+                        lambda names, stamps=None: {n: hid for n in names if n == "проба"})
+    run = space / "reports" / "htr" / "проба"
+    old = time.time() - 3600
+    for f in run.iterdir():
+        os.utime(f, (old, old))
+    list(ST.ensure_all(["проба"]))
+    assert ST.stats()["pages"] == 1, "сховане в стор не лягає"
+    meta = json.loads((run / "_htr_meta.json").read_text(encoding="utf-8"))
+    meta["project"] = "інший"
+    (run / "_htr_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    assert not ST.is_fresh("проба")
+    dropped: list[int] = []
+    real = ST._delete_run
+    monkeypatch.setattr(ST, "_delete_run", lambda c, i: (dropped.append(i), real(c, i)))
+    list(ST.ensure_all(["проба"]))
+    assert ST.is_fresh("проба") and dropped == [], "текст плівки перечитано даремно"
