@@ -4428,6 +4428,20 @@ def models_list() -> None:
             console.print(f"      ліцензія: {p['license']}")
         if p["state"] != "ok":
             console.print(f"      завантажити: [accent]nysh models get {p['id']}[/accent]")
+    from nyshporka.setup import personal
+
+    if personal.KNOWN:
+        console.print("\n[bold]Особисті[/bold] [muted]— Супряга видає кожному окрему копію "
+                      "з позначкою одержувача[/muted]")
+    for k in personal.KNOWN:
+        ok = personal.verify(k.filename)
+        console.print(f"  {mark['ok'] if ok else mark['absent']} [bold]{k.label}[/bold] "
+                      f"[accent]{k.pak}[/accent]")
+        console.print(f"      для чого: {k.scope}")
+        console.print(f"      кому: {k.who}")
+        console.print(f"      запуск: [accent]{k.launch}[/accent]")
+        if not ok:
+            console.print(f"      завантажити: [accent]nysh models get {k.pak}[/accent]")
     console.print(f"[muted]тека: {state['dir']}[/muted]")
 
 
@@ -4438,6 +4452,9 @@ def models_get(
     which: str = typer.Argument("", help="id пака; порожньо — усі бойові, яких бракує"),
     specialists: bool = typer.Option(False, "--specialists",
                                      help="усіх спеціалістів разом із бойовими (опис — `nysh models list`)"),
+    pryimaiu_umovy: bool = typer.Option(
+        False, "--pryimaiu-umovy",
+        help="особисті ваги (Регент): я прочитав і приймаю умови особистої ліцензії без права передачі"),
 ) -> None:
     """Завантажити ваги. sha256 звіряється завжди."""
     from nyshporka.setup import packs
@@ -4449,6 +4466,9 @@ def models_get(
     # на місці»: людина читала це як «ваги стоять», ішла читати справу — і
     # діставала відмову аж там, де вже незрозуміло, при чому тут ваги.
     if which and not any(p.id == which for p in known):
+        # Особисті ваги (Регент) у `packs.json` не стоять: перелік і копію дає Супряга.
+        if _models_get_personal(which, pryimaiu_umovy):
+            return
         console.print(f"[err]немає пака «{which}»[/err]")
         console.print("[muted]є: " + ", ".join(p.id for p in known) + "[/muted]")
         raise typer.Exit(code=1)
@@ -4482,6 +4502,55 @@ def models_get(
         console.print(f"[warn]не вдалося: {len(failed)} із {len(want)}[/warn]"
                       + (f" · взято: {got}" if got else ""))
         raise typer.Exit(code=1)
+
+
+def _models_get_personal(which: str, accept: bool) -> bool:
+    """`nysh models get <особистий пак>`. False — такого особистого пака немає (чи не дізнатись).
+
+    🔴 Відмови кажуть причину й шлях далі: скільки бракує внеску, де умови і як
+    їх прийняти. Порожнє «немає пака» тут було б неправдою: пак є, не видано його
+    саме цій людині.
+    """
+    from nyshporka.setup import personal
+
+    try:
+        items = personal.available()
+    except personal.PersonalError as exc:
+        if exc.reason == "kliuch":
+            console.print(f"[muted]особисті ваги: {exc}[/muted]")
+        return False
+    item = next((i for i in items if i.pak == which), None)
+    if item is None:
+        return False
+    if item.vydano and personal.verify(item.filename, item.sha256 or ""):
+        console.print(f"✅ {item.nazva or item.pak}: уже на місці — "
+                      f"{personal.path_of(item.filename)}")
+        return True
+    if not item.dostupno:
+        porih = f"{item.porih:,}".replace(",", " ")
+        maie = f"{item.storinok:,}".replace(",", " ")
+        console.print(f"[err]{item.nazva or item.pak} видається учасникам Супряги з внеском від "
+                      f"{porih} сторінок; ваш внесок — {maie}.[/err]")
+        console.print("[muted]внесок — прочитані справи, віддані в Супрягу: `nysh share push`[/muted]")
+        raise typer.Exit(code=1)
+    if not accept and not item.pryiniato:
+        console.print(f"[warn]{item.nazva or item.pak} — особиста копія під власною ліцензією:[/warn]")
+        console.print("  • лише для вас: читати свої справи на своїх машинах і своїх орендованих картах;")
+        console.print("  • без права передачі: не віддавати, не викладати, не ставити сервісом іншим;")
+        console.print("  • копія несе позначку одержувача — за нею видно, чия копія з'явилась деінде.")
+        console.print(f"  Умови повністю: {item.umovy_url}")
+        console.print(f"  Прийняти й завантажити: `nysh models get {item.pak} --pryimaiu-umovy`")
+        raise typer.Exit(code=1)
+    console.print(f"⬇ {item.nazva or item.pak} (особиста копія) …")
+    try:
+        dst, got = personal.fetch(item, umovy=item.umovy)
+    except personal.PersonalError as exc:
+        console.print(f"[err]✗ {item.pak}: {exc}[/err]")
+        raise typer.Exit(code=1) from exc
+    console.print(f"  ✅ {dst}")
+    console.print(f"  [muted]позначка копії: {got.get('mitka') or '—'}; "
+                  f"запуск: {got.get('zapusk') or item.zapusk}[/muted]")
+    return True
 
 
 def _stdin_is_tty() -> bool:
