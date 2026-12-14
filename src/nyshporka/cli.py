@@ -4527,11 +4527,9 @@ def _models_get_personal(which: str, accept: bool) -> bool:
                       f"{personal.path_of(item.filename)}")
         return True
     if not item.dostupno:
-        porih = f"{item.porih:,}".replace(",", " ")
-        maie = f"{item.storinok:,}".replace(",", " ")
-        console.print(f"[err]{item.nazva or item.pak} видається учасникам Супряги з внеском від "
-                      f"{porih} сторінок; ваш внесок — {maie}.[/err]")
-        console.print("[muted]внесок — прочитані справи, віддані в Супрягу: `nysh share push`[/muted]")
+        # Чого саме бракує (пошта, Горище, внесок), каже сервер: умов кілька, і вгадувати
+        # тут одну з них означало б радити не те.
+        console.print(f"[err]{item.nazva or item.pak}: {item.tekst or 'вам ще не видається.'}[/err]")
         raise typer.Exit(code=1)
     if not accept and not item.pryiniato:
         console.print(f"[warn]{item.nazva or item.pak} — особиста копія під власною ліцензією:[/warn]")

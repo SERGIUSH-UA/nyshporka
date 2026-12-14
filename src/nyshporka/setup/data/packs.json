@@ -147,6 +147,23 @@
    "superseded": true
   },
   {
+   "id": "logofet-ro-v12",
+   "kind": "model",
+   "label": "Логофет v12 — румунська кирилиця",
+   "filename": "logofet_ro_v12.safetensors",
+   "sha256": "216f505305b794bf4d73bbf6fb65e85b565eda65a22870442711c72d72e6f995",
+   "size": 63785988,
+   "release": "weights-v9",
+   "script": "cyrillic",
+   "engine": "kraken",
+   "note": "PP-OCRv6: дотренований Літописець під румунську (молдавську) кирилицю",
+   "specialist": true,
+   "scope": "метрики й клірові Бессарабії 1810–1860-х, писані румунською (молдавською) кирилицею",
+   "avoid": "російські записи тих самих книг, зокрема підписи причту: їх читає Писар, тож Логофет іде окремим голосом",
+   "launch": "nysh read <справа> --with logofet_ro_v12.safetensors",
+   "license": "CC BY-NC-SA 4.0"
+  },
+  {
    "id": "logofet-ro-v11",
    "kind": "model",
    "label": "Логофет v11 — румунська кирилиця",
@@ -161,7 +178,8 @@
    "scope": "метрики й клірові Бессарабії 1810–1860-х, писані румунською (молдавською) кирилицею",
    "avoid": "російські записи тих самих книг, зокрема підписи причту: їх читає Писар, тож Логофет іде окремим голосом",
    "launch": "nysh read <справа> --with logofet_ro_v11.safetensors",
-   "license": "CC BY-NC-SA 4.0"
+   "license": "CC BY-NC-SA 4.0",
+   "superseded": true
   },
   {
    "id": "pysar-cyr-v19",

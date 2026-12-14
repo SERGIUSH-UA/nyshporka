@@ -102,11 +102,13 @@ def test_bez_kliucha_nichoho_ne_pytaie(net: dict[str, Any], monkeypatch: pytest.
     assert net["log"] == []
 
 
-def test_cli_malo_vnesku(net: dict[str, Any]) -> None:
-    net["row"] = _row(storinok=149_999, dostupno=False)
+@pytest.mark.parametrize("prychyna", ["malo_vnesku", "nemaie_poshty", "nemaie_horyshcha"])
+def test_cli_nemaie_prava_drukuie_tekst_servera(net: dict[str, Any], prychyna: str) -> None:
+    tekst = f"текст сервера про {prychyna}"
+    net["row"] = _row(storinok=149_999, dostupno=False, prychyna=prychyna, tekst=tekst)
     res = CliRunner().invoke(app, ["models", "get", "regent-v7", "--pryimaiu-umovy"])
     assert res.exit_code == 1, res.output
-    assert "150 000" in res.output and "149 999" in res.output
+    assert tekst in res.output
     assert net["post"] is None
 
 
@@ -140,5 +142,5 @@ def test_models_list_pokazuie_osobysti_bez_merezhi(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(packs, "catalog", list)
     res = CliRunner().invoke(app, ["models", "list"])
     assert res.exit_code == 0, res.output
-    assert "regent-v7" in res.output and "150 000" in res.output
+    assert "regent-v7" in res.output and "150 000" in res.output and "Горища" in res.output
     assert "nysh models get regent-v7" in res.output
