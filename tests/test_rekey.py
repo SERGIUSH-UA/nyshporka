@@ -664,3 +664,50 @@ def test_the_move_walks_the_journals_of_every_project(old_space: Path) -> None:
     RK.rollback()
     assert (proj / "data/views/DAHMO/315-8433.json").is_file()
     assert not (proj / "data/views/DAHMO/315-1-8433.json").exists()
+
+
+def test_a_printed_edition_neither_moves_nor_blocks(old_space: Path) -> None:
+    """Відгук №47: рік видання `VYD/PEV/1879` у сховищі сторінок.
+
+    План клав його в «не переводиться — лишиться як є», а `apply` на ньому ж
+    відмовляв, і три справи `MOM/655/1/N` на `DAKRO` не переносились. Ключ видання
+    вже остаточної форми: перенос його не чіпає й не зупиняється на ньому.
+    """
+    from nyshporka.cases import rekey as RK
+    from nyshporka.pagestore import store as S
+
+    # простір ще на старих ключах — сховище в нього не пише, тож файл як у фікстури
+    f = S.case_path(S.resolve_case("VYD/PEV/1879"))
+    _json(f, {"version": 1, "key": "VYD/PEV/1879", "repo": "VYD", "fond": "PEV",
+              "spr": "1879", "opys": None, "records": [],
+              "pages": {"0007.jpg": {"scan": "0007.jpg", "page_type": "other",
+                                     "surnames": ["Ковальскій"], "noted": "2026-12-01",
+                                     "status": "partial"}}})
+    body = f.read_bytes()
+    assert f.relative_to(old_space).as_posix() == "data/pages/VYD/PEV-1879.json"
+    _json(old_space / "data/derived/search_log.json", {
+        **_read(old_space, "data/derived/search_log.json"),
+        "VYD/PEV/1879": [{"q": "Ковальскій", "models": ["pysar"], "channels": []}]})
+
+    pl = RK.plan()
+    assert not any("VYD" in k or any("VYD" in x for x in v) for k, v in pl.stuck.items())
+    assert "VYD" not in RK.report(pl)
+    got = RK.apply()
+    assert got["problems"] == [], got
+    assert f.read_bytes() == body
+    assert _read(old_space, "data/derived/search_log.json")["VYD/PEV/1879"]
+    loaded = S.load_case(S.resolve_case("VYD/PEV/1879"))
+    assert loaded is not None and "0007.jpg" in loaded.pages
+
+
+def test_the_plan_says_which_stuck_page_file_stops_apply(old_space: Path) -> None:
+    """Файл сховища сторінок, якого перенос не переведе, план не називає «лишиться
+    як є»: `apply` на ньому відмовить, і план каже це тими самими словами."""
+    from nyshporka.cases import rekey as RK
+
+    (old_space / "data/pages/DAHMO/zlamanyi.json").write_text("{", encoding="utf-8")
+    text = RK.report(RK.plan())
+    stop = text.split("Зупинить --apply", 1)
+    assert len(stop) == 2 and "data/pages/DAHMO/zlamanyi.json" in stop[1].split("⚠", 1)[0]
+    with pytest.raises(RK.RekeyError, match="не переведе"):
+        RK.apply()

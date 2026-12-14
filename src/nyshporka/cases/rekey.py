@@ -196,6 +196,19 @@ def _new_key(old: str, **fields: Any) -> str | None:
     return _lift(got) if casekey.parse(got) is not None else None
 
 
+def _bez_zmin(key: str) -> bool:
+    """Ключ, якого перенос не стосується: рік друкованого видання (`VYD/<код>/<рік>`).
+
+    Він уже остаточної форми, а сховище сторінок знаходить його файл за ним самим
+    (`pagestore.store._stem`). Без цього план клав видання в «не переводиться», а
+    `apply` на такому файлі сховища сторінок відмовляв, і перенос справ простору
+    стояв (відгук №47: `VYD/PEV/1879` тримав три справи `MOM/655/1/N`).
+    """
+    from nyshporka import vydannia
+
+    return vydannia.parse(str(key or "").strip()) is not None
+
+
 def _lift(key: str) -> str:
     """Ключ з `_` → ключ з описом, якщо паспорт його вже дав (`_UPGRADE`)."""
     ck = casekey.parse(key)
@@ -282,6 +295,8 @@ def _plan_pages(pl: Plan, pages_root: Path) -> None:
         if not isinstance(d, dict):
             continue
         old = str(d.get("key") or "").strip()
+        if _bez_zmin(old):
+            continue
         new = _new_key(old, repo=str(d.get("repo") or f.parent.name).upper() or None,
                        fond=d.get("fond"), opys=d.get("opys"), spr=d.get("spr"))
         if new is None:
@@ -336,7 +351,7 @@ def _plan_dict(pl: Plan, p: Path, *, inner: str = "") -> None:
     out: list[tuple[str, str]] = []
     into: dict[str, list[str]] = {}
     for k in d:
-        if k.startswith("_"):
+        if k.startswith("_") or _bez_zmin(k):
             continue
         new = _new_key(k)
         if new is None:
@@ -363,7 +378,7 @@ def _plan_overrides(pl: Plan, p: Path) -> None:
     out: list[tuple[str, str]] = []
     for run, v in (data.get("runs") or {}).items():
         k = str((v or {}).get("key") or "")
-        if not k:
+        if not k or _bez_zmin(k):
             continue
         new = _new_key(k)
         if new is None:
@@ -551,6 +566,19 @@ def _fresh_locks(pages_root: Path) -> list[str]:
     return [p.name for p in found if now - p.stat().st_mtime < _FRESH_LOCK]
 
 
+def _blocked(pl: Plan) -> dict[str, list[str]]:
+    """Що з «не переводиться» зупиняє `apply`: файли сховища сторінок. Інші сховища
+    лишають такий запис як є, а файл сторінок під старим іменем після переносу
+    ніхто не читає. План і перенос беруть це звідси обидва, щоб план не обіцяв
+    «лишиться як є» там, де `apply` відмовить."""
+    from nyshporka.core import workspace as W
+
+    ws = W.workspace()
+    root = ws.hub
+    pages_rel = _rel(root, ws.pages) + "/" if ws.pages.is_relative_to(root) else ""
+    return {k: v for k, v in pl.stuck.items() if pages_rel and k.startswith(pages_rel)}
+
+
 def apply(pl: Plan | None = None) -> dict[str, Any]:
     """Перенести облік: архів → запис → перебудова → самоперевірка → позначка."""
     from dataclasses import asdict
@@ -568,8 +596,7 @@ def apply(pl: Plan | None = None) -> dict[str, Any]:
     if pl.empty:
         return {"stamp": "", "backup": "", "pages": 0, "stores": {}, "stuck": pl.stuck,
                 "unknown_opys": len(pl.unknown), "problems": [], "noop": True}
-    pages_rel = _rel(root, ws.pages) + "/" if ws.pages.is_relative_to(root) else ""
-    blocked = {k: v for k, v in pl.stuck.items() if pages_rel and k.startswith(pages_rel)}
+    blocked = _blocked(pl)
     if blocked:
         # 🔴 Після переносу старі імена файлів сторінок ніхто не читає, тож
         # файл, який перенос не перевів, — це облік, що зникає з виду.
@@ -939,7 +966,8 @@ def _census(root: Path, pages_root: Path) -> dict[str, Any]:
             out["page_notes"] += len(d.get("pages") or {})
             out["records"] += len(d.get("records") or [])
             out["case_notes"] += len(d.get("notes") or [])
-            out["legacy_page_keys"] += int(casekey.parse(d.get("key")) is None)
+            k = d.get("key")
+            out["legacy_page_keys"] += int(casekey.parse(k) is None and not _bez_zmin(k))
     for name, p, inner in (
             *_project_stores(root),
             ("bindings", root / "data" / "cases" / "overrides.json", "runs")):
@@ -1084,9 +1112,17 @@ def report(pl: Plan) -> str:
           f"під ними йде ПЕРШІЙ, як і до 0.22.\n")
         for k, v in list(pl.shared.items())[:5]:
             w(f"  {k}: {', '.join(v)}\n")
-    if pl.stuck:
-        w(f"⚠ Не переводиться ({sum(len(v) for v in pl.stuck.values())}) — лишиться як є:\n")
-        for store, keys in sorted(pl.stuck.items()):
+    blocked = _blocked(pl)
+    if blocked:
+        w(f"🔴 Зупинить --apply ({sum(len(v) for v in blocked.values())}): файли сховища "
+          f"сторінок, яких перенос не переведе, а після переносу їх ніхто не читатиме. "
+          f"Спершу розберіть їх руками (злийте з файлом, що вже є, чи виправте ключ):\n")
+        for store, keys in sorted(blocked.items()):
+            w(f"  {store}: {', '.join(keys[:5])}{' …' if len(keys) > 5 else ''}\n")
+    lyshaiutsia = {k: v for k, v in pl.stuck.items() if k not in blocked}
+    if lyshaiutsia:
+        w(f"⚠ Не переводиться ({sum(len(v) for v in lyshaiutsia.values())}) — лишиться як є:\n")
+        for store, keys in sorted(lyshaiutsia.items()):
             w(f"  {store}: {', '.join(keys[:5])}{' …' if len(keys) > 5 else ''}\n")
     for store, lines in sorted(pl.joined.items()):
         what = ("вердикти однієї справи" if store.endswith("case_verdicts.json")
