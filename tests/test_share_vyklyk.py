@@ -415,6 +415,24 @@ def test_rezultat_usi_storinky_u_fayl(pul: Pul, tmp_path: Path) -> None:
     assert not (tmp_path / "mirror.jsonl.part").exists()
 
 
+def test_rezultat_u_fayl_trymaie_znimok(pul: Pul, tmp_path: Path) -> None:
+    """Дзеркало з 14.12.2026: номер знімка першої сторінки йде в усі наступні запити."""
+    pul.get["/m/vyklyky/7/rezultat?view=books"] = {"vyklyk": {"id": 7}, "rezultat": {
+        "view": "books", "snapshot": 91, "items": [_kartka("A 1-1-1", [1])], "next": 1}}
+    pul.get["/m/vyklyky/7/rezultat?view=books&snapshot=91&from=1"] = {"rezultat": {
+        "view": "books", "snapshot": 91, "items": [_kartka("B 2-2-2", [2])], "next": 2}}
+    pul.get["/m/vyklyky/7/rezultat?view=books&snapshot=91&from=2"] = {"rezultat": {
+        "view": "books", "snapshot": 91, "snapshot_stale": True,
+        "items": [_kartka("C 3-3-3", [3])], "next": None}}
+    fayl = tmp_path / "mirror.jsonl"
+    env = O.call("share.vyklyk_rezultat", {"vyklyk": 7, "param": ["view=books"], "vse": True,
+                                           "do": str(fayl)})
+    assert env.ok, env.error
+    assert env.data["elementiv"] == 3 and env.data["snapshot_stale"] is True
+    assert "snapshot_stale" in {w.code for w in env.warnings}
+    assert "snapshot" not in str(pul.zapyty[0][1]), "перший запит — без знімка"
+
+
 def test_rezultat_bez_storinok_u_fayl_vidmova(pul: Pul, tmp_path: Path) -> None:
     pul.get["/m/vyklyky/7/rezultat"] = REZULTAT
     env = O.call("share.vyklyk_rezultat", {"vyklyk": 7, "vse": True, "do": str(tmp_path / "x.jsonl")})

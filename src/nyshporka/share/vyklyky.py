@@ -279,8 +279,14 @@ def rezultat_u_fayl(vid: int, kudy: Path, base: str = "",
     йде параметром `from`). Сервер без `items` — відмова: такий результат цілим, без `--vse`.
 
     Пишеться в тимчасовий файл і переноситься лише цілим: обірване вивантаження не лишає
-    половини, яку агент прочитав би як усе."""
+    половини, яку агент прочитав би як усе.
+
+    Знімок (`snapshot`, Дзеркало з 14.12.2026): перша сторінка фіксує порядок, і його номер
+    іде в усі наступні запити — нічний прохід посеред вивантаження не зсуває сторінок (раніше
+    картка повторювалась, а `books_total` ріс між сторінками). `snapshot_stale` будь-якої
+    сторінки — після знімка йшов нічний прохід: у підсумку `snapshot_stale: true`."""
     p = dict(parametry or {})
+    zastarilo = False
     tmp = kudy.with_name(kudy.name + ".part")
     kudy.parent.mkdir(parents=True, exist_ok=True)
     shapka: dict[str, Any] = {}
@@ -303,6 +309,9 @@ def rezultat_u_fayl(vid: int, kudy: Path, base: str = "",
                 for it in r["items"]:
                     f.write(json.dumps(it, ensure_ascii=False) + "\n")
                     elementiv += 1
+                if r.get("snapshot") and "snapshot" not in p:
+                    p["snapshot"] = str(r["snapshot"])
+                zastarilo = zastarilo or bool(r.get("snapshot_stale"))
                 dali = r.get("next")
                 if not usi or dali is None or storinok >= MAKS_STORINOK:
                     break
@@ -312,7 +321,8 @@ def rezultat_u_fayl(vid: int, kudy: Path, base: str = "",
         raise
     tmp.replace(kudy)
     return {"fayl": str(kudy), "elementiv": elementiv, "storinok": storinok,
-            "nedokacheno": bool(usi and dali is not None), "header": shapka}
+            "nedokacheno": bool(usi and dali is not None), "header": shapka,
+            **({"snapshot_stale": True} if zastarilo else {})}
 
 
 #: Груп в одному запиті рамок (сервер приймає до 50: кожна тягне пакети внеску з R2).

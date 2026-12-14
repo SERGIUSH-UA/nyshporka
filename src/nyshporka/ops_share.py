@@ -1771,6 +1771,10 @@ def share_vyklyk_rezultat(a: ShareVyklykRezultatArgs) -> Envelope:
             if got["nedokacheno"]:
                 env.warn("nedokacheno", f"зупинено на {got['storinok']} сторінках: сервер "
                          "дає ще — звузьте видачу параметрами")
+            if got.get("snapshot_stale"):
+                env.warn("snapshot_stale", "після знімка першої сторінки йшов нічний прохід "
+                         "Дзеркала: набір змінився чи міг змінитись — коли прохід закінчиться "
+                         "(pass_running: false), вивантажте ще раз з початку")
             return env
         return ok(V.rezultat(a.vyklyk, a.base, parametry))
     except (RuntimeError, OSError) as exc:
