@@ -825,7 +825,7 @@ def test_point_syncs_keep_the_segment_count_bounded(space: Path,
         ids = _ids(conn, names)
         worst = 0
         for rid in ids.values():
-            FX.sync(conn, only={rid})
+            assert not FX.sync(conn, only={rid})["busy"]
             worst = max(worst, len(FX.segment_docs()))
         assert worst < 2 * FX.MERGE_MIN_SEGMENTS, f"сегментів до {worst}: злиття не відбувається"
         assert sorted(FX.covered(conn, list(ids.values()))) == sorted(ids.values())
@@ -837,9 +837,9 @@ def test_without_the_merge_wait_segments_pile_up(space: Path,
                                                  monkeypatch: pytest.MonkeyPatch) -> None:
     """Контроль до попереднього: з нульовою межею очікування сегменти ростуть.
 
-    Межа — та сама, яку попередній тест вимагає НЕ перейти, а не «рівно 30»: фонове
-    злиття Tantivy інколи встигає злити пару сегментів, поки письменника не кинули
-    (CI Windows 16.12.2026: 29 з 30)."""
+    Злиття відпущеного письменника `meta.json` не чіпає, тож сегментів рівно стільки,
+    скільки комітів. 29 з 30 у CI 16.12.2026 — це пропущений догін (`busy`), а не
+    «фонове злиття встигло»: тому догін тут не має бути зайнятим."""
     from nyshporka.search import fastidx as FX
     from nyshporka.search import store as ST
 
@@ -849,8 +849,8 @@ def test_without_the_merge_wait_segments_pile_up(space: Path,
     conn = ST.connect()
     try:
         for rid in _ids(conn, names).values():
-            FX.sync(conn, only={rid})
-        assert len(FX.segment_docs()) >= 2 * FX.MERGE_MIN_SEGMENTS
+            assert not FX.sync(conn, only={rid})["busy"]
+        assert len(FX.segment_docs()) >= 30
     finally:
         conn.close()
 
@@ -917,6 +917,7 @@ def test_an_expensive_merge_is_not_awaited_and_is_named(space: Path,
     try:
         for rid in [i for n, i in _ids(conn, names).items() if n != names[-1]]:
             got = FX.sync(conn, only={rid})
+            assert not got["busy"]
         assert got["merge_pending_docs"] > 0, "дорога каскада названа у відповіді"
     finally:
         conn.close()
@@ -938,7 +939,7 @@ def test_the_full_sync_merges_even_when_there_is_nothing_to_add(
     conn = ST.connect()
     try:
         for rid in _ids(conn, names).values():
-            FX.sync(conn, only={rid})
+            assert not FX.sync(conn, only={rid})["busy"]
         piled = len(FX.segment_docs())
         assert piled >= 12 and FX.segments_state()["merge_pending_docs"] > 0
         got = FX.sync(conn)
@@ -1144,6 +1145,61 @@ def test_a_writer_that_waited_for_another_keeps_its_files_managed(
         assert _segment_files_outside_managed() == []
     finally:
         conn.close()
+
+
+def _marks_moving(monkeypatch: pytest.MonkeyPatch, *names: str) -> list[int]:
+    """Відбитки названих файлів індексу міняються на кожному погляді; решта — справжні.
+    Повертає лічильник відкриттів індексу."""
+    import itertools
+
+    from nyshporka.search import fastidx as FX
+
+    tick = itertools.count()
+    real_mark, real_open = FX._mark, FX._open
+    opened: list[int] = []
+
+    def mark(name: str):
+        return (next(tick), 0, 0) if name in names else real_mark(name)
+
+    def open_(create: bool):
+        opened.append(1)
+        return real_open(create)
+
+    monkeypatch.setattr(FX, "_mark", mark)
+    monkeypatch.setattr(FX, "_open", open_)
+    return opened
+
+
+def test_a_released_merge_rewriting_the_list_does_not_make_the_writer_busy(
+        space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 Злиття письменника, відпущеного точковим догоном без чекання, переписує
+    `.managed.json` уже без замка, поки не скінчиться. 0.55.1–0.55.2 на це
+    перевідкривали індекс і віддавали `busy` (CI Windows 16.12.2026: 16 серій з 30):
+    прогін наглядача пропадав до наступного догону. `meta.json` таке злиття не
+    чіпає — тож змінений лише перелік означає «брати письменника»."""
+    from nyshporka.search import fastidx as FX
+
+    _build()
+    opened = _marks_moving(monkeypatch, FX.MANAGED)
+    w = FX._open_writer(1, 0.0)
+    try:
+        assert w is not None
+        assert len(opened) == 1, "перевідкриття на чуже злиття — лише марна ціна"
+    finally:
+        del w
+
+
+def test_a_commit_between_open_and_lock_still_reopens(
+        space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Змінились і перелік, і `meta.json` — між відкриттям і замком закомітив чужий
+    письменник, і перелік нашого індексу застарів: відкрити наново (без чекання —
+    після трьох спроб — `busy`)."""
+    from nyshporka.search import fastidx as FX
+
+    _build()
+    opened = _marks_moving(monkeypatch, FX.MANAGED, "meta.json")
+    assert FX._open_writer(1, 0.0) is None
+    assert len(opened) == 3
 
 
 def _plant_orphans(n: int = 2) -> list[Path]:
