@@ -50,6 +50,8 @@ from typing import Any
 DIR = "fastidx"
 #: Які прогони індекс уже несе і під яким штампом стору.
 STATE = "runs.json"
+#: Перелік файлів, які веде сам Tantivy (його й прибирає після злиття).
+MANAGED = ".managed.json"
 #: Версія схеми індексу; інша — індекс збирається наново.
 SCHEMA = 3
 #: Токенайзер полів: слово ділиться ЛИШЕ пробілом (див. `_analyzer`).
@@ -447,18 +449,54 @@ def _lines_of(conn: sqlite3.Connection, ids: list[int]) -> dict[int, int]:
     return out
 
 
-def _open_writer(index: Any, threads: int, wait: float) -> Any | None:
-    """Письменник або `None`, якщо його тримає інший процес довше за `wait` секунд."""
+def _managed() -> frozenset[str] | None:
+    """Перелік файлів, які веде Tantivy (`.managed.json`), як він зараз лежить на диску."""
+    try:
+        raw = json.loads((path() / MANAGED).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return frozenset(raw) if isinstance(raw, list) else None
+
+
+def _open_writer(threads: int, wait: float) -> Any | None:
+    """Письменник на щойно відкритому індексі, або `None`, якщо замок тримає інший процес
+    довше за `wait` секунд.
+
+    🔴 Tantivy читає перелік своїх файлів (`.managed.json`) один раз, при відкритті
+    індексу, а з кожним новим файлом переписує його цілим. Індекс, відкритий раніше, ніж
+    чужий письменник дописав сегмент чи `.del`, затирав їх у переліку, і коли сегмент
+    згодом умирав, його файли лишались на диску назавжди (відтворено 16.12.2026; на
+    корпусі тоді знайдено 24 сегменти з 30.11, 5,8 ГБ, — чи всі вони звідси, не
+    встановлено). Тож індекс відкривається тут, а не береться готовим, і перелік
+    звіряється з диском уже під замком: змінився після відкриття — замок віддається,
+    індекс відкривається наново. Відкриття великого індексу коштує секунди, тому під
+    час чекання замка індекс не перевідкривається.
+
+    ⚠ Не закрито: письменник, відпущений без чекання злиття (точковий догін, `del w`
+    у `sync`), дає злиттю дописати свій сегмент і переписати перелік уже БЕЗ замка —
+    звірка тут цього не бачить.
+    """
     import time
 
     deadline = time.monotonic() + wait
+    reopened = 0
     while True:
-        try:
-            return index.writer(WRITER_HEAP, threads)
-        except ValueError:
-            if time.monotonic() >= deadline:
-                return None
-            time.sleep(0.5)
+        before = _managed()
+        index = _open(create=True)
+        w = None
+        while w is None:
+            try:
+                w = index.writer(WRITER_HEAP, threads)
+            except ValueError:
+                if time.monotonic() >= deadline:
+                    return None
+                time.sleep(0.5)
+        if _managed() == before:
+            return w
+        del w, index            # чужий письменник встиг дописати перелік — відкрити наново
+        reopened += 1
+        if reopened >= 3 and time.monotonic() >= deadline:
+            return None
 
 
 def sync(conn: sqlite3.Connection, *,
@@ -495,7 +533,8 @@ def sync(conn: sqlite3.Connection, *,
             # свіпом. Стирає й збирає наново повний догін.
             return {"added": 0, "removed": 0, "lines": 0, "busy": False, "schema_old": True}
         shutil.rmtree(path())
-    index = _open(create=True)
+    if not (path() / "meta.json").is_file():
+        _open(create=True)      # тека й порожній індекс; готовий тут не відкривати — це секунди
     st = state()
     now = _store_marks(conn)
     gone = [rid for rid in st if rid not in now and (only is None or rid in only)]
@@ -531,16 +570,16 @@ def sync(conn: sqlite3.Connection, *,
         out: dict[str, Any] = {"added": 0, "removed": 0, "lines": 0, "busy": False}
         if only is None and merge_cost():
             # Догін нічого не додав, але злиття чекає: повний догін його й робить.
-            out["merged"] = _merge_now(index, lock_wait)
+            out["merged"] = _merge_now(lock_wait)
         return out
     threads = _writer_threads()
     if only is not None:
         threads = _point_threads(sum(_lines_of(conn, todo).values()))
-    elif merge_cost() > MERGE_BACKLOG_DOCS and not _merge_now(index, lock_wait):
+    elif merge_cost() > MERGE_BACKLOG_DOCS and not _merge_now(lock_wait):
         # Обірвана збірка лишила чергу злиття: спершу звести її одним потоком,
         # а не відкривати всі дрібні сегменти під повним письменником.
         return {"added": 0, "removed": 0, "lines": 0, "busy": True}
-    w = _open_writer(index, threads, lock_wait)
+    w = _open_writer(threads, lock_wait)
     if w is None:
         return {"added": 0, "removed": 0, "lines": 0, "busy": True}
     lines = since = added = 0
@@ -569,7 +608,7 @@ def sync(conn: sqlite3.Connection, *,
                     # Злиття відстало: дочекатись його, перш ніж писати далі.
                     # `wait_merging_threads` забирає письменника — відкрити знову.
                     w.wait_merging_threads()
-                    reopened = _open_writer(index, threads, LOCK_WAIT_SEC)
+                    reopened = _open_writer(threads, LOCK_WAIT_SEC)
                     if reopened is None:
                         lost = True
                         break
@@ -599,9 +638,9 @@ def sync(conn: sqlite3.Connection, *,
     return out
 
 
-def _merge_now(index: Any, lock_wait: float) -> bool:
+def _merge_now(lock_wait: float) -> bool:
     """Порожній коміт, щоб Tantivy взявся за чекаючі злиття, і чекання на них."""
-    w = _open_writer(index, 1, lock_wait)
+    w = _open_writer(1, lock_wait)
     if w is None:
         return False
     w.commit()

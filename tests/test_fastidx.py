@@ -471,9 +471,9 @@ def test_a_full_build_waits_for_a_merge_backlog_and_writes_on(
     opened: list[int] = []
     real = FX._open_writer
 
-    def spy(index, threads, wait):
+    def spy(threads, wait):
         opened.append(threads)
-        return real(index, threads, wait)
+        return real(threads, wait)
 
     monkeypatch.setattr(FX, "_open_writer", spy)
     monkeypatch.setattr(FX, "COMMIT_EVERY", 1)
@@ -495,11 +495,11 @@ def test_a_writer_taken_during_the_merge_wait_leaves_a_resumable_build(
     real = FX._open_writer
     calls: list[int] = []
 
-    def once(index, threads, wait):
+    def once(threads, wait):
         # Перші два відкриття — зведення черги на старті й сам письменник
         # збірки; третє, після чекання злиття, уже «зайняте».
         calls.append(threads)
-        return real(index, threads, wait) if len(calls) <= 2 else None
+        return real(threads, wait) if len(calls) <= 2 else None
 
     monkeypatch.setattr(FX, "_open_writer", once)
     monkeypatch.setattr(FX, "COMMIT_EVERY", 1)
@@ -1086,3 +1086,57 @@ def test_text_index_for_a_case_never_optimizes_the_whole_store(
     text_index(TextIndexArgs(case="проба", rebuild=True))
     text_index(TextIndexArgs(rebuild=True))
     assert seen == [False, None]
+
+
+def _segment_files_outside_managed() -> list[str]:
+    """Файли сегментів на диску, яких Tantivy не веде: їх не прибере жодне злиття."""
+    from nyshporka.search import fastidx as FX
+
+    d = FX.path()
+    managed = set(json.loads((d / ".managed.json").read_text(encoding="utf-8")))
+    return sorted(p.name for p in d.iterdir()
+                  if len(p.name.split(".")[0]) == 32 and p.name not in managed)
+
+
+def test_a_writer_that_waited_for_another_keeps_its_files_managed(
+        space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 Tantivy читає перелік своїх файлів (`.managed.json`) лише при відкритті індексу
+    і переписує його цілим з кожним новим файлом. Догін відкривав індекс, потім чекав
+    чужого письменника, і після замка затирав у переліку чужий щойно записаний
+    сегмент. Злитий згодом, той сегмент лишався на диску назавжди: 30.11.2026 так
+    назбиралось 28 сегментів, 5,8 ГБ (знайдено 16.12)."""
+    import threading
+    import time
+
+    import tantivy
+
+    from nyshporka.search import fastidx as FX
+    from nyshporka.search import store as ST
+
+    monkeypatch.setattr(FX, "CATCHUP_LINES", 0)
+    names = _more_runs(space, 2)
+    conn = ST.connect()
+    try:
+        ids = _ids(conn, names)
+        FX.sync(conn, only={ids[names[0]]})
+        taken = threading.Event()
+
+        def other() -> None:
+            # «Інший процес»: власний індекс і письменник; пише, поки догін чекає замка.
+            w = FX._open(create=False).writer(15_000_000, 1)
+            taken.set()
+            time.sleep(1.0)
+            w.add_document(tantivy.Document(pid=999_999, ln=1, run=999_999,
+                                            c="чужий", x="йижуч", y="чужий"))
+            w.commit()
+            w.wait_merging_threads()        # письменника віддано: замок вільний
+
+        t = threading.Thread(target=other)
+        t.start()
+        assert taken.wait(10)
+        got = FX.sync(conn, only={ids[names[1]]}, lock_wait=15)
+        t.join()
+        assert got["busy"] is False and got["added"] == 1
+        assert _segment_files_outside_managed() == []
+    finally:
+        conn.close()
