@@ -835,7 +835,11 @@ def test_point_syncs_keep_the_segment_count_bounded(space: Path,
 
 def test_without_the_merge_wait_segments_pile_up(space: Path,
                                                  monkeypatch: pytest.MonkeyPatch) -> None:
-    """Контроль до попереднього: з нульовою межею очікування сегменти ростуть."""
+    """Контроль до попереднього: з нульовою межею очікування сегменти ростуть.
+
+    Межа — та сама, яку попередній тест вимагає НЕ перейти, а не «рівно 30»: фонове
+    злиття Tantivy інколи встигає злити пару сегментів, поки письменника не кинули
+    (CI Windows 16.12.2026: 29 з 30)."""
     from nyshporka.search import fastidx as FX
     from nyshporka.search import store as ST
 
@@ -846,7 +850,7 @@ def test_without_the_merge_wait_segments_pile_up(space: Path,
     try:
         for rid in _ids(conn, names).values():
             FX.sync(conn, only={rid})
-        assert len(FX.segment_docs()) >= 30
+        assert len(FX.segment_docs()) >= 2 * FX.MERGE_MIN_SEGMENTS
     finally:
         conn.close()
 
