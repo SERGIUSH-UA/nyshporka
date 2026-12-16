@@ -1281,3 +1281,77 @@ def test_a_busy_writer_skips_the_sweep_without_waiting_long(space: Path) -> None
         del holder
     assert "swept" not in got
     assert all(f.exists() for f in planted)
+
+
+def test_a_full_sync_rebuilds_a_real_index_of_another_schema(space: Path) -> None:
+    """🔴 Справжній індекс старої схеми (з `meta.json`) повний догін зносить і збирає
+    наново. 0.55.1 і 0.55.2 прибирали ДО цього й відкривали його поточною схемою:
+    Tantivy кидав `ValueError` («the schema does not match»), і `text index --fast`
+    старого індексу вже не перебудовував (16.12.2026). Підробка з одним файлом
+    сегмента цього не бачила: без `meta.json` прибирання не починалось."""
+    import tantivy
+
+    from nyshporka.search import fastidx as FX
+
+    d = FX.path()
+    d.mkdir(parents=True)
+    sb = tantivy.SchemaBuilder()
+    sb.add_integer_field("run", stored=True, indexed=True)
+    old = tantivy.Index(sb.build(), path=str(d), reuse=True)
+    w = old.writer(15_000_000, 1)
+    w.add_document(tantivy.Document(run=1))
+    w.commit()
+    w.wait_merging_threads()
+    del w, old
+    (d / FX.STATE).write_text(json.dumps({"schema": FX.SCHEMA - 1, "runs": {"1": "старий"}}),
+                              encoding="utf-8")
+    _age_meta()
+    assert not FX.exists()
+    got = _build()
+    assert got["added"] == 2
+    assert "sweep_error" not in got
+    assert FX.exists()
+
+
+def test_the_sweep_never_waits_for_the_writer(space: Path,
+                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 Прибирання бере замок однією спробою, скільки б не чекав сам догін: під час
+    хмарного читання замок у точкового догону наглядачів, а там «не повинно бути
+    довгого очікування» (дослідник, 16.12.2026). 0.55.1 чекав тут `LOCK_WAIT_SEC`
+    з CLI, тож зайнятий замок подвоював чекання повного догону."""
+    from nyshporka.search import fastidx as FX
+    from nyshporka.search import store as ST
+
+    _build()
+    _plant_orphans(1)
+    _age_meta()
+    waits: list[float] = []
+    real = FX._open_writer
+
+    def spy(threads: int, wait: float):
+        waits.append(wait)
+        return real(threads, wait)
+
+    monkeypatch.setattr(FX, "_open_writer", spy)
+    conn = ST.connect()
+    try:
+        got = FX.sync(conn, lock_wait=FX.LOCK_WAIT_SEC)
+    finally:
+        conn.close()
+    assert waits[0] == 0.0
+    assert got["swept"]["files"] == 3
+
+
+def test_a_failing_sweep_does_not_stop_the_sync(space: Path,
+                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """Прибирання — підстраховка: його збій іде у відповідь, а догін робиться."""
+    from nyshporka.search import fastidx as FX
+
+    def boom() -> None:
+        raise OSError("диск зайнятий")
+
+    monkeypatch.setattr(FX, "_sweep", boom)
+    got = _build()
+    assert got["added"] == 2
+    assert got["sweep_error"] == "OSError: диск зайнятий"
+    assert FX.exists()

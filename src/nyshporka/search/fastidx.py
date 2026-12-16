@@ -513,15 +513,27 @@ def sync(conn: sqlite3.Connection, *,
          lock_wait: float = 0.0) -> dict[str, Any]:
     """Догнати індекс до стору (`_sync`); повний догін (`only is None`) спершу ще й
     прибирає файли сегментів, яких Tantivy не веде (`_sweep`). Точковий — ні: його
-    кличуть наглядачі хмари після кожного забору, і він не має чекати зайвого."""
-    swept = _sweep(lock_wait) if only is None else None
+    кличуть наглядачі хмари після кожного забору, і він не має чекати зайвого.
+
+    Прибирання — підстраховка, а не частина догону: його збій іде у відповідь
+    (`sweep_error`), а догін робиться далі.
+    """
+    swept: dict[str, int] | None = None
+    sweep_error = None
+    if only is None:
+        try:
+            swept = _sweep()
+        except Exception as exc:  # збій прибирання не зупиняє догону
+            sweep_error = f"{type(exc).__name__}: {exc}"
     out = _sync(conn, progress=progress, only=only, lock_wait=lock_wait)
     if swept:
         out["swept"] = swept
+    if sweep_error:
+        out["sweep_error"] = sweep_error
     return out
 
 
-def _sweep(lock_wait: float) -> dict[str, int] | None:
+def _sweep() -> dict[str, int] | None:
     """Під замком письменника зняти файли сегментів, яких немає ні серед живих
     (`meta.json`), ні в переліку Tantivy (`.managed.json`). Їх не прибере жодне злиття.
 
@@ -533,14 +545,22 @@ def _sweep(lock_wait: float) -> dict[str, int] | None:
 
     Під замком нових сегментів ніхто не пише; файл, що не знімається (його тримає
     читач на Windows), лишається до наступного разу. `None` — прибирати не було коли
-    або нічого (замок зайнятий, `meta.json` щойно мінявся, індексу немає).
+    або нічого (замок зайнятий, `meta.json` щойно мінявся, індексу немає, індекс
+    іншої схеми).
+
+    🔴 Замка не чекає: зайнятий — прибирання пропускається до наступного повного
+    догону. Під час хмарного читання замок бере точковий догін наглядачів, і
+    прибирання не має ні ставати в чергу, ні подвоювати чекання самого догону.
+    🔴 Індекс іншої схеми (стан `runs.json` не наш) не відкривається поточною
+    схемою — Tantivy кидає `ValueError`; його зносить і збирає `_sync`, тож тут
+    він пропускається. Без стану (перша збірка ще не дійшла до коміту) — теж.
     """
     import time
 
     d = path()
-    if not (d / "meta.json").is_file():
+    if not (d / "meta.json").is_file() or _read_state().get("schema") != SCHEMA:
         return None
-    w = _open_writer(1, lock_wait)
+    w = _open_writer(1, 0.0)
     if w is None:
         return None
     try:
