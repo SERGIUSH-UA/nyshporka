@@ -8,8 +8,13 @@
 область, райони), правилом `karta.pereimenuvannia.pryviazaty`. Другі назви
 Вікіданих у прив'язці участі не беруть.
 
-Запуск (мережа й пак поселень):
-    python tools/pereimenuvannia.py --places <places-wikidata-….sqlite> [--kesh <тека>]
+Постанови Верховної Ради України 2015–2024 років — з офіційного сайту
+zakon.rada.gov.ua (сторінка для друку); їхні номери — `POSTANOVY`. Другі назви
+з каталогу ЦДІАК — із паку `geog`.
+
+Запуск (мережа й паки):
+    python tools/pereimenuvannia.py --places <places-wikidata-….sqlite> \
+        [--geog <geog-cdiak.sqlite>] [--kesh <тека>]
 
 Тека кешу тримає забрані сторінки, щоб повторний розбір не ходив у мережу.
 Сервер відповідає 429 на часті запити — між сторінками пауза.
@@ -41,6 +46,45 @@ API = "https://uk.wikisource.org/w/api.php"
 ZAPYTY = ('"іменувати село"', '"перейменувати село"', '"іменувати хутір"',
           "intitle:перейменування", "intitle:найменувань")
 PAUZA = 2.5
+#: Постанови про перейменування: номер у базі Ради (`-19` — VIII скликання, `-20` — IX).
+#: Декомунізація 2015–2018, Софіївка 2021, дерусифікація 2024. Окремих постанов
+#: 1986–2014 років тут немає — їх бракує в наборі.
+POSTANOVY = ("825-19", "984-19", "1037-19", "1351-19", "1352-19", "1353-19", "1374-19",
+             "1375-19", "1377-19", "1465-19", "1467-19", "1468-19", "1800-20", "3984-20")
+BRAUZER = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131 Safari/537.36"
+
+
+def postanova(nomer: str, kesh: Path | None) -> str:
+    """Текст постанови зі сторінки для друку. Сайт Ради відмовляє клієнтам без
+    браузерного підпису, тож підпис звичайний."""
+    f = kesh / f"rada-{nomer}.html" if kesh else None
+    if f and f.is_file():
+        return P.chystyi_tekst_rady(f.read_text(encoding="utf-8", errors="replace"))
+    zapyt = urllib.request.Request(f"https://zakon.rada.gov.ua/laws/show/{nomer}/print",
+                                   headers={"User-Agent": BRAUZER})
+    with urllib.request.urlopen(zapyt, timeout=40) as r:
+        syre = r.read().decode("utf-8", errors="replace")
+    if f:
+        f.write_text(syre, encoding="utf-8")
+    time.sleep(PAUZA)
+    return P.chystyi_tekst_rady(syre)
+
+
+def druhi_nazvy(pak: Path) -> list[dict[str, str]]:
+    con = sqlite3.connect(pak)
+    con.row_factory = sqlite3.Row
+    out: list[dict[str, str]] = []
+    try:
+        for r in con.execute("SELECT card, village_uk, uezd_gub, modern_place FROM places"):
+            p = P.druha_nazva_cdiak(r["village_uk"] or "", r["modern_place"] or "")
+            if p:
+                out.append({**p, "data": "", "url": "", "revid": str(r["card"] or ""),
+                            "drukovano": (r["uezd_gub"] or "").strip(),
+                            "akt": "ЦДІАК України, зведений каталог метричних книг: "
+                                   f"«{(r['village_uk'] or '').strip()}»"})
+    finally:
+        con.close()
+    return out
 
 
 def _api(**p: Any) -> dict[str, Any]:
@@ -112,6 +156,7 @@ def poselennia(pak: Path) -> dict[str, list[dict[str, Any]]]:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--places", type=Path, required=True, help="пак поселень (sqlite)")
+    ap.add_argument("--geog", type=Path, help="пак газетира ЦДІАК (sqlite) — другі назви")
     ap.add_argument("--kesh", type=Path, help="тека для забраних сторінок")
     ap.add_argument("--out", type=Path, default=P.NABIR)
     a = ap.parse_args()
@@ -136,6 +181,25 @@ def main() -> None:
             qid, chomu = P.pryviazaty(p, sela)
             prychyny[chomu] += 1
             riadky.append({**p, **spilne, "qid": qid})
+    for nomer in POSTANOVY:
+        tekst = postanova(nomer, a.kesh)
+        shapka = P.shapka_postanovy(tekst)
+        pary = P.rozibraty_postanovu(tekst)
+        if not shapka or not pary:
+            print(f"⚠ постанова {nomer}: не розібрано", file=sys.stderr)
+            continue
+        aktiv += 1
+        spilne = {"data": shapka["data"], "akt": shapka["akt"], "drukovano": shapka["drukovano"],
+                  "url": f"https://zakon.rada.gov.ua/laws/show/{nomer}", "revid": ""}
+        for p in pary:
+            qid, chomu = P.pryviazaty(p, sela)
+            prychyny[chomu] += 1
+            riadky.append({**p, **spilne, "qid": qid})
+    for p in druhi_nazvy(a.geog) if a.geog else []:
+        qid, chomu = P.pryviazaty(p, sela)
+        prychyny["друга назва: " + chomu] += 1
+        riadky.append({**p, "qid": qid})
+    print(f"ланцюжків добудовано: {P.dobuduvaty_lantsiuzhky(riadky)}")
     riadky.sort(key=lambda r: (r["data"], r["oblast"], r["raion"], r["stara"], r["nova"]))
     with a.out.open("w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=P.POLIA, delimiter="\t", lineterminator="\n")

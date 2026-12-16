@@ -126,8 +126,18 @@ def test_nabir_tsilyi() -> None:
     usi = P.usi()
     assert len(usi) > 2000
     for p in usi:
-        assert p.stara and p.nova and p.akt and p.url.startswith("https://uk.wikisource.org/")
-        assert len(p.data) == 10 and p.vyd in ("перейменування", "уточнення")
+        assert p.stara and p.nova and p.akt
+        if p.vyd == "друга назва":      # каталог архіву: без дати й адреси, з карткою
+            assert p.akt.startswith("ЦДІАК") and p.revid
+            continue
+        assert p.vyd in ("перейменування", "уточнення") and len(p.data) == 10
+        assert p.url.startswith(("https://uk.wikisource.org/", "https://zakon.rada.gov.ua/"))
+        assert p.drukovano
+    # Ланцюжок із двох актів: Каракурт → Жовтневе (1945) → Каракурт (2016), одне поселення.
+    karakurt = {(p.stara, p.nova, p.data[:4]): p.qid for p in P.za_nazvoiu("Каракурт")
+                if p.raion == "Болградський"}
+    assert karakurt[("Каракурт", "Жовтневе", "1945")] == karakurt[("Жовтневе", "Каракурт", "2016")]
+    assert karakurt[("Жовтневе", "Каракурт", "2016")]
     # М'ястківка → Городківка, указ по Вінницькій області; qid — з паку поселень.
     miastkivka = [p for p in P.za_nazvoiu("Мястківка") if p.nova == "Городківка"]
     assert miastkivka and miastkivka[0].qid == "Q2064434"
@@ -146,3 +156,63 @@ def test_chytannia_z_inshoho_faila(tmp_path: Path) -> None:
     assert [p.nova for p in P.za_nazvoiu("скопці", shliakh=f)] == ["Веселинівка"]
     assert P.za_qid("Q1", shliakh=f)[0].stara == "Скопці"
     assert P.usi(tmp_path / "nema.tsv") == ()
+
+
+
+POSTANOVA = (
+    "ПОСТАНОВА Верховної Ради України Про перейменування окремих населених пунктів та районів "
+    "(Відомості Верховної Ради (ВВР), 2016, № 9, ст.96) Відповідно до пункту 29 Верховна Рада "
+    "України постановляє : 1. Перейменувати окремі населені пункти та райони: 1) у Вінницькій "
+    "області: село Радянське Русавської сільської ради Ямпільського району на село Нечуївка; "
+    "2) у Донецькій області: Артемівський район на Бахмутський район; місто Артемівськ на місто "
+    "Бахмут; село Карла Маркса Піддубненської сільської ради Великоновосілківського району на "
+    "село Мирне; селище міського типу Свердлове Пролетарської селищної ради Гірницької районної "
+    "в місті Макіївка ради на селище міського типу Холодне; село Первомайське Бойківської "
+    "селищної територіальної громади Кальміуського району (код КАТОТТГ UA14100010300095728) "
+    "на село Кам’янувате. 2. Ця Постанова набирає чинності. Голова Верховної Ради України "
+    "В.ГРОЙСМАН м. Київ 4 лютого 2016 року № 984-VIII Про перейменування Постанова Верховної "
+    "Ради України від 04.02.2016 № 984-VIII Прийняття від 04.02.2016")
+
+
+def test_postanova_rady() -> None:
+    """Сільрада, громада, міський район і код КАТОТТГ між назвою й «на» назви не ламають;
+    район без поселення («Артемівський район на …») — не пара."""
+    pary = {p["stara"]: p for p in P.rozibraty_postanovu(POSTANOVA)}
+    assert set(pary) == {"Радянське", "Артемівськ", "Карла Маркса", "Свердлове", "Первомайське"}
+    assert (pary["Радянське"]["nova"], pary["Радянське"]["raion"],
+            pary["Радянське"]["oblast"]) == ("Нечуївка", "Ямпільський", "Вінницька")
+    assert pary["Карла Маркса"]["raion"] == "Великоновосілківський"
+    assert pary["Карла Маркса"]["oblast"] == "Донецька"
+    assert (pary["Свердлове"]["typ"], pary["Свердлове"]["nova"]) == ("смт", "Холодне")
+    assert pary["Первомайське"]["nova"] == "Кам’янувате"
+    shapka = P.shapka_postanovy(POSTANOVA)
+    assert shapka["data"] == "2016-02-04" and "№ 984-VIII" in shapka["akt"]
+    assert shapka["drukovano"] == "Відомості Верховної Ради України, 2016, № 9, ст.96"
+
+
+def test_oblast_iz_samoho_riadka() -> None:
+    p = P.rozibraty_postanovu("Перейменувати село Болгарка Бердянського району Запорізької "
+                              "області на село Софіївка. Голова Верховної Ради України")[0]
+    assert (p["raion"], p["oblast"], p["nova"]) == ("Бердянський", "Запорізька", "Софіївка")
+
+
+def test_lantsiuzhok_lyshe_z_tym_samym_raionom() -> None:
+    def r(stara: str, nova: str, raion: str, oblast: str, data: str, qid: str) -> dict[str, str]:
+        return {"stara": stara, "nova": nova, "raion": raion, "oblast": oblast, "data": data,
+                "vyd": "перейменування", "qid": qid}
+    riadky = [r("Каракурт", "Жовтневе", "Болградський", "Ізмаїльська", "1945-11-14", ""),
+              r("Тараклія", "Жовтневе", "Арцизький", "Ізмаїльська", "1945-11-14", ""),
+              r("Жовтневе", "Каракурт", "Болградський", "Одеська", "2016-05-12", "Q9")]
+    assert P.dobuduvaty_lantsiuzhky(riadky) == 1
+    assert [x["qid"] for x in riadky] == ["Q9", "", "Q9"]
+
+
+def test_druha_nazva_z_katalohu_arkhivu() -> None:
+    p = P.druha_nazva_cdiak("Вірмени (Армяни), с.", "Кам'янець-Подільського р-ну Хмельницької обл.")
+    assert p == {"stara": "Армяни", "nova": "Вірмени", "typ": "село", "vyd": "друга назва",
+                 "raion": "Кам'янець-Подільський", "oblast": "Хмельницька"}
+    # Варіант написання й пояснення в дужках — не друга назва.
+    assert P.druha_nazva_cdiak("Бондурівка (Бондарівка), с.", "Немирівського р-ну Вінницької обл.") is None
+    assert P.druha_nazva_cdiak("Бандурове (Старе і Нове), с.", "Гайсинського р-ну Вінницької обл.") is None
+    assert P.druha_nazva_cdiak("Брилівка (Буркатівка), с.", "Ставищенський р-н Київської обл.")[
+        "raion"] == "Ставищенський"
