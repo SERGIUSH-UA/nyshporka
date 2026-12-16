@@ -103,6 +103,27 @@ def test_op_ne_perepysuie_vyvantazhennia(monkeypatch, tmp_path):
     assert not env.ok and "вхідним" in (env.error or "")
 
 
+_TOK_JSON = json.dumps({
+    "version": "1.0", "truncation": None, "padding": None,
+    "added_tokens": [{"id": 0, "content": "<pad>", "single_word": False, "lstrip": False,
+                      "rstrip": False, "normalized": False, "special": True}],
+    "normalizer": None, "pre_tokenizer": {"type": "WhitespaceSplit"}, "post_processor": None,
+    "decoder": None,
+    "model": {"type": "WordLevel", "vocab": {"<pad>": 0, "<unk>": 1, "а": 2, "б": 3},
+              "unk_token": "<unk>"}})
+
+
+def test_tokenizator_obrizaie_i_dopovniuie(monkeypatch):
+    """`tokenizers` 1.0 прибрав `enable_truncation`/`enable_padding` (відгук із Горища 16.12.2026):
+    на будь-якій версії пачка обрізана до `MAKS_TOKENIV` і доповнена `<pad>` праворуч."""
+    tokenizers = pytest.importorskip("tokenizers")
+    monkeypatch.setattr(F, "MAKS_TOKENIV", 4)
+    tok = F.tokenizator(tokenizers.Tokenizer.from_str(_TOK_JSON))
+    enc = tok.encode_batch([("а", "б б б б б"), ("а", "б")])
+    assert [list(e.ids) for e in enc] == [[2, 3, 3, 3], [2, 3, 0, 0]]
+    assert [list(e.attention_mask) for e in enc] == [[1, 1, 1, 1], [1, 1, 0, 0]]
+
+
 def test_paky_filtra_ne_v_perelik_modelei_chytannia():
     """🔴 З `packs.json` рушій бере кандидатів на читання, а `models get` качає все, чого бракує."""
     from nyshporka.setup import packs

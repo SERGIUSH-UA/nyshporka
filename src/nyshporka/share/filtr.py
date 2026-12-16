@@ -107,6 +107,24 @@ def zavantazhyty(on_progress: Callable[..., None] | None = None) -> list[Path]:
     return [packs.fetch(p, on_progress=on_progress) for p in PAKY]
 
 
+def tokenizator(tok: Any) -> Any:
+    """Токенізатор з обрізанням до `MAKS_TOKENIV` і доповненням до найдовшого в пачці.
+
+    `tokenizers` 1.0 (15.12.2026) прибрав `enable_truncation`/`enable_padding`: обрізання й
+    доповнення ставляться властивостями `truncation`/`padding`, а кодує незмінний
+    `CompiledTokenizer` з `compile()`. До 1.0 кодує сам `Tokenizer`. Налаштування ті самі:
+    `longest_first`, обрізання й доповнення праворуч, `<pad>` з id 0."""
+    if hasattr(tok, "compile"):
+        from tokenizers import Padding, Truncation
+
+        tok.truncation = Truncation(MAKS_TOKENIV, strategy="longest_first")
+        tok.padding = Padding(pad_id=0, pad_token="<pad>")
+        return tok.compile()
+    tok.enable_truncation(max_length=MAKS_TOKENIV, strategy="longest_first")
+    tok.enable_padding(pad_id=0, pad_token="<pad>")
+    return tok
+
+
 class Filtr:
     """Сесія моделі. Один об'єкт на файл: ваги вантажаться ~2 с."""
 
@@ -123,9 +141,7 @@ class Filtr:
 
         if not all(packs.verify(p) for p in PAKY):
             raise RuntimeError("ваг фільтра немає або вони не цілі: nysh share filtr --vahy")
-        self.tok = Tokenizer.from_file(str(packs.path_of(TOKENIZER)))
-        self.tok.enable_truncation(max_length=MAKS_TOKENIV, strategy="longest_first")
-        self.tok.enable_padding(pad_id=0, pad_token="<pad>")
+        self.tok = tokenizator(Tokenizer.from_file(str(packs.path_of(TOKENIZER))))
         o = ort.SessionOptions()
         o.intra_op_num_threads = max(1, potoky)
         o.inter_op_num_threads = 1
