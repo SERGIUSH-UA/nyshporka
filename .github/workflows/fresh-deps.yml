@@ -6,6 +6,15 @@ name: Свіжі залежності
 # в кожного, хто ставив Нишпорку після цієї дати, а CI лишався зеленим на
 # selectolax 0.4 з локу. Чужий реліз ламає нас без жодного нашого коміту, тому
 # цей прогін іде ще й щодня за розкладом.
+#
+# 🔴 Ставляться й extras. Доти прогін брав лише групу dev, і 16.12.2026 о 00:18
+# був зелений, хоча за вісім годин до того вийшов tokenizers 1.0 і
+# `nysh share filtr` (extra `filtr`) падав у кожного, хто ставив його свіжим.
+# Не ставиться лише `ocr` (paddleocr тягне paddlepaddle на гігабайти).
+#
+# Стеля в pyproject (`<2`) ховає новий мажорний реліз і від цього прогону, тож
+# завдання `стелі` щодня питає PyPI: реліз за стелею — червоне з назвою пакета
+# (`tools/steli.py`).
 on:
   push:
     branches: [main]
@@ -42,8 +51,23 @@ jobs:
       # `--upgrade` без `--locked`: розв'язати наново до найновіших версій, як
       # у свіжій установці. Лок у репо не змінюється — лише в цьому раннері.
       - name: встановити найновіше
-        run: uv sync --upgrade --group dev
+        run: >-
+          uv sync --upgrade --group dev
+          --extra app --extra archives --extra fast --extra filtr --extra cfshield
+          --extra cloud --extra xlsx --extra gedcom --extra rent
       - name: які версії стали
         run: uv pip list
+      # `--no-sync`: інакше `uv run` синхронізує середовище наново без extras.
       - name: pytest
-        run: uv run pytest -rs
+        run: uv run --no-sync pytest -rs
+
+  steli:
+    name: стелі залежностей
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: чи не вийшла версія за стелею
+        run: python tools/steli.py
