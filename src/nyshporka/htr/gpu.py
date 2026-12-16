@@ -63,6 +63,9 @@ def shard_device(engine_report: Any = None) -> str:
     chosen = os.environ.get(DEVICE_ENV, "").strip().lower() or "auto"
     if chosen == "cpu":
         return ""
+    if chosen == "rocm":
+        rep = engine_report if engine_report is not None else _engine_report()
+        return "cuda" if getattr(rep, "hip", "") and getattr(rep, "cuda", False) else ""
     if chosen != "mps" and detect_card() is not None:
         return "cuda"
     if chosen not in ("auto", "mps") or sys.platform != "darwin":
