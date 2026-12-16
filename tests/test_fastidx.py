@@ -1355,3 +1355,33 @@ def test_a_failing_sweep_does_not_stop_the_sync(space: Path,
     assert got["added"] == 2
     assert got["sweep_error"] == "OSError: диск зайнятий"
     assert FX.exists()
+
+
+def test_plain_text_index_sweeps_through_the_op(space: Path) -> None:
+    """`nysh text index` без `--case` — це повний догін: прибирання доходить і через
+    операцію (так написано в журналі змін і на сторінці оновлення 0.55.1)."""
+    from nyshporka.ops_text import TextIndexArgs, text_index
+
+    _build()
+    planted = _plant_orphans(1)
+    _age_meta()
+    env = text_index(TextIndexArgs())
+    assert env.data["fast"]["swept"]["files"] == 3
+    assert not any(f.exists() for f in planted)
+
+
+def test_a_failing_sweep_is_named_to_the_person(space: Path,
+                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """Збій прибирання догону не зупиняє, тож людині його називає попередження, а не тиша."""
+    from nyshporka.ops_text import TextIndexArgs, text_index
+    from nyshporka.search import fastidx as FX
+
+    _build()
+
+    def boom() -> None:
+        raise OSError("диск зайнятий")
+
+    monkeypatch.setattr(FX, "_sweep", boom)
+    env = text_index(TextIndexArgs())
+    assert env.data["fast"]["sweep_error"] == "OSError: диск зайнятий"
+    assert "fast_sweep_failed" in [w.code for w in env.warnings]

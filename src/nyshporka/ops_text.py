@@ -395,6 +395,12 @@ def text_index(a: TextIndexArgs) -> Envelope:
     if fast and fast.get("error"):
         env.warn("fast_failed", f"швидкий індекс не догнано ({fast['error']}); пошук "
                                 f"неохоплені прогони бере свіпом")
+    if fast and fast.get("sweep_error"):
+        # Прибирання не валить догону, тож без цього рядка його збій мовчав би, а нічийні
+        # файли сегментів знову копились би (30.11.2026 — 5,8 ГБ).
+        env.warn("fast_sweep_failed",
+                 f"нічийні файли швидкого індексу не прибрано ({fast['sweep_error']}); індекс "
+                 f"догнано, файли лишаються на диску до наступного `nysh text index` без `--case`")
     if st.get("rules_stale"):
         env.warn("rules_stale", RULES_STALE_MSG)
     if ST.LOCKED_SKIPPED:
