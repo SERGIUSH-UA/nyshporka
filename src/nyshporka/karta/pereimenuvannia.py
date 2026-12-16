@@ -52,6 +52,12 @@ from typing import Any
 from nyshporka.geog.gazetteer import norm_name
 
 NABIR = Path(__file__).resolve().parent / "pereimenuvannia.tsv"
+#: Коли набір зібрано з текстів актів — «вік» відповіді для покриття.
+ZRIZ = "2026-12-16"
+#: Що в наборі є — і чого немає: нуль за назвою означає лише «не в цих актах».
+OBSIAH = ("укази Президії ВР УРСР 1945–1946, постанови Верховної Ради України 2015–2024, "
+          "другі назви з каталогу метричних книг ЦДІАК; перейменувань до 1945 року й "
+          "окремих актів 1947–2014 років тут немає")
 
 POLIA = ("stara", "nova", "typ", "raion", "oblast", "data", "vyd", "akt", "drukovano",
          "url", "revid", "qid")

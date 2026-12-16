@@ -407,6 +407,7 @@ OP_SCREEN: dict[str, str] = {
     "geog.find": "geog",
     "geog.card": "geog",
     "geog.near": "geog",
+    "geog.renamed": "geog",
     # ⛪ церкви ~1772 живуть на тому ж екрані, що й газетир: питання одне —
     # «що відомо про село», лише зріз інший (реєстри XVIII ст., не архів)
     "church.find": "geog",

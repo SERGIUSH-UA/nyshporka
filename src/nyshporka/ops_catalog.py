@@ -305,6 +305,60 @@ def geog_near(a: GeogNearArgs) -> Envelope:
     return env
 
 
+# ── 📜 перейменування поселень за актами: geog.renamed ───────────────────────
+
+class GeogRenamedArgs(BaseModel):
+    q: str = Field(description="назва поселення — стара або нова (М'ястківка, Городківка)")
+    oblast: str = Field(default="", description="область акта чи сучасна, початок назви "
+                                                "(«Одеськ», «Ізмаїльськ»); порожньо — усі")
+    limit: int = Field(default=50, ge=1, le=500)
+
+
+@op("geog.renamed", summary="Як село звалось раніше і за яким актом його перейменовано",
+    args=GeogRenamedArgs, mutates=False, section="material",
+    skill="find-parish",
+    when="стара чи нова назва села: коли й яким актом перейменовано")
+def geog_renamed(a: GeogRenamedArgs) -> Envelope:
+    """Перейменування за назвою — старою чи новою — з актом у кожному рядку.
+
+    🔴 Джерело кожного рядка — документ: указ Президії ВР УРСР, постанова
+    Верховної Ради України або каталог ЦДІАК. Другі назви Вікіданих сюди не йдуть.
+    🔴 Нуль — межа набору, а не «село не перейменовували»: актів до 1945 року й
+    окремих постанов 1947–2014 років у ньому немає.
+    """
+    from nyshporka.karta import pereimenuvannia as P
+
+    def _v_oblasti(p: P.Pereimenuvannia) -> bool:
+        return any(o.lower().startswith(a.oblast.strip().lower())
+                   for o in (p.oblast, *P.nastupnytsi(p.oblast)))
+
+    usi = [p for p in P.za_nazvoiu(a.q) if not a.oblast.strip() or _v_oblasti(p)]
+    usi.sort(key=lambda p: (p.oblast, p.raion, p.data))
+    rows = [{"stara": p.stara, "nova": p.nova, "typ": p.typ, "raion": p.raion,
+             "oblast": p.oblast, "data": p.data, "vyd": p.vyd, "akt": p.akt,
+             "drukovano": p.drukovano, "url": p.url, "qid": p.qid}
+            for p in usi[:a.limit]]
+    env = ok({"q": a.q, "renames": rows})
+    env.covered_by([CoverageItem(source="pereimenuvannia", taken=P.ZRIZ,
+                                 rows=len(P.usi()), scope=P.OBSIAH)])
+    if not rows:
+        env.warn("nothing_found",
+                 "у зібраних актах такої назви немає — це не означає, що село не "
+                 "перейменовували: " + P.OBSIAH)
+    else:
+        if len({(r["oblast"], r["raion"]) for r in rows}) > 1:
+            env.warn("namesakes",
+                     "однойменні села різних районів — звір район і область акта зі своїм")
+        if any(not r["qid"] for r in rows):
+            env.warn("no_place",
+                     "рядок без `qid`: сучасного поселення не знайдено однозначно "
+                     "(село зникло, перейменоване вдруге або має тезок у районі)")
+        env.suggest("geog.find", "метрики села шукати й за старою назвою з акта")
+    if len(usi) > a.limit:
+        env.warn("ceiling", f"видача обрізана стелею {a.limit} — додай область")
+    return env
+
+
 # ── 🗂 стан довідників ───────────────────────────────────────────────────────
 @op("catalog.packs", summary="Які довідники встановлено і якого вони зрізу",
     mutates=False, section="material",

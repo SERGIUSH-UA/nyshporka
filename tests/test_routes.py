@@ -216,6 +216,7 @@ def test_map_hides_disabled_section_read_only_writes_and_project_layer(
     ("відкликати запис нотатника", "nysh note retract"),
     ("таблиця Excel зі справи", "nysh export case"),
     ("сусідні села", "nysh geog near"),
+    ("стара назва села перейменовано", "nysh geog renamed"),
     ("знайти прізвище в прочитаному", "nysh text find"),
     ("кроп рядка", "nysh text crop"),
     # Книга — теж матеріал: 26.11.2026 «чи є книга на Чтиві» пішло у вебпошук,

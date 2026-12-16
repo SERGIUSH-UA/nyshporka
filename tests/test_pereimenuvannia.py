@@ -216,3 +216,19 @@ def test_druha_nazva_z_katalohu_arkhivu() -> None:
     assert P.druha_nazva_cdiak("Бандурове (Старе і Нове), с.", "Гайсинського р-ну Вінницької обл.") is None
     assert P.druha_nazva_cdiak("Брилівка (Буркатівка), с.", "Ставищенський р-н Київської обл.")[
         "raion"] == "Ставищенський"
+
+
+
+def test_operatsiia_geog_renamed() -> None:
+    """Операція для агента: рядки з актом, покриття з межею набору, нуль із поясненням."""
+    from nyshporka import ops as O
+
+    env = O.call("geog.renamed", {"q": "Мястківка"})
+    rows = env.data["renames"]
+    assert any(r["nova"] == "Городківка" and r["qid"] == "Q2064434" and r["akt"] for r in rows)
+    assert env.coverage and "1945" in env.coverage[0].scope
+    env = O.call("geog.renamed", {"q": "Жовтневе", "oblast": "Ізмаїльськ"})
+    assert env.data["renames"] and {r["oblast"] for r in env.data["renames"]} <= {
+        "Ізмаїльська", "Одеська"}
+    env = O.call("geog.renamed", {"q": "Немаєтакогосела"})
+    assert env.data["renames"] == [] and any(w.code == "nothing_found" for w in env.warnings)

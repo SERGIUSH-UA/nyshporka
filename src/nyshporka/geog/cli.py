@@ -169,6 +169,34 @@ def cmd_near(
     _notes(env)
 
 
+@app.command("renamed")
+def cmd_renamed(
+    q: str = typer.Argument(..., help="назва села — стара або нова"),
+    oblast: str = typer.Option("", "--oblast", help="область акта чи сучасна (початок назви)"),
+    limit: int = typer.Option(50, "--limit", help="скільки показати"),
+    as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
+) -> None:
+    """Як село звалось раніше і за яким актом його перейменовано."""
+    from nyshporka import ops as O
+    from nyshporka.cli_emit import answer as _answer
+    from nyshporka.cli_emit import notes as _notes
+
+    env = O.call("geog.renamed", {"q": q, "oblast": oblast, "limit": limit})
+    if _answer(env, as_json):
+        return
+    rows = (env.data or {}).get("renames") or []
+    typer.echo(f"📜 «{q}» → рядків в актах: {len(rows)}")
+    for r in rows:
+        de = ", ".join(x for x in (f"{r['raion']} р-н" if r["raion"] else "",
+                                   r["oblast"]) if x)
+        strilka = "=" if r["vyd"] == "друга назва" else "→"
+        typer.echo(f"  {r['data'] or '—':10s} {r['typ']} {r['stara']} {strilka} {r['nova']}"
+                   f"  [{de}]{'  ' + r['qid'] if r['qid'] else ''}\n"
+                   f"        {r['akt'][:150]}\n"
+                   f"        {' · '.join(x for x in (r['drukovano'], r['url']) if x)}")
+    _notes(env)
+
+
 # ── ⛪ церкви ~1772: `nysh church find | card | near` ─────────────────────────
 #
 # Окрема група команд, а не прапорець газетира: питання інше. Газетир — «де
