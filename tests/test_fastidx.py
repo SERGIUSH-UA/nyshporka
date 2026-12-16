@@ -1140,3 +1140,140 @@ def test_a_writer_that_waited_for_another_keeps_its_files_managed(
         assert _segment_files_outside_managed() == []
     finally:
         conn.close()
+
+
+def _plant_orphans(n: int = 2) -> list[Path]:
+    """Нічийні «файли сегментів»: немає ні в meta.json, ні в .managed.json."""
+    from nyshporka.search import fastidx as FX
+
+    out = []
+    for i in range(n):
+        for ext in ("idx", "term", "7.del"):
+            f = FX.path() / f"{i:032x}.{ext}"
+            f.write_bytes(b"x" * 100)
+            out.append(f)
+    return out
+
+
+def _age_meta(seconds: float = 3600) -> None:
+    import os
+    import time
+
+    from nyshporka.search import fastidx as FX
+
+    old = time.time() - seconds
+    os.utime(FX.path() / "meta.json", (old, old))
+
+
+def test_a_full_sync_sweeps_segment_files_nobody_manages(space: Path) -> None:
+    """🔴 Файли сегментів поза `.managed.json` і поза живими Tantivy не прибирає ніколи
+    (30.11.2026 — 5,8 ГБ): повний догін знімає їх сам, а живі сегменти, перелік і
+    службові файли лишаються, і пошук дає те саме."""
+    from nyshporka import htr_store as S
+    from nyshporka.search import fastidx as FX
+    from nyshporka.search import store as ST
+
+    _build()
+    stems = [S._norm("Вербищинскій"), S._norm("Ковальскій")]
+    before = sorted(FX.candidates(stems))
+    keep = sorted(p.name for p in FX.path().iterdir())
+    # Живий сегмент, що випав із переліку (так його губить гонка письменників), — не сміття.
+    live = json.loads((FX.path() / "meta.json").read_text(encoding="utf-8"))["segments"]
+    lost = live[0]["segment_id"].replace("-", "")
+    managed = json.loads((FX.path() / ".managed.json").read_text(encoding="utf-8"))
+    (FX.path() / ".managed.json").write_text(
+        json.dumps([m for m in managed if not m.startswith(lost)]), encoding="utf-8")
+    assert any(p.name.startswith(lost) for p in FX.path().iterdir())
+    (FX.path() / "нотатка.txt").write_text("чуже", encoding="utf-8")
+    planted = _plant_orphans()
+    _age_meta()
+    conn = ST.connect()
+    try:
+        got = FX.sync(conn)
+    finally:
+        conn.close()
+    assert got["swept"] == {"files": len(planted), "bytes": 100 * len(planted)}
+    assert not any(f.exists() for f in planted)
+    assert sorted(p.name for p in FX.path().iterdir() if p.name != "нотатка.txt") == keep
+    assert (FX.path() / "нотатка.txt").exists()
+    FX._ANSWERS.clear()
+    assert sorted(FX.candidates(stems)) == before
+
+
+def test_a_point_sync_never_sweeps(space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Точковий догін кличуть наглядачі хмари після кожного забору: жодної зайвої роботи
+    під замком — прибирає лише повний."""
+    from nyshporka.search import fastidx as FX
+    from nyshporka.search import store as ST
+
+    monkeypatch.setattr(FX, "CATCHUP_LINES", 0)
+    names = _more_runs(space, 2)
+    conn = ST.connect()
+    try:
+        ids = _ids(conn, names)
+        FX.sync(conn, only={ids[names[0]]})
+        planted = _plant_orphans(1)
+        _age_meta()
+        got = FX.sync(conn, only={ids[names[1]]})
+    finally:
+        conn.close()
+    assert "swept" not in got
+    assert all(f.exists() for f in planted)
+
+
+def test_a_freshly_changed_index_postpones_the_sweep(space: Path) -> None:
+    """`meta.json` щойно мінявся — читач ще може відкривати сегмент, що тільки-но помер:
+    прибирання не чекає, а відкладається до наступного повного догону."""
+    from nyshporka.search import fastidx as FX
+    from nyshporka.search import store as ST
+
+    _build()
+    planted = _plant_orphans(1)
+    conn = ST.connect()
+    try:
+        got = FX.sync(conn)
+    finally:
+        conn.close()
+    assert got["swept"] == {"files": 0, "bytes": 0, "postponed": 1}
+    assert all(f.exists() for f in planted)
+
+
+def test_the_sweep_keeps_to_its_time_budget(space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Замок письменника прибирання тримає не довше за `SWEEP_BUDGET_SEC`: решту знімає
+    наступний повний догін."""
+    from nyshporka.search import fastidx as FX
+    from nyshporka.search import store as ST
+
+    _build()
+    planted = _plant_orphans(1)
+    _age_meta()
+    monkeypatch.setattr(FX, "SWEEP_BUDGET_SEC", -1.0)
+    conn = ST.connect()
+    try:
+        got = FX.sync(conn)
+        assert got["swept"] == {"files": 0, "bytes": 0, "left": len(planted)}
+        assert all(f.exists() for f in planted)
+        monkeypatch.setattr(FX, "SWEEP_BUDGET_SEC", 5.0)
+        _age_meta()
+        assert FX.sync(conn)["swept"]["files"] == len(planted)
+    finally:
+        conn.close()
+
+
+def test_a_busy_writer_skips_the_sweep_without_waiting_long(space: Path) -> None:
+    """Письменника тримає інший процес — прибирання пропускається, а не чекає його."""
+    from nyshporka.search import fastidx as FX
+    from nyshporka.search import store as ST
+
+    _build()
+    planted = _plant_orphans(1)
+    _age_meta()
+    holder = FX._open(create=False).writer(15_000_000, 1)
+    conn = ST.connect()
+    try:
+        got = FX.sync(conn)
+    finally:
+        conn.close()
+        del holder
+    assert "swept" not in got
+    assert all(f.exists() for f in planted)

@@ -80,6 +80,14 @@ LOCK_WAIT_SEC = 20.0
 #: Точковий догін: скільки рядків інших, ще неохоплених прогонів (їх пропустив
 #: `busy` чужого процесу) доганяється разом із названими; найменші — першими.
 CATCHUP_LINES = 600_000
+#: Прибирання при повному догоні (`_sweep`): `meta.json` не мінявся щонайменше
+#: стільки секунд — тоді жоден читач уже не відкриває сегмент, що щойно помер.
+SWEEP_QUIET_SEC = 60.0
+#: …і не довше за стільки секунд під замком письменника: точкові догони наглядачів
+#: хмари чекають замка (`LOCK_WAIT_SEC`), і прибирання не має їх затримувати.
+#: Що не встигло — знімає наступний повний догін.
+SWEEP_BUDGET_SEC = 5.0
+_SEGMENT_ID = re.compile(r"[0-9a-f]{32}")
 #: Рядків на один потік письменника в точковому догоні: кожен потік кладе
 #: свій сегмент, і малій справі вісім сегментів на коміт — зайве.
 LINES_PER_THREAD = 100_000
@@ -472,9 +480,9 @@ def _open_writer(threads: int, wait: float) -> Any | None:
     індекс відкривається наново. Відкриття великого індексу коштує секунди, тому під
     час чекання замка індекс не перевідкривається.
 
-    ⚠ Не закрито: письменник, відпущений без чекання злиття (точковий догін, `del w`
-    у `sync`), дає злиттю дописати свій сегмент і переписати перелік уже БЕЗ замка —
-    звірка тут цього не бачить.
+    ⚠ Не закрито тут: письменник, відпущений без чекання злиття (точковий догін,
+    `del w` у `_sync`), дає злиттю дописати свій сегмент і переписати перелік уже БЕЗ
+    замка — звірка цього не бачить; такі файли знімає повний догін (`_sweep`).
     """
     import time
 
@@ -503,6 +511,81 @@ def sync(conn: sqlite3.Connection, *,
          progress: Callable[[int, int, str], None] | None = None,
          only: set[int] | None = None,
          lock_wait: float = 0.0) -> dict[str, Any]:
+    """Догнати індекс до стору (`_sync`); повний догін (`only is None`) спершу ще й
+    прибирає файли сегментів, яких Tantivy не веде (`_sweep`). Точковий — ні: його
+    кличуть наглядачі хмари після кожного забору, і він не має чекати зайвого."""
+    swept = _sweep(lock_wait) if only is None else None
+    out = _sync(conn, progress=progress, only=only, lock_wait=lock_wait)
+    if swept:
+        out["swept"] = swept
+    return out
+
+
+def _sweep(lock_wait: float) -> dict[str, int] | None:
+    """Під замком письменника зняти файли сегментів, яких немає ні серед живих
+    (`meta.json`), ні в переліку Tantivy (`.managed.json`). Їх не прибере жодне злиття.
+
+    🔴 Звідки вони: письменник, відпущений без чекання злиття (точковий догін, `del w`
+    у `_sync`), дає злиттю дописати сегмент, народжений мертвим, і переписати перелік
+    уже без замка; тоді його ж (або чужі свіжі файли) затирає наступний письменник.
+    Перекрити це, не чекаючи злиття в точковому догоні, нема чим, тож сміття
+    знімається тут (16.12.2026: 24 сегменти з 30.11, 5,8 ГБ, знято руками).
+
+    Під замком нових сегментів ніхто не пише; файл, що не знімається (його тримає
+    читач на Windows), лишається до наступного разу. `None` — прибирати не було коли
+    або нічого (замок зайнятий, `meta.json` щойно мінявся, індексу немає).
+    """
+    import time
+
+    d = path()
+    if not (d / "meta.json").is_file():
+        return None
+    w = _open_writer(1, lock_wait)
+    if w is None:
+        return None
+    try:
+        try:
+            meta_file = d / "meta.json"
+            if time.time() - meta_file.stat().st_mtime < SWEEP_QUIET_SEC:
+                return {"files": 0, "bytes": 0, "postponed": 1}
+            segments = json.loads(meta_file.read_text(encoding="utf-8"))["segments"]
+            live = {str(seg["segment_id"]).replace("-", "") for seg in segments}
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        managed = _managed()
+        if managed is None:
+            return None
+        deadline = time.monotonic() + SWEEP_BUDGET_SEC
+        files = freed = held = left = 0
+        for f in sorted(d.iterdir()):
+            seg = f.name.split(".")[0]
+            if not _SEGMENT_ID.fullmatch(seg) or seg in live or f.name in managed:
+                continue
+            if time.monotonic() > deadline:
+                left += 1
+                continue
+            try:
+                size = f.stat().st_size
+                f.unlink()
+            except OSError:
+                held += 1
+                continue
+            files += 1
+            freed += size
+        out = {"files": files, "bytes": freed}
+        if held:
+            out["held"] = held
+        if left:
+            out["left"] = left
+        return out if files or held or left else None
+    finally:
+        del w               # нічого не дописано й не закомічено: злиттю нема з чого стати
+
+
+def _sync(conn: sqlite3.Connection, *,
+          progress: Callable[[int, int, str], None] | None = None,
+          only: set[int] | None = None,
+          lock_wait: float = 0.0) -> dict[str, Any]:
     """Догнати індекс до стору: нові й змінені прогони — заново, зниклі — геть.
 
     Письменник у Tantivy один на індекс; якщо його тримає інший процес довше за
