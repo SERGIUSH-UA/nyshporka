@@ -65,6 +65,7 @@ def _builtin(workspace: Path | None = None) -> list[Source]:
     from nyshporka.sources.skanoteka import SkanotekaSource
     from nyshporka.sources.sks import SksPersonsSource, SksPlacesSource
     from nyshporka.sources.szukaj import SzukajSource
+    from nyshporka.sources.ushmm import UshmmSource
     from nyshporka.sources.volok import VolokSource
 
     out: list[Source] = [LocalSource()]
@@ -123,6 +124,10 @@ def _builtin(workspace: Path | None = None) -> list[Source]:
     # Холмщини, Перемишль, Люблін). З українських IP закритий — тому кеш
     # маніфесту в просторі й розклад zip, скачаного в браузері.
     out.append(cast("Source", SzukajSource(workspace)))
+    # 🏛 USHMM: мікрофільми музею — копії частини фондів обласних архівів
+    # (метрики єврейських громад). Кадри за маніфестом IIIF; частину файлів
+    # сервер віддає з 4 КБ чужого JPEG попереду, і джерело їх відрізає.
+    out.append(cast("Source", UshmmSource(workspace)))
     # 🕯 «Український мартиролог ХХ ст.» (ДАС): іменна база репресованих
     # 1920–1950-х із шифрою архівно-слідчої справи. База ОСІБ, тож загальний
     # пошук по каталогах її не питає — лише `--source martyrolog`.

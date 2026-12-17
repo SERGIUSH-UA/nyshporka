@@ -206,6 +206,7 @@ RATE_LIMITED = "rate_limited"
 HOST_DOWN = "host_down"
 REDIRECT_LOOP = "redirect_loop"
 NOT_IMAGE = "not_image"
+DAMAGED = "damaged"
 LOCAL = "local"
 OTHER = "other"
 
@@ -219,6 +220,9 @@ CAUSE_TEXT = {
                    "доки його не виправлять",
     NOT_IMAGE: "джерело віддало замість кадру не зображення (сторінку помилки чи "
                "перевірки): кадр не записано, повтор докачає його",
+    DAMAGED: "джерело віддало пошкоджений кадр (зображення не декодується цілком): "
+             "кадр не записано — повтор пізніше, а якщо не мине, то копія з іншого "
+             "джерела",
     LOCAL: "не записалось на диск",
     OTHER: "інша відмова джерела",
 }
@@ -230,6 +234,8 @@ def cause_of(exc: BaseException) -> str:
         return REDIRECT_LOOP
     if isinstance(exc, NotAnImage):
         return NOT_IMAGE
+    if isinstance(exc, DamagedImage):
+        return DAMAGED
     status = getattr(exc, "status", None)
     if isinstance(exc, OSError) and status is None and not hasattr(exc, "body"):
         return LOCAL
@@ -246,6 +252,16 @@ def cause_of(exc: BaseException) -> str:
 
 class NotAnImage(Exception):
     """Тіло відповіді з кодом 200, яке не є кадром (`check_frame`)."""
+
+
+class DamagedImage(Exception):
+    """Тіло — зображення, але не декодується цілком: файл на сервері битий.
+
+    🔴 Окремо від `NotAnImage`: там сервер віддав не той вміст (сторінку
+    помилки), і повтор зазвичай допомагає; тут той самий битий файл прийде
+    й завтра. `frame_problem` такого не бачить — він читає лише початок тіла,
+    а заголовок битого JPEG бездоганний.
+    """
 
 
 #: Сигнатури форматів, якими справді приходять кадри: JPEG, PNG, TIFF (обидва
