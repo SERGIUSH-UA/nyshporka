@@ -11,6 +11,9 @@
 """
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -69,6 +72,70 @@ def test_a_machine_without_a_card_is_not_a_failure() -> None:
     got = P.parse(["nproc=16", "mem_total_kb=33000000"])
     assert got.has_gpu is False
     assert got.cores == 16.0
+
+
+def test_macos_probe_parses_cores_and_ram_without_cgroup_or_gpu() -> None:
+    """На macOS немає cgroup і nvidia-smi, але ядра й RAM дають робочий план."""
+    got = P.parse([
+        "nproc=12", "nproc_all=12",
+        "mem_total_kb=100663296",
+        "disk_free_gb=250.0",
+        "python=Python 3.12.16",
+        "uname=Darwin 24.1.0",
+    ])
+    assert got.cores == 12.0
+    assert got.ram_gb == pytest.approx(96.0, abs=0.1)
+    assert got.has_gpu is False
+    plan = S.plan_sizing(cores=got.cores, vram_gb_min=got.vram_gb_min, gpus=got.gpus)
+    assert plan.shards > 0
+
+
+def test_probe_script_falls_back_to_sysctl_when_nproc_missing(tmp_path: Path) -> None:
+    """Коли `nproc` відсутній (macOS), проба бере ядра через `sysctl -n hw.ncpu`."""
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    nproc_stub = fake_bin / "nproc"
+    nproc_stub.write_text("#!/bin/sh\nexit 127\n", encoding="utf-8")
+    nproc_stub.chmod(0o755)
+    sysctl_stub = fake_bin / "sysctl"
+    sysctl_stub.write_text(
+        "#!/bin/sh\n"
+        'case "$2" in\n'
+        "  hw.ncpu) echo 12 ;;\n"
+        "  hw.memsize) echo 103079215104 ;;\n"
+        "  *) exit 1 ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    sysctl_stub.chmod(0o755)
+
+    env = dict(os.environ, PATH=f"{fake_bin}:{os.environ.get('PATH', '')}")
+    res = subprocess.run(
+        ["sh", "-c", P._SCRIPT],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    got = P.parse(res.stdout.splitlines())
+    assert got.cores == 12.0
+    assert got.ram_gb > 0
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS-only host probe")
+def test_probe_script_runs_on_macos() -> None:
+    """Жива проба на macOS без заглушок не падає в `SizingError`."""
+    res = subprocess.run(
+        ["sh", "-c", P._SCRIPT],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    got = P.parse(res.stdout.splitlines())
+    assert got.cores > 0
+    assert got.ram_gb > 0
+    assert got.disk_free_gb > 0
+    assert got.uname.startswith("Darwin")
 
 
 # ── розбиття ─────────────────────────────────────────────────────────────────
