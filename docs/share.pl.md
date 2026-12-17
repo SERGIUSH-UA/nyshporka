@@ -168,7 +168,7 @@ jednostek w minutę lub dwie zamiast osobnego `pack --dry-run` dla każdej. Tak
 sprawdza się partię przed przekazaniem.
 
 Inne flagi paczki: `--private-ok` przekazuje także jednostkę z oznaczeniem
-`private` w paszporcie (bez niego taka jednostka z komputera nie wychodzi),
+`private` w paszporcie (bez niego taka jednostka z komputera nie wychodzi; działa tylko na wymienione jednostki — wybór `--ready` prywatnych nie bierze),
 `--stub-title-ok "чому"` — jednostkę z tytułem-zaślepką, `--replace-own --why
 "чому"` — odczytane ponownie zastępuje Twój obowiązujący wkład w tej samej
 jednostce, a nie staje obok.

@@ -255,3 +255,26 @@ def test_holosy_odniiei_teky_ne_rozkladena_sprava(space: Path) -> None:
     r1 = _prohin(space, "spr-2000", a, "RGIA/592/2000")
     r2 = _prohin(space, "spr-2000-diak_v7", a, "RGIA/592/2000")
     assert PUB._rozkladena([r1, r2]) == ""
+
+
+def test_suggest_pryvatna_ne_hotova(space: Path) -> None:
+    """Відгук 49 (16.12.2026): `suggest --ready` подавав приватні справи готовими."""
+    from nyshporka.share import suggest as SG
+
+    d = _teka(space, "spr-1001")
+    R.describe(d, shifra="RGIA 592-25-1001", private=True)
+    _prohin(space, "rgia_592-spr-1001", d, "RGIA/592/1001")
+
+    rows = {r["case_key"]: r for r in SG.nepodileni()}
+
+    assert rows["RGIA/592/1001"]["status"] == SG.PRYVATNA
+    assert rows["RGIA/592/1001"]["private"].endswith("_source.json")
+    assert SG.PRYVATNA not in SG.READY_STATUSES
+
+    # Зняв позначку операцією — перелік того самого процесу (консоль) бачить це одразу.
+    from nyshporka import ops as O
+
+    env = O.call("case.register", {"case_dir": str(d), "private": False, "reindex": False})
+    assert env.ok, env.error
+    rows = {r["case_key"]: r for r in SG.nepodileni()}
+    assert rows["RGIA/592/1001"]["status"] != SG.PRYVATNA

@@ -208,7 +208,7 @@ nyshporka.online. Причину (`--why`) пишуть для модерато�
 
 ```sh
 nysh share sync
-nysh share suggest --ready --limit 50     # статуси: готова · у пулі без рамок · без назви · неповна · без кадрів · збірна
+nysh share suggest --ready --limit 50     # статуси: готова · у пулі без рамок · без назви · неповна · без кадрів · збірна · приватна
 nysh share push --ready --dry-run         # 🔴 таблиця карток усієї партії, нічого не заливає
 nysh share push --ready --wait --json     # спакувати й залити всі готові
 ```

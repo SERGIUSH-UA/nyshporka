@@ -174,7 +174,7 @@ douăzeci de dosare într-un minut-două, în loc de un `pack --dry-run` separat
 pentru fiecare. Astfel se verifică lotul înainte de oferire.
 
 Alte opțiuni ale lotului: `--private-ok` oferă și un dosar cu marcajul
-`private` în pașaport (fără ea, un asemenea dosar nu pleacă de pe calculator),
+`private` în pașaport (fără ea, un asemenea dosar nu pleacă de pe calculator; se aplică doar dosarelor numite — selecția `--ready` nu ia dosare private),
 `--stub-title-ok "чому"` — un dosar cu titlu-înlocuitor, `--replace-own --why
 "чому"` — ce s-a recitit ia locul contribuției dumneavoastră în vigoare din
 același dosar, în loc să stea alături.
