@@ -83,7 +83,7 @@ def test_widening_goes_before_the_min_width_filter_on_both_paths():
 
 def test_rule_is_recorded_in_run_and_voice_meta():
     assert TEXT.count('"narrow_widen": NARROW_WIDEN[0] or None') == 2
-    assert '"narrow_widen")}' in TEXT                              # білий список шапки шардів
+    assert '"narrow_widen", "pp_line_lift")}' in TEXT              # білий список шапки шардів
     assert '"--narrow-widen"' in TEXT
 
 
