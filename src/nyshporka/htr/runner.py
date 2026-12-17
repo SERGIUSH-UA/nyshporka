@@ -4841,6 +4841,12 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
     # не має казати, що діяло.
     if engine not in ("parseq", "ppocr") or getattr(args, "whole_line", False):
         NARROW_WIDEN[0] = 0.0
+    # ⬆ Запас угору — так само на кожну справу: дочитування бере його зі своєї мети. Діє лише
+    # в `ocr_page_pp` (PP-основа); з іншою основою мета не має казати, що діяв: за нею ріже
+    # нарізка трену.
+    PP_LINE_LIFT[0] = max(0.0, float(getattr(args, "pp_line_lift", PP_LINE_LIFT[0]) or 0.0))
+    if engine != "ppocr":
+        PP_LINE_LIFT[0] = 0.0
     script = args.script if args.script != "auto" else model_script(args.model, engine)
     if args.min_conf is None:
         args.min_conf = DEF_MIN_CONF_PARSEQ if engine == "parseq" else DEF_MIN_CONF
@@ -4943,6 +4949,9 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
                                         if args.merge_split_lines else None),
                   # 🔢 кроп вузьких рядків міняє текст цифрових граф — та сама причина
                   "narrow_widen": NARROW_WIDEN[0] or None,
+                  # ⬆ запас угору — геометрія кропа; ключ є завжди (None — без запасу), бо
+                  # нарізка трену (`train.cut.run_lift`) без нього бере 0 і попереджає про Регента
+                  "pp_line_lift": PP_LINE_LIFT[0] or None,
                   "started": datetime.now().isoformat(timespec="seconds"),
                   "done": False, "failed": [], "pages": {}}
     old_meta: dict = {}
@@ -4977,6 +4986,15 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
                   f"так і дочитую (запитано {NARROW_WIDEN[0] or 'вимкнено'})", flush=True)
             NARROW_WIDEN[0] = was
             meta["narrow_widen"] = was or None
+        # ⬆ запас — так само; прогін без поля (до 17.12.2026) дочитується з тим, що запитано:
+        # тоді запас вмикала лише маска моделі, тобто той самий, з яким його почато
+        if "pp_line_lift" in resumed:
+            was_lift = float(resumed.get("pp_line_lift") or 0.0)
+            if was_lift != float(PP_LINE_LIFT[0] or 0.0):
+                print(f"[htr-run] ⬆ прогін почато із запасом угору {was_lift or 'без запасу'} — "
+                      f"так і дочитую (запитано {PP_LINE_LIFT[0] or 'без запасу'})", flush=True)
+                PP_LINE_LIFT[0] = was_lift
+                meta["pp_line_lift"] = was_lift or None
     # resume дивиться ширше за власний парт: сторінку міг зробити прогін до
     # шардингу або воркер з іншою розкладкою k/n
     already = known_pages(out_dir) if shard_n > 1 else set(meta["pages"])
@@ -4989,7 +5007,7 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
                  if k in ("version", "case_dir", "case_key", "frames_total",
                           "model", "device", "engine", "script", "enhance",
                           "voice_batch", "merge_split_lines", "pp_fp16", "pp_bucket",
-                          "narrow_widen")}
+                          "narrow_widen", "pp_line_lift")}
     saves = 0
     # стан гарда переживає рестарт: без цього кожен запуск (×N шардів) починав
     # 15 очних ставок наново — на 5 рестартах це дало 60% гардованих сторінок
@@ -5916,6 +5934,7 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
                           if pp_fp16_wanted(args.pp_precision, device)[0] else 0),
             # голос читає ті самі кропи, тож і розширення вузьких — його властивість
             "narrow_widen": NARROW_WIDEN[0] or None,
+            "pp_line_lift": PP_LINE_LIFT[0] or None,
             "updated": datetime.now().isoformat(timespec="seconds"),
             "pages": pages_meta, "done": len(pages_meta), "failed": []},
             ensure_ascii=False, indent=1))
