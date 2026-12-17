@@ -92,6 +92,94 @@ def test_recut_appends_pages_and_refuses_another_run(space: W.Workspace) -> None
                    image_of=_images)
 
 
+def test_lift_is_refused_without_engine_and_never_cut_by_polygon(
+        space: W.Workspace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Запас угору — лише з кешу сегментації: `_lift_lines` раннера піднімає межу над
+    базовою лінією, а полігон прогону її не має — кроп вийшов би не тим, що на читанні."""
+    with pytest.raises(C.CutError, match="без --no-engine"):
+        C.make_set("r1", "demo", pages=["0001"], prefer_engine=False, lift=0.15, ws=space,
+                   image_of=_images)
+    monkeypatch.setattr(C, "_engine_python", lambda: None)
+    rep = C.make_set("r1", "demo", pages=["0001"], lift=0.15, ws=space, image_of=_images)
+    assert rep.n_lines == 0 and "кешу сегментації" in rep.pages[0].error
+    reg = S.registry(space)
+    assert not any(reg.crops_of(reg.load("demo")).rglob("*.png"))
+
+
+def test_guest_cuts_with_lift_and_page_records_it(
+        space: W.Workspace, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    seen: dict = {}
+
+    def fake_guest(py, image, orient, seg_files, lines_json, out, enhanced="", lift=0.0):
+        seen["lift"] = lift
+        out.mkdir(parents=True, exist_ok=True)
+        for i in range(3):
+            Image.new("RGB", (50, 20), "white").save(out / f"line_{i:03d}.png")
+        return {"ok": True, "n": 3, "size": [PAGE_W, PAGE_H]}
+
+    monkeypatch.setattr(C, "_engine_python", lambda: tmp_path / "python.exe")
+    monkeypatch.setattr(C, "_source_path", lambda run, key, w: tmp_path / "x.jpg")
+    monkeypatch.setattr(C, "_seg_candidates", lambda d, stem, o: [tmp_path / "s.seg.json.gz"])
+    monkeypatch.setattr(C, "_guest_cut", fake_guest)
+    rep = C.make_set("r1", "demo", pages=["0001"], lift=0.15, ws=space, image_of=_images)
+    assert seen["lift"] == 0.15 and rep.n_lines == 3
+    reg = S.registry(space)
+    page = reg.cut_meta(reg.load("demo"))["pages"]["0001"]
+    assert page["crop_source"] == "seg_cache" and page["lift"] == 0.15
+
+
+def test_recut_refuses_another_lift(space: W.Workspace) -> None:
+    C.make_set("r1", "demo", pages=["0001"], prefer_engine=False, ws=space, image_of=_images)
+    with pytest.raises(C.CutError, match="одну геометрію"):
+        C.make_set("r1", "demo", pages=["0002"], lift=0.15, ws=space, image_of=_images)
+    reg = S.registry(space)
+    assert reg.cut_meta(reg.load("demo"))["pages"]["0001"]["lift"] == 0.0
+
+
+def test_guest_command_carries_lift_only_when_set(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    seen: dict = {}
+
+    class _Done:
+        stdout = '{"ok": false, "why": "x"}'
+        stderr = ""
+        returncode = 3
+
+    def fake_run(cmd, **kw):
+        seen["cmd"] = cmd
+        return _Done()
+
+    monkeypatch.setattr(C.subprocess, "run", fake_run)
+    C._guest_cut(Path("py"), Path("i.jpg"), 0, [Path("s.gz")], Path("l.json"), tmp_path,
+                 lift=0.15)
+    assert seen["cmd"][seen["cmd"].index("--lift") + 1] == "0.15"
+    C._guest_cut(Path("py"), Path("i.jpg"), 0, [Path("s.gz")], Path("l.json"), tmp_path)
+    assert "--lift" not in seen["cmd"]
+
+
+def _guest_module():
+    import importlib.util
+
+    f = Path(C.__file__).resolve().parent / "guest" / "cut_runner.py"
+    spec = importlib.util.spec_from_file_location("cut_runner_t", f)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_guest_matches_run_boxes_with_empty_reads_dropped() -> None:
+    """Раннер викидає рядок, прочитаний порожнім, разом із рамкою (ф.259 кадр 0237:
+    46 кропів, 44 рамки) — гість бере кропи лише цих рамок, у тому самому порядку."""
+    m = _guest_module()
+    have = [[0, i * 10, 50, i * 10 + 8] for i in range(6)]
+    assert m._match_boxes(have, have) == list(range(6))
+    assert m._match_boxes(have, [have[0], have[2], have[5]]) == [0, 2, 5]
+    assert m._match_boxes(have, [have[2], have[0]]) is None          # інший порядок
+    assert m._match_boxes(have, [[0, 1, 50, 9]]) is None              # чужа рамка
+    assert m._match_boxes(have, []) is None
+    assert m._match_boxes(have[:2], have) is None
+
+
 def test_recut_refuses_runless_set_with_crops(space: W.Workspace) -> None:
     """Перенесений набір (без прогону, кропи вже є) не дорізається з прогону:
     записаний прогін перемкнув би зображення наявних сторінок на чужі."""

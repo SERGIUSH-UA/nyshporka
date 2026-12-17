@@ -69,10 +69,11 @@ class PageCut:
     src: str = ""
     error: str = ""
     note: str = ""
+    lift: float = 0.0         # запас угору кропа, частка висоти рядка (0 — як сегментація)
 
     def as_meta(self) -> dict[str, Any]:
         return {"n_lines": self.n if not self.error else -1, "key": self.key or self.page,
-                "crop_source": self.source,
+                "crop_source": self.source, "lift": self.lift,
                 "size": self.size, "orient": self.orient, "boxes": self.boxes,
                 "polys": self.polys, "widths": self.widths, "src": self.src,
                 "error": self.error, "note": self.note}
@@ -254,13 +255,16 @@ def cut_page_poly(im: Any, geo: dict[str, Any], out: Path) -> PageCut:
 
 
 def _guest_cut(python: Path, image: Path, orient: int, seg_files: list[Path],
-               lines_json: Path, out: Path, enhanced: str = "") -> dict[str, Any]:
+               lines_json: Path, out: Path, enhanced: str = "",
+               lift: float = 0.0) -> dict[str, Any]:
     runner = Path(__file__).resolve().parents[1] / "htr" / "runner.py"
     guest = Path(__file__).resolve().parent / "guest" / "cut_runner.py"
     cmd = [str(python), str(guest), "--runner", str(runner), "--image", str(image),
            "--orient", str(orient), "--lines-json", str(lines_json), "--out", str(out)]
     if enhanced:
         cmd += ["--enhanced", enhanced]
+    if lift > 0:
+        cmd += ["--lift", f"{lift:g}"]
     for f in seg_files:
         cmd += ["--seg", str(f)]
     try:
@@ -311,10 +315,15 @@ class CutContext:
     image_of: Any
     py: Path | None = None
     seg_dir: Path | None = None
+    #: Запас угору (`--pp-line-lift` читання). Ріжеться лише гостем з кешу сегментації:
+    #: `_lift_lines` раннера піднімає межу над БАЗОВОЮ ЛІНІЄЮ, а в `.lines.json` прогону
+    #: її немає — полігон дав би іншу геометрію, ніж та, з якою читатимуть.
+    lift: float = 0.0
 
 
 def cut_context(run: str, *, prefer_engine: bool = True, ws: Workspace | None = None,
-                image_of: Any = None, meta: dict[str, Any] | None = None) -> CutContext:
+                image_of: Any = None, meta: dict[str, Any] | None = None,
+                lift: float = 0.0) -> CutContext:
     """Прогін, готовий до нарізки сторінок: мета, середовище рушіїв, кеш сегментації."""
     w = ws if ws is not None else workspace()
     if meta is None:
@@ -337,7 +346,7 @@ def cut_context(run: str, *, prefer_engine: bool = True, ws: Workspace | None = 
             cpath = (w.root / cpath).resolve()
         seg_dir = R.seg_cache_dir(cpath, w.derived)
     return CutContext(run=run, ws=w, meta=meta, keys=page_keys(meta), image_of=image_of,
-                      py=py, seg_dir=seg_dir)
+                      py=py, seg_dir=seg_dir, lift=float(lift or 0.0))
 
 
 def cut_page(ctx: CutContext, page: str, out: Path) -> PageCut:
@@ -367,10 +376,12 @@ def cut_page(ctx: CutContext, page: str, out: Path) -> PageCut:
         cands = _seg_candidates(ctx.seg_dir, page, pc.orient)
         if geo_f is not None and src_path is not None and cands:
             got = _guest_cut(ctx.py, src_path, pc.orient, cands, geo_f, out,
-                             enhanced=str((known.get(key) or {}).get("enhanced") or ""))
+                             enhanced=str((known.get(key) or {}).get("enhanced") or ""),
+                             lift=ctx.lift)
             if got.get("ok"):
                 pc.n = int(got.get("n") or 0)
                 pc.source = "seg_cache"
+                pc.lift = ctx.lift
                 pc.size = [int(v) for v in (got.get("size") or geo.get("size") or [])]
                 pc.boxes = geo.get("boxes") or []
                 pc.polys = geo.get("polys") or []
@@ -378,6 +389,15 @@ def cut_page(ctx: CutContext, page: str, out: Path) -> PageCut:
                 pc.src = str(src_path)
                 return pc
             pc.note = str(got.get("why") or "")
+        elif ctx.lift > 0:
+            pc.note = ("кешу сегментації цієї сторінки немає" if not cands
+                       else "прогін не зберіг рамок або джерела сторінки")
+    if ctx.lift > 0:
+        # 🔴 Не полігоном: кроп із запасом, вирізаний інакше, ніж на читанні, — та сама
+        # розбіжність мітки й кропа, яку запас і мав прибрати.
+        pc.error = (f"запас угору {ctx.lift:.0%} ріжеться лише з кешу сегментації: "
+                    f"{pc.note or 'середовища рушіїв немає'}")
+        return pc
     try:
         got_pc = cut_page_poly(im, geo, out)
     except CutError as exc:
@@ -404,14 +424,23 @@ class CutReport:
 def make_set(run: str, name: str, *, pages: list[str] | None = None, pick: int = 0,
              title: str = "", domain: str = "", case: str = "",
              prefer_engine: bool = True, ws: Workspace | None = None,
-             image_of: Any = None) -> CutReport:
+             image_of: Any = None, lift: float = 0.0) -> CutReport:
     """Нарізати кропи сторінок прогону в набір `name` і зареєструвати його.
 
     `image_of(run, page)` — постачальник зображення сторінки (тест підставляє
     свій; типово — `htr.view._page_image`, що вміє і скан, і рендер із PDF).
     Дорізати сторінки в наявний набір можна: мета доповнюється, а не
     переписується.
+
+    `lift` — запас угору кропа (частка висоти рядка, як `--pp-line-lift` читання);
+    ріжеться лише з кешу сегментації, без полігонного фолбека. Набір тримає один
+    запас: дорізати з іншим не можна.
     """
+    lift = float(lift or 0.0)
+    if not 0.0 <= lift <= 1.0:
+        raise CutError(f"запас угору {lift} поза межами 0…1 (частка висоти рядка)")
+    if lift > 0 and not prefer_engine:
+        raise CutError("запас угору ріжеться лише кешем сегментації — без --no-engine")
     w = ws if ws is not None else workspace()
     meta = run_meta(run, w)
     reg = S.registry(w)
@@ -438,6 +467,13 @@ def make_set(run: str, name: str, *, pages: list[str] | None = None, pick: int =
         if not spec.source_run and reg.crop_pages(spec):
             raise CutError(f"набір «{name}» нарізаний не з прогону — дорізати в нього "
                            f"з прогону «{run}» не можна; заведіть окремий набір")
+        had = read_json(reg.crops_of(spec) / S.CUT_META_FILE, default=None)
+        lifts = {float(p.get("lift") or 0.0) for p in ((had or {}).get("pages") or {}).values()
+                 if isinstance(p, dict) and not p.get("error")}
+        if lifts and lifts != {lift}:
+            raise CutError(f"набір «{name}» нарізаний із запасом угору "
+                           f"{', '.join(f'{x:.0%}' for x in sorted(lifts))}, а не {lift:.0%}: "
+                           f"кропи одного набору мусять мати одну геометрію")
     else:
         spec = S.SetSpec(name=name, title=title, case=case or str(meta.get("case_key") or ""),
                          script=str(meta.get("script") or "cyrillic"),
@@ -458,7 +494,8 @@ def make_set(run: str, name: str, *, pages: list[str] | None = None, pick: int =
         cut_meta = {"version": CUT_META_VERSION, "source_run": run,
                     "case_dir": str(meta.get("case_dir") or ""), "pages": {}}
 
-    ctx = cut_context(run, prefer_engine=prefer_engine, ws=w, image_of=image_of, meta=meta)
+    ctx = cut_context(run, prefer_engine=prefer_engine, ws=w, image_of=image_of, meta=meta,
+                      lift=lift)
     py = ctx.py
     rep = CutReport(set=name, pages=[])
     for page in pages:
