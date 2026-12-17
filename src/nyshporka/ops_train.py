@@ -160,6 +160,9 @@ class CutArgs(BaseModel):
     case: str = Field(default="", description="шифра справи, якщо прогін її не знає")
     no_engine: bool = Field(default=False,
                             description="різати полігоном пакетом, не кешем сегментації")
+    lift: float = Field(default=0.0,
+                        description="запас угору кропа, частка висоти рядка — той самий, "
+                                    "з яким читатимуть (--pp-line-lift); лише з кешу сегментації")
 
 
 @op("train.cut", summary="Нарізати кропи рядків із прогону в набір для розмітки",
@@ -180,7 +183,7 @@ def train_cut(a: CutArgs) -> Envelope:
     try:
         rep = C.make_set(a.run, a.name, pages=_csv(a.pages) or None, pick=a.pick,
                          title=a.title, domain=a.domain, case=a.case,
-                         prefer_engine=not a.no_engine)
+                         prefer_engine=not a.no_engine, lift=a.lift)
     except C.CutError as exc:
         return fail(str(exc))
     st = S.registry().stats(a.name)

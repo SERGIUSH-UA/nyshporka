@@ -7,13 +7,22 @@ kraken і PIL, і не імпортує пакет. Раннер прогону 
 читанні, — це модель, яку вчать на одному, а питають про інше.
 
 Приймач — не ключ кешу, а збіг РАМОК: кеш сегментації читається без звірки
-параметрів, зате рамки, які він дає після фільтра ширини, мусять збігтися з
-`<стор>.lines.json` прогону поштучно. Збіглись — кропи доведено ті самі, що
-дали текст; не збіглись — гість каже про це, і пакет ріже полігоном сам.
+параметрів, зате кожна рамка `<стор>.lines.json` прогону мусить знайтися серед
+рамок, які він дає після фільтра ширини, — поштучно й у тому самому порядку.
+Не обов'язково ВСІ: рядок, який модель прочитала порожнім, раннер викидає разом
+із рамкою (PP- і PARSeq-гілка), тож рамок прогону буває менше, ніж кропів
+сегментації (ф.259 кадр 0237: 46 кропів, 44 рамки). Кропи пишуться лише для
+рамок прогону, `line_NNN` = рядок N тексту. До 17.12.2026 звірка вимагала
+рівності, і такі сторінки мовчки йшли полігоном. Не знайшлась хоч одна рамка —
+гість каже про це, і пакет ріже полігоном сам.
 
     <python рушіїв> cut_runner.py --runner <htr/runner.py> --image <скан>
         --orient 0 --seg <stem>.o0.seg.json.gz [--seg …] --lines-json <stem>.lines.json
-        --out <тека сторінки>
+        --out <тека сторінки> [--lift 0.15]
+
+`--lift` — запас угору, частка медіанної висоти рядка: той самий `_lift_lines`
+раннера, що `--pp-line-lift` на читанні (межа над базовою лінією піднімається,
+рамки лишаються вихідними, тож звірка рамок не змінюється).
 
 Друкує один рядок JSON: {"ok": true, "n": 41, "source": "seg_cache", "seg": "<файл>"}
 або {"ok": false, "why": "…"}.
@@ -34,17 +43,27 @@ def _load_runner(path):
     return mod
 
 
-def _boxes_equal(a, b):
-    if len(a) != len(b):
-        return False
-    for x, y in zip(a, b):
-        if x is None or y is None:
-            if x is not y:
-                return False
-            continue
-        if [int(v) for v in x[:4]] != [int(v) for v in y[:4]]:
-            return False
-    return True
+def _box_eq(x, y):
+    if x is None or y is None:
+        return x is y
+    return [int(v) for v in x[:4]] == [int(v) for v in y[:4]]
+
+
+def _match_boxes(have, want):
+    """Індекси `have`, що по порядку дають `want`, або None.
+
+    `have` — рамки кропів сегментації, `want` — рамки прогону: ті самі мінус рядки,
+    прочитані порожніми (раннер викидає їх разом із рамкою). Рамки рядків сторінки
+    різні, тож жадібний прохід однозначний.
+    """
+    if not want or len(want) > len(have):
+        return None
+    out, j = [], 0
+    for i, x in enumerate(have):
+        if j < len(want) and _box_eq(x, want[j]):
+            out.append(i)
+            j += 1
+    return out if j == len(want) else None
 
 
 def _run_narrow_widen(lines_json):
@@ -67,6 +86,8 @@ def main(argv=None):
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--enhanced", default="",
                     help="режим посилення, з яким прогін сегментував цю сторінку")
+    ap.add_argument("--lift", type=float, default=0.0,
+                    help="запас угору, частка висоти рядка (як --pp-line-lift читання)")
     args = ap.parse_args(argv)
 
     from PIL import Image
@@ -120,16 +141,16 @@ def main(argv=None):
             except Exception:  # noqa: BLE001 — злиття не обов'язкове
                 pass
         for label, cand in variants:
-            crops = R._line_crops(im, cand)
+            crops = R._line_crops(im, cand, args.lift) if args.lift > 0 else R._line_crops(im, cand)
             boxes = list(getattr(R._line_crops, "boxes", []) or [])
-            if _boxes_equal(boxes, want_boxes):
+            idx = _match_boxes(boxes, want_boxes)
+            if idx is not None:
                 args.out.mkdir(parents=True, exist_ok=True)
-                n = 0
-                for i, crop in enumerate(crops):
-                    crop.save(args.out / f"line_{i:03d}.png")
-                    n += 1
-                print(json.dumps({"ok": True, "n": n, "source": "seg_cache",
-                                  "seg": str(f), "variant": label, "size": size},
+                for n, i in enumerate(idx):
+                    crops[i].save(args.out / f"line_{n:03d}.png")
+                print(json.dumps({"ok": True, "n": len(idx), "source": "seg_cache",
+                                  "seg": str(f), "variant": label, "size": size,
+                                  "lift": args.lift, "dropped_empty": len(boxes) - len(idx)},
                                  ensure_ascii=False))
                 return 0
             tried.append(f"{f.name} ({label}): рамок {len(boxes)} проти "
