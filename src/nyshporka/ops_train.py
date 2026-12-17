@@ -160,9 +160,10 @@ class CutArgs(BaseModel):
     case: str = Field(default="", description="шифра справи, якщо прогін її не знає")
     no_engine: bool = Field(default=False,
                             description="різати полігоном пакетом, не кешем сегментації")
-    lift: float = Field(default=0.0,
-                        description="запас угору кропа, частка висоти рядка — той самий, "
-                                    "з яким читатимуть (--pp-line-lift); лише з кешу сегментації")
+    lift: float | None = Field(default=None,
+                               description="запас угору кропа, частка висоти рядка; без значення — "
+                                           "той, з яким читав прогін (мета pp_line_lift); явне "
+                                           "значення ріжеться лише з кешу сегментації")
 
 
 @op("train.cut", summary="Нарізати кропи рядків із прогону в набір для розмітки",

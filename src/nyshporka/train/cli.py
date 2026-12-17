@@ -94,18 +94,22 @@ def cut_cmd(
     case: str = typer.Option("", "--case", help="шифра справи"),
     no_engine: bool = typer.Option(False, "--no-engine",
                                    help="різати полігоном, не кешем сегментації"),
+    lift: float | None = typer.Option(None, "--lift",
+                                      help="запас угору кропа, частка висоти рядка; без значення — "
+                                           "той, з яким читав прогін"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
     """Нарізати кропи рядків із прогону в набір для розмітки.
 
     Кроп = рядок прогону; текст прогону стає першим голосом задарма.
     Кеш сегментації дає ті самі кропи, що бачив рушій; без нього — полігон.
+    Запас угору — той, з яким читав прогін; явний `--lift` ріжеться лише з кешу.
     """
     from nyshporka import ops as O
 
     env = O.call("train.cut", {"run": run, "name": name, "pages": pages, "pick": pick,
                                "title": title, "domain": domain, "case": case,
-                               "no_engine": no_engine})
+                               "no_engine": no_engine, "lift": lift})
     if _answer(env, as_json):
         return
     d = env.data

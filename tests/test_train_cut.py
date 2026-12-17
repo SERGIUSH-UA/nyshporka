@@ -106,12 +106,13 @@ def test_lift_is_refused_without_engine_and_never_cut_by_polygon(
     assert not any(reg.crops_of(reg.load("demo")).rglob("*.png"))
 
 
-def test_guest_cuts_with_lift_and_page_records_it(
-        space: W.Workspace, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    seen: dict = {}
-
+def _fake_guest_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, seen: dict,
+                    ok: bool = True) -> None:
     def fake_guest(py, image, orient, seg_files, lines_json, out, enhanced="", lift=0.0):
         seen["lift"] = lift
+        seen["seg"] = list(seg_files)
+        if not ok:
+            return {"ok": False, "why": "рамок 40 проти 39 у прогоні"}
         out.mkdir(parents=True, exist_ok=True)
         for i in range(3):
             Image.new("RGB", (50, 20), "white").save(out / f"line_{i:03d}.png")
@@ -119,8 +120,21 @@ def test_guest_cuts_with_lift_and_page_records_it(
 
     monkeypatch.setattr(C, "_engine_python", lambda: tmp_path / "python.exe")
     monkeypatch.setattr(C, "_source_path", lambda run, key, w: tmp_path / "x.jpg")
-    monkeypatch.setattr(C, "_seg_candidates", lambda d, stem, o: [tmp_path / "s.seg.json.gz"])
     monkeypatch.setattr(C, "_guest_cut", fake_guest)
+
+
+def _set_run_meta(space: W.Workspace, run: str, **fields) -> None:
+    f = space.htr_reports / run / "_htr_meta.json"
+    m = json.loads(f.read_text(encoding="utf-8"))
+    m.update(fields)
+    f.write_text(json.dumps(m), encoding="utf-8")
+
+
+def test_guest_cuts_with_lift_and_page_records_it(
+        space: W.Workspace, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    seen: dict = {}
+    _fake_guest_env(monkeypatch, tmp_path, seen)
+    monkeypatch.setattr(C, "_seg_candidates", lambda d, stem, o: [tmp_path / "s.seg.json.gz"])
     rep = C.make_set("r1", "demo", pages=["0001"], lift=0.15, ws=space, image_of=_images)
     assert seen["lift"] == 0.15 and rep.n_lines == 3
     reg = S.registry(space)
@@ -128,12 +142,84 @@ def test_guest_cuts_with_lift_and_page_records_it(
     assert page["crop_source"] == "seg_cache" and page["lift"] == 0.15
 
 
-def test_recut_refuses_another_lift(space: W.Workspace) -> None:
-    C.make_set("r1", "demo", pages=["0001"], prefer_engine=False, ws=space, image_of=_images)
+def test_cloud_seg_cache_in_run_folder_goes_first(
+        space: W.Workspace, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Забір хмари кладе кеш сегментації під теку прогону — з нього прогін і читав."""
+    seen: dict = {}
+    _fake_guest_env(monkeypatch, tmp_path, seen)
+    cache = space.htr_reports / "r1" / C.RUN_SEG_CACHE
+    cache.mkdir(parents=True)
+    (cache / "0001.o0.c400.seg.json.gz").write_bytes(b"")
+    (cache / "0002.o0.c400.seg.json.gz").write_bytes(b"")   # чужа сторінка — не кандидат
+    C.make_set("r1", "demo", pages=["0001"], ws=space, image_of=_images)
+    assert [f.name for f in seen["seg"]] == ["0001.o0.c400.seg.json.gz"]
+
+
+def test_default_lift_is_the_one_the_run_read_with(
+        space: W.Workspace, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    seen: dict = {}
+    _fake_guest_env(monkeypatch, tmp_path, seen)
+    monkeypatch.setattr(C, "_seg_candidates", lambda d, stem, o: [tmp_path / "s.seg.json.gz"])
+    _set_run_meta(space, "r1", pp_line_lift=0.1)
+    C.make_set("r1", "demo", pages=["0001"], ws=space, image_of=_images)
+    reg = S.registry(space)
+    assert seen["lift"] == 0.1
+    assert reg.cut_meta(reg.load("demo"))["pages"]["0001"]["lift"] == 0.1
+
+
+def test_run_lift_not_reproduced_falls_back_to_polygon_loudly(
+        space: W.Workspace, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Запас прогону — не наказ: кеш не підійшов, то полігон без запасу, як до правила, але вголос."""
+    seen: dict = {}
+    _fake_guest_env(monkeypatch, tmp_path, seen, ok=False)
+    monkeypatch.setattr(C, "_seg_candidates", lambda d, stem, o: [tmp_path / "s.seg.json.gz"])
+    _set_run_meta(space, "r1", pp_line_lift=0.1)
+    rep = C.make_set("r1", "demo", pages=["0001"], ws=space, image_of=_images)
+    pg = rep.pages[0]
+    assert not pg.error and pg.source == "poly" and pg.lift == 0.0
+    assert "запас прогону 10% не відтворено" in pg.note
+    assert any("без запасу 10%" in w for w in rep.warnings)
+
+
+def test_run_lift_is_the_meta_field_or_nothing() -> None:
+    assert C.run_lift({"pp_line_lift": 0.15, "model": "skryba_pp_v5.safetensors"}) == 0.15
+    assert C.run_lift({"pp_line_lift": None, "model": "regent_v7.safetensors"}) == 0.0
+    # прогін до поля: запас не вгадується — хмара могла читати Регента без нього
+    assert C.run_lift({"model": "regent_v7.safetensors", "started": "2026-12-01T10:00:00"}) == 0.0
+    assert C.run_lift({}) == 0.0
+
+
+def test_regent_run_without_the_field_is_cut_flat_and_warned(space: W.Workspace) -> None:
+    _set_run_meta(space, "r1", model="regent_v7.safetensors+skryba_pp_v4")
+    rep = C.make_set("r1", "demo", pages=["0001"], prefer_engine=False, ws=space,
+                     image_of=_images)
+    assert rep.pages[0].lift == 0.0
+    assert any("до поля pp_line_lift" in w for w in rep.warnings)
+    _set_run_meta(space, "r1", pp_line_lift=None)
+    rep = C.make_set("r1", "demo2", pages=["0001"], prefer_engine=False, ws=space,
+                     image_of=_images)
+    assert not any("до поля pp_line_lift" in w for w in rep.warnings)
+
+
+def test_recut_refuses_another_lift(
+        space: W.Workspace, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    seen: dict = {}
+    _fake_guest_env(monkeypatch, tmp_path, seen)
+    monkeypatch.setattr(C, "_seg_candidates", lambda d, stem, o: [tmp_path / "s.seg.json.gz"])
+    C.make_set("r1", "demo", pages=["0001"], ws=space, image_of=_images)
     with pytest.raises(C.CutError, match="одну геометрію"):
         C.make_set("r1", "demo", pages=["0002"], lift=0.15, ws=space, image_of=_images)
     reg = S.registry(space)
     assert reg.cut_meta(reg.load("demo"))["pages"]["0001"]["lift"] == 0.0
+
+
+def test_polygon_pages_do_not_pin_the_lift(
+        space: W.Workspace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Полігон запасу не має взагалі — дорізати з кешу й запасом поруч з ним можна."""
+    C.make_set("r1", "demo", pages=["0001"], prefer_engine=False, ws=space, image_of=_images)
+    monkeypatch.setattr(C, "_engine_python", lambda: None)
+    rep = C.make_set("r1", "demo", pages=["0002"], lift=0.15, ws=space, image_of=_images)
+    assert "кешу сегментації" in rep.pages[0].error
 
 
 def test_guest_command_carries_lift_only_when_set(
@@ -280,6 +366,28 @@ def test_ops_cut_and_voices_round_trip(space: W.Workspace, monkeypatch: pytest.M
     assert not O.call("train.voices", {"name": "demo"}).ok
     env = O.call("train.sets", {"name": "demo"})
     assert env.data["sets"][0]["n_crops"] == 5
+    # явний запас доходить до нарізки: полігоном його не ріжуть
+    assert not O.call("train.cut", {"run": "r1", "name": "demo2", "pages": "0001",
+                                    "no_engine": True, "lift": 0.15}).ok
+
+
+def test_cli_cut_passes_lift_only_when_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from nyshporka import ops as O
+    from nyshporka.core.envelope import fail
+    from nyshporka.train import cli as TC
+
+    seen: list[dict] = []
+
+    def fake_call(op, params):
+        seen.append(dict(params))
+        return fail("стоп")
+
+    monkeypatch.setattr(O, "call", fake_call)
+    CliRunner().invoke(TC.app, ["cut", "r1", "--name", "x", "--lift", "0.15", "--json"])
+    CliRunner().invoke(TC.app, ["cut", "r1", "--name", "x", "--json"])
+    assert [s["lift"] for s in seen] == [0.15, None]
 
 
 # ── зображення сторінки набору без прогону ──────────────────────────────────
