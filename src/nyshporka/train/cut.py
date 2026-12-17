@@ -303,6 +303,41 @@ def _seg_candidates(seg_dir: Path | None, stem: str, orient: int) -> list[Path]:
     return sorted(seg_dir.glob(f"{stem}.o{orient}*.seg.json.gz"))
 
 
+#: Кеш сегментації хмарного прогону: забір наглядача кладе його ПІД ТЕКУ ПРОГОНУ цим шляхом
+#: (`SEG_CACHE_ARC` gpurunner), а не в кеш справи `data/derived/htr_seg/<справа>__…`. До
+#: 17.12.2026 нарізка його не бачила: з 4,8 тис. нарізаних сторінок 3,4 тис. пішли полігоном
+#: «кешу немає», здебільшого сторінки хмарних прогонів, чий кеш лежить саме тут.
+RUN_SEG_CACHE = Path("data") / "derived" / "htr_seg" / "case"
+
+
+def run_lift(meta: dict[str, Any]) -> float:
+    """Запас угору, з яким прогін вирізав кропи рядків (поле мети `pp_line_lift`).
+
+    Раннер пише поле з 17.12.2026 (`None` — без запасу). Прогону без поля — 0: що було
+    насправді, з мети не видно (Регент у хмарі міг читати без запасу на старих ассетах),
+    тож запас не вгадується; `make_set` про такий прогін Регента попереджає.
+    """
+    return max(0.0, float(meta.get("pp_line_lift") or 0.0))
+
+
+def _lift_unknown(meta: dict[str, Any]) -> bool:
+    """Прогін, записаний до поля `pp_line_lift`, моделлю із запасом за маскою (Регент)."""
+    from nyshporka.htr import run as RL
+
+    model = str(meta.get("model") or "").split("+", 1)[0]
+    return "pp_line_lift" not in meta and RL.pp_line_lift(model) > 0
+
+
+def _run_seg_candidates(dirs: list[Path], stem: str, orient: int) -> list[Path]:
+    """Кандидати з кешу в теках прогону — першими: саме з цієї сегментації прогін читав."""
+    out: list[Path] = []
+    for d in dirs:
+        for f in _seg_candidates(d / RUN_SEG_CACHE, stem, orient):
+            if f not in out:
+                out.append(f)
+    return out
+
+
 # ── одна сторінка прогону ────────────────────────────────────────────────────
 @dataclass
 class CutContext:
@@ -319,12 +354,18 @@ class CutContext:
     #: `_lift_lines` раннера піднімає межу над БАЗОВОЮ ЛІНІЄЮ, а в `.lines.json` прогону
     #: її немає — полігон дав би іншу геометрію, ніж та, з якою читатимуть.
     lift: float = 0.0
+    #: Запас задано явно (`--lift`): не відтворився — сторінка падає. Запас прогону (типово)
+    #: не відтворився — полігон без запасу, як до правила, з попередженням.
+    strict_lift: bool = False
 
 
 def cut_context(run: str, *, prefer_engine: bool = True, ws: Workspace | None = None,
                 image_of: Any = None, meta: dict[str, Any] | None = None,
-                lift: float = 0.0) -> CutContext:
-    """Прогін, готовий до нарізки сторінок: мета, середовище рушіїв, кеш сегментації."""
+                lift: float | None = None) -> CutContext:
+    """Прогін, готовий до нарізки сторінок: мета, середовище рушіїв, кеш сегментації.
+
+    `lift=None` — запас, з яким читав сам прогін (`run_lift`); число — явний.
+    """
     w = ws if ws is not None else workspace()
     if meta is None:
         meta = run_meta(run, w)
@@ -345,8 +386,9 @@ def cut_context(run: str, *, prefer_engine: bool = True, ws: Workspace | None = 
         if not cpath.is_absolute():
             cpath = (w.root / cpath).resolve()
         seg_dir = R.seg_cache_dir(cpath, w.derived)
+    want = run_lift(meta) if lift is None else float(lift or 0.0)
     return CutContext(run=run, ws=w, meta=meta, keys=page_keys(meta), image_of=image_of,
-                      py=py, seg_dir=seg_dir, lift=float(lift or 0.0))
+                      py=py, seg_dir=seg_dir, lift=want, strict_lift=lift is not None)
 
 
 def cut_page(ctx: CutContext, page: str, out: Path) -> PageCut:
@@ -373,7 +415,10 @@ def cut_page(ctx: CutContext, page: str, out: Path) -> PageCut:
     if ctx.py is not None:
         geo_f, _ = HL.resolve_geometry(run_dir(run, w), page)
         src_path = _source_path(run, key, w)
-        cands = _seg_candidates(ctx.seg_dir, page, pc.orient)
+        cands = _run_seg_candidates(
+            [d for d in (geo_f.parent if geo_f is not None else None, run_dir(run, w)) if d],
+            page, pc.orient)
+        cands += [f for f in _seg_candidates(ctx.seg_dir, page, pc.orient) if f not in cands]
         if geo_f is not None and src_path is not None and cands:
             got = _guest_cut(ctx.py, src_path, pc.orient, cands, geo_f, out,
                              enhanced=str((known.get(key) or {}).get("enhanced") or ""),
@@ -392,12 +437,15 @@ def cut_page(ctx: CutContext, page: str, out: Path) -> PageCut:
         elif ctx.lift > 0:
             pc.note = ("кешу сегментації цієї сторінки немає" if not cands
                        else "прогін не зберіг рамок або джерела сторінки")
-    if ctx.lift > 0:
+    if ctx.lift > 0 and ctx.strict_lift:
         # 🔴 Не полігоном: кроп із запасом, вирізаний інакше, ніж на читанні, — та сама
         # розбіжність мітки й кропа, яку запас і мав прибрати.
         pc.error = (f"запас угору {ctx.lift:.0%} ріжеться лише з кешу сегментації: "
                     f"{pc.note or 'середовища рушіїв немає'}")
         return pc
+    if ctx.lift > 0:
+        pc.note = (f"запас прогону {ctx.lift:.0%} не відтворено — полігоном без запасу: "
+                   f"{pc.note or 'середовища рушіїв немає'}")
     try:
         got_pc = cut_page_poly(im, geo, out)
     except CutError as exc:
@@ -424,7 +472,7 @@ class CutReport:
 def make_set(run: str, name: str, *, pages: list[str] | None = None, pick: int = 0,
              title: str = "", domain: str = "", case: str = "",
              prefer_engine: bool = True, ws: Workspace | None = None,
-             image_of: Any = None, lift: float = 0.0) -> CutReport:
+             image_of: Any = None, lift: float | None = None) -> CutReport:
     """Нарізати кропи сторінок прогону в набір `name` і зареєструвати його.
 
     `image_of(run, page)` — постачальник зображення сторінки (тест підставляє
@@ -432,17 +480,20 @@ def make_set(run: str, name: str, *, pages: list[str] | None = None, pick: int =
     Дорізати сторінки в наявний набір можна: мета доповнюється, а не
     переписується.
 
-    `lift` — запас угору кропа (частка висоти рядка, як `--pp-line-lift` читання);
-    ріжеться лише з кешу сегментації, без полігонного фолбека. Набір тримає один
-    запас: дорізати з іншим не можна.
+    `lift` — запас угору кропа (частка висоти рядка, як `--pp-line-lift` читання). Типово
+    (`None`) — той, з яким читав прогін: кроп для мітки мусить бути тим, що бачив рушій.
+    Явний запас ріжеться лише з кешу сегментації, без полігонного фолбека. Набір тримає
+    один запас: дорізати з іншим не можна.
     """
-    lift = float(lift or 0.0)
-    if not 0.0 <= lift <= 1.0:
-        raise CutError(f"запас угору {lift} поза межами 0…1 (частка висоти рядка)")
-    if lift > 0 and not prefer_engine:
-        raise CutError("запас угору ріжеться лише кешем сегментації — без --no-engine")
+    if lift is not None:
+        lift = float(lift or 0.0)
+        if not 0.0 <= lift <= 1.0:
+            raise CutError(f"запас угору {lift} поза межами 0…1 (частка висоти рядка)")
+        if lift > 0 and not prefer_engine:
+            raise CutError("запас угору ріжеться лише кешем сегментації — без --no-engine")
     w = ws if ws is not None else workspace()
     meta = run_meta(run, w)
+    want = run_lift(meta) if lift is None else lift
     reg = S.registry(w)
     if pages is None or not pages:
         if not pick:
@@ -467,12 +518,14 @@ def make_set(run: str, name: str, *, pages: list[str] | None = None, pick: int =
         if not spec.source_run and reg.crop_pages(spec):
             raise CutError(f"набір «{name}» нарізаний не з прогону — дорізати в нього "
                            f"з прогону «{run}» не можна; заведіть окремий набір")
+        # Лише кропи з кешу: полігон запасу не має взагалі, тож із запасом не конфліктує.
         had = read_json(reg.crops_of(spec) / S.CUT_META_FILE, default=None)
         lifts = {float(p.get("lift") or 0.0) for p in ((had or {}).get("pages") or {}).values()
-                 if isinstance(p, dict) and not p.get("error")}
-        if lifts and lifts != {lift}:
+                 if isinstance(p, dict) and not p.get("error")
+                 and p.get("crop_source") == "seg_cache"}
+        if lifts and lifts != {want}:
             raise CutError(f"набір «{name}» нарізаний із запасом угору "
-                           f"{', '.join(f'{x:.0%}' for x in sorted(lifts))}, а не {lift:.0%}: "
+                           f"{', '.join(f'{x:.0%}' for x in sorted(lifts))}, а не {want:.0%}: "
                            f"кропи одного набору мусять мати одну геометрію")
     else:
         spec = S.SetSpec(name=name, title=title, case=case or str(meta.get("case_key") or ""),
@@ -506,7 +559,14 @@ def make_set(run: str, name: str, *, pages: list[str] | None = None, pick: int =
 
     write_json(meta_f, cut_meta)
     _warn_on_segmentation(rep)
+    if lift is None and _lift_unknown(meta):
+        rep.warnings.append("прогін записано до поля pp_line_lift: модель могла читати із запасом "
+                            "угору (Регент — 10 %), а кропи вирізано без запасу. Якщо читала із "
+                            "запасом — перерізати з явним --lift")
     poly = [p.page for p in rep.pages if not p.error and p.source == "poly"]
+    if poly and ctx.lift > 0:
+        rep.warnings.append(f"{len(poly)} стор. вирізано полігоном без запасу {ctx.lift:.0%}, "
+                            f"з яким читав прогін: кроп для мітки не той, що бачив рушій")
     if poly:
         why = ("середовища рушіїв немає" if py is None
                else "кеш сегментації не дав тих самих рамок")
