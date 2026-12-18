@@ -97,6 +97,7 @@ nysh share publish data/share/outbox/<справа>~segments
 ```sh
 nysh print status                                  # видання, роки, прочитане
 nysh print adopt KOLSELO_PYR                       # лише коли кадрів тут немає, а тексти номерів є
+nysh print adopt ZEML_ELIS --book 1899 --run <прогін> --frames <тека кадрів>  # разова книга, уже прочитана nysh read
 nysh print card KOLSELO_PYR                        # 🔴 що стоїть на картці й чого бракує
 nysh print card KOLSELO_PYR --title "Колективізоване село" --city "Пирятин" \
   --doc-type newspaper --holder "НБУВ (Національна бібліотека України імені В. І. Вернадського)" \

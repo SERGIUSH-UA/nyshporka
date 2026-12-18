@@ -39,8 +39,8 @@ PROBE_TIMEOUT = 120.0
 #: а їх тут і так більше, ніж роботи. Рядки виду `ключ=значення`, невідоме
 #: мовчки пропускається — так проба переживає машину без `nvidia-smi`.
 _SCRIPT = r"""
-echo "nproc=$(nproc 2>/dev/null || echo 0)"
-echo "nproc_all=$(nproc --all 2>/dev/null || echo 0)"
+echo "nproc=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 0)"
+echo "nproc_all=$(nproc --all 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 0)"
 if [ -f /sys/fs/cgroup/cpu.max ]; then
   echo "cgroup_v2=$(cat /sys/fs/cgroup/cpu.max 2>/dev/null)"
 fi
@@ -48,7 +48,14 @@ if [ -f /sys/fs/cgroup/cpu/cpu.cfs_quota_us ]; then
   echo "cfs_quota=$(cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us 2>/dev/null)"
   echo "cfs_period=$(cat /sys/fs/cgroup/cpu/cpu.cfs_period_us 2>/dev/null)"
 fi
-echo "mem_total_kb=$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null)"
+mem_kb=$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null)
+if [ -z "$mem_kb" ] && command -v sysctl >/dev/null 2>&1; then
+  mem_bytes=$(sysctl -n hw.memsize 2>/dev/null)
+  if [ -n "$mem_bytes" ]; then
+    mem_kb=$((mem_bytes / 1024))
+  fi
+fi
+echo "mem_total_kb=${mem_kb:-0}"
 if [ -f /sys/fs/cgroup/memory.max ]; then
   echo "cgroup_mem=$(cat /sys/fs/cgroup/memory.max 2>/dev/null)"
 elif [ -f /sys/fs/cgroup/memory/memory.limit_in_bytes ]; then

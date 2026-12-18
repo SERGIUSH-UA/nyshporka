@@ -349,6 +349,10 @@ class _Ctx:
     #: не основна батьківська для дитини.
     links: dict[tuple[str, str], ChildRelation] = field(default_factory=dict)
     other_links: set[tuple[str, str]] = field(default_factory=set)
+    #: xref родини → діти, що названі в ній лише з боку особи: `INDI.FAMC` з
+    #: нерідним типом (`PEDI`, `_FREL`/`_MREL`), а `CHIL` у родині немає.
+    #: MyHeritage так пише родину всиновлювачів, додану на сайті (#43, #53).
+    famc_only: dict[str, list[str]] = field(default_factory=dict)
 
     def count(self, tag: str, bucket: Literal["typed", "other", "card"]) -> TagCount:
         c = self.rep.tags.setdefault(tag, TagCount())
@@ -1259,6 +1263,17 @@ def _child_links(indi: list[Any], fams: list[Any], ctx: _Ctx
             if (s.tag == "CHIL" and isinstance(s.value, str)
                     and (rel := _frel(s, ctx)) is not None):
                 split[(s.value, str(r.xref_id))] = rel
+    chil = {(str(s.value), str(r.xref_id)) for r in fams if r.xref_id
+            for s in r.sub_records if s.tag == "CHIL" and isinstance(s.value, str)}
+    for r in indi:
+        if not r.xref_id:
+            continue
+        cx = str(r.xref_id)
+        for s in r.sub_records:
+            link = (cx, s.value) if s.tag == "FAMC" and isinstance(s.value, str) else None
+            if (link and link not in chil and cx not in ctx.famc_only.get(link[1], ())
+                    and is_nonbirth(split.get(link) or pedi.get(link) or BIRTH)):
+                ctx.famc_only.setdefault(link[1], []).append(cx)
     out: dict[tuple[str, str], ChildRelation] = {}
     for link in {*pedi, *split, *adopted}:
         rel = split.get(link) or pedi.get(link) or BIRTH
@@ -1350,11 +1365,15 @@ def _family(record: Any, key: str, ctx: _Ctx) -> Family:
     facts, sensitive = _record_facts(record, ctx)
     children: list[str] = []
     child_relations: dict[str, ChildRelation] = {}
-    for s in record.sub_records:
-        if s.tag != "CHIL" or not (cid := _ref(s.value, ctx.person_map, ctx)):
+    # Дитина з `INDI.FAMC` нерідного типу без `CHIL` — так, ніби `CHIL` стояв
+    # у кінці: інакше тип губився б, а `check` бачив би однобічне посилання.
+    xrefs = [str(s.value) for s in record.sub_records
+             if s.tag == "CHIL" and isinstance(s.value, str)]
+    for xref in [*xrefs, *ctx.famc_only.get(key, [])]:
+        if not (cid := _ref(xref, ctx.person_map, ctx)) or cid in children:
             continue
         children.append(cid)
-        link = (str(s.value), key)
+        link = (xref, key)
         rel = ctx.links.get(link, BIRTH)
         if link in ctx.other_links and not is_nonbirth(rel):
             # Друга батьківська родина без типу у файлі: рідною її не назвати —

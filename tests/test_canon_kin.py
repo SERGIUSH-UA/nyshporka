@@ -240,8 +240,6 @@ def test_myheritage_sample_keeps_the_birth_family_primary(gspace: Path) -> None:
         family_id(1), [family_id(3)])
 
 
-@pytest.mark.xfail(strict=True, reason="MyHeritage пише `PEDI` лише під `INDI.FAMC` і не ставить "
-                   "`CHIL` у родину усиновлювачів: тип зв'язку губиться, check дає one_sided")
 def test_myheritage_sample_keeps_adoption_from_pedi_without_chil(gspace: Path) -> None:
     _import_sample(gspace, "myheritage-adopted.ged")
     adoptive = _family(gspace, 3)
