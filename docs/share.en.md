@@ -163,7 +163,7 @@ a minute or two instead of a separate `pack --dry-run` for each. This is how a b
 checked before sharing.
 
 Other batch flags: `--private-ok` also shares a file marked `private` in the
-passport (without it such a file does not leave the machine), `--stub-title-ok "чому"` —
+passport (without it such a file does not leave the machine; it applies only to files you name — the `--ready` selection never takes private ones), `--stub-title-ok "чому"` —
 a file with a placeholder title, `--replace-own --why "чому"` — the re-read text replaces
 your current contribution to the same file instead of sitting next to it.
 

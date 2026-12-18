@@ -67,6 +67,10 @@ PROBNO = "probno"
 #: Попередження проби, з якими справжнє пакування відмовить (кадрів не названо тощо).
 PACK_REFUSAL = "pack_refusal"
 
+#: `refusal` рядка: справа позначена private, рішення автора не було. У
+#: підсумку — `private_skipped`, а не `pack_failed`.
+PRIVATE = "private"
+
 #: На якому кроці зупинилась справа.
 PACK = "pack"
 PUBLISH = "publish"
@@ -223,6 +227,9 @@ def odna(item: Item, notes: bool = False) -> Row:
         row["warnings"] += [w.as_dict() for w in spakovano.warnings]
         if not spakovano.ok:
             row["error"] = spakovano.error
+            if (spakovano.data or {}).get("refusal") == PRIVATE:
+                # Не збій пакування, а рішення автора, якого немає (відгук 49).
+                row["refusal"] = PRIVATE
             return row
         d = spakovano.data or {}
         if item.get(DRY):
@@ -524,7 +531,9 @@ def pidsumok(rows: list[Row]) -> dict[str, int]:
         "geometry_attached": sum(1 for r in ok if r.get("geometry_attached")),
         "vzhe_ye": sum(1 for r in ok if r.get("outcome") == VZHE_Ye
                        and not r.get("geometry_attached")),
-        "pack_failed": sum(1 for r in rows if not r.get("ok") and r.get("stage") == PACK),
+        "pack_failed": sum(1 for r in rows if not r.get("ok") and r.get("stage") == PACK
+                           and r.get("refusal") != PRIVATE),
+        "private_skipped": sum(1 for r in rows if r.get("refusal") == PRIVATE),
         "publish_failed": sum(1 for r in rows if not r.get("ok") and r.get("stage") == PUBLISH),
         "worker_failed": sum(1 for r in rows if r.get("stage") == WORKER),
         "pool_broken": sum(1 for r in rows if r.get("pool_broken")),

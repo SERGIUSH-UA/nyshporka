@@ -165,6 +165,71 @@ def test_push_checks_the_whole_list_and_skips_private_from_ready(
     assert OS._private_in([{"case": KEY, "private_ok": True}]) == []
 
 
+def _pachka(monkeypatch: pytest.MonkeyPatch, nepodileni: list[dict[str, object]]
+            ) -> list[list[dict[str, object]]]:
+    from nyshporka.share import batch as B
+    from nyshporka.share import suggest as SG
+    from nyshporka.share import upload as U
+
+    monkeypatch.setattr(SG, "nepodileni", lambda: nepodileni)
+    monkeypatch.setattr(U, "token", lambda: "t")
+    sent: list[list[dict[str, object]]] = []
+
+    def viddaty(cherha: list[dict[str, object]], **_k: object) -> dict[str, object]:
+        sent.append(cherha)
+        return {"summary": {"notes_failed": 0}, "rows": [], "failed": [], "jobs": 1,
+                "total": len(cherha)}
+
+    monkeypatch.setattr(B, "viddaty", viddaty)
+    return sent
+
+
+def test_ready_counts_private_apart_and_never_takes_it(
+        marked: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Відгук 49: приватні в `--ready` — окреме число, а не `pack_failed`."""
+    from nyshporka.share import suggest as SG
+
+    sent = _pachka(monkeypatch, [{"case_key": KEY, "status": SG.PRYVATNA},
+                                 {"case_key": "A/1/1", "status": SG.GOTOVA}])
+    for dry in (True, False):
+        env = O.call("share.push", {"ready": True, "dry_run": dry})
+        assert env.ok, env.error
+        assert [it["case"] for it in sent[-1]] == ["A/1/1"]
+        assert env.data["private_cases"] == [KEY]
+        assert env.data["summary"]["private_skipped"] == 1
+        assert any(w.code == "private_skipped" for w in env.warnings)
+    env = O.call("share.suggest", {"ready": True})
+    assert env.ok and env.data["private"] == 1 and env.data["count"] == 1
+
+
+def test_private_ok_covers_named_cases_only(marked: Path,
+                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔒 Один `--private-ok` не відкриває приватне, що Нишпорка відібрала сама."""
+    from nyshporka.share import suggest as SG
+
+    stale = [{"case_key": KEY, "status": SG.GOTOVA}]   # статус ще не переписано
+    sent = _pachka(monkeypatch, stale)
+    env = O.call("share.push", {"ready": True, "private_ok": True})
+    assert env.ok, env.error
+    assert sent == [[]] and any(w.code == "private" for w in env.warnings)
+    env = O.call("share.push", {"cases": [KEY], "ready": True, "private_ok": True})
+    assert env.ok, env.error
+    assert [(it["case"], it["private_ok"]) for it in sent[-1]] == [(KEY, True)]
+
+
+def test_dry_run_marks_private_refusal_apart(marked: Path,
+                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    from nyshporka.share import batch as B
+    from nyshporka.share import publish as PUB
+
+    run = make_run(W.workspace().htr_reports, "dahmo-315-1-8433", case_key=KEY)
+    monkeypatch.setattr(PUB, "resolve_runs", lambda scope, skip=(): ([run], {"key": KEY}))
+    row = B.odna({"case": KEY, B.DRY: True})
+    assert not row["ok"] and row["refusal"] == B.PRIVATE
+    s = B.pidsumok([row])
+    assert s["private_skipped"] == 1 and s["pack_failed"] == 0
+
+
 def test_autoshare_skips_with_a_warning(marked: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from nyshporka.share import profile as P
 

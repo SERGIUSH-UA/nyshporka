@@ -1425,6 +1425,7 @@ export default {
     'give.st.noframes': 'bez klatek',
     'give.st.notitle': 'bez tytułu',
     'give.st.multi': 'zbiorcza',
+    'give.st.private': 'prywatna',
     'give.go': 'Oddaj: {n}',
     'give.go.why': 'spakować i wysłać jednym ruchem, w Zadaniach',
     'give.none': 'Nie ma przeczytanych spraw, których jeszcze nie oddano.',

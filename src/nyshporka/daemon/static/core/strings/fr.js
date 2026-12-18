@@ -1425,6 +1425,7 @@ export default {
     'give.st.noframes': 'sans images',
     'give.st.notitle': 'sans titre',
     'give.st.multi': 'composite',
+    'give.st.private': 'privé',
     'give.go': 'Donner : {n}',
     'give.go.why': 'emballer et envoyer d’un coup, dans Tâches',
     'give.none': 'Aucun dossier lu qui ne soit pas encore donné.',

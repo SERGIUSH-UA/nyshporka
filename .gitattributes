@@ -10,3 +10,6 @@ docker/*.sh text eol=lf
 
 # Хуки виконує sh: CRLF дав би «: not found».
 .githooks/* text eol=lf
+
+# Зразки експортів GEDCOM — побайтово: BOM і CRLF MyHeritage теж частина зразка.
+tests/fixtures/gedcom/** -text

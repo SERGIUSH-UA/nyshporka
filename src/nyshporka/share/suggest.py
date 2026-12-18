@@ -87,7 +87,12 @@ ZBIRNA = "збірна"
 #: Прочитана, але назва картки — заглушка: пакування відмовить без назви з
 #: титулки (`share card --title`) чи рішення автора (`--stub-title-ok`).
 BEZ_NAZVY = "без назви"
-STATUSY = (GOTOVA, BEZ_RAMOK, BEZ_NAZVY, NEPOVNA, BEZ_KADRIV, ZBIRNA)
+#: Паспорт позначає справу `private`: з машини вона йде лише рішенням автора
+#: (`--private-ok` на названу справу), тож готовою її не рахує жоден перелік
+#: (відгук 49, 16.12.2026: `suggest --ready` подавав приватні готовими, а проба
+#: `push --ready` мішала їх зі справжніми збоями пакування).
+PRYVATNA = "приватна"
+STATUSY = (GOTOVA, BEZ_RAMOK, BEZ_NAZVY, NEPOVNA, BEZ_KADRIV, ZBIRNA, PRYVATNA)
 #: Що можна віддати без `--partial` і без ручної роботи.
 READY_STATUSES = (GOTOVA, BEZ_RAMOK)
 
@@ -363,6 +368,7 @@ def _nepodileni_now() -> list[dict[str, Any]]:
     для решти, інакше вже спаковане поза ним знову лізло б у перелік.
     """
     from nyshporka import htr_store as S
+    from nyshporka.cases import privacy
 
     vzhe = vidmovleni()
     from nyshporka.setup import sample as zrazok
@@ -471,6 +477,12 @@ def _nepodileni_now() -> list[dict[str, Any]]:
             out[-1]["status"] = ZBIRNA
             out[-1]["span"] = zbirna.as_json()
             out[-1]["span_why"] = zbirna.why
+        pasport = privacy.is_private(key)
+        if pasport is not None:
+            # Сильніше за решту статусів: «неповна» чи «без назви» виправляє
+            # картка, а приватну — лише рішення автора.
+            out[-1]["status"] = PRYVATNA
+            out[-1]["private"] = str(pasport)
     out.sort(key=lambda r: str(r["updated"]), reverse=True)
     out.sort(key=lambda r: STATUSY.index(r["status"]))
     return out

@@ -202,6 +202,55 @@ def test_the_imported_canon_checks_clean_of_one_sided_and_stepmother_age(gspace:
     assert ("kin_fact", person_id(7)) not in codes, "усиновлення з фактом — тихо"
 
 
+#: Знеособлені зразки справжніх експортів: теги й їхній порядок — як у файлах
+#: Ancestry і MyHeritage, імена, дати, місця й ID вигадані. MyHeritage — з BOM і
+#: CRLF, як сам експорт (`.gitattributes`: `-text`).
+SAMPLES = Path(__file__).parent / "fixtures" / "gedcom"
+
+
+def _import_sample(root: Path, name: str):  # type: ignore[no-untyped-def]
+    from nyshporka.canon import gedcom as G
+
+    return G.import_file(root, SAMPLES / name, G.Options())
+
+
+def test_ancestry_sample_writes_only_the_nonbirth_side_under_chil(gspace: Path) -> None:
+    # Ancestry пише `_FREL`/`_MREL` малими, лише під `FAM.CHIL` і лише нерідний
+    # бік: `_MREL step` без `_FREL`. Родина батька з мачухою у FAMC перша.
+    rep = _import_sample(gspace, "ancestry-step-guardian.ged")
+    ward = _person(gspace, 3)
+    assert (ward.parent_family, ward.other_parent_families) == (family_id(1), [family_id(2)])
+    assert _family(gspace, 2).child_relations == {
+        person_id(3): ChildRelation(father="guardian", mother="guardian")}
+    son = _person(gspace, 10)
+    assert (son.parent_family, son.other_parent_families) == (family_id(4), [family_id(5)])
+    assert _family(gspace, 5).child_relations == {
+        person_id(10): ChildRelation(father="birth", mother="step")}, "без `_FREL` батько рідний"
+    assert rep.child_relations == {"батько: guardian": 1, "мати: guardian": 1, "мати: step": 1}
+    assert not rep.relation_values_unknown and not rep.nonbirth_primary
+    report = C.check(gspace)
+    assert report.ok, [i.text for i in report.issues if i.severity == "ERROR"]
+    assert "one_sided" not in {i.code for i in report.issues}
+
+
+def test_myheritage_sample_keeps_the_birth_family_primary(gspace: Path) -> None:
+    _import_sample(gspace, "myheritage-adopted.ged")
+    adoptee = _person(gspace, 1)
+    assert (adoptee.parent_family, adoptee.other_parent_families) == (
+        family_id(1), [family_id(3)])
+
+
+@pytest.mark.xfail(strict=True, reason="MyHeritage пише `PEDI` лише під `INDI.FAMC` і не ставить "
+                   "`CHIL` у родину усиновлювачів: тип зв'язку губиться, check дає one_sided")
+def test_myheritage_sample_keeps_adoption_from_pedi_without_chil(gspace: Path) -> None:
+    _import_sample(gspace, "myheritage-adopted.ged")
+    adoptive = _family(gspace, 3)
+    assert person_id(1) in adoptive.children
+    assert adoptive.child_relations == {
+        person_id(1): ChildRelation(father="adopted", mother="adopted")}
+    assert "one_sided" not in {i.code for i in C.check(gspace).issues}
+
+
 def _p(pid: str, sex: str = "M", pf: str | None = None, other: list[str] | None = None,
        born: int | None = None) -> Person:
     from nyshporka.models import Fact, GedDate
