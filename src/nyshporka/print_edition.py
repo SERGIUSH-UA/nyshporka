@@ -536,6 +536,56 @@ def adopt(code: str, *, title: str = "", city: str = "",
                    skipped=skipped)
 
 
+def adopt_book(code: str, *, year: int, run_dir: Path, frames_dir: Path,
+               title: str = "", city: str = "") -> Adopted:
+    """Записати РАЗОВУ книгу з уже прочитаного прогону — без нового читання.
+
+    Звичайно книгу записує `cloud go --print --book`, тобто нове читання в
+    хмарі. Коли книгу вже прочитано звичайним `nysh read`, повторювати HTR
+    нема чого (відгук порталу №48): текст прогону копіюється туди, куди його
+    поклав би хмарний захід (`derived/print/issues/<код>_<рік>`), з ключем
+    `VYD/<код>/<рік>` у меті, а книга лягає в запис видання. Сам прогін не
+    чіпається; далі — `nysh print assemble`.
+    """
+    code = code.upper()
+    if not vydannia.is_code(code):
+        raise ValueError(f"код видання «{code}» — лише латинка, цифри й `_`, від двох знаків")
+    if not 1450 <= int(year) <= 2100:
+        raise ValueError(f"рік видання книги — від 1450 до 2100, а не {year}")
+    run_dir, frames_dir = Path(run_dir).resolve(), Path(frames_dir).resolve()
+    if not frames_dir.is_dir() or not VI.frames_of(frames_dir):
+        raise ValueError(f"у «{frames_dir}» немає кадрів книги (jpg/png у самій теці)")
+    meta = _read_json(run_dir / "_htr_meta.json")
+    if not meta:
+        raise ValueError(f"«{run_dir}» — не прогін: немає `_htr_meta.json`")
+    iss = VI.book_issue(frames_dir, int(year))
+    stems = [p.stem for p in iss.pages]
+    have = [s for s in stems if (run_dir / f"{s}.txt").is_file()]
+    if not have:
+        raise ValueError(f"у прогоні «{run_dir.name}» немає тексту жодного кадру з "
+                         f"«{frames_dir.name}» (`<кадр>.txt`) — це прогін іншої теки?")
+    name = issue_run_name(code, iss)
+    dest = _issues_root() / name
+    if dest.exists():
+        if _norm(dest) != _norm(run_dir):
+            raise ValueError(f"текст книги «{name}» уже лежить у {dest}; "
+                             "приберіть його або дайте інший код")
+    else:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(dest.name + ".tmp")
+        if tmp.exists():
+            shutil.rmtree(tmp)
+        shutil.copytree(run_dir, tmp)
+        meta["case_key"] = vydannia.key(code, int(year))
+        (tmp / "_htr_meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1),
+                                            encoding="utf-8")
+        os.replace(tmp, dest)
+    path = record(code, title=title or frames_dir.name, city=city,
+                  issues=[(name, frames_dir, dest)], book=int(year))
+    return Adopted(path=path, issues=1, years=[int(year)],
+                   skipped=[s for s in stems if s not in set(have)])
+
+
 def _issues_root() -> Path:
     from nyshporka.cloud import printed
 

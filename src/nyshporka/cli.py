@@ -2252,22 +2252,33 @@ def print_adopt_cmd(
     city: str = typer.Option("", "--city", help="місто видання"),
     issues_root: str = typer.Option("", "--from", help="тека з теками номерів; "
                                                        "типово derived/print/issues"),
+    book: int = typer.Option(0, "--book", help="рік видання РАЗОВОЇ книги, уже прочитаної "
+                                               "`nysh read` (разом з --run і --frames)"),
+    run: str = typer.Option("", "--run", help="з --book: прогін книги (ім'я в reports/htr "
+                                              "або шлях)"),
+    frames: str = typer.Option("", "--frames", help="з --book: тека кадрів книги"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
     """Записати видання з уже прочитаних номерів, коли кадрів на цій машині немає.
 
+    З `--book` — разову книгу з уже прочитаного прогону, без нового читання.
     Далі — `nysh print assemble`. Наскрізних номерів в іменах прогонів немає,
     тож пропуски номерів не рахуються.
     """
     from nyshporka import ops as O
 
     env = O.call("print.adopt", {"vydannia": vydannia, "title": title, "city": city,
-                                 "issues_root": issues_root})
+                                 "issues_root": issues_root, "book": book, "run": run,
+                                 "frames": frames})
     if _answer(env, as_json):
         return
     d = env.data
-    console.print(f"✅ {vydannia.upper()}: {d['issues']} номерів, роки "
-                  f"{', '.join(map(str, d['years'])) or '—'} → {d['record']}")
+    if book:
+        console.print(f"✅ {d['key']}: книга записана → {d['record']}; "
+                      "далі `nysh print assemble`")
+    else:
+        console.print(f"✅ {vydannia.upper()}: {d['issues']} номерів, роки "
+                      f"{', '.join(map(str, d['years'])) or '—'} → {d['record']}")
     _notes(env)
 
 

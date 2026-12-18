@@ -49,6 +49,10 @@ class PrintAdoptArgs(BaseModel):
     city: str = Field(default="", description="місто видання")
     issues_root: str = Field(default="", description="де лежать теки номерів; "
                                                      "порожньо — derived/print/issues")
+    book: int = Field(default=0, description="рік видання РАЗОВОЇ книги: записати її "
+                                             "з уже прочитаного прогону (--run, --frames)")
+    run: str = Field(default="", description="з --book: тека прогону книги (reports/htr/…)")
+    frames: str = Field(default="", description="з --book: тека кадрів книги")
 
 
 @op("print.adopt", summary="Записати видання з уже прочитаних номерів (кадри деінде)",
@@ -67,6 +71,8 @@ def print_adopt(a: PrintAdoptArgs) -> Envelope:
 
     from nyshporka import print_edition as PE
 
+    if a.book or a.run or a.frames:
+        return _adopt_book(a)
     try:
         got = PE.adopt(a.vydannia, title=a.title, city=a.city,
                        issues_root=Path(a.issues_root) if a.issues_root else None)
@@ -83,6 +89,38 @@ def print_adopt(a: PrintAdoptArgs) -> Envelope:
     if got.skipped:
         env.warn("skipped", f"не розібрано як номер видання: {len(got.skipped)} тек, "
                             f"напр. {got.skipped[0]}")
+    return env
+
+
+def _adopt_book(a: PrintAdoptArgs) -> Envelope:
+    """Разова книга з уже прочитаного прогону (відгук порталу №48)."""
+    from pathlib import Path
+
+    from nyshporka import print_edition as PE
+    from nyshporka.core.workspace import workspace
+
+    if not (a.book and a.run and a.frames):
+        return fail("разова книга — разом `--book <рік>`, `--run <прогін>` і "
+                    "`--frames <тека кадрів>`")
+    if a.issues_root:
+        return fail("`--from` — для номерів газети; книга бере `--run` і `--frames`")
+    run = Path(a.run).expanduser()
+    if not run.is_dir() and not run.is_absolute():
+        run = workspace().htr_reports / a.run
+    try:
+        got = PE.adopt_book(a.vydannia, year=a.book, run_dir=run,
+                            frames_dir=Path(a.frames).expanduser(),
+                            title=a.title, city=a.city)
+    except ValueError as exc:
+        return fail(str(exc))
+    env = ok({"record": str(got.path), "issues": got.issues, "years": got.years,
+              "key": f"VYD/{a.vydannia.upper()}/{a.book}", "no_text": got.skipped[:50]})
+    if got.skipped:
+        env.warn("no_text", f"кадрів без тексту в прогоні: {len(got.skipped)}, напр. "
+                            f"{got.skipped[0]} — рік збереться неповним і не спакується")
+    env.warn("run_kept", f"прогін «{run.name}» лишився як був: після `nysh print assemble` "
+                         "той самий текст буде ще й у році видання; зайвий прогін "
+                         "приберіть, тоді `nysh text index --prune`")
     return env
 
 

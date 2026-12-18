@@ -338,3 +338,90 @@ def test_a_year_left_only_in_old_is_recovered_not_deleted(ws: Any) -> None:
     (y,) = PE.assemble("KOLSELO_PYR")
     assert y.kept == 5
     assert (run / "0005.txt").read_text(encoding="utf-8") == "з пулу 5\n"
+
+
+# ── разова книга з уже прочитаного прогону (відгук порталу №48) ──────────────
+def _read_book(ws: Any, tmp_path: Path, pages: int = 3, read: int | None = None
+               ) -> tuple[Path, Path]:
+    """Тека кадрів книги й прогін `nysh read` над нею у reports/htr."""
+    from PIL import Image
+
+    frames = tmp_path / "Списокъ землевладѣльцевъ 1899"
+    frames.mkdir()
+    for k in range(1, pages + 1):
+        Image.new("L", (20, 30), 200).save(frames / f"{k:04d}.jpg", "JPEG")
+    run = ws.htr_reports / "spysok_1899"
+    run.mkdir(parents=True)
+    for k in range(1, (pages if read is None else read) + 1):
+        (run / f"{k:04d}.txt").write_text(f"сторінка {k}\n", encoding="utf-8")
+    (run / "_htr_meta.json").write_text(json.dumps({
+        "model": "pysar_cyr_v32.pt", "case_dir": str(frames), "pages": {}}),
+        encoding="utf-8")
+    return frames, run
+
+
+def test_a_book_read_locally_assembles_into_its_year_without_a_new_reading(
+        ws: Any, tmp_path: Path) -> None:
+    from nyshporka import print_edition as PE
+
+    frames, run = _read_book(ws, tmp_path)
+    got = PE.adopt_book("ZEML_ELIS", year=1899, run_dir=run, frames_dir=frames,
+                        title="Списокъ землевладѣльцевъ", city="Єлисаветград")
+    assert (got.issues, got.years, got.skipped) == (1, [1899], [])
+    rec = PE.load_record("ZEML_ELIS")
+    assert rec["kind"] == "book"
+    (row,) = rec["issues"].values()
+    copy = Path(row["out_dir"])
+    assert copy != run and copy.name == "zeml_elis_1899"
+    meta = json.loads((copy / "_htr_meta.json").read_text(encoding="utf-8"))
+    assert meta["case_key"] == "VYD/ZEML_ELIS/1899"
+    assert "case_key" not in json.loads((run / "_htr_meta.json").read_text(encoding="utf-8"))
+
+    (y,) = PE.assemble("ZEML_ELIS")
+    assert y.complete and (y.pages, y.read) == (3, 3)
+    assert (y.run_dir / "0003.txt").read_text(encoding="utf-8") == "сторінка 3\n"
+
+
+def test_a_book_with_unread_frames_names_them_and_stays_incomplete(
+        ws: Any, tmp_path: Path) -> None:
+    from nyshporka import print_edition as PE
+
+    frames, run = _read_book(ws, tmp_path, pages=3, read=2)
+    got = PE.adopt_book("ZEML_ELIS", year=1899, run_dir=run, frames_dir=frames)
+    assert got.skipped == ["0003"]
+    (y,) = PE.assemble("ZEML_ELIS")
+    assert not y.complete
+
+
+def test_a_run_of_another_folder_is_refused(ws: Any, tmp_path: Path) -> None:
+    from nyshporka import print_edition as PE
+
+    frames, run = _read_book(ws, tmp_path)
+    for t in run.glob("*.txt"):
+        t.rename(t.with_name("x" + t.name))
+    with pytest.raises(ValueError, match="іншої теки"):
+        PE.adopt_book("ZEML_ELIS", year=1899, run_dir=run, frames_dir=frames)
+
+
+def test_a_book_code_with_newspaper_issues_is_refused(ws: Any, tmp_path: Path) -> None:
+    from nyshporka import print_edition as PE
+    from nyshporka.cloud import printed as PR
+
+    _read_issue(PR.out_root(), "kolselo_pyr_1936-01-06_3", 2)
+    PE.adopt("KOLSELO_PYR")
+    frames, run = _read_book(ws, tmp_path)
+    with pytest.raises(ValueError, match="номери періодичного"):
+        PE.adopt_book("KOLSELO_PYR", year=1899, run_dir=run, frames_dir=frames)
+
+
+def test_print_adopt_op_takes_a_book_by_run_name(ws: Any, tmp_path: Path) -> None:
+    from nyshporka import ops as O
+
+    frames, run = _read_book(ws, tmp_path)
+    env = O.call("print.adopt", {"vydannia": "ZEML_ELIS", "book": 1899, "run": run.name,
+                                 "frames": str(frames)})
+    assert env.ok, env.error
+    assert env.data["key"] == "VYD/ZEML_ELIS/1899"
+    assert any(w.code == "run_kept" for w in env.warnings)
+    env = O.call("print.adopt", {"vydannia": "ZEML_ELIS", "book": 1899})
+    assert not env.ok and "--run" in env.error
