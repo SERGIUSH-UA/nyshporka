@@ -90,6 +90,9 @@ def test_macos_probe_parses_cores_and_ram_without_cgroup_or_gpu() -> None:
     assert plan.shards > 0
 
 
+# Проба йде на машину заходу (Linux чи macOS). На Windows `sh` з Git Bash не
+# бачить заглушок у PATH, складеному через `:`, і бере справжній `nproc`.
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX-оболонка з PATH через «:»")
 def test_probe_script_falls_back_to_sysctl_when_nproc_missing(tmp_path: Path) -> None:
     """Коли `nproc` відсутній (macOS), проба бере ядра через `sysctl -n hw.ncpu`."""
     fake_bin = tmp_path / "bin"
