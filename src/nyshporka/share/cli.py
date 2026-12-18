@@ -565,7 +565,7 @@ def suggest_cmd(
     """Що прочитано, але ще не віддано.
 
     Без аргументів — перелік зі статусами: готова, у пулі без рамок,
-    без назви, неповна, без кадрів, збірна. Що вже віддано, вирішує зріз пулу
+    без назви, неповна, без кадрів, збірна, приватна. Що вже віддано, вирішує зріз пулу
     (`nysh share sync`); без зрізу — журнал пакувань. `--all` пакує все;
     далі кожен пакет віддається командою `publish`.
     """
@@ -584,7 +584,8 @@ def suggest_cmd(
         return
     total = d.get("total", len(rows))
     if not rows and ready and total:
-        console.print(f"готових до віддачі немає · неподіленого {total} "
+        pryv = f" · приватних пропущено {d['private']}" if d.get("private") else ""
+        console.print(f"готових до віддачі немає · неподіленого {total}{pryv} "
                       "([dim]nysh share suggest[/dim] — усі зі статусами)")
         _notes(env)
         return
@@ -602,6 +603,9 @@ def suggest_cmd(
     skilky = (f"[bold]{len(rows)}[/bold] готових до віддачі з {total} неподіленого"
               if ready else f"[bold]{len(rows)}[/bold] прочитаних справ ще не в Супрязі")
     console.print(f"{skilky} · {pidsumok}")
+    if ready and d.get("private"):
+        console.print(f"[dim]приватних пропущено: {d['private']} (готовими не рахуються; "
+                      "віддати названу: nysh share push <справа> --private-ok)[/dim]")
     console.print("[dim]" + (f"звірено зі зрізом пулу від {_e(zriz)}" if zriz else
                              "зрізу пулу немає — звірено лише з журналом пакувань; "
                              "точніше: nysh share sync") + "[/dim]\n")
@@ -726,7 +730,8 @@ def push_cmd(
                               help="на стелі пулу чекати, скільки просить пул (до доби), "
                                    "і віддавати далі — для заливки сотень справ без нагляду"),
     private_ok: bool = typer.Option(False, "--private-ok",
-                                    help=_PRIVATE_OK_HELP + "; на всю пачку"),
+                                    help=_PRIVATE_OK_HELP + "; лише на названі справи "
+                                         "(не на відібране --ready)"),
     stub_title_ok: str = typer.Option("", "--stub-title-ok",
                                       help=_STUB_TITLE_OK_HELP + "; на всю пачку"),
     replace_own: bool = typer.Option(

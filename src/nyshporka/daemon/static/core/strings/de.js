@@ -1425,6 +1425,7 @@ export default {
     'give.st.noframes': 'ohne Bilder',
     'give.st.notitle': 'ohne Titel',
     'give.st.multi': 'Sammelband',
+    'give.st.private': 'privat',
     'give.go': 'Geben: {n}',
     'give.go.why': 'packen und hochladen in einem Zug, unter Aufträge',
     'give.none': 'Es gibt keine gelesenen Akten, die noch nicht abgegeben sind.',

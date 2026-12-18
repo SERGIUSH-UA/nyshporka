@@ -181,7 +181,7 @@ dossiers en une minute ou deux, au lieu d'un `pack --dry-run` séparé pour chac
 C'est ainsi qu'on vérifie un lot avant de le verser.
 
 Autres options du lot : `--private-ok` verse aussi un dossier marqué `private`
-dans le passeport (sans elle, un tel dossier ne quitte pas la machine),
+dans le passeport (sans elle, un tel dossier ne quitte pas la machine ; elle ne vaut que pour les dossiers nommés — la sélection `--ready` ne prend pas les dossiers privés),
 `--stub-title-ok "pourquoi"` — un dossier au titre de substitution,
 `--replace-own --why "pourquoi"` — ce qui a été relu remplace votre contribution
 en vigueur sur le même dossier, au lieu de se placer à côté.

@@ -184,7 +184,7 @@ Prozess: zwanzig Akten in ein bis zwei Minuten statt eines einzelnen
 
 Weitere Optionen des Stapels: `--private-ok` teilt auch eine Akte mit dem
 Vermerk `private` im Pass (ohne sie verlässt eine solche Akte den Rechner
-nicht), `--stub-title-ok "чому"` — eine Akte mit Platzhaltertitel,
+nicht; gilt nur für genannte Akten — die Auswahl von `--ready` nimmt keine privaten), `--stub-title-ok "чому"` — eine Akte mit Platzhaltertitel,
 `--replace-own --why "чому"` — das neu Gelesene ersetzt Ihren geltenden
 Beitrag zur selben Akte, statt daneben zu stehen.
 

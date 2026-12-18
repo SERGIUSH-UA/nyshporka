@@ -1361,6 +1361,7 @@ export default {
     'give.st.noframes': 'без кадрів',
     'give.st.notitle': 'без назви',
     'give.st.multi': 'збірна',
+    'give.st.private': 'приватна',
     'give.go': 'Віддати: {n}',
     'give.go.why': 'спакувати й залити одним заходом, у Роботах',
     'give.none': 'Прочитаних справ, яких ще не віддано, немає.',

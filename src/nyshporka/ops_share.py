@@ -681,6 +681,7 @@ def share_suggest(a: ShareSuggestArgs) -> Envelope:
     # описувати той самий набір, інакше агент бере «без кадрів» за готову.
     rows = [r for r in vsi if r.get("status") in S.READY_STATUSES] if a.ready else vsi
     data: dict[str, Any] = {"rows": rows, "count": len(rows), "total": len(vsi),
+                            "private": sum(1 for r in vsi if r.get("status") == S.PRYVATNA),
                             "summary": S.pidsumok(rows),
                             "pool_snapshot": str((zriz or {}).get("taken_at") or ""),
                             "refreshing": late}
@@ -689,6 +690,14 @@ def share_suggest(a: ShareSuggestArgs) -> Envelope:
         return env
 
     cherha = [r for r in rows if not a.take or a.take in (r["case_key"], r["shifra"])]
+    if a.all and not a.take:
+        # `--all` — вибір Нишпорки, як і `--ready`: приватне без рішення автора не пакується.
+        pryvatni = [r for r in cherha if r.get("status") == S.PRYVATNA]
+        cherha = [r for r in cherha if r.get("status") != S.PRYVATNA]
+        if pryvatni:
+            env.warn("private_skipped", f"приватних пропущено: {len(pryvatni)} — "
+                                        f"спакувати рішенням автора: nysh share pack "
+                                        f"<справа> --private-ok")
     if a.take and not cherha:
         return fail(f"у переліку неподіленого немає «{a.take}»")
     if not (a.take or a.all):
@@ -965,6 +974,28 @@ def _private_in(items: list[dict[str, Any]]) -> list[str]:
     return out
 
 
+def _z_pryvatnymy(env: Envelope, pryvatni: list[str]) -> Envelope:
+    """Відповідь пачки з лічильником приватних, яких `--ready` не взяв.
+
+    🔒 Окремо від `pack_failed`: «не віддано, бо приватна» — не збій, а
+    відсутнє рішення автора, і людина мусить бачити це одним числом.
+    """
+    d = env.data if isinstance(env.data, dict) else {}
+    # Одне число на «приватне не віддано»: і те, що `--ready` не взяв, і те,
+    # на чому відмовило пакування названої справи (`batch.PRIVATE`).
+    d["private_cases"] = list(pryvatni)
+    summary = d.setdefault("summary", {})
+    summary["private_skipped"] = int(summary.get("private_skipped") or 0) + len(pryvatni)
+    env.data = d
+    if pryvatni:
+        env.warn("private_skipped",
+                 f"приватних пропущено: {len(pryvatni)} "
+                 f"({', '.join(pryvatni[:10])}{' …' if len(pryvatni) > 10 else ''}) — "
+                 f"віддати рішенням автора лише названу справу: "
+                 f"nysh share push <справа> --private-ok")
+    return env
+
+
 @op("share.push", summary="Віддати пачку справ: спакувати й залити кілька одночасно",
     args=SharePushArgs, mutates=True, section=SECTION, private=True,
     next_hints=(("share.sync", "звірити з пулом, що справді там"),),
@@ -1021,13 +1052,19 @@ def _push(a: SharePushArgs, *, say: Any) -> Envelope:
     except ArgError as exc:
         return fail(str(exc))
     ready: set[str] = set()
+    # Приватні серед прочитаного: у готові їх не бере жоден перелік, тож
+    # `--ready` їх лише лічить, окремо від збоїв пакування (відгук 49).
+    pryvatni: list[str] = []
+    nazvani = {str(it.get("case") or "").strip() for it in items}
     if a.ready:
-        ready = {str(r["case_key"]) for r in S.nepodileni()
-                 if r.get("status") in S.READY_STATUSES}
-        items += [{"case": c} for c in sorted(ready)]
+        vsi = S.nepodileni()
+        ready = {str(r["case_key"]) for r in vsi if r.get("status") in S.READY_STATUSES}
+        pryvatni = sorted(str(r["case_key"]) for r in vsi if r.get("status") == S.PRYVATNA
+                          and str(r["case_key"]) not in nazvani)
+        items += [{"case": c} for c in sorted(ready - nazvani)]
     if not items:
         if a.ready and not (a.cases or a.from_file):
-            return ok(B.viddaty([], jobs=1))
+            return _z_pryvatnymy(ok(B.viddaty([], jobs=1)), pryvatni)
         return fail("назвіть справи, --ready (усе готове) або --from <файл переліку>")
 
     prof = P.load()
@@ -1060,7 +1097,11 @@ def _push(a: SharePushArgs, *, say: Any) -> Envelope:
         seen.add(key)
         if a.stub_title_ok.strip() and not str(item.get("stub_title_ok") or "").strip():
             item = {**item, "stub_title_ok": a.stub_title_ok.strip()}
-        cherha.append({**item, "private_ok": bool(item.get("private_ok") or a.private_ok),
+        # 🔒 `--private-ok` — рішення про справи, які людина НАЗВАЛА. Відібране
+        # `--ready` вибрала Нишпорка, і прапорець на нього не поширюється: інакше
+        # один прапорець відкривав би всі приватні справи, що випадково готові.
+        dozvil = a.private_ok and key in nazvani
+        cherha.append({**item, "private_ok": bool(item.get("private_ok") or dozvil),
                        **({B.REPLACE_WHY: a.why.strip()} if a.replace_own else {}),
                        **({B.DRY: True} if a.dry_run else {})})
 
@@ -1072,11 +1113,12 @@ def _push(a: SharePushArgs, *, say: Any) -> Envelope:
         # такий виклик наново обходить корінь прогонів і збирає довідник карти
         # (~40 с на справу при ~1 с самого пакування, замір 08.12.2026). Воркер
         # пачки робить це раз. Проба нічого не віддає, тож приватне лише називається.
-        env = ok(B.viddaty(cherha, jobs=a.jobs, notes=False, say=say, slots=a.slots))
+        env = _z_pryvatnymy(ok(B.viddaty(cherha, jobs=a.jobs, notes=False, say=say,
+                                         slots=a.slots)), pryvatni)
         if private:
             env.warn("private", f"з позначкою private: {', '.join(private[:10])}"
                                 f"{' …' if len(private) > 10 else ''} — справжня заливка "
-                                f"без --private-ok їх не візьме")
+                                f"без --private-ok на названу справу їх не візьме")
         return env
     # Готове з `--ready` відібрала Нишпорка, а не людина: приватне з нього
     # випадає з попередженням — так само, як в автовіддачі.
@@ -1088,8 +1130,9 @@ def _push(a: SharePushArgs, *, say: Any) -> Envelope:
         env = fail(f"у пачці справи з позначкою private у паспорті: "
                    f"{', '.join(private[:10])}{' …' if len(private) > 10 else ''}. "
                    f"Без рішення автора вони з машини не йдуть: приберіть їх з "
-                   f"переліку або дайте --private-ok (на всю пачку чи "
-                   f"\"private_ok\": true у рядку файла)")
+                   f"переліку або дайте --private-ok (на справи, названі в команді "
+                   f"чи файлі, — не на відібране --ready; або \"private_ok\": true "
+                   f"у рядку файла)")
         env.data = {"refusal": "private", "cases": private}
         return env
 
@@ -1103,7 +1146,7 @@ def _push(a: SharePushArgs, *, say: Any) -> Envelope:
                                       slots=a.slots)
     else:
         got = B.viddaty(cherha, jobs=a.jobs, notes=a.notes, say=say, slots=a.slots)
-    env = ok(got)
+    env = _z_pryvatnymy(ok(got), pryvatni)
     if skipped:
         env.warn("private", f"пропущено готові справи з позначкою private: "
                             f"{', '.join(skipped[:10])}{' …' if len(skipped) > 10 else ''}"

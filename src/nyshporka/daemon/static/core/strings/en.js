@@ -1425,6 +1425,7 @@ export default {
     'give.st.noframes': 'no frames',
     'give.st.notitle': 'no title',
     'give.st.multi': 'combined',
+    'give.st.private': 'private',
     'give.go': 'Give: {n}',
     'give.go.why': 'pack and upload in one go, in Jobs',
     'give.none': 'There are no read cases that have not been given yet.',

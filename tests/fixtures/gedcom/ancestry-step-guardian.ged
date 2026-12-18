@@ -1,0 +1,217 @@
+0 HEAD
+1 SUBM @SUBM@
+1 SOUR Ancestry.com Family Trees
+2 NAME Ancestry.com Member Trees
+2 VERS 2025.08
+2 _TREE Зразок
+3 RIN 000000000
+3 _ENV prd
+2 CORP Ancestry.com
+1 DATE 4 Dec 2026
+2 TIME 12:00:00
+1 GEDC
+2 VERS 5.5.1
+2 FORM LINEAGE-LINKED
+1 CHAR UTF-8
+0 @I900000000001@ INDI
+1 NAME Остап /Приклад/
+2 GIVN Остап
+2 SURN Приклад
+1 SEX M
+1 FAMS @F1@
+1 BIRT
+2 DATE 2 Feb 1801
+2 PLAC Вигадане, Україна
+1 DEAT
+2 DATE 1850
+2 PLAC Вигадане, Україна
+0 @I900000000002@ INDI
+1 NAME Ярина /Приклад/
+2 GIVN Ярина
+2 SURN Приклад
+1 SEX F
+1 FAMS @F1@
+1 BIRT
+2 DATE 14 Oct 1805
+2 PLAC Вигадане, Україна
+1 DEAT
+2 DATE 1842
+2 PLAC Вигадане, Україна
+0 @I900000000003@ INDI
+1 NAME Устина /Приклад/
+2 GIVN Устина
+2 SURN Приклад
+1 SEX F
+1 FAMC @F1@
+1 FAMC @F2@
+1 FAMS @F3@
+1 BIRT
+2 DATE 21 May 1830
+2 PLAC Вигадане, Україна
+1 DEAT
+2 DATE 1899
+2 PLAC Вигадане, Україна
+0 @I900000000004@ INDI
+1 NAME Явтух /Приклад/
+2 GIVN Явтух
+2 SURN Приклад
+1 SEX M
+1 FAMC @F1@
+1 BIRT
+2 DATE 9 Jan 1828
+2 PLAC Вигадане, Україна
+1 DEAT
+2 DATE 1890
+2 PLAC Вигадане, Україна
+0 @I900000000005@ INDI
+1 NAME Тарас /Опікун/
+2 GIVN Тарас
+2 SURN Опікун
+1 SEX M
+1 FAMS @F2@
+1 BIRT
+2 DATE 1795
+2 PLAC Вигадане, Україна
+1 DEAT
+2 DATE 1860
+2 PLAC Вигадане, Україна
+0 @I900000000006@ INDI
+1 NAME Оксана /Опікун/
+2 GIVN Оксана
+2 SURN Опікун
+1 SEX F
+1 FAMS @F2@
+1 BIRT
+2 DATE 1798
+2 PLAC Вигадане, Україна
+1 DEAT
+2 DATE 1865
+2 PLAC Вигадане, Україна
+0 @I900000000007@ INDI
+1 NAME Богдан /Зразок/
+2 GIVN Богдан
+2 SURN Зразок
+1 SEX M
+1 FAMS @F3@
+1 BIRT
+2 DATE 30 Nov 1826
+2 PLAC Вигадане, Україна
+1 DEAT
+2 DATE 1880
+2 PLAC Вигадане, Україна
+0 @I900000000008@ INDI
+1 NAME Мирон /Зразок/
+2 GIVN Мирон
+2 SURN Зразок
+1 SEX M
+1 FAMC @F3@
+1 FAMS @F4@
+1 FAMS @F5@
+1 BIRT
+2 DATE 6 Aug 1852
+2 PLAC Вигадане, Україна
+1 DEAT
+2 DATE 1920
+2 PLAC Вигадане, Україна
+0 @I900000000009@ INDI
+1 NAME Соломія /Тестова/
+2 GIVN Соломія
+2 SURN Тестова
+1 SEX F
+1 FAMS @F4@
+1 BIRT
+2 DATE 17 Mar 1855
+2 PLAC Вигадане, Україна
+1 DEAT
+2 DATE 1880
+2 PLAC Вигадане, Україна
+0 @I900000000010@ INDI
+1 NAME Северин /Зразок/
+2 GIVN Северин
+2 SURN Зразок
+1 SEX M
+1 FAMC @F5@
+1 FAMC @F4@
+1 BIRT
+2 DATE 12 Apr 1877
+2 PLAC Вигадане, Україна
+1 DEAT
+2 DATE 1950
+2 PLAC Вигадане, Україна
+0 @I900000000011@ INDI
+1 NAME Христина /Тестова/
+2 GIVN Христина
+2 SURN Тестова
+1 SEX F
+1 FAMS @F5@
+1 BIRT
+2 DATE 25 Dec 1858
+2 PLAC Вигадане, Україна
+1 DEAT
+2 DATE 1930
+2 PLAC Вигадане, Україна
+0 @I900000000012@ INDI
+1 NAME Роман /Зразок/
+2 GIVN Роман
+2 SURN Зразок
+1 SEX M
+1 FAMC @F5@
+1 BIRT
+2 DATE 3 Jun 1884
+2 PLAC Вигадане, Україна
+1 DEAT
+2 DATE 1960
+2 PLAC Вигадане, Україна
+0 @I900000000013@ INDI
+1 NAME Зоряна /Зразок/
+2 GIVN Зоряна
+2 SURN Зразок
+1 SEX F
+1 FAMC @F5@
+1 BIRT
+2 DATE 19 Sep 1887
+2 PLAC Вигадане, Україна
+1 DEAT
+2 DATE 1965
+2 PLAC Вигадане, Україна
+0 @F1@ FAM
+1 HUSB @I900000000001@
+1 WIFE @I900000000002@
+1 CHIL @I900000000004@
+1 CHIL @I900000000003@
+1 MARR
+2 DATE 1826
+2 PLAC Вигадане, Україна
+0 @F2@ FAM
+1 HUSB @I900000000005@
+1 WIFE @I900000000006@
+1 CHIL @I900000000003@
+2 _FREL guardian
+2 _MREL guardian
+0 @F3@ FAM
+1 HUSB @I900000000007@
+1 WIFE @I900000000003@
+1 CHIL @I900000000008@
+1 MARR
+2 DATE 1851
+2 PLAC Вигадане, Україна
+0 @F4@ FAM
+1 HUSB @I900000000008@
+1 WIFE @I900000000009@
+1 CHIL @I900000000010@
+1 MARR
+2 DATE 1876
+2 PLAC Вигадане, Україна
+0 @F5@ FAM
+1 HUSB @I900000000008@
+1 WIFE @I900000000011@
+1 CHIL @I900000000010@
+2 _MREL step
+1 CHIL @I900000000012@
+1 CHIL @I900000000013@
+1 MARR
+2 DATE 1882
+2 PLAC Вигадане, Україна
+0 @SUBM@ SUBM
+1 NAME Зразок
+0 TRLR
