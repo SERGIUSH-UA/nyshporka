@@ -1425,6 +1425,7 @@ export default {
     'give.st.noframes': 'без кадров',
     'give.st.notitle': 'без названия',
     'give.st.multi': 'сборная',
+    'give.st.private': 'частная',
     'give.go': 'Отдать: {n}',
     'give.go.why': 'упаковать и залить одним заходом, в Работах',
     'give.none': 'Прочитанных дел, которые еще не отданы, нет.',

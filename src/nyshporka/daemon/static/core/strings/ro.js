@@ -1425,6 +1425,7 @@ export default {
     'give.st.noframes': 'fără cadre',
     'give.st.notitle': 'fără titlu',
     'give.st.multi': 'compusă',
+    'give.st.private': 'privat',
     'give.go': 'Dă: {n}',
     'give.go.why': 'împachetare și încărcare într-un pas, în Lucrări',
     'give.none': 'Nu există dosare citite care să nu fi fost date încă.',
