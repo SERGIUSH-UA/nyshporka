@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -833,24 +834,55 @@ def test_point_syncs_keep_the_segment_count_bounded(space: Path,
         conn.close()
 
 
-def test_without_the_merge_wait_segments_pile_up(space: Path,
-                                                 monkeypatch: pytest.MonkeyPatch) -> None:
-    """Контроль до попереднього: з нульовою межею очікування сегменти ростуть.
+def _count_merge_waits(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Скільки разів письменники догону чекали злиття (`wait_merging_threads`).
 
-    Злиття відпущеного письменника `meta.json` не чіпає, тож сегментів рівно стільки,
-    скільки комітів. 29 з 30 у CI 16.12.2026 — це пропущений догін (`busy`), а не
-    «фонове злиття встигло»: тому догін тут не має бути зайнятим."""
+    🔴 Купу сегментів тести не рахують: дрібні тестові сегменти Tantivy зливає за
+    мілісекунди, і на повільній машині злиття встигає дописати `meta.json` ще до
+    того, як письменника відпущено (CI 16–18.12.2026: 12 точкових догонів дали
+    2 сегменти замість 12; відтворено затримкою 0,3 с перед `del w`). Поведінка
+    коду — чекав він злиття чи ні — від цього не залежить."""
+    from nyshporka.search import fastidx as FX
+
+    waits = [0]
+    real = FX._open_writer
+
+    class Spy:
+        def __init__(self, w: Any) -> None:
+            self._w = w
+
+        def wait_merging_threads(self) -> None:
+            waits[0] += 1
+            self._w.wait_merging_threads()
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._w, name)
+
+    def spied(threads: int, wait: float) -> Any:
+        w = real(threads, wait)
+        return None if w is None else Spy(w)
+
+    monkeypatch.setattr(FX, "_open_writer", spied)
+    return waits
+
+
+def test_without_the_merge_wait_the_writer_is_released_at_once(
+        space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Контроль до попереднього: з нульовою межею очікування точковий догін злиття
+    не чекає — письменник відпускається одразу після коміту. 29 з 30 у CI 16.12.2026 —
+    це пропущений догін (`busy`), тому догін тут не має бути зайнятим."""
     from nyshporka.search import fastidx as FX
     from nyshporka.search import store as ST
 
     monkeypatch.setattr(FX, "MERGE_WAIT_DOCS", -1)
     monkeypatch.setattr(FX, "CATCHUP_LINES", 0)
     names = _more_runs(space, 30)
+    waits = _count_merge_waits(monkeypatch)
     conn = ST.connect()
     try:
         for rid in _ids(conn, names).values():
             assert not FX.sync(conn, only={rid})["busy"]
-        assert len(FX.segment_docs()) >= 30
+        assert waits[0] == 0
     finally:
         conn.close()
 
@@ -906,30 +938,35 @@ def test_merge_plan_leaves_giant_levels_to_the_full_sync() -> None:
 
 def test_an_expensive_merge_is_not_awaited_and_is_named(space: Path,
                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    """Дорогу каскаду точковий догін не чекає й називає. Ціну задано тут: справжня
+    купа тестових сегментів на повільній машині зливається сама (`_count_merge_waits`)."""
     from nyshporka.ops_text import TextIndexArgs, text_index
     from nyshporka.search import fastidx as FX
     from nyshporka.search import store as ST
 
-    names = _more_runs(space, 10)
-    monkeypatch.setattr(FX, "MERGE_WAIT_DOCS", 0)
+    names = _more_runs(space, 3)
     monkeypatch.setattr(FX, "CATCHUP_LINES", 0)
+    monkeypatch.setattr(FX, "merge_cost", lambda segments=None: FX.MERGE_WAIT_DOCS + 1)
+    waits = _count_merge_waits(monkeypatch)
     conn = ST.connect()
     try:
         for rid in [i for n, i in _ids(conn, names).items() if n != names[-1]]:
             got = FX.sync(conn, only={rid})
             assert not got["busy"]
-        assert got["merge_pending_docs"] > 0, "дорога каскада названа у відповіді"
+            assert got["merge_pending_docs"] == FX.MERGE_WAIT_DOCS + 1, "дорога каскада названа"
     finally:
         conn.close()
     env = text_index(TextIndexArgs(case=names[-1]))
     assert "fast_merge_due" in [w.code for w in env.warnings]
     assert env.data["fast"]["merge_pending_docs"] > 0
+    assert waits[0] == 0
 
 
 def test_the_full_sync_merges_even_when_there_is_nothing_to_add(
         space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`text index --fast` на вже догнаному індексі мусить зливати: інакше
-    чекаюче злиття ніхто ніколи не зробить."""
+    чекаюче злиття ніхто ніколи не зробить. Чекаюче злиття задано ціною: справжня
+    купа тестових сегментів на повільній машині зливається сама (`_count_merge_waits`)."""
     from nyshporka.search import fastidx as FX
     from nyshporka.search import store as ST
 
@@ -941,12 +978,16 @@ def test_the_full_sync_merges_even_when_there_is_nothing_to_add(
         for rid in _ids(conn, names).values():
             assert not FX.sync(conn, only={rid})["busy"]
         piled = len(FX.segment_docs())
-        assert piled >= 12 and FX.segments_state()["merge_pending_docs"] > 0
         got = FX.sync(conn)
         assert got["added"] == len([r for r in conn.execute("select 1 from runs")]) - 12
+        real_cost = FX.merge_cost
+        monkeypatch.setattr(FX, "merge_cost", lambda segments=None: 1)
+        waits = _count_merge_waits(monkeypatch)
         got = FX.sync(conn)
         assert got["added"] == 0
-        assert len(FX.segment_docs()) < piled
+        assert got["merged"] is True and waits[0] == 1
+        monkeypatch.setattr(FX, "merge_cost", real_cost)
+        assert len(FX.segment_docs()) <= piled
         assert FX.segments_state()["merge_pending_docs"] == 0
     finally:
         conn.close()
