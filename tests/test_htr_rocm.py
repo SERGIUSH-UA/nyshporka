@@ -11,19 +11,30 @@ from nyshporka.htr import env, gpu
 from nyshporka.htr import runner as R
 
 
-@pytest.mark.parametrize(("req", "hip", "cuda", "works", "want"), [
-    ("auto", True, True, True, "cpu"),
-    ("cuda:0", True, True, True, "cpu"),
-    ("rocm", True, True, True, "cuda:0"),
-    ("rocm", True, True, False, "cpu"),
-    ("rocm", False, True, True, "cpu"),
-    ("auto", False, True, False, "cuda:0"),
-    ("cpu", True, True, True, "cpu"),
+@pytest.mark.parametrize(("req", "backend", "works", "want"), [
+    ("auto", "rocm", True, "cpu"),
+    ("cuda:0", "rocm", True, "cpu"),
+    ("rocm", "rocm", True, "cuda:0"),
+    ("rocm", "rocm", False, "cpu"),
+    ("rocm", "cuda", True, "cpu"),
+    ("auto", "cuda", True, "cuda:0"),
+    ("cpu", "rocm", True, "cpu"),
 ])
-def test_rocm_is_explicit(req, hip, cuda, works, want):
-    got, _ = R.resolve_device(req, cuda_ok=cuda, mps_ok=False,
-                              hip_build=hip, rocm_ok=works)
+def test_rocm_is_explicit(req, backend, works, want):
+    got, why = R.resolve_device(req, cuda_ok=works, mps_ok=False, cuda_backend=backend,
+                                proven=frozenset())
     assert got == want
+    if req == "rocm" and got == "cpu":
+        assert "ROCm" in why
+
+
+def test_auto_does_not_probe_unproven_rocm(monkeypatch):
+    assert R.SEG_DEVICE_PROVEN_ON["rocm"] == ()
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv(gpu.DEVICE_ENV, raising=False)
+    monkeypatch.setattr(gpu, "detect_card", lambda: None)
+    monkeypatch.setattr(gpu, "_engine_report", lambda: pytest.fail("зайвий огляд"))
+    assert gpu.shard_device() == ""
 
 
 def test_rocm_requires_an_executed_kernel():
@@ -33,13 +44,19 @@ def test_rocm_requires_an_executed_kernel():
     assert not R.rocm_available(SimpleNamespace())
 
 
-def test_rocm_cache_does_not_replace_cpu_or_cuda(monkeypatch, tmp_path):
+def test_rocm_uses_the_same_cache_rules_as_mps(monkeypatch, tmp_path):
     fake = SimpleNamespace(version=SimpleNamespace(hip="7.0"), __version__="2.14.0+rocm")
     monkeypatch.setitem(sys.modules, "torch", fake)
     amd = R.Segmenter("model", "cuda:0", cache_dir=tmp_path)
     cpu = R.Segmenter("model", "cpu", cache_dir=tmp_path)
-    assert amd._full_key()["device"] == "rocm"
-    assert amd._file("page", 0) != cpu._file("page", 0)
+    assert amd._full_key() == {**cpu._full_key(), "device": "rocm"}
+    assert amd._file("page", 0) == cpu._file("page", 0)
+    monkeypatch.setattr(R, "_seg_to_blob", lambda seg: seg)
+    monkeypatch.setattr(R, "_seg_from_blob", lambda seg: seg)
+    cpu.save("page", 0, "", "cpu")
+    assert cpu.load("page", 0, "") == "cpu" and amd.load("page", 0, "") is None
+    amd.save("page", 0, "", "amd")
+    assert amd.load("page", 0, "") == "amd" and cpu.load("page", 0, "") is None
     assert R._made_by("cuda:0")["device"] == "rocm"
     assert R.pysar_fp16_wanted("auto", "cuda:0")[0] is False
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(version=SimpleNamespace(hip=None)))
@@ -54,6 +71,55 @@ def test_rocm_shards_require_the_explicit_choice_and_working_hip(monkeypatch):
     assert gpu.shard_device(SimpleNamespace(hip="7.0", cuda=True)) == "cuda"
     assert gpu.shard_device(SimpleNamespace(hip="7.0", cuda=False)) == ""
     assert gpu.shard_device(SimpleNamespace(hip="", cuda=True)) == ""
+
+
+@pytest.mark.parametrize(("version", "allowed"), [("2.14.0+rocm", True), ("2.15.0", False)])
+def test_auto_cache_shards_and_doctor_follow_the_same_table(monkeypatch, version, allowed):
+    from nyshporka.setup import doctor
+
+    # Лише в тесті імітуємо майбутню звірку на AMD для однієї версії.
+    monkeypatch.setitem(gpu.SEG_DEVICE_PROVEN_ON, "rocm", ("2.14",))
+    monkeypatch.setitem(R.SEG_DEVICE_PROVEN_ON, "rocm", ("2.14",))
+    monkeypatch.setattr(R, "SEG_DEVICE_PROVEN", R.proven_devices(version))
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(version=SimpleNamespace(hip="7.0")))
+    monkeypatch.setenv(gpu.DEVICE_ENV, "auto")
+    monkeypatch.setattr(gpu, "detect_card", lambda: None)
+    rep = env.EnvReport(ok=True, torch=version, python=Path("py"), hip="7.0", cuda=True)
+    monkeypatch.setattr(doctor, "_engine_report", lambda: rep)
+    monkeypatch.setattr(gpu, "_engine_report", lambda: rep)
+    got, _ = R.resolve_device("auto", cuda_ok=True, mps_ok=False, cuda_backend="rocm")
+    assert got == ("cuda:0" if allowed else "cpu")
+    assert ("device" not in R.Segmenter("model", "cuda:0")._full_key()) == allowed
+    assert gpu.shard_device() == ("cuda" if allowed else "")
+    assert doctor._torch().level == ("ok" if allowed else "warn")
+
+
+@pytest.mark.parametrize(("hip", "works"), [("7.0", True), ("7.0", False), (None, True)])
+def test_inspect_reads_hip_with_torch_version(monkeypatch, tmp_path, hip, works):
+    # Справжній процес для запиту версій, але без залежності від torch чи GPU.
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "torch.py").write_text(
+        f"__version__ = '2.14.0'\nclass version:\n    hip = {hip!r}\n", encoding="utf-8")
+    monkeypatch.setattr(env, "venv_python", lambda _: Path(sys.executable))
+    run = env._probe
+    monkeypatch.setattr(env, "_version_of", lambda *_: "")
+    calls = []
+
+    def probe(_py, code):
+        calls.append(code)
+        if code == env.CUDA_WORKS:
+            return "True" if works else None
+        if "get_device_capability" in code:
+            return "8.6"
+        if code == env.MPS_WORKS:
+            return "False"
+        return run(_py, code)
+
+    monkeypatch.setattr(env, "_probe", probe)
+    rep = env.inspect(tmp_path, SimpleNamespace(packages=[], vcs_packages=[]))
+    assert (rep.torch, rep.hip, rep.cuda) == ("2.14.0", hip or "", works)
+    assert rep.capability == ("" if hip else "8.6")
+    assert len(calls) == 2 + int(not hip) + int(sys.platform == "darwin" and not works)
 
 
 def test_rocm_installer_uses_explicit_index_and_checks_kernel(monkeypatch, capsys):

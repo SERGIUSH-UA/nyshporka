@@ -240,6 +240,10 @@ def _torch() -> Check:
     hip = getattr(rep, "hip", "")
     chosen = os.environ.get(gpu.DEVICE_ENV, "").strip().lower() or "auto"
     if hip or chosen == "rocm":
+        if (hip and rep.cuda and chosen in ("auto", "rocm")
+                and "rocm" in gpu.proven_devices(rep.torch)):
+            return Check("Прискорення (GPU)", "ok",
+                         f"torch {rep.torch} · ROCm {hip} · проба ядра пройшла")
         if hip and rep.cuda and chosen == "rocm":
             return Check("Прискорення (GPU)", "warn",
                          f"torch {rep.torch} · ROCm {hip} · проба ядра пройшла",

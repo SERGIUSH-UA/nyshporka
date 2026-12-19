@@ -31,13 +31,13 @@ from typing import Any
 #: Що дописується до кожної відмови: CPU — це повільно, але робочо.
 CPU_NOTE = "лишаю CPU-збірку (читання піде ~20 с – 1 хв/стор замість ~10–15 с на карті)"
 
-# ── карта Apple (MPS): дзеркало раннера ──────────────────────────────────────
+# ── MPS і ROCm: дзеркало раннера ──────────────────────────────────────
 #: Дзеркало `htr.runner.DEVICE_ENV`, `SEG_DEVICE_PROVEN_ON` і `proven_devices`.
 #: 🔴 Раннер у процесі застосунку не імпортується: при імпорті він виставляє
 #: ліміти потоків BLAS і `TORCH_DISABLE_NATIVE_JIT` тому процесу, що його
 #: вантажить. Рівність копій звіряє `tests/test_htr_mps.py`.
 DEVICE_ENV = "NYSH_HTR_DEVICE"
-SEG_DEVICE_PROVEN_ON: dict[str, tuple[str, ...]] = {"mps": ("2.14",)}
+SEG_DEVICE_PROVEN_ON: dict[str, tuple[str, ...]] = {"mps": ("2.14",), "rocm": ()}
 
 
 def proven_devices(torch_version: str) -> frozenset[str]:
@@ -56,21 +56,31 @@ def shard_device(engine_report: Any = None) -> str:
     процесором (і билися б за ядра), або навпаки.
 
     `engine_report` — огляд середовища рушіїв (`env.EnvReport`); за замовчуванням
-    береться кешований, і лише на macOS: деінде MPS немає за побудовою.
+    береться кешований, лише коли потрібна перевірка MPS або ROCm.
     """
     import sys
 
     chosen = os.environ.get(DEVICE_ENV, "").strip().lower() or "auto"
     if chosen == "cpu":
         return ""
-    if chosen == "rocm":
-        rep = engine_report if engine_report is not None else _engine_report()
-        return "cuda" if getattr(rep, "hip", "") and getattr(rep, "cuda", False) else ""
+    # Поки рядок ROCm порожній, `auto` не запускає огляд заради AMD.
+    rep = engine_report
+    auto_amd = chosen == "auto" and bool(SEG_DEVICE_PROVEN_ON.get("rocm"))
+    if rep is None and (chosen == "rocm" or auto_amd):
+        rep = _engine_report()
+    hip = getattr(rep, "hip", "")
+    if chosen == "rocm" or hip:
+        if not hip or not rep.cuda:
+            return ""
+        if chosen == "rocm" or (auto_amd and "rocm" in proven_devices(rep.torch)):
+            return "cuda"
+        return ""
     if chosen != "mps" and detect_card() is not None:
         return "cuda"
     if chosen not in ("auto", "mps") or sys.platform != "darwin":
         return ""
-    rep = engine_report if engine_report is not None else _engine_report()
+    if rep is None:
+        rep = _engine_report()
     if rep is None or not getattr(rep, "mps", False):
         return ""
     if chosen == "mps" or "mps" in proven_devices(getattr(rep, "torch", "")):

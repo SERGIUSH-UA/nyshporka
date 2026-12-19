@@ -179,11 +179,11 @@ def _torch_load_error(py: Path) -> str:
 #: read` — rc=1 при GPU 0%).
 CUDA_WORKS = ("import torch; print(torch.cuda.is_available() and "
               "float((torch.ones(4, device='cuda') * 2).sum()) == 8.0)")
-#: Те саме для карти Apple: «доступний» і «рахує» — різні відповіді, і питається
-#: друга. На не-macOS проба не запускається зовсім — там MPS немає за побудовою.
 ROCM_WORKS = ("import torch; print(bool(getattr(torch.version, 'hip', None)) and "
               "torch.cuda.is_available() and "
               "float((torch.ones(4, device='cuda:0') * 2).sum()) == 8.0)")
+#: Те саме для карти Apple: «доступний» і «рахує» — різні відповіді, і питається
+#: друга. На не-macOS проба не запускається зовсім — там MPS немає за побудовою.
 MPS_WORKS = ("import torch; m = getattr(torch.backends, 'mps', None); "
              "print(bool(m and m.is_available()) and "
              "float((torch.ones(4, device='mps') * 2).sum()) == 8.0)")
@@ -225,15 +225,15 @@ def _inspect(venv: Path, man: M.Manifest | None = None) -> EnvReport:
             missing.append(v["name"])
 
     kraken = _version_of(py, "kraken")
-    torch_v = _probe(py, "import torch; print(torch.__version__)") or ""
+    # HIP належить збірці: бачимо його й тоді, коли окрема проба ядра впаде.
+    build = _probe(py, "import torch; print(torch.__version__, "
+                       "getattr(torch.version, 'hip', None) or '', sep='|')")
+    torch_v, _, hip = (build or "").partition("|")
     # 🔴 Метадані torch є, а імпорт — ні: пакет стоїть, але не вантажиться.
     # Доти цей випадок не потрапляв ні в «бракує», ні в проблеми, і звіт казав
     # «рушії готові» там, де читання не запускалось (Windows без Visual C++).
     torch_broken = _torch_load_error(py) if not torch_v and _version_of(py, "torch") else ""
     cuda = _probe(py, CUDA_WORKS) == "True"
-    hip_probe = (_probe(py, "import torch; print('HIP=' + str(torch.version.hip or ''))")
-                 if torch_v else None)
-    hip = hip_probe[4:] if hip_probe and hip_probe.startswith("HIP=") else ""
     cap = _probe(py, "import torch; print('%d.%d' % torch.cuda.get_device_capability(0))") \
         if cuda and not hip else ""
     mps = (sys.platform == "darwin" and bool(torch_v) and not cuda

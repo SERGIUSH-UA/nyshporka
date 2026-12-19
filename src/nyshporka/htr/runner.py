@@ -605,7 +605,8 @@ DEVICE_ENV = "NYSH_HTR_DEVICE"
 #: розворот 24 Мпікс, кадр 369×897; на двох піднято контраст): сегментація 24/24,
 #: рамки 24/24, тексти 3921/3921 рядків — Писар v31, Скриба-PP v3 і Дяк v16
 #: голосом. Не перевірено: перепуск зі стелею (щільних таблиць у вибірці не було).
-SEG_DEVICE_PROVEN_ON: dict[str, tuple[str, ...]] = {"mps": ("2.14",)}
+#: ROCm — до звірки `--device cpu --device-b rocm` на AMD жодної доведеної версії.
+SEG_DEVICE_PROVEN_ON: dict[str, tuple[str, ...]] = {"mps": ("2.14",), "rocm": ()}
 
 #: Доведені пристрої для torch ЦЬОГО процесу. Виставляє `main` одразу після
 #: імпорту torch (`proven_devices`); до того — порожньо, тобто нічого не доведено.
@@ -624,40 +625,33 @@ _DEVICE_RE = re.compile(r"^(auto|cpu|mps|rocm|cuda(:\d+)?)$")
 
 
 def resolve_device(requested: str, *, cuda_ok: bool, mps_ok: bool,
-                   proven: frozenset[str] | None = None,
-                   hip_build: bool = False, rocm_ok: bool = False) -> tuple[str, str]:
+                   cuda_backend: str = "cuda",
+                   proven: frozenset[str] | None = None) -> tuple[str, str]:
     """Запитаний пристрій → `(пристрій, пояснення для лога або '')`.
 
-    `auto` бере карту NVIDIA, коли вона є, далі MPS — лише доведений
-    (`SEG_DEVICE_PROVEN`), інакше процесор. Явно названий пристрій, якого на
-    машині немає, падає на процесор із поясненням: так було для `cuda:0` і
-    доти, а прогін, що відмовився стартувати, гірший за повільний.
-
-    🔴 MPS тут не обирається «бо доступний». Доступність — властивість заліза, а
-    право на нього — властивість сегментації: інші полігони рядків дали б інший
-    текст без сліду в лозі.
+    NVIDIA й AMD мають спільний API torch.cuda, але різні ядра. До імені
+    пристрою torch переходимо лише після вибору за доведеною тотожністю.
+    Явно названий недоступний пристрій падає на процесор із поясненням.
     """
     proven = SEG_DEVICE_PROVEN if proven is None else proven
     req = (requested or "auto").strip().lower()
     if not _DEVICE_RE.match(req):
         raise ValueError(f"невідомий пристрій {requested!r}: auto · cpu · mps · cuda[:N] · rocm")
-    # HIP має той самий API torch.cuda, але тотожність сегментації ще не доведено.
-    if req == "rocm":
-        if hip_build and rocm_ok:
-            return "cuda:0", "експериментальний ROCm (AMD): тотожність ще не доведено"
-        return "cpu", "ROCm недоступний — падаю на cpu"
-    if hip_build and (req == "auto" or req.startswith("cuda")):
-        return "cpu", f"ROCm не доведено — для проби задайте {DEVICE_ENV}=rocm"
     if req == "auto":
-        if cuda_ok:
+        if cuda_ok and (cuda_backend == "cuda" or cuda_backend in proven):
             return "cuda:0", ""
         if mps_ok and "mps" in proven:
             return "mps", ""
         return "cpu", ""
-    if req.startswith("cuda") and not cuda_ok:
+    if req.startswith("cuda") and (not cuda_ok or cuda_backend != "cuda"):
         return "cpu", "CUDA недоступна — падаю на cpu (~20 с – 1 хв/стор)"
     if req == "mps" and not mps_ok:
         return "cpu", "MPS недоступний (не Apple Silicon або torch без MPS) — падаю на cpu"
+    if req == "rocm":
+        if not cuda_ok or cuda_backend != "rocm":
+            return "cpu", "ROCm недоступний — падаю на cpu"
+        why = "" if req in proven else "експериментальний ROCm (AMD): тотожність ще не доведено"
+        return "cuda:0", why
     return req, ""
 
 
@@ -675,8 +669,11 @@ def rocm_available(torch: Any) -> bool:
         return False
 
 
-def rocm_device(device: str) -> bool:
-    return device.startswith("cuda") and bool(hip_version(sys.modules.get("torch")))
+def device_backend(device: str) -> str:
+    """Назва для таблиці доведеності, ключа кешу й походження сегментації."""
+    if device.startswith("cuda") and hip_version(sys.modules.get("torch")):
+        return "rocm"
+    return device.split(":")[0]
 
 
 def mps_available(torch: Any) -> bool:
@@ -1027,7 +1024,7 @@ def machine_label(device: str) -> str:
             import torch
 
             name = torch.cuda.get_device_name(torch.device(device))
-            return f"{name} (ROCm {hip_version(torch)})" if rocm_device(device) else name
+            return f"{name} (ROCm {hip_version(torch)})" if device_backend(device) == "rocm" else name
         except Exception:
             return device
     if device == "mps":
@@ -1121,7 +1118,7 @@ def pysar_fp16_wanted(mode: str, device: str) -> tuple[bool, str]:
         return False, "вимкнено" if mode == "off" else "не cuda"
     if mode == "on":
         return True, "примусово"
-    if rocm_device(device):
+    if device_backend(device) == "rocm":
         return False, "ROCm: fp16 auto ще не доведено"
     import torch
     idx = int(device.split(":")[1]) if ":" in device else 0
@@ -2158,7 +2155,7 @@ def _made_by(device: str = "") -> dict:
     t = sys.modules.get("torch")
     out = {"kraken": KRAKEN_PIN_VERSION, "torch": str(getattr(t, "__version__", ""))}
     if device:
-        out["device"] = "rocm" if rocm_device(device) else device.split(":")[0]
+        out["device"] = device_backend(device)
     return out
 
 
@@ -2471,8 +2468,7 @@ class Segmenter:
             return None
         c = self._full_key().get("ceiling")
         suf = f".c{c}" if c is not None else ""
-        backend = ".rocm" if rocm_device(self._device) else ""
-        return self.dir / f"{stem}.o{orient}{suf}{backend}.seg.json.gz"
+        return self.dir / f"{stem}.o{orient}{suf}.seg.json.gz"
 
     def _full_key(self) -> dict:
         # стеля читається на кожному виклику: `--ceiling-retry` піднімає її на
@@ -2495,15 +2491,10 @@ class Segmenter:
             k["autocast"] = True
         # 🔴 Той самий принцип для пристрою: поле з'являється ЛИШЕ на пристрої,
         # тотожність якого ще не доведено (`SEG_DEVICE_PROVEN`). Ключі CUDA й
-        # процесора лишаються байт у байт тими самими, а сегментація MPS не
-        # бере чужого кешу й не підкладає свій прогонам інших машин.
-        if self._device == "mps" and "mps" not in SEG_DEVICE_PROVEN:
-            k["device"] = "mps"
-        if rocm_device(self._device):
-            k["device"] = "rocm"
-            t = sys.modules.get("torch")
-            k["rocm_hip"] = hip_version(t)
-            k["rocm_torch"] = str(getattr(t, "__version__", ""))
+        # процесора лишаються байт у байт тими самими.
+        backend = device_backend(self._device)
+        if backend in SEG_DEVICE_PROVEN_ON and backend not in SEG_DEVICE_PROVEN:
+            k["device"] = backend
         k["v"] = SEG_CACHE_VERSION
         return k
 
@@ -4339,7 +4330,7 @@ def main() -> int:
                          "або .pt (PARSeq/Писар) — рушій визначається розширенням")
     ap.add_argument("--device", default=os.environ.get(DEVICE_ENV) or "auto",
                     help="auto · cpu · mps · cuda[:N] · rocm (експериментально); auto = NVIDIA, далі "
-                         "доведений MPS, інакше процесор. Дефолт машини — змінна "
+                         "доведений ROCm або MPS, інакше процесор. Дефолт машини — змінна "
                          f"{DEVICE_ENV}")
     ap.add_argument("--limit", type=int, default=0, help="перші N сторінок")
     ap.add_argument("--pages", default="", help="діапазони 1-based: '1-50,60'")
@@ -4888,10 +4879,10 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
     globals()["SEG_DEVICE_PROVEN"] = proven_devices(str(getattr(torch, "__version__", "")))
     try:
         device, why = resolve_device(args.device, cuda_ok=torch.cuda.is_available(),
-                                     mps_ok=mps_available(torch),
-                                     hip_build=bool(hip_version(torch)),
-                                     rocm_ok=(args.device.strip().lower() == "rocm"
-                                              and rocm_available(torch)))
+                                     cuda_backend=device_backend("cuda"),
+                                     mps_ok=mps_available(torch))
+        if device_backend(device) == "rocm" and not rocm_available(torch):
+            device, why = "cpu", "ROCm: проба ядра не пройшла — падаю на cpu"
     except ValueError as exc:
         print(f"[htr-run] ✖ {exc}", flush=True)
         emit(prog, "done", pages=0, skipped=0, failed=0, error=str(exc))
@@ -5047,7 +5038,7 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
         og = old_meta.get("guard")
         if isinstance(og, dict):
             for k in guard_state:
-                if isinstance(og.get(k), (int, float)):
+                if isinstance(og.get(k), int | float):
                     guard_state[k] = og[k]
     old_guard = guard_state["checks"] > 0
 
@@ -5137,7 +5128,7 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
         else:
             print("[htr-run] ⚠ порядок читання kraken без прискорення (--no-fast-order)",
                   flush=True)
-        if args.fast_clahe and device.startswith("cuda") and not rocm_device(device):
+        if args.fast_clahe and device_backend(device) == "cuda":
             # CLAHE вицвілих сторінок: інтерполяція на карті (01.10.2026: 15 %
             # часу шарда на блідих справах; результат до біта той самий)
             sys.path.insert(0, str(_PATCHES_DIR))
