@@ -2642,8 +2642,20 @@ def seg_cache_dir_for(case_dir: Path, root: Path) -> Path:
 _SAFE_SLUG = __import__("re").compile(r"[^\w.\-]+", __import__("re").UNICODE)
 
 
-def _parseq_decode(model, tensors: list, device: str, batch: int) -> list[tuple]:
+#: Пачки PARSeq — з рядків близької ширини (`--no-width-sort` вимикає). AR-цикл
+#: декодера чекає, доки EOS дадуть УСІ рядки пачки, тож пачка в порядку читання
+#: (довгий рядок поруч із цифрою графи) платить за найдовший. Вхід PARSeq одного
+#: розміру, ширина кропа — лише ключ сортування; результат повертається в порядку
+#: рядків сторінки.
+WIDTH_SORT = [True]
+
+
+def _parseq_decode(model, tensors: list, device: str, batch: int,
+                   widths: list[int] | None = None) -> list[tuple]:
     """PARSeq пачками → `[(текст, ймовірності токенів)]` у порядку `tensors`.
+
+    `widths` — ширини кропів у порядку `tensors`: пачки складаються з рядків
+    близької ширини (`WIDTH_SORT`), відповідь — у вихідному порядку.
 
     OOM пачки — пачка навпіл, аж до одного рядка; лише OOM на одному рядку
     летить далі (до повтору сторінки). Вхід PARSeq фіксованого розміру, тож пам'ять
@@ -2672,9 +2684,16 @@ def _parseq_decode(model, tensors: list, device: str, batch: int) -> list[tuple]
             half = len(chunk) // 2
             return run_split(chunk[:half]) + run_split(chunk[half:])
 
-    out: list[tuple] = []
-    for j in range(0, len(tensors), batch):
-        out += run_split(tensors[j:j + batch])
+    order = list(range(len(tensors)))
+    if WIDTH_SORT[0] and widths is not None and len(widths) == len(tensors):
+        order.sort(key=lambda i: widths[i])          # стабільне: рівні — у порядку читання
+    seq = [tensors[i] for i in order]
+    got: list[tuple] = []
+    for j in range(0, len(seq), batch):
+        got += run_split(seq[j:j + batch])
+    out: list[tuple] = [()] * len(tensors)
+    for k, i in enumerate(order):
+        out[i] = got[k]
     return out
 
 
@@ -2758,7 +2777,8 @@ def ocr_page_parseq(im: Image.Image, segmenter, rec, device: str,
     # сегментації. Пам'ять не додається: кропи вже живі, тут лише посилання.
     _kept_crops: list = []
     kept: list[int] = []                      # глобальні індекси кропів, що вижили
-    for g, (text, p) in enumerate(_parseq_decode(model, tensors, device, batch)):
+    widths = [int(c.width) for c in crops]
+    for g, (text, p) in enumerate(_parseq_decode(model, tensors, device, batch, widths)):
         # NFC — щоб combining-діакритика не ламала fuzzy-пошук (як у kraken-гілці);
         # clean_pysar_text прибирає маркери конфлікту ‹|›, які модель v5b
         # успадкувала з забрудненого корпусу і вставляє прямо в текст справи
@@ -2859,7 +2879,8 @@ def _voice_read(side: dict, lost: dict, tag: str, eengine: str, erec: Any, crops
                             dtype="float32") / 255.0 - 0.5) / 0.5).permute(2, 0, 1)
             for c in crops]
         full = [clean_pysar_text(unicodedata.normalize("NFC", str(t or "")))
-                for t, _ in _parseq_decode(emodel, etens, device, batch)]
+                for t, _ in _parseq_decode(emodel, etens, device, batch,
+                                           [int(c.width) for c in crops])]
     side[tag] = [full[g] if g < len(full) else "" for g in kept]
     n_lost = sum(1 for i, t in enumerate(full)
                  if t.strip() and i not in kept_set)
@@ -4510,6 +4531,10 @@ def main() -> int:
     ap.add_argument("--pp-line-lift", type=float, default=0.0,
                     help="запас угору для кропів PP-моделей, частка висоти рядка "
                          "(0.1 для Регента: виносні літери; 0 = вимкнено)")
+    ap.add_argument("--width-sort", action=argparse.BooleanOptionalAction,
+                    default=WIDTH_SORT[0],
+                    help="пачки PARSeq з рядків близької ширини (див. WIDTH_SORT); "
+                         "--no-width-sort — у порядку читання")
     ap.add_argument("--narrow-widen", type=float, default=NARROW_WIDEN[0],
                     help="кроп рядка, вищого за ширину (цифрова графа таблиці), — "
                          "прямокутником завширшки стільки висот рамки (0 = вимкнено; "
@@ -4605,6 +4630,7 @@ def main() -> int:
     args = ap.parse_args()
     PP_LINE_LIFT[0] = max(0.0, float(args.pp_line_lift))
     NARROW_WIDEN[0] = max(0.0, float(args.narrow_widen))
+    WIDTH_SORT[0] = bool(args.width_sort)
     if PP_LINE_LIFT[0]:
         print(f"[htr-run] кропи PP-моделей із запасом угору {PP_LINE_LIFT[0]:.0%} висоти рядка", flush=True)
 

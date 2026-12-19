@@ -148,6 +148,36 @@ def test_pysar_batch_splits_in_half_on_oom_and_keeps_the_order(runner, capsys):
     assert "stage=recog_pysar" in capsys.readouterr().out
 
 
+class _SpyPysar(_FakePysar):
+    """Запам'ятовує, які рядки (за значенням тензора) ішли однією пачкою."""
+
+    def __init__(self) -> None:
+        super().__init__(limit=10**6)
+        self.batches: list[list[int]] = []
+
+    def forward(self, x):
+        self.batches.append(x.reshape(x.shape[0], -1)[:, 0].long().tolist())
+        return super().forward(x)
+
+
+def test_pysar_batches_by_width_answers_in_page_order(runner, monkeypatch):
+    """Пачки — з рядків близької ширини; відповідь — у порядку рядків сторінки (на
+    індексі тримаються `kept`, рамки й кропи)."""
+    tensors = [torch.full((3, 2, 2), float(i)) for i in range(7)]
+    widths = [900, 40, 880, 35, 50, 910, 870]
+    monkeypatch.setattr(runner, "WIDTH_SORT", [True])
+    model = _SpyPysar()
+    got = runner._parseq_decode(model, tensors, "cpu", batch=3, widths=widths)
+    assert [t for t, _ in got] == [f"r{i}" for i in range(7)]
+    assert model.batches == [[3, 1, 4], [6, 2, 0], [5]]
+
+    monkeypatch.setattr(runner, "WIDTH_SORT", [False])
+    model = _SpyPysar()
+    got = runner._parseq_decode(model, tensors, "cpu", batch=3, widths=widths)
+    assert [t for t, _ in got] == [f"r{i}" for i in range(7)]
+    assert model.batches == [[0, 1, 2], [3, 4, 5], [6]], "вимикач — порядок читання"
+
+
 def test_pysar_oom_on_a_single_line_goes_up_to_the_page_retry(runner):
     model = _FakePysar(limit=0)
     with pytest.raises(torch.cuda.OutOfMemoryError):
