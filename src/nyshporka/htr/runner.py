@@ -103,6 +103,7 @@ import sys
 import time
 import unicodedata
 from datetime import datetime
+from glob import escape as glob_escape
 from pathlib import Path
 from typing import Any
 
@@ -2373,6 +2374,26 @@ def merge_split_lines(seg, gap: float = MERGE_GAP, vtol: float = MERGE_VTOL,
     return dataclasses.replace(seg, lines=[ln for _, ln in out]), merged
 
 
+def _read_seg_blob(path: Path) -> dict | None:
+    """Запис кешу сегментації; None — битий чи нечитабельний (кеш — прискорювач)."""
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as fh:
+            blob = json.load(fh)
+    except Exception:
+        return None
+    return blob if isinstance(blob, dict) else None
+
+
+def _ceiling_watch():
+    """Модуль `seg_ceiling`, якщо його детектор фільтра стоїть; інакше None."""
+    try:
+        import seg_ceiling
+    except Exception:
+        return None
+    watching = getattr(seg_ceiling, "watching", None)
+    return seg_ceiling if callable(watching) and watching() else None
+
+
 class Segmenter:
     """Сегментація сторінки з кешем на диску і ледачою моделлю.
 
@@ -2400,6 +2421,10 @@ class Segmenter:
         self._autocast = autocast
         self._model = None
         self.hits = self.misses = self.written = 0
+        #: Скільки сторінок узято з нарізки під нижчою стелею (`_lower`).
+        self.lower_hits = 0
+        #: Чи заходив фільтр kraken у ОСТАННІЙ сегментації (None — детектора немає).
+        self._filtered: bool | None = None
         # 🔴 Злиття розсічених baseline йде після кешу, а не до нього, і в ключ
         # кешу не входить. Так і задумано: кеш зберігає сиру нарізку `blla`, а
         # злиття — постпроцес поверх неї. Наслідок практичний: одну й ту саму
@@ -2486,25 +2511,86 @@ class Segmenter:
         f = self._file(stem, orient)
         if not f:
             return None
+        blob = None
         if not f.is_file():
             # кеш до 2026-08-09 писався без стелі в імені — читаємо, але не
             # пишемо: ключ однаково звіряється нижче, тож помилитись нічим, а
             # інакше фікс імені викинув би вже пораховані справи
             legacy = f.parent / f"{stem}.o{orient}.seg.json.gz"
-            if not legacy.is_file():
+            if legacy.is_file():
+                blob = _read_seg_blob(legacy)
+        else:
+            blob = _read_seg_blob(f)
+        if blob is not None and blob.get("key") != {**self._full_key(), "enhanced": enhanced}:
+            blob = None            # інші параметри нарізки — не наш кеш
+        if blob is None:
+            got = self._lower(stem, orient, enhanced)
+            if got is None:
                 return None
-            f = legacy
-        try:
-            with gzip.open(f, "rt", encoding="utf-8") as fh:
-                blob = json.load(fh)
-        except Exception:
-            return None
-        if blob.get("key") != {**self._full_key(), "enhanced": enhanced}:
-            return None            # інші параметри нарізки — не наш кеш
+            blob = got
+            self.lower_hits += 1
         try:
             return _seg_from_blob(blob["seg"])
         except Exception:
             return None
+
+    def _lower(self, stem: str, orient: int, enhanced: str | None) -> dict | None:
+        """Нарізка цієї сторінки під НИЖЧОЮ стелею, якщо фільтр kraken там не різав.
+
+        🔴 Навіщо (19.12.2026, сповідка ЦДІАК 127-1017-3): читач після 20 сторінок
+        піднімає стелю 200 → 275 рядків (`adapt_ceiling`), а сегментатори на той
+        час уже нарізали наперед усю справу під 200. Стеля стоїть в імені й ключі
+        файла, тож уся заготовка ставала чужою, і читач різав с. 23–48 сам.
+
+        Чому це законно: `max_endpoints` у `vectorize_lines` kraken 7.1.1 стоїть
+        в одній умові входу у фільтр (`seg_ceiling.take_filtered`). Не зайшла
+        сторінка в блок під нижчою стелею — не зайде й під вищою, а решта коду
+        від стелі не залежить: нарізка побітово та сама. Береться лише запис із
+        явним `ceiling_hit: false`; запис без прапорця (кеш до цього фіксу, або
+        прогін без детектора) — чужий. З вищої стелі на нижчу не беремо: там
+        фільтр міг би спрацювати.
+
+        `enhanced=None` — без звірки контрасту й висоти входу (лише «чи є
+        заготовка», як `ready`); для читання нарізки ключ звіряється повністю.
+        """
+        f = self._file(stem, orient)
+        cur = self._full_key().get("ceiling")
+        if f is None or not isinstance(cur, int):
+            return None
+        want = dict(self._full_key())
+        loose = enhanced is None
+        if not loose:
+            want["enhanced"] = enhanced
+        # стеля в ключі двічі: базова (`max_endpoints`) і та, з якою різали (`ceiling`)
+        drop = (("ceiling", "max_endpoints", "enhanced", "seg_height") if loose
+                else ("ceiling", "max_endpoints"))
+        want = {k: v for k, v in want.items() if k not in drop}
+        found: list[tuple[int, Path]] = []
+        pat = re.compile(rf"{re.escape(stem)}\.o{orient}\.c(\d+)\.seg\.json\.gz")
+        for p in f.parent.glob(f"{glob_escape(stem)}.o{orient}.c*.seg.json.gz"):
+            m = pat.fullmatch(p.name)
+            if m and int(m.group(1)) < cur:
+                found.append((int(m.group(1)), p))
+        for _c, p in sorted(found, reverse=True):
+            blob = _read_seg_blob(p)
+            if blob is None or blob.get("ceiling_hit") is not False:
+                continue
+            key = {k: v for k, v in (blob.get("key") or {}).items() if k not in drop}
+            if key == want:
+                return blob
+        return None
+
+    def ready(self, stem: str, orient: int) -> bool:
+        """Чи лежить готова нарізка сторінки: під цією стелею або придатна з нижчої.
+
+        Для черги сегментаторів і читача (`seg_in_progress`): ключ під поточною
+        стелею не звіряється, як і досі, — промах ключа читач однаково виявить
+        у `load` і поріже сам.
+        """
+        f = self._file(stem, orient)
+        if f is None:
+            return False
+        return f.is_file() or self._lower(stem, orient, None) is not None
 
     def save(self, stem: str, orient: int, enhanced: str, seg) -> None:
         f = self._file(stem, orient)
@@ -2514,9 +2600,13 @@ class Segmenter:
             f.parent.mkdir(parents=True, exist_ok=True)
             tmp = f.with_suffix(f".{os.getpid()}.tmp")
             with gzip.open(tmp, "wt", encoding="utf-8") as fh:
-                json.dump({"key": {**self._full_key(), "enhanced": enhanced},
-                           "seg": _seg_to_blob(seg), "made_by": _made_by(self._device)},
-                          fh, ensure_ascii=False)
+                blob = {"key": {**self._full_key(), "enhanced": enhanced},
+                        "seg": _seg_to_blob(seg), "made_by": _made_by(self._device)}
+                # чи заходив фільтр стелі саме в ЦІЙ сегментації — без цього
+                # прапорця запис не годиться під вищу стелю (`_lower`)
+                if self._filtered is not None:
+                    blob["ceiling_hit"] = self._filtered
+                json.dump(blob, fh, ensure_ascii=False)
             os.replace(tmp, f)
             self.written += 1
         except Exception:
@@ -2550,11 +2640,20 @@ class Segmenter:
             spec = net.input
             if self._page_h:
                 net.input = (spec[0], spec[1], self._page_h, spec[3])
+            # слід фільтра — окремо для ЦІЄЇ сегментації: на сторінці їх буває
+            # кілька (перевірка орієнтації, перепуск стелі), а в кеш має лягти
+            # правда саме про цю нарізку
+            sc = _ceiling_watch()
+            if sc is not None:
+                sc.take_filtered()
+            self._filtered = None
             try:
                 seg = blla.segment(im, model=net, device=self._device,
                                    autocast=self._autocast)
             finally:
                 net.input = spec
+                if sc is not None:
+                    self._filtered = sc.take_filtered()
             self.misses += 1
             if stem:
                 self.save(stem, orient, enhanced, seg)
@@ -4760,8 +4859,8 @@ def segment_only_loop(args: argparse.Namespace, pages_all: list[Path], out_dir: 
     reader_claims = out_dir / CLAIMS_DIR
 
     def cached(stem: str) -> bool:
-        f = segmenter._file(stem, max(0, args.force_orient))
-        return f is not None and f.is_file()
+        # нарізка під нижчою стелею без спрацювання фільтра — теж готова (`_lower`)
+        return bool(segmenter.ready(stem, max(0, args.force_orient)))
 
     n = len(pages_all)
     cut = failed = 0
@@ -5468,8 +5567,8 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
     deferred_since: dict[str, float] = {}
 
     def seg_cached(stem: str) -> bool:
-        f = segmenter._file(stem, max(0, args.force_orient))
-        return f is not None and f.is_file()
+        # нарізка під нижчою стелею без спрацювання фільтра — теж готова (`_lower`)
+        return bool(segmenter.ready(stem, max(0, args.force_orient)))
 
     orients: dict[str, int] | None = None
     for i, src in page_feed(pages_all, deferred):

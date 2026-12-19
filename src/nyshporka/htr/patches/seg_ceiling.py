@@ -15,11 +15,18 @@ O(n²) MCP-шляхів між кінцями скелета. Кожен baselin
 Тому тут дві речі, яких немає в самому kraken:
 
 1. **Стеля — параметр прогону** (`--max-endpoints`), а не константа бібліотеки.
-2. **Спрацювання стелі видно**: `hit()` каже, чи фільтр різав на цій сторінці,
-   і раннер за цим сам перепускає сторінку з піднятою стелею. Детектор
-   подвійний — лог kraken (точний) або кількість рядків на самій межі
-   (запасний, якщо текст повідомлення зміниться при апгрейді). Пін
-   kraken у маніфесті тримає перше, друге переживе й зміну версії.
+2. **Спрацювання стелі видно**: `hit(n_lines)` каже, чи сторінка вперлась у
+   стелю, і раннер за цим сам перепускає її з піднятою стелею. Детектор —
+   кількість рядків на самій межі.
+3. **Слід входу у фільтр** (`take_filtered`) — з логу kraken `Filtered …`.
+   Ним кеш сегментації позначає нарізку (`ceiling_hit`): без входу у фільтр
+   вона побітово та сама за будь-якої вищої стелі.
+
+🔴 Доти лог kraken числився «точним» детектором і для перепуску, але слухач
+сидів не на тому логері (`kraken.lib.segmentation`; kraken 7.1.1 пише логером
+`kraken`) і не спрацював жодного разу: перепуск завжди тримався на рядках
+(19.12.2026). Слід входу на перепуск свідомо не пущено: це змінило б, які
+сторінки читаються двічі, — окреме рішення з заміром.
 
 Прикладати після `gpu_sato`/`fast_geom` не обов'язково — патчі незалежні:
 ці підміняють `skimage.filters.sato` і геометрію, цей — саму `vectorize_lines`.
@@ -32,7 +39,9 @@ DEFAULT_CEILING = 400
 
 _STATE: dict = {
     "ceiling": DEFAULT_CEILING,
-    "hit": False,
+    # вхід у блок фільтра `vectorize_lines` з останнього `take_filtered` — лише
+    # для кешу сегментації (`ceiling_hit`), на перепуск стелі не впливає
+    "entered": False,
     "orig": None,
     "installed": False,
 }
@@ -41,16 +50,16 @@ _STATE: dict = {
 class _FilterWatcher(logging.Handler):
     """Ловить `Filtered N endpoints from M skeleton components` з kraken.
 
-    Kraken пише це рівно тоді, коли фільтр справді щось викинув, тож це
-    найточніший наявний сигнал. Рівень логера піднімаємо до INFO, але записи
-    нікуди не виводяться: root за замовчуванням без хендлерів, а `lastResort`
-    показує лише WARNING+.
+    Kraken 7.1.1 пише це при КОЖНОМУ вході в блок фільтра `vectorize_lines`
+    (`len(line_extrema) > max_endpoints`), навіть `Filtered 0`. Рівень логера
+    піднімаємо до INFO, але записи нікуди не виводяться: root за замовчуванням
+    без хендлерів, а `lastResort` показує лише WARNING+.
     """
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
             if record.getMessage().lstrip().startswith("Filtered"):
-                _STATE["hit"] = True
+                _STATE["entered"] = True
         except Exception:
             pass
 
@@ -81,7 +90,12 @@ def install(max_endpoints: int = DEFAULT_CEILING, verbose: bool = True) -> int:
         except Exception:
             pass
 
-        log = logging.getLogger("kraken.lib.segmentation")
+        # 🔴 Логер — той, яким пише САМ модуль (`kseg.logger`), а не ім'я модуля.
+        # У kraken 7.1.1 це `logging.getLogger('kraken')`: доти слухач сидів на
+        # `kraken.lib.segmentation`, повідомлення `Filtered …` до нього не
+        # доходило ніколи, і стелю ловив лише запасний детектор за рядками
+        # (виявлено 19.12.2026 приймачем кешу під нижчою стелею).
+        log = getattr(kseg, "logger", None) or logging.getLogger("kraken.lib.segmentation")
         if log.level > logging.INFO or log.level == logging.NOTSET:
             log.setLevel(logging.INFO)
         log.addHandler(_FilterWatcher())
@@ -104,19 +118,41 @@ def ceiling() -> int:
 
 
 def reset() -> None:
-    """Забути слід спрацювання. Кликати перед кожною сторінкою."""
-    _STATE["hit"] = False
+    """Забути слід входу у фільтр. Кликати перед кожною сторінкою."""
+    _STATE["entered"] = False
+
+
+def watching() -> bool:
+    """Чи стоїть детектор фільтра (`install` уже був). Без нього слід входу
+    завжди False, і «фільтр не заходив» було б неправдою."""
+    return bool(_STATE["installed"])
+
+
+def take_filtered() -> bool:
+    """Чи заходив kraken у блок фільтра з останнього виклику — і забути це.
+
+    На перепуск стелі (`hit`) цей слід не впливає (див. шапку модуля).
+
+    Лише точний детектор (лог `Filtered …`), без запасного за кількістю рядків.
+    Kraken 7.1.1 вживає `max_endpoints` у `vectorize_lines` рівно в одній умові,
+    `if len(line_extrema) > max_endpoints:`, і пише `Filtered N …` при КОЖНОМУ
+    вході в неї (навіть `Filtered 0`). Тож нарізка, де входу не було, побітово
+    та сама за будь-якої вищої стелі. Навпаки — ні: увійшовши в блок, kraken
+    викидає всі компоненти з понад 10 кінцями, навіть коли бюджет влазить, тому
+    рядків «на межі» для такого висновку мало.
+    """
+    was = bool(_STATE["entered"])
+    _STATE["entered"] = False
+    return was
 
 
 def hit(n_lines: int | None = None) -> bool:
-    """Чи різала стеля? `n_lines` — запасний детектор за кількістю рядків.
+    """Чи вперлась сторінка в стелю — за кількістю рядків `n_lines`.
 
     Кожна проста лінія дає 2 кінці, тож сторінка, яка вперлась, віддає рівно
     `ceiling // 2` рядків (буває на 1-2 менше, коли якась компонента має
     непарне число кінців) — звідси допуск.
     """
-    if _STATE["hit"]:
-        return True
     if n_lines is None:
         return False
     return n_lines >= (_STATE["ceiling"] // 2) - 2

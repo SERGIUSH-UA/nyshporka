@@ -114,6 +114,9 @@ class _FakeSegmenter:
     def _file(self, stem, orient):
         return self.dir / f"{stem}.o{orient}.seg.json.gz"
 
+    def ready(self, stem, orient):
+        return self._file(stem, orient).is_file()
+
 
 class _FakeCeiling:
     def set_ceiling(self, n):
