@@ -7,11 +7,50 @@
 """
 from __future__ import annotations
 
+import importlib
+import sys
+import types
+from typing import Any
+
 import numpy as np
 import pytest
 
-pytest.importorskip("shapely")                 # fast_geom тягне shapely на рівні модуля
-from nyshporka.htr.patches.fast_geom import warp_nearest
+
+def _warp_nearest() -> Any:
+    """`warp_nearest` — чистий numpy, але `fast_geom` тягне shapely на рівні модуля, а в
+    середовищі пакета його немає. Без shapely модуль вантажиться із заглушкою, яку тут же
+    знімаємо разом із самим модулем: решта тестів бачить `sys.modules` як до нас."""
+    try:
+        import shapely  # noqa: F401
+    except ModuleNotFoundError:
+        pass
+    else:
+        from nyshporka.htr.patches.fast_geom import warp_nearest
+        return warp_nearest
+    names = ("shapely", "shapely.geometry", "shapely.ops", "nyshporka.htr.patches.fast_geom")
+    saved = {n: sys.modules.get(n) for n in names}
+    stub = types.ModuleType("shapely")
+    stub.geometry = types.ModuleType("shapely.geometry")  # type: ignore[attr-defined]
+    ops = types.ModuleType("shapely.ops")
+    ops.nearest_points = ops.unary_union = None  # type: ignore[attr-defined]
+    sys.modules.update({"shapely": stub, "shapely.geometry": stub.geometry,  # type: ignore[attr-defined]
+                        "shapely.ops": ops})
+    sys.modules.pop("nyshporka.htr.patches.fast_geom", None)
+    try:
+        fn = importlib.import_module("nyshporka.htr.patches.fast_geom").warp_nearest
+    finally:
+        for n, m in saved.items():
+            if m is None:
+                sys.modules.pop(n, None)
+            else:
+                sys.modules[n] = m
+        pkg = sys.modules.get("nyshporka.htr.patches")
+        if pkg is not None and saved["nyshporka.htr.patches.fast_geom"] is None:
+            pkg.__dict__.pop("fast_geom", None)
+    return fn
+
+
+warp_nearest = _warp_nearest()
 
 
 def _etalon(image, matrix, output_shape, cval):
