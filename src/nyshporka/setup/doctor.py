@@ -237,6 +237,24 @@ def _torch() -> Check:
                      "nysh htr install — читання працюватиме й на процесорі, "
                      "просто ~20 с – 1 хв на сторінку замість ~10–15 с", op="htr.install")
 
+    hip = getattr(rep, "hip", "")
+    chosen = os.environ.get(gpu.DEVICE_ENV, "").strip().lower() or "auto"
+    if hip or chosen == "rocm":
+        if (hip and rep.cuda and chosen in ("auto", "rocm")
+                and "rocm" in gpu.proven_devices(rep.torch)):
+            return Check("Прискорення (GPU)", "ok",
+                         f"torch {rep.torch} · ROCm {hip} · проба ядра пройшла")
+        if hip and rep.cuda and chosen == "rocm":
+            return Check("Прискорення (GPU)", "warn",
+                         f"torch {rep.torch} · ROCm {hip} · проба ядра пройшла",
+                         "AMD: експериментально, тотожність сегментації ще не доведено")
+        if hip and rep.cuda:
+            return Check("Прискорення (GPU)", "warn",
+                         f"torch {rep.torch} · ROCm {hip} · читання процесором",
+                         f"Для проби задайте {gpu.DEVICE_ENV}=rocm")
+        return Check("Прискорення (GPU)", "warn",
+                     f"torch {rep.torch} · ROCm: проба не пройшла",
+                     "Звірте підтримку GPU, драйвер і колесо PyTorch для ROCm")
     if not rep.cuda and rep.mps:
         return _apple_card(rep.torch)
     if not rep.cuda:

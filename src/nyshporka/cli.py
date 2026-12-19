@@ -4341,7 +4341,7 @@ def htr_env_cmd(as_json: bool = typer.Option(False, "--json", help="машинн
 def htr_install(
     no_cuda: bool = typer.Option(False, "--no-cuda", help="не чіпати torch"),
     cuda: str = typer.Option("", "--cuda", metavar="ТЕГ",
-                             help="поставити колесо вручну (cu126, cu128) замість детекту"),
+                             help="колесо вручну (cu126, cu128; rocmX.Y — Linux, експериментально)"),
 ) -> None:
     """Зібрати середовище рушіїв — окремий інтерпретатор поруч із простором.
 
