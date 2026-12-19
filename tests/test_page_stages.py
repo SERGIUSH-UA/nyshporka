@@ -54,6 +54,18 @@ def test_pokhidni_etapy_storinky() -> None:
     assert got["sato"] == 1.5
 
 
+def test_narizka_vkladena_v_ocr_i_ne_rakhuietsia_rozpiznavanniam() -> None:
+    """Нарізка рядків іде всередині `ocr`: без віднімання вона ховалась у `recognize`."""
+    R.STAGES.update({"ocr": 5.0, "segment": 3.0, "crops": 0.5})
+    got = R.page_stages(sec=6.0)
+    assert got["recognize"] == 1.5, "ocr − segment − crops"
+    assert got["crops"] == 0.5
+    s = R.stages_summary({"segment": 6.0, "crops": 1.0, "recognize": 3.0}, 2, "cuda:0",
+                         gpu_sato=True)
+    assert "нарізка рядків 0.5 с · процесор" in s
+    assert "нарізка" not in R.stages_summary({"segment": 6.0}, 2, "cuda:0", gpu_sato=True)
+
+
 def test_pidsumok_kazhe_de_rakhuietsia() -> None:
     total = {"segment": 6.0, "seg_net": 2.0, "gpu_wait": 1.0, "sato": 2.0,
              "polygon": 1.0, "recognize": 4.0, "other": 2.0}

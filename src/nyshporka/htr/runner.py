@@ -674,7 +674,8 @@ def on_accelerator(device: str) -> bool:
 #: недовго (звіт користувача 29.09.2026). Час по етапах із позначкою, де
 #: кожен рахується, відповідає на це числом, а не здогадом.
 #: Етапи вкладені: `segment` містить `seg_net` (а той — `gpu_wait`), `sato` і
-#: `polygon`; `ocr` містить `segment`. Кеш сегментації дає `segment` ≈ 0.
+#: `polygon`; `ocr` містить `segment` і `crops` (нарізка рядків `_line_crops`).
+#: Кеш сегментації дає `segment` ≈ 0.
 STAGES: dict[str, float] = {}
 
 
@@ -713,18 +714,25 @@ def install_stage_timers() -> None:
     Segmenter.segment = _timed(Segmenter.segment, "segment")
     g = globals()
     g["ocr_page"] = _timed(g["ocr_page"], "ocr")
+    # Нарізка рядків сидить усередині `ocr` і без свого таймера рахувалась би як
+    # розпізнавання (замір 19.12.2026: 0.32 с на сторінку, 3 мс на рядок, —
+    # той самий порядок, що й CPU-частина полігонів). `_line_crops.boxes`/`.polys`
+    # читаються через глобальне ім'я — `_timed` ділить словник атрибутів.
+    g["_line_crops"] = _timed(g["_line_crops"], "crops")
     blla._stage_timers = True
 
 
 def page_stages(sec: float) -> dict[str, float]:
     """Етапи сторінки для мети: виміряні плюс похідні `recognize` і `other`.
 
-    `recognize` = `ocr` − `segment` (розпізнавання рядків моделлю);
+    `recognize` = `ocr` − `segment` − `crops` (розпізнавання рядків моделлю);
     `other` = час сторінки − `ocr` (відкриття, контраст, орієнтація, запис).
+    ⚠ До 19.12.2026 `crops` у мету не писався, і `recognize` містив нарізку.
     """
     out = {k: round(v, 2) for k, v in STAGES.items()}
     if "ocr" in STAGES:
-        out["recognize"] = round(max(0.0, STAGES["ocr"] - STAGES.get("segment", 0.0)), 2)
+        out["recognize"] = round(max(0.0, STAGES["ocr"] - STAGES.get("segment", 0.0)
+                                     - STAGES.get("crops", 0.0)), 2)
         out["other"] = round(max(0.0, sec - STAGES["ocr"]), 2)
     return out
 
@@ -956,6 +964,8 @@ def stages_summary(total: dict[str, float], pages: int, device: str,
         bits[-1] += f", з неї чекання карти {s('gpu_wait')}"
     bits[-1] += (f"; sato {s('sato')} · {sato_where}"
                  f"; полігони {s('polygon')} · процесор)")
+    if "crops" in total:
+        bits.append(f"нарізка рядків {s('crops')} · процесор")
     bits.append(f"розпізнавання {s('recognize')} · {dev}")
     bits.append(f"решта {s('other')} · процесор")
     return "середня сторінка: " + " · ".join(bits)
