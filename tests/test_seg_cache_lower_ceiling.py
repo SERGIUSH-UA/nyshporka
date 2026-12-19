@@ -145,7 +145,7 @@ def test_own_ceiling_record_comes_first(env):
 
 
 def test_saved_record_says_whether_this_very_cut_filtered(env, monkeypatch):
-    mod, seg, sc = env
+    mod, seg, _sc = env
     monkeypatch.setattr(mod, "_seg_to_blob", lambda s: {"body": s})
     for stem, filtered in (("0001", False), ("0002", True)):
         seg._filtered = filtered
