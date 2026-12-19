@@ -1,4 +1,4 @@
-"""🌍 Мови сайту роду: словник повний у всіх семи мовах, збірка кладе кожну мову
+"""🌍 Мови сайту роду: словник повний у всіх мовах, збірка кладе кожну мову
 окремо з перемикачем, а скрипти дістають рядки своєї мови.
 
 ID вигадані (`I9…`, `F9…`)."""
@@ -35,7 +35,7 @@ def test_russian_brand_is_spelled_with_y() -> None:
 
 
 def test_languages_put_the_main_one_first() -> None:
-    assert I18N.languages(None, "en")[0] == "en" and len(I18N.languages(None, "en")) == 7
+    assert I18N.languages(None, "en")[0] == "en" and len(I18N.languages(None, "en")) == 9
     assert I18N.languages(["pl", "xx", "pl", "uk"], "uk") == ["uk", "pl"]
 
 
@@ -99,3 +99,14 @@ def test_public_two_language_html_passes_the_guard(space: Path) -> None:
     assert rep.html is not None and not rep.leaks
     assert (rep.html / "index.html").is_file() and (rep.html / "en" / "index.html").is_file()
     assert 'hreflang="en"' in (rep.html / "index.html").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(("lang", "children", "foster"), [
+    ("it", "Figli", "madre affidataria"),
+    ("es", "Hijos", "madre de acogida"),
+])
+def test_it_es_kinship(lang: str, children: str, foster: str) -> None:
+    assert I18N.t(lang, "kin.children") == children
+    assert I18N.t(lang, "rel.foster.F") == foster
+    for sex in ("M", "F"):
+        assert I18N.t(lang, f"rel.adopted.{sex}") != I18N.t(lang, f"rel.foster.{sex}")

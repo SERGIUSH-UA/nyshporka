@@ -33,7 +33,7 @@ DICTS = ROOT / "src" / "nyshporka" / "daemon" / "static" / "core" / "strings"
 
 # Ім'я в шапці файла мови.
 NAMES = {"uk": "українська", "en": "English", "pl": "polski", "ro": "română",
-         "fr": "français", "de": "Deutsch", "ru": "русский"}
+         "fr": "français", "de": "Deutsch", "it": "italiano", "es": "español", "ru": "русский"}
 
 PLACEHOLDER = re.compile(r"\{\w+\}")
 # Лише справжні теги: «<that number>» у тексті — це не розмітка.

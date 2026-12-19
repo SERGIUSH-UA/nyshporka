@@ -24,7 +24,7 @@ from nyshporka import ops as O
 from nyshporka.core import projects as P
 from nyshporka.core import workspace as W
 
-LANGS = ("uk", "en", "pl", "ro", "fr", "de", "ru")
+LANGS = ("uk", "en", "pl", "ro", "fr", "de", "it", "es", "ru")
 
 
 @pytest.fixture(autouse=True)

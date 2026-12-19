@@ -122,6 +122,8 @@ Name: "polish"; MessagesFile: "compiler:Languages\Polish.isl"
 Name: "romanian"; MessagesFile: "lang\Romanian.isl"
 Name: "french"; MessagesFile: "compiler:Languages\French.isl"
 Name: "german"; MessagesFile: "compiler:Languages\German.isl"
+Name: "italian"; MessagesFile: "compiler:Languages\Italian.isl"
+Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 #ifdef WITH_RU
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 #endif
@@ -250,6 +252,56 @@ french.SpaceCloud=Ce dossier est synchronisé avec le cloud (OneDrive, Dropbox, 
 french.SpaceLow=Seuls %1 Go sont libres sur ce disque, il en faut environ 10. Installer ici quand même ?
 french.AgentDoc=Ouvrir le guide : comment connecter un assistant (Claude ou Codex)
 french.FinishAgent=Ensuite, connectez un assistant : Claude ou Codex. Il mène la recherche, et la fenêtre de Nyshporka montre ce qui a été fait.
+italian.AppComment=Lettura di manoscritti d’archivio
+italian.SiteName=Sito di famiglia
+italian.SiteComment=Il sito della famiglia dal canone di Nyshporka
+italian.PresetTitle=Cosa installare
+italian.PresetSub=Nyshporka si adatta a esigenze diverse.
+italian.PresetDesc=Puoi cambiare la scelta con «nysh sections» senza reinstallare nulla.
+italian.PresetCatalog=Solo cataloghi, per trovare i registri del tuo paese.%nSenza lettura dei manoscritti né ricerca nei testi letti.
+italian.PresetResearcher=Tutto (consigliato). Cataloghi, lettura e ricerca della famiglia nei testi.%nMotori per la scheda grafica, 2,5–4 GB e alcuni minuti.
+italian.UnknownPreset=Profilo «%1» sconosciuto.%nOpzioni: catalog, amateur, researcher, lab
+italian.Installing=Installazione di Nyshporka. Attendi qualche minuto…
+italian.NoPowerShell=Impossibile avviare PowerShell. Installazione annullata.
+italian.NoErrorText=Errore non salvato. Registro: %1
+italian.AdminHint=Se manca la causa, prova con il tasto destro → Esegui come amministratore. Tutto andrà nel profilo dell’account usato.
+italian.InstallFailed=Installazione non completata (codice %1).
+italian.NoCommand=Nyshporka è installata, ma non ha indicato il percorso del comando.%nScrivi a %1
+italian.SpaceTitle=Dove installare Nyshporka
+italian.SpaceSub=Una cartella per il programma, i motori e i tuoi documenti.
+italian.SpaceDesc=La cartella conterrà il programma, i motori (fino a 4 GB), le scansioni, le letture e le note. Scegli un disco con spazio sufficiente, ad esempio D:. Potrai spostarla con «nysh relocate».
+italian.SpaceRoot=Scegli una cartella ad almeno due livelli dalla radice, ad esempio D:\Genealogia\Nyshporka.
+italian.SpaceSystem=Cartella di sistema o troppo generica. Crea una sottocartella, ad esempio %1\Nyshporka.
+italian.SpaceCloud=Cartella sincronizzata con il cloud (OneDrive, Dropbox ecc.). Leggere migliaia di pagine può sembrare un blocco. Scegli una cartella non sincronizzata.
+italian.SpaceLow=Sono disponibili solo %1 GB. Servono circa 10 GB. Installare comunque?
+italian.AgentDoc=Apri la guida per collegare un assistente (Claude o Codex)
+italian.FinishAgent=Ora collega un assistente, Claude o Codex. L’assistente svolge la ricerca e Nyshporka mostra i risultati.
+
+spanish.AppComment=Lectura de manuscritos de archivo
+spanish.SiteName=Sitio familiar
+spanish.SiteComment=El sitio familiar creado con el canon de Nyshporka
+spanish.PresetTitle=Qué instalar
+spanish.PresetSub=Nyshporka se adapta a necesidades diferentes.
+spanish.PresetDesc=Puedes cambiar tu elección con «nysh sections» sin reinstalar nada.
+spanish.PresetCatalog=Solo catálogos para localizar los registros de tu pueblo.%nSin lectura de manuscritos ni búsqueda en los textos leídos.
+spanish.PresetResearcher=Todo (recomendado). Catálogos, lectura y búsqueda de familiares en los textos.%nMotores para la tarjeta gráfica, 2,5–4 GB y unos minutos.
+spanish.UnknownPreset=Perfil «%1» desconocido.%nOpciones: catalog, amateur, researcher, lab
+spanish.Installing=Instalando Nyshporka. Puede tardar unos minutos…
+spanish.NoPowerShell=No se pudo iniciar PowerShell. Instalación cancelada.
+spanish.NoErrorText=No se guardó el error. Registro: %1
+spanish.AdminHint=Si no aparece la causa, prueba con el botón derecho → Ejecutar como administrador. Todo se guardará en el perfil de la cuenta utilizada.
+spanish.InstallFailed=Instalación incompleta (código %1).
+spanish.NoCommand=Nyshporka se instaló, pero no indicó la ruta del comando.%nEscribe a %1
+spanish.SpaceTitle=Dónde instalar Nyshporka
+spanish.SpaceSub=Una carpeta para el programa, los motores y tus documentos.
+spanish.SpaceDesc=La carpeta contendrá el programa, los motores (hasta 4 GB), las imágenes, las lecturas y las notas. Elige una unidad con espacio suficiente, por ejemplo D:. Puedes moverla con «nysh relocate».
+spanish.SpaceRoot=Elige una carpeta al menos dos niveles por debajo de la raíz, por ejemplo D:\Genealogia\Nyshporka.
+spanish.SpaceSystem=Carpeta del sistema o demasiado general. Crea una subcarpeta, por ejemplo %1\Nyshporka.
+spanish.SpaceCloud=Carpeta sincronizada con la nube (OneDrive, Dropbox, etc.). Al leer miles de páginas puede parecer que el programa se bloqueó. Elige una carpeta sin sincronizar.
+spanish.SpaceLow=Solo hay %1 GB disponibles. Se necesitan unos 10 GB. ¿Instalar de todas formas?
+spanish.AgentDoc=Abrir la guía para conectar un asistente (Claude o Codex)
+spanish.FinishAgent=Ahora conecta un asistente, Claude o Codex. El asistente investiga y Nyshporka muestra los resultados.
+
 german.AppComment=Lesen handschriftlicher Archivakten
 german.SiteName=Familienseite
 german.SiteComment=Die Familienseite aus dem Nyshporka-Kanon
@@ -630,6 +682,8 @@ begin
   if ActiveLanguage = 'polish' then Result := 'pl';
   if ActiveLanguage = 'romanian' then Result := 'ro';
   if ActiveLanguage = 'french' then Result := 'fr';
+  if ActiveLanguage = 'italian' then Result := 'it';
+  if ActiveLanguage = 'spanish' then Result := 'es';
   if ActiveLanguage = 'german' then Result := 'de';
   if ActiveLanguage = 'russian' then Result := 'ru';
 end;

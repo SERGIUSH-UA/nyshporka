@@ -422,7 +422,7 @@ def test_every_fact_type_has_a_label_in_every_dashboard_language() -> None:
 
     folder = _P(D.__file__).parent / "static" / "core" / "strings"
     langs = sorted(folder.glob("*.js"))
-    assert len(langs) == 7
+    assert {js.stem for js in langs} == {"uk", "en", "pl", "ro", "fr", "de", "it", "es", "ru"}
     for js in langs:
         text = js.read_text(encoding="utf-8")
         for prefix in ("fact", "canon.ft"):

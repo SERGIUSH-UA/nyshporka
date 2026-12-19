@@ -232,6 +232,48 @@ plugins:
             Що нового: Neuigkeiten
             Ліцензії й приватність: Lizenzen und Datenschutz
             Для помічника й розробника: Für Assistenten und Entwickler
+        - locale: it
+          name: Italiano
+          build: true
+          site_name: Nyshporka
+          site_description: Legge i manoscritti e mostra ciò che trova.
+          nav_translations:
+            Що таке Нишпорка: Cos’è Nyshporka
+            Як це влаштовано: Come funziona
+            Поставити й підключити помічника: Installare e collegare un assistente
+            Як працювати: Primi passi
+            Часті питання: Domande frequenti
+            Для досвідчених: Per utenti esperti
+            Дотренувати модель: Perfezionare un modello
+            Прочитати на орендованій машині: Lettura su un computer a noleggio
+            Спеціалісти: Specialisti
+            Нишпорка в Docker: Nyshporka con Docker
+            Обмінятись прочитаним (Супряга): Condividere le trascrizioni (Supriaha)
+            Що нового: Novità
+            Ліцензії й приватність: Licenze e privacy
+            Для помічника й розробника: Per assistenti e sviluppatori
+            "Засіки: описи фондів": "Zasiky: inventari dei fondi"
+        - locale: es
+          name: Español
+          build: true
+          site_name: Nyshporka
+          site_description: Lee manuscritos y muestra lo que encuentra.
+          nav_translations:
+            Що таке Нишпорка: Qué es Nyshporka
+            Як це влаштовано: Cómo funciona
+            Поставити й підключити помічника: Instalar y conectar un asistente
+            Як працювати: Primeros pasos
+            Часті питання: Preguntas frecuentes
+            Для досвідчених: Uso avanzado
+            Дотренувати модель: Ajustar un modelo
+            Прочитати на орендованій машині: Lectura en un equipo alquilado
+            Спеціалісти: Especialistas
+            Нишпорка в Docker: Nyshporka en Docker
+            Обмінятись прочитаним (Супряга): Compartir transcripciones (Supriaha)
+            Що нового: Novedades
+            Ліцензії й приватність: Licencias y privacidad
+            Для помічника й розробника: Para asistentes y desarrolladores
+            "Засіки: описи фондів": "Zasiky: inventarios de fondos"
         - locale: ru
           name: Русский
           build: true
