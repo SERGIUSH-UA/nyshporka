@@ -42,6 +42,12 @@ _STATE: dict = {
     # вхід у блок фільтра `vectorize_lines` з останнього `take_filtered` — лише
     # для кешу сегментації (`ceiling_hit`), на перепуск стелі не впливає
     "entered": False,
+    # вхід у фільтр будь-де на ЦІЙ сторінці (усі її сегментації, зокрема з
+    # кешу); `reset` знімає його перед сторінкою. Читає лише `hit`, і лише коли
+    # увімкнено `precise`
+    "page_entered": False,
+    # перепуск і за входом у фільтр, а не лише за рядками (`set_precise`)
+    "precise": False,
     "orig": None,
     "installed": False,
 }
@@ -60,6 +66,7 @@ class _FilterWatcher(logging.Handler):
         try:
             if record.getMessage().lstrip().startswith("Filtered"):
                 _STATE["entered"] = True
+                _STATE["page_entered"] = True
         except Exception:
             pass
 
@@ -120,6 +127,23 @@ def ceiling() -> int:
 def reset() -> None:
     """Забути слід входу у фільтр. Кликати перед кожною сторінкою."""
     _STATE["entered"] = False
+    _STATE["page_entered"] = False
+
+
+def set_precise(on: bool) -> None:
+    """Перепуск і за входом у фільтр (`--ceiling-retry-precise`).
+
+    Без цього сторінка, що зайшла у фільтр і віддала рядків менше за
+    `стеля/2 − 2`, не перепускається, хоч компоненти з понад 10 кінцями на ній
+    викинуто (див. шапку модуля). Увімкнення міняє текст саме на таких
+    сторінках і ціну (вони читаються двічі), тож типово вимкнено.
+    """
+    _STATE["precise"] = bool(on)
+
+
+def mark_page_entered() -> None:
+    """Сторінка зайшла у фільтр — для нарізки, взятої з кешу (`ceiling_hit`)."""
+    _STATE["page_entered"] = True
 
 
 def watching() -> bool:
@@ -147,12 +171,15 @@ def take_filtered() -> bool:
 
 
 def hit(n_lines: int | None = None) -> bool:
-    """Чи вперлась сторінка в стелю — за кількістю рядків `n_lines`.
+    """Чи вперлась сторінка в стелю — за кількістю рядків `n_lines`; з `precise` —
+    ще й якщо на сторінці був вхід у фільтр.
 
     Кожна проста лінія дає 2 кінці, тож сторінка, яка вперлась, віддає рівно
     `ceiling // 2` рядків (буває на 1-2 менше, коли якась компонента має
     непарне число кінців) — звідси допуск.
     """
+    if _STATE["precise"] and _STATE["page_entered"]:
+        return True
     if n_lines is None:
         return False
     return n_lines >= (_STATE["ceiling"] // 2) - 2

@@ -2523,7 +2523,14 @@ class Segmenter:
             blob = _read_seg_blob(f)
         if blob is not None and blob.get("key") != {**self._full_key(), "enhanced": enhanced}:
             blob = None            # інші параметри нарізки — не наш кеш
-        if blob is None:
+        if blob is not None:
+            # своя нарізка з входом у фільтр: перепуск за точним слідом
+            # (`--ceiling-retry-precise`) має бачити його так само, як на свіжій
+            if blob.get("ceiling_hit") is True:
+                sc = _ceiling_watch()
+                if sc is not None and hasattr(sc, "mark_page_entered"):
+                    sc.mark_page_entered()
+        else:
             got = self._lower(stem, orient, enhanced)
             if got is None:
                 return None
@@ -4641,6 +4648,12 @@ def main() -> int:
     ap.add_argument("--ceiling-retry", type=int, default=1600,
                     help="якщо стеля різала — перепустити саме ЦЮ сторінку з "
                          "такою стелею (0 = не перепускати)")
+    ap.add_argument("--ceiling-retry-precise", action=argparse.BooleanOptionalAction,
+                    default=False,
+                    help="перепускати й сторінку, що зайшла у фільтр kraken (лог "
+                         "Filtered), а не лише ту, що дала стелю рядків. Міняє текст "
+                         "на таких сторінках і читає їх двічі; типово вимкнено до "
+                         "заміру (відома вада, patches/README.md)")
     # Розсічений baseline — дефект нарізки, не моделі, тож і лікується тут, а не
     # корпусом. Вимкнено за замовчуванням: на фондах, де воно не потрібне, це
     # зайвий ризик злити два рядки в один, а такий рядок виглядає як звичайний
@@ -5215,6 +5228,10 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
         sys.path.insert(0, str(_PATCHES_DIR))
         import seg_ceiling
         seg_ceiling.install(args.max_endpoints)
+        seg_ceiling.set_precise(bool(args.ceiling_retry_precise))
+        if args.ceiling_retry_precise:
+            print("[seg-ceiling] перепуск і за входом у фільтр kraken, не лише за рядками",
+                  flush=True)
         if args.ceiling_retry and args.ceiling_retry > args.max_endpoints:
             print(f"[seg-ceiling] сторінку, що впреться у стелю, перепускаю з "
                   f"{args.ceiling_retry // 2} рядками", flush=True)

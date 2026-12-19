@@ -123,6 +123,19 @@ def test_the_highest_usable_lower_ceiling_wins(env):
     assert seg.load("0001", 0, "")["body"] == "з 450"
 
 
+def test_own_record_with_filter_entry_marks_the_page_for_precise_retry(env, monkeypatch):
+    mod, seg, sc = env
+    marks: list[bool] = []
+    monkeypatch.setattr(sys.modules["seg_ceiling"], "mark_page_entered",
+                        lambda: marks.append(True), raising=False)
+    _put(mod, seg, sc, "0001", 550, True)
+    _put(mod, seg, sc, "0002", 550, False)
+    _put(mod, seg, sc, "0003", 400, False)     # з нижчої — входу не було за визначенням
+    for stem in ("0001", "0002", "0003"):
+        assert seg.load(stem, 0, "") is not None
+    assert marks == [True]
+
+
 def test_own_ceiling_record_comes_first(env):
     mod, seg, sc = env
     _put(mod, seg, sc, "0001", 400, False, seg_body="нижча")
@@ -180,8 +193,21 @@ def test_watcher_listens_to_the_logger_kraken_really_writes_to(monkeypatch):
         kseg.logger.info("Filtered 0 endpoints from 3 skeleton components (412 -> 412 endpoints)")
         assert sc.take_filtered()
         assert not sc.take_filtered()
-        # слід входу у фільтр не вмикає перепуск стелі: той — на рядках
+        # слід входу у фільтр типово не вмикає перепуск стелі: той — на рядках
         kseg.logger.info("Filtered 4 endpoints from 2 skeleton components")
+        assert not sc.hit(150)
+        assert sc.hit(198)
+        # `--ceiling-retry-precise`: вхід у фільтр будь-де на сторінці —
+        # перепуск, хоч би скільки рядків; `reset` перед сторінкою його знімає
+        sc.set_precise(True)
+        assert sc.hit(150)
+        sc.take_filtered()            # слід для кешу знято — слід сторінки лишився
+        assert sc.hit(150)
+        sc.reset()
+        assert not sc.hit(150)
+        sc.mark_page_entered()        # нарізка з кешу з `ceiling_hit: true`
+        assert sc.hit(150)
+        sc.set_precise(False)
         assert not sc.hit(150)
     finally:
         kseg.logger.setLevel(level)
