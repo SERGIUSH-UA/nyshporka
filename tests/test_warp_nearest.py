@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("shapely")                 # fast_geom тягне shapely на рівні модуля
-from nyshporka.htr.patches.fast_geom import warp_nearest  # noqa: E402
+from nyshporka.htr.patches.fast_geom import warp_nearest
 
 
 def _etalon(image, matrix, output_shape, cval):
