@@ -381,17 +381,33 @@ def warp_nearest(image, matrix, output_shape, cval):
     """
     rows, cols = image.shape[:2]
     orr, occ = int(output_shape[0]), int(output_shape[1])
+    if image.size == 0:
+        return np.full((orr, occ), cval, dtype=image.dtype)
     cc = np.arange(occ, dtype=np.float64)
     rr = np.arange(orr, dtype=np.float64)[:, None]
-    x = matrix[0, 0] * cc + matrix[0, 1] * rr + matrix[0, 2]
-    y = matrix[1, 0] * cc + matrix[1, 1] * rr + matrix[1, 2]
-    xi = np.floor(x + 0.5).astype(np.intp)
-    yi = np.floor(y + 0.5).astype(np.intp)
-    valid = (xi >= 0) & (xi <= cols - 1) & (yi >= 0) & (yi <= rows - 1)
-    np.clip(xi, 0, cols - 1, out=xi)
-    np.clip(yi, 0, rows - 1, out=yi)
-    out = np.full((orr, occ), cval, dtype=image.dtype)
-    out[valid] = image[yi[valid], xi[valid]]
+    # Ті самі float-операції в тому самому порядку — ((a·c + b·r) + t) + 0.5, floor, —
+    # лише на місці, без чотирьох тимчасових масивів сторінки (замір 19.12.2026:
+    # 11 % `vec_lines` ішло сюди).
+    x = matrix[0, 0] * cc + matrix[0, 1] * rr
+    x += matrix[0, 2]
+    x += 0.5
+    np.floor(x, out=x)
+    y = matrix[1, 0] * cc + matrix[1, 1] * rr
+    y += matrix[1, 2]
+    y += 0.5
+    np.floor(y, out=y)
+    xi = x.astype(np.intp)
+    yi = y.astype(np.intp)
+    # 0 ≤ i < n одним порівнянням: від'ємне в беззнаковому поданні — величезне
+    valid = xi.view(np.uintp) < cols
+    valid &= yi.view(np.uintp) < rows
+    # Пласкі індекси замість булевого вибору: невалідні тягнуть піксель 0, а потім
+    # затираються cval — вибір за маскою з трьох масивів коштував більше за саму вибірку.
+    yi *= cols
+    yi += xi
+    yi *= valid
+    out = np.take(image.reshape(-1), yi)
+    np.copyto(out, np.asarray(cval, dtype=image.dtype), where=~valid)
     return out
 
 
