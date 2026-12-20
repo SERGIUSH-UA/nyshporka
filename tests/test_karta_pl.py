@@ -180,3 +180,33 @@ def test_two_dolyny(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         build([{**both, "qid": "Q1"}])
     assert build([{**both, "lng": None}])["missing_coordinates"] == 1
     assert not points(key) and not points("Q2")
+
+
+def test_tesky_v_odnii_hmini(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NYSHPORKA_CATALOG", str(tmp_path))
+    base = {"country": "PL", "name_pl": "Ślizów", "top": "Dolnośląskie",
+            "admin": "gmina Syców | powiat oleśnicki", "lat": 51.30, "lng": 17.71}
+    rows = [{**base, "simc": f"{i:07}", "kind": typ, "lng": 17.71 + i / 100}
+            for i, typ in enumerate(["wieś", "osada", "osada leśna", "osada leśna"], 1)]
+    rows[3].update(name_pl="Las", aliases="Ślizów")
+    dump = tmp_path / "input.json"
+    dump.write_text(json.dumps(rows), encoding="utf-8")
+    build_places(dump, tmp_path / "test.sqlite", pack_id="test", taken="2026-12-20")
+
+    def vybir(q: str) -> str:
+        return str(karta.znaity_selo(q, dlia_kartky=True)["qid"])
+
+    with pytest.raises(karta.KartaError) as exc:
+        vybir("Ślizów, gmina Syców, PL")
+    msg = str(exc.value)
+    assert "wieś" in msg and "osada leśna" in msg and "Dolnośląskie" in msg
+    assert "17.74000" in msg and "17.75000" in msg and "17.72000" not in msg
+    assert vybir("Ślizów, gmina Syców, wieś, PL") == "p:pl-simc-0000001"
+    assert vybir("Slizow, Sycow, osada, PL") == "p:pl-simc-0000002"
+    with pytest.raises(karta.KartaError, match="кілька однойменних"):
+        vybir("Slizow, Sycow, osada lesna, PL")
+    with pytest.raises(karta.KartaError):
+        vybir("Slizow, Sycow, osad, PL")
+    assert vybir("p:pl-simc-0000004") == "p:pl-simc-0000004"
+    with pytest.raises(karta.KartaError):
+        vybir("Slizow, gmina Sycow, osada, UA")

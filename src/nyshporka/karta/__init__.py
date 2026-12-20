@@ -43,7 +43,7 @@ import logging
 import math
 import re
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -1630,11 +1630,27 @@ _PIDKAZKA_SLUZHBOVI = re.compile(r"\b(р-н|район|районі|обл\.?|о
                                  r"сільська|селищна|міська|рада)\b", re.IGNORECASE)
 
 
+def _varianty_vyboru(kand: list[dict[str, Any]]) -> list[str]:
+    """У тій самій ґміні можуть збігтися й назва, й тип. Код лишається остаточним вибором."""
+    # Та сама стара назва може вести до різних сучасних назв.
+    adresy = [", ".join(x for x in (d.get("kind"), d["admin"], d["top"], d["country"]) if x)
+              for d in kand]
+    kilkist = Counter(adresy)
+    result = []
+    for adres, d in zip(adresy, kand, strict=True):
+        opys = f"{nazva_poselennia(d)} ({adres})"
+        if kilkist[adres] > 1:
+            # Це посилання з координатами у фрагменті. Клієнт не робить запитів до мапи.
+            opys += f" https://www.openstreetmap.org/#map=18/{d['lat']:.5f}/{d['lng']:.5f}"
+        result.append(f"{opys} {d['qid']}")
+    return sorted(result)
+
+
 def znaity_selo(tekst: str, *, repo: str = "", dlia_kartky: bool = False) -> dict[str, Any]:
     """«Капітанка, Голованівський р-н» → одне поселення довідника.
 
     Можна подати ключ реєстру («p:pl-simc-0972192»), назву з країною («Dolina, PL»)
-    чи уточнити польську назву повною назвою ґміни. Для старих паків підказки — район,
+    чи уточнити назву ґміною і типом («Ślizów, Syców, osada, PL»). Для старих паків підказки — район,
     громада, область (досить кореня: «Голованівськ»). Без підказки — серед
     областей архіву справи. Двозначно чи нічого — `KartaError` з переліком
     кандидатів і їхніх районів, щоб людина могла уточнити.
@@ -1671,6 +1687,8 @@ def znaity_selo(tekst: str, *, repo: str = "", dlia_kartky: bool = False) -> dic
         def _z_pidkazkoiu(d: dict[str, Any], p: str, n: int) -> bool:
             if d.get("manual_only"):
                 hint = _kliuch_vyboru(p)
+                if kod and hint and hint == _kliuch_vyboru(d.get("kind") or ""):
+                    return True
                 return any(hint in (part, part.removeprefix("gmina ").removeprefix("powiat "))
                            for part in map(_kliuch_vyboru, [*d["adm"].split("|"), d["obl"]]))
             return p[:n] in (d["adm"] + " " + d["obl"]).translate(STARE)
@@ -1701,10 +1719,10 @@ def znaity_selo(tekst: str, *, repo: str = "", dlia_kartky: bool = False) -> dic
         if not kand:
             raise KartaError(f"«{nazva}» з такою підказкою не знайдено")
         if any(d.get("manual_only") for d in kand):
-            opysy = sorted(f"{nazva_poselennia(d)} ({d['admin']}), {d['country']} {d['qid']}"
-                           for d in kand)
+            opysy = _varianty_vyboru(kand)
             raise KartaError(f"«{nazva}» — кілька однойменних ({len(opysy)}): "
-                             + "; ".join(opysy[:8]) + ". Уточніть місце або вкажіть ключ p:…")
+                             + "; ".join(opysy[:8])
+                             + ". Уточніть місце, тип і країну або вкажіть ключ p:…")
         perelik = "; ".join(sorted({_z_raionom(d) for d in kand})[:8])
         raise KartaError(f"«{nazva}» — кілька однойменних: {perelik}. Додайте район: "
                          f"«{nazva}, <район> р-н»")
