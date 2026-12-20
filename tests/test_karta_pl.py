@@ -89,6 +89,13 @@ def test_polski_nazvy_tilky_za_vyborom(tmp_path: Path, monkeypatch: pytest.Monke
     assert dov is not None
     assert pryv(dov) == before
     assert [d["qid"] for d in query._modern_index()["долина"]] == ["Q1"]
+    with monkeypatch.context() as ctx:
+        ctx.setattr(karta, "PERENESENI", {"Q1": key})
+        merged = karta.dovidnyk(pamiat=False)
+        assert merged is not None
+        assert karta.poselennia(merged, "Q1") == karta.poselennia(merged, key)
+        assert "долина" in merged.za_vyborom[key]["kl"]
+        assert not pryv(merged)
     assert karta.znaity_selo("Dolina, UA")["qid"] == "Q1"
     assert karta.znaity_selo("Dolina, PL")["qid"] == "Q3"
     with pytest.raises(karta.KartaError, match="PL"):
@@ -96,6 +103,13 @@ def test_polski_nazvy_tilky_za_vyborom(tmp_path: Path, monkeypatch: pytest.Monke
     lodz = karta.znaity_selo("Lodz")
     assert lodz["nazva"] == "Łódź" and lodz["qid"] == key
     assert card.apply({}, card.normalize(selo=lodz))["karta"]["qid"] == key
+    fields = card.normalize(selo=[lodz, karta.znaity_selo("Dolina, UA"), lodz])
+    choice = card.apply({}, fields)["karta"]
+    assert choice["qid"] == key and choice["dodatkovi"] == ["Q1"]
+    probe = karta.dlia_spravy("APPRZ", "", "", [], selo_lyudyny=key, dodatkovi=["Q1", key])
+    assert [t["qid"] for t in probe["tochky"]] == [key, "Q1"]
+    assert card.normalize(selo=[lodz, lodz]) == card.normalize(selo=lodz)
+    assert card.normalize(selo=[]) == {"selo": ""}
     with pytest.raises(karta.KartaError, match="кілька"):
         karta.znaity_selo("Nowa Wies")
     assert karta.znaity_selo("Nowa Wieś, Sanocki")["qid"] == "Q5"

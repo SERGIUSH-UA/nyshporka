@@ -117,10 +117,15 @@ def _card(a: Any) -> dict[str, Any]:
 
     places = getattr(a, "place", None)
     selo_tekst = getattr(a, "selo", None)
-    selo: dict[str, Any] | str | None = None
+    selo: list[dict[str, Any]] | str | None = None
     if selo_tekst is not None:
+        names = selo_tekst if isinstance(selo_tekst, list) else [selo_tekst]
         selo = ""
-        if str(selo_tekst).strip():
+        if len(names) > 200:
+            raise K.CardError("Картка підтримує до 200 підтверджених місць")
+        if len(names) > 1 and not all(str(n).strip() for n in names):
+            raise K.CardError("Порожнє --selo стирає весь перелік, вкажіть його окремо")
+        if names and str(names[0]).strip():
             from nyshporka import karta
 
             try:
@@ -130,8 +135,8 @@ def _card(a: Any) -> dict[str, Any]:
             except Exception:
                 repo = ""
             try:
-                selo = karta.znaity_selo(str(selo_tekst), repo=repo, dlia_kartky=True,
-                                         mova=getattr(a, "mova", "uk"))
+                selo = [karta.znaity_selo(str(name), repo=repo, dlia_kartky=True,
+                                          mova=getattr(a, "mova", "uk")) for name in names]
             except karta.KartaError as exc:
                 raise K.CardError(str(exc)) from exc
     return K.normalize(
@@ -171,11 +176,11 @@ class _CardFields(BaseModel):
         default=None,
         description="хто тримає кадри, з яких читано: «підпис=адреса» "
                     "(приватна колекція, сайт дослідника); «» — стерти")
-    selo: str | None = Field(
+    selo: str | list[str] | None = Field(
         default=None,
         description="село справи на карті Супряги, коли машина не розбирає його сама: "
                     "«Назва[, район]» сучасною назвою, для Польщі «Назва, PL», назва з ґміною "
-                    "або ключ p:pl-simc-…, «» — стерти")
+                    "або ключ p:pl-simc-…, для кількох місць — список, «» — стерти")
     konfesiia: str | None = Field(
         default=None,
         description="конфесія книги в каталозі Супряги, коли автор знає певніше за "

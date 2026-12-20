@@ -86,8 +86,10 @@ def _show_card(card: dict[str, Any], indent: str = "  ", *, pl: bool = False) ->
     if isinstance(scans, dict) and scans.get("url"):
         label = f"{scans['label']} — " if scans.get("label") else ""
         pole("кадри", "skany", label + str(scans["url"]))
-    selo = card.get("selo")
-    if isinstance(selo, dict) and selo.get("qid"):
+    selected = card.get("selo")
+    for selo in (selected if isinstance(selected, list) else [selected]):
+        if not isinstance(selo, dict) or not selo.get("qid"):
+            continue
         oblast = f" ({selo['oblast']})" if selo.get("oblast") else ""
         opis = "wybór ręczny" if pl else "назвали ви"
         pole("на карті", "na mapie", f"{selo.get('nazva') or selo['qid']}{oblast} — {opis}")
@@ -124,7 +126,7 @@ _KONFESIIA_HELP = ("конфесія книги в каталозі Супряг
 def _card_args(title: str | None, years: str | None, place: list[str] | None,
                genre: str | None, frames: int | None = None,
                frames_unknown: str | None = None,
-               scans: str | None = None, selo: str | None = None,
+               scans: str | None = None, selo: list[str] | None = None,
                konfesiia: str | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {}
     if title is not None:
@@ -141,8 +143,8 @@ def _card_args(title: str | None, years: str | None, place: list[str] | None,
         out["frames_unknown"] = frames_unknown
     if scans is not None:
         out["scans"] = scans
-    if selo is not None:
-        out["selo"] = selo
+    if selo:
+        out["selo"] = selo[0] if len(selo) == 1 else selo
     if konfesiia is not None:
         out["konfesiia"] = konfesiia
     return out
@@ -441,9 +443,10 @@ def card_cmd(
     frames_unknown: str | None = typer.Option(None, "--frames-unknown",
                                               help="powód braku liczby skanów" if _polska_kartka() else _FRAMES_UNKNOWN_HELP),
     scans: str | None = typer.Option(None, "--scans", help="opis=adres" if _polska_kartka() else _SCANS_HELP),
-    selo: str | None = typer.Option(None, "--selo", help=(
+    selo: list[str] | None = typer.Option(None, "--selo", help=(
         "Miejscowość na mapie, np. „Jarosław, powiat jarosławski, PL” lub klucz p:pl-simc-0972192."
-        if _polska_kartka() else _SELO_HELP)),
+        " Powtórz --selo dla każdej miejscowości."
+        if _polska_kartka() else _SELO_HELP + " Повторіть --selo для кожного місця.")),
     konfesiia: str | None = typer.Option(None, "--konfesiia", "--denomination",
                                          help="wyznanie" if _polska_kartka() else _KONFESIIA_HELP),
     clear: bool = typer.Option(False, "--clear", help="usuń kartę" if _polska_kartka() else "прибрати картку цілком"),

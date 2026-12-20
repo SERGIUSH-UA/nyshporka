@@ -524,6 +524,11 @@ def _ruchnyi_zapys(s: dict[str, Any]) -> dict[str, Any]:
 #: Зібрані довідники: (тека каталогу, відбиток ручних записів) → довідник.
 _DOVIDNYKY: dict[tuple[str, str], Dovidnyk] = {}
 
+# Перевірені перенесення зі старих паків. Старий QID діє як адреса
+# канонічного місця, коли його новий пак установлений.
+# https://www.wikidata.org/wiki/Q867005 прямо вказує SIMC 0972507.
+PERENESENI = {"Q867005": "p:pl-simc-0972507"}
+
 
 def dovidnyk(ruchni: list[dict[str, Any]] | None = None, *,
              pamiat: bool = True) -> Dovidnyk | None:
@@ -552,6 +557,7 @@ def dovidnyk(ruchni: list[dict[str, Any]] | None = None, *,
         return None
     try:
         seen: set[str] = set()
+        old_rows: dict[str, dict[str, Any]] = {}
         for _pid, con in paky:
             pole = "name_local" if any(c[1] == "name_local" for c in con.execute(
                 "PRAGMA table_info(modern)")) else "NULL AS name_local"
@@ -561,6 +567,9 @@ def dovidnyk(ruchni: list[dict[str, Any]] | None = None, *,
                                  "WHERE lat IS NOT NULL"):
                 row = dict(r)
                 key = row["qid"]
+                if key in PERENESENI:
+                    old_rows[key] = row
+                    continue
                 if (key in dov.za_vyborom or key in dov.alternate
                         or (row["country"] in MISTSEVI_NAZVY and key in seen)):
                     raise ValueError(f"Повтор ключа поселення {key}")
@@ -572,6 +581,21 @@ def dovidnyk(ruchni: list[dict[str, Any]] | None = None, *,
                         raise ValueError(f"Конфлікт ключа поселення {alias}")
                     dov.alternate[alias] = key
                     dov.za_vyborom[key]["alias"] = alias
+        for old, previous in old_rows.items():
+            key = PERENESENI[old]
+            target = dov.za_vyborom.get(key)
+            if target is None:
+                dov.dodaty(previous)
+                continue
+            if target.get("alias") not in (None, old) or dov.alternate.get(old, key) != key:
+                raise ValueError(f"Конфлікт ключа поселення {old}")
+            dov.alternate[old] = key
+            target["alias"] = old
+            for name in (previous["norm_uk"], previous["norm_ru"],
+                         *(previous["norm_alias"] or "").split(" | ")):
+                if name and (k := _kliuch_vyboru(name)):
+                    target["kl"].update((name, k))
+                    dov.vybir_nazvy[k][key] = target
     finally:
         close_all(paky)
     # газетир — підмога для перейменованих; без нього розбір просто слабший
@@ -1543,7 +1567,7 @@ def _z_raionom(d: dict[str, Any]) -> str:
 
 
 def dlia_spravy(repo: str, title: str, place: str, places: list[str],
-                selo_lyudyny: str = "") -> dict[str, Any]:
+                selo_lyudyny: str = "", dodatkovi: list[str] | None = None) -> dict[str, Any]:
     """Куди ляже книга на карті Супряги — для людини до заливки.
 
     `{"tochky": [...], "chomu": [...]}` або `{"bez_kataloga": True}`, коли паку
@@ -1557,10 +1581,15 @@ def dlia_spravy(repo: str, title: str, place: str, places: list[str],
     tochky = [t for t in pryviazaty(dov, repo=repo, title=title, place=place,
                                     places=list(places), chomu=chomu,
                                     selo_lyudyny=selo_lyudyny) if t.rol == "tytul"]
+    if dodatkovi:
+        for key in dodatkovi:
+            tochky.extend(pryviazaty(dov, repo=repo, title="", place="", places=[],
+                                     chomu=chomu, selo_lyudyny=key))
+        tochky = list({t.qid: t for t in tochky if t.rol == "tytul"}.values())
     return {"tochky": [{"qid": t.qid, "nazva": t.nazva, "oblast": t.oblast,
                         "sposib": t.sposib, "pevnist": t.pevnist,
                         "dzherelo": t.dzherelo} for t in tochky],
-            "chomu": [] if tochky else chomu}
+            "chomu": [] if tochky and not dodatkovi else chomu}
 
 
 def poiasnennia(info: dict[str, Any]) -> str:

@@ -192,7 +192,7 @@ def normalize(*, title: str | None = None, years: str | None = None,
               frames: int | None = None,
               frames_unknown: str | None = None,
               scans: str | None = None,
-              selo: dict[str, Any] | str | None = None,
+              selo: dict[str, Any] | list[dict[str, Any]] | str | None = None,
               konfesiia: str | None = None) -> dict[str, Any]:
     """Перевірити поля картки. `None` — поле не задавали; `""`/`[]` — стерти.
 
@@ -251,13 +251,18 @@ def normalize(*, title: str | None = None, years: str | None = None,
     if scans is not None:
         out["scans"] = parse_scans(scans) if str(scans).strip() else ""
     if selo is not None:
-        if isinstance(selo, dict) and KLIUCH_MISTSIA.fullmatch(str(selo.get("qid"))):
-            out["selo"] = {"qid": str(selo["qid"]), "nazva": str(selo.get("nazva") or "")[:MAX_PLACE],
-                           "oblast": str(selo.get("oblast") or "")[:MAX_PLACE]}
-        elif not selo:
-            out["selo"] = ""
-        else:
-            raise CardError("село картки — поселення довідника з qid (`--selo «Назва, район»`)")
+        selected: dict[str, dict[str, str]] = {}
+        items = selo if isinstance(selo, list) else [selo] if selo else []
+        if len(items) > 200:
+            raise CardError("Картка підтримує до 200 підтверджених місць")
+        for item in items:
+            if not isinstance(item, dict) or not KLIUCH_MISTSIA.fullmatch(str(item.get("qid"))):
+                raise CardError("село картки — поселення довідника з qid (`--selo «Назва, район»`)")
+            key = str(item["qid"])
+            selected[key] = {"qid": key, "nazva": str(item.get("nazva") or "")[:MAX_PLACE],
+                             "oblast": str(item.get("oblast") or "")[:MAX_PLACE]}
+        values = list(selected.values())
+        out["selo"] = values if len(values) > 1 else values[0] if values else ""
     if konfesiia is not None:
         kod = " ".join(str(konfesiia).split()).lower()
         kod = {v: k for k, v in KONFESII.items()}.get(kod, kod)
@@ -332,9 +337,13 @@ def apply(case: dict[str, Any], card: dict[str, Any]) -> dict[str, Any]:
     # Село, назване людиною, — покриття справи на карті Супряги (`case.karta`):
     # сильніше за будь-який розбір назви, бо розбирає його не машина.
     selo = card.get("selo")
-    if isinstance(selo, dict) and selo.get("qid"):
-        out["karta"] = {"qid": str(selo["qid"]), "nazva": str(selo.get("nazva") or ""),
+    selected = selo if isinstance(selo, list) else [selo] if selo else []
+    if selected:
+        first = selected[0]
+        out["karta"] = {"qid": str(first["qid"]), "nazva": str(first.get("nazva") or ""),
                         "dzherelo": "людина"}
+        if len(selected) > 1:
+            out["karta"]["dodatkovi"] = [str(item["qid"]) for item in selected[1:]]
     # Конфесія, названа автором, сильніша за висновок каталогу (`-` — «невідомо»).
     if card.get("konfesiia"):
         out["denomination"] = str(card["konfesiia"])
