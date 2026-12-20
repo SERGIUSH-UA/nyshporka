@@ -66,7 +66,7 @@ instalare).
 |---|---|---|
 | pseudonim în catalog | `--as` | fără nume |
 | contact (public) | `--contact`, ștergere — `--contact -` | nu există |
-| licența textului | `--license` | `CC-BY-NC-SA-4.0` |
+| licența textului | una singură, nu se alege | `CC-BY-NC-SA-4.0` |
 | când se oferă | `--consent nikoly \| pytaty \| zavzhdy` | `pytaty` — ține lista și amintește |
 | întreabă banca comună înaintea citirii | `--lookup / --no-lookup` | **nu** |
 | contururile rândurilor | `--geometry / --no-geometry` | da |
@@ -671,8 +671,9 @@ nysh share stats         # скільки віддано, скільки при�
 
 ## Licență
 
-Pachetul numește condițiile în care se oferă textul (`--license`, implicit
-`CC-BY-NC-SA-4.0`) și, separat, condițiile sursei scanărilor (`--source-terms`), dacă
-există. Fără licență pachetul nu se va asambla: destinatarul trebuie să știe
-ce poate face cu el.
-Contribuțiile date înainte de 0.37.0 cu vechea licență implicită CC0-1.0 rămân sub ea.
+Pachetul numește condițiile în care se oferă textul și, separat, condițiile sursei
+scanărilor (`--source-terms`), dacă există. Licența textului pentru contribuțiile noi este
+una singură — `CC-BY-NC-SA-4.0`; fondul nu primește alta, iar `--license` cu alt nume este
+refuzat. Profilul în care era trecută altă licență este schimbat de Nyshporka, care o spune
+o singură dată.
+Contribuțiile deja date rămân sub licența lor, inclusiv CC0-1.0.

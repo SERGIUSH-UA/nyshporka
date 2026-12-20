@@ -24,8 +24,9 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-#: Типова ліцензія тексту НОВИХ внесків у Супрягу (з 0.37.0; доти — CC0-1.0).
-#: Вкладник може назвати іншу (`--license`, профіль). Наявні внески лишаються
+#: Ліцензія тексту НОВИХ внесків у Супрягу — одна (рішення власника 20.12.2026).
+#: До того вкладник міг назвати іншу (`--license`, профіль); вибір прибрано, бо
+#: під CC0 і CC BY текст комерційно використовує будь-хто. Наявні внески лишаються
 #: під тією ліцензією, з якою їх віддано: вона записана в маніфесті пакета.
 DEFAULT_LICENSE = "CC-BY-NC-SA-4.0"
 #: Колишня типова. До 0.37.0 профіль записував її у файл і тоді, коли людина
@@ -69,10 +70,10 @@ class Profile:
     #: Як зв'язатись. 🔴 Публічні дані, тож лише на явну згоду.
     contact: str = ""
     site: str = ""
-    #: Ліцензія тексту за замовчуванням.
+    #: Ліцензія тексту. З 20.12.2026 вона одна, і `load` іншої не віддає.
     license: str = DEFAULT_LICENSE
-    #: Ліцензію людина назвала сама (`share setup --license` чи відповідь, що
-    #: відрізняється від запропонованої). Лише тоді CC0-1.0 лишається CC0-1.0.
+    #: Спадок: до 20.12.2026 позначала, що людина назвала ліцензію сама. Поле
+    #: лишилось, щоб старий профіль читався й писався без втрат.
     license_chosen: bool = False
     #: Умови джерела сканів — окремим полем від ліцензії тексту.
     source_terms: str = ""
@@ -151,9 +152,52 @@ def load() -> Profile:
 
     if got.accept_min not in _A.RANK or got.accept_min == _A.TEXT_ONLY:
         got.accept_min = ""
-    if got.license == OLD_DEFAULT_LICENSE and not got.license_chosen:
-        got.license = DEFAULT_LICENSE
+    got.license = DEFAULT_LICENSE
     return got
+
+
+def license_refusal(named: str) -> str:
+    """Чому названу ліцензію не взяти; порожньо — годиться (чи не названо).
+
+    Ліцензія нових внесків одна, і пул пакет з іншою не реєструє. Відмова тут,
+    до пакування, а не від сервера після нього.
+    """
+    named = str(named or "").strip()
+    if not named or named == DEFAULT_LICENSE:
+        return ""
+    return (f"ліцензія тексту нових внесків у Супрягу одна — {DEFAULT_LICENSE}; "
+            f"«{named}» пул не приймає. Прапорець --license можна не називати")
+
+
+def license_switched() -> str:
+    """Ліцензія, яку людина сама назвала в профілі до переходу на одну.
+
+    Каже один раз: одразу переписує профіль, і наступний виклик поверне порожньо.
+    Колишня типова CC0-1.0 без позначки вибору — не вибір (вона перейшла ще в
+    0.37.0), про неї не кажемо. Ніколи не кидає: це лише рядок для людини.
+    """
+    import yaml
+
+    try:
+        raw = yaml.safe_load(config_path().read_text(encoding="utf-8")) or {}
+        stored = str(raw.get("license") or "").strip() if isinstance(raw, dict) else ""
+        if not stored or stored == DEFAULT_LICENSE:
+            return ""
+        chosen = bool(raw.get("license_chosen"))
+        save(load())
+    except Exception:
+        return ""
+    return "" if stored == OLD_DEFAULT_LICENSE and not chosen else stored
+
+
+def license_notice() -> str:
+    """Рядок людині про перехід профілю на одну ліцензію; порожньо — казати нічого."""
+    was = license_switched()
+    if not was:
+        return ""
+    return (f"ліцензія нових внесків у Супрягу тепер одна — {DEFAULT_LICENSE}. У профілі "
+            f"стояла «{was}»: профіль переведено, цей і наступні пакети підуть під "
+            f"{DEFAULT_LICENSE}. Уже віддані справи лишаються під своєю ліцензією")
 
 
 def save(profile: Profile) -> Any:
@@ -186,6 +230,6 @@ def pack_defaults(profile: Profile | None = None) -> dict[str, str]:
         "publisher": p.handle,
         "contact": p.contact,
         "site": p.site,
-        "license": p.license or DEFAULT_LICENSE,
+        "license": DEFAULT_LICENSE,
         "source_terms": p.source_terms,
     }

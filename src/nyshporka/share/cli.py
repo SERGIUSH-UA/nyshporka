@@ -165,7 +165,8 @@ def pack_cmd(
     link: list[str] = typer.Option([], "--link", help="«підпис=адреса» або голе посилання"),
     extra: list[str] = typer.Option([], "--extra", help="«ключ=значення»"),
     license_: str = typer.Option("", "--license",
-                                 help="ліцензія тексту; порожньо — з профілю"),
+                                 help="ліцензія тексту: одна, CC-BY-NC-SA-4.0; "
+                                      "називати не треба"),
     source_terms: str = typer.Option("", "--source-terms",
                                      help="умови джерела сканів"),
     archive_name: str = typer.Option("", "--archive-name",
@@ -376,7 +377,8 @@ def pack_print_cmd(
     contact: str = typer.Option("", "--contact", help="контакт; «-» — не вказувати"),
     note: str = typer.Option("", "--note", help="вільна нотатка до пакета"),
     link: list[str] = typer.Option([], "--link", help="«підпис=адреса»"),
-    license_: str = typer.Option("", "--license", help="ліцензія; порожньо — з профілю"),
+    license_: str = typer.Option("", "--license",
+                                 help="ліцензія: одна, CC-BY-NC-SA-4.0; називати не треба"),
     source_terms: str = typer.Option("", "--source-terms",
                                      help="умови джерела текстового шару"),
     doc_type: str = typer.Option("", "--doc-type",
@@ -464,7 +466,8 @@ def setup_cmd(
     contact: str = typer.Option("", "--contact",
                                 help="як із вами зв'язатись (публічні дані); «-» — прибрати"),
     site: str = typer.Option("", "--site", help="сторінка автора; «-» — прибрати"),
-    license_: str = typer.Option("", "--license", help="ліцензія тексту"),
+    license_: str = typer.Option("", "--license",
+                                 help="ліцензія тексту: одна, CC-BY-NC-SA-4.0; називати не треба"),
     consent: str = typer.Option("", "--consent", help="nikoly | zavzhdy | pytaty"),
     lookup: bool | None = typer.Option(None, "--lookup/--no-lookup",
                                        help="питати пул перед прогоном (шле шифру "
@@ -514,7 +517,6 @@ def setup_cmd(
         args["contact"] = typer.prompt(
             "Контакт (публічні дані; «-» — не вказувати)",
             default=bulo.contact or "")
-        args["license"] = typer.prompt("Ліцензія тексту", default=bulo.license)
         console.print("\nКоли віддавати прочитане в Супрягу:")
         for key, text in P.CONSENT_TEXT.items():
             console.print(f"  [bold]{key}[/bold] — {text}")

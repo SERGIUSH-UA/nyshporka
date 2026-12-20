@@ -38,11 +38,12 @@ def test_typovo_ne_dilytysia(space: Path) -> None:
     assert got.shares, "«питати» — це все-таки згода вести перелік"
 
 
-def test_typova_licenziia_novykh_vneskiv(space: Path) -> None:
-    """З 0.37.0 типова ліцензія нових внесків — CC BY-NC-SA 4.0, а не CC0.
+def test_licenziia_novykh_vneskiv_odna(space: Path) -> None:
+    """Ліцензія нових внесків одна — CC BY-NC-SA 4.0 (рішення власника 20.12.2026).
 
-    CC0, яку старий профіль записав сам, не будучи обраною, переходить на нову;
-    CC0, названа людиною (`share setup --license`), лишається.
+    Іншої не назвати ні в профілі, ні прапорцем; профіль, де людина колись назвала
+    іншу, переходить сам, і про це кажемо один раз. Колишня типова CC0 без позначки
+    вибору перейшла ще в 0.37.0 — про неї не кажемо.
     """
     from nyshporka import ops as O
 
@@ -51,12 +52,28 @@ def test_typova_licenziia_novykh_vneskiv(space: Path) -> None:
     P.config_path().parent.mkdir(parents=True, exist_ok=True)
     P.config_path().write_text("handle: x\nlicense: CC0-1.0\nconsent: pytaty\n", encoding="utf-8")
     assert P.load().license == "CC-BY-NC-SA-4.0", "CC0 зі старого профілю — не вибір"
-    assert O.call("share.setup", {"license": "CC0-1.0"}).ok
-    got = P.load()
-    assert got.license == "CC0-1.0" and got.license_chosen, "названу CC0 не перемічаємо"
-    assert P.pack_defaults()["license"] == "CC0-1.0"
-    assert O.call("share.setup", {"handle": "y"}).ok
-    assert P.load().license == "CC0-1.0", "інша правка профілю вибору не скидає"
+    assert P.license_notice() == "", "про невибрану CC0 не кажемо"
+    assert "CC-BY-NC-SA-4.0" in P.config_path().read_text(encoding="utf-8"), "профіль переписано"
+
+    vidmova = O.call("share.setup", {"license": "CC0-1.0"})
+    assert not vidmova.ok and "CC-BY-NC-SA-4.0" in str(vidmova.error)
+    assert O.call("share.setup", {"license": "CC-BY-NC-SA-4.0", "handle": "y"}).ok
+    assert P.load().license == "CC-BY-NC-SA-4.0" and P.load().handle == "y"
+
+    # Людина колись назвала CC BY сама: профіль переходить, рядок про це — один раз.
+    P.config_path().write_text(
+        "handle: x\nlicense: CC-BY-4.0\nlicense_chosen: true\nconsent: pytaty\n", encoding="utf-8")
+    assert P.pack_defaults()["license"] == "CC-BY-NC-SA-4.0"
+    rjadok = P.license_notice()
+    assert "CC-BY-4.0" in rjadok and "CC-BY-NC-SA-4.0" in rjadok
+    assert P.license_notice() == "", "удруге не кажемо"
+    assert P.load().handle == "x", "решта профілю ціла"
+
+    assert P.license_refusal("") == "" and P.license_refusal("CC-BY-NC-SA-4.0") == ""
+    assert "CC0-1.0" in P.license_refusal("CC0-1.0")
+    # Прапорець з іншою ліцензією відмовляє до пакування, а не від сервера після нього.
+    pak = O.call("share.pack", {"case": "DAHMO/1/1/1", "license": "CC0-1.0"})
+    assert not pak.ok and "CC-BY-NC-SA-4.0" in str(pak.error)
 
 
 def test_profil_perezhyvaie_zapys(space: Path) -> None:
@@ -107,7 +124,7 @@ def test_nevidomyi_rezhym_zvodytsia_do_typovoho(space: Path) -> None:
 
 
 def test_defaulty_pakuvannia_z_profiliu(space: Path) -> None:
-    """Ліцензія береться з профілю, а не з двох захардкоджених місць."""
+    """Значення пакування — з профілю; ліцензія одна, хоч би що стояло у файлі."""
     prof = P.load()
     prof.handle = "hto"
     prof.license = "CC-BY-4.0"
@@ -115,7 +132,7 @@ def test_defaulty_pakuvannia_z_profiliu(space: Path) -> None:
 
     got = P.pack_defaults()
     assert got["publisher"] == "hto"
-    assert got["license"] == "CC-BY-4.0"
+    assert got["license"] == "CC-BY-NC-SA-4.0"
 
 
 def test_nepodileni_ne_berut_chuzhe(space: Path, monkeypatch: Any) -> None:

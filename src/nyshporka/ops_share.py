@@ -48,6 +48,16 @@ class ArgError(ValueError):
     """Прапорець не розібрано — з названою причиною."""
 
 
+def _license_note(env: Envelope) -> Envelope:
+    """Сказати один раз, що профіль переведено на єдину ліцензію (`profile.license_notice`)."""
+    from nyshporka.share import profile as P
+
+    note = P.license_notice()
+    if note:
+        env.warn("license_one", note)
+    return env
+
+
 def _links(raw: list[str]) -> list[dict[str, str]]:
     """`"звідки скани=https://…"` → запис посилання. Голе посилання — як є.
 
@@ -199,8 +209,8 @@ class SharePackArgs(_CardFields):
     extra: list[str] = Field(default_factory=list,
                              description="довільні поля «ключ=значення», які "
                                          "пакет пронесе недоторканими")
-    license: str = Field(default="", description="ліцензія тексту; "
-                                             "порожньо — з профілю")
+    license: str = Field(default="", description="ліцензія тексту: одна, "
+                                             "CC-BY-NC-SA-4.0; називати не треба")
     source_terms: str = Field(default="", description="умови джерела сканів")
     archive_name: str = Field(default="", description="повна назва архіву — коли "
                                                      "його немає в довіднику Нишпорки")
@@ -244,6 +254,8 @@ def share_pack(a: SharePackArgs) -> Envelope:
     # ліцензія стояла захардкодженою у двох місцях (тут і в CLI), і
     # розійтись вони могли мовчки.
     defaults = P.pack_defaults()
+    if P.license_refusal(a.license):
+        return fail(P.license_refusal(a.license))
     try:
         links = _links(a.link)
         extra = _extra(a.extra)
@@ -260,13 +272,13 @@ def share_pack(a: SharePackArgs) -> Envelope:
                 contact=_contact(a.contact, defaults["contact"]),
                 site=a.site or defaults["site"], note=a.note, links=links,
                 extra={**extra, **({"partial": a.partial} if a.partial else {})},
-                license_text=a.license or defaults["license"],
+                license_text=defaults["license"],
                 source_terms=a.source_terms or defaults["source_terms"],
                 archive_name=a.archive_name, skip_runs=list(a.skip_run),
                 card_fields=card_fields, private_ok=a.private_ok)
         except PublishError as exc:
             return _refused(exc)
-        env = ok(got)
+        env = _license_note(ok(got))
         for why in got.get("pack_refusals") or []:
             env.warn("pack_refusal", str(why))
         for w in got.get("extract_warnings") or []:
@@ -286,13 +298,13 @@ def share_pack(a: SharePackArgs) -> Envelope:
                    site=a.site or defaults["site"], note=a.note,
                    links=links,
                    extra={**extra, **({"partial": a.partial} if a.partial else {})},
-                   license_text=a.license or defaults["license"],
+                   license_text=defaults["license"],
                    source_terms=a.source_terms or defaults["source_terms"],
                    archive_name=a.archive_name, skip_runs=list(a.skip_run),
                    card_fields=card_fields, private_ok=a.private_ok)
     except PublishError as exc:
         return _refused(exc)
-    env = ok(got)
+    env = _license_note(ok(got))
     gates = got.get("gates") or {}
     for w in gates.get("warnings") or []:
         env.warn(str(w.get("code") or "gate"), str(w.get("text") or ""))
@@ -459,7 +471,8 @@ class SharePackPrintArgs(BaseModel):
     contact: str = Field(default="", description="контакт; «-» — не вказувати")
     note: str = Field(default="", description="вільна нотатка до пакета")
     link: list[str] = Field(default_factory=list, description="«підпис=адреса»")
-    license: str = Field(default="", description="ліцензія; порожньо — з профілю")
+    license: str = Field(default="", description="ліцензія: одна, CC-BY-NC-SA-4.0; "
+                                             "називати не треба")
     source_terms: str = Field(default="", description="умови джерела текстового шару")
     doc_type: str = Field(default="", description="жанр картки: newspaper | gazette | "
                                                   "directory | book (див. `nysh share card`)")
@@ -483,6 +496,8 @@ def share_pack_print(a: SharePackPrintArgs) -> Envelope:
     from nyshporka.share.publish import PublishError
 
     defaults = P.pack_defaults()
+    if P.license_refusal(a.license):
+        return fail(P.license_refusal(a.license))
     try:
         links = _links(a.link)
     except ArgError as exc:
@@ -511,13 +526,13 @@ def share_pack_print(a: SharePackPrintArgs) -> Envelope:
                          publisher=a.publisher or defaults["publisher"],
                          contact=_contact(a.contact, defaults["contact"]),
                          site=defaults["site"], note=a.note, links=links,
-                         license_text=a.license or defaults["license"],
+                         license_text=defaults["license"],
                          source_terms=a.source_terms or defaults["source_terms"],
                          doc_type=a.doc_type,
                          dest=Path(a.out) if a.out else None, dry_run=a.dry_run)
     except PublishError as exc:
         return fail(str(exc))
-    env = ok(got)
+    env = _license_note(ok(got))
     for w in (got.get("gates") or {}).get("warnings") or []:
         env.warn(str(w.get("code") or "gate"), str(w.get("text") or ""))
     for why in (got.get("gates") or {}).get("refusals") or []:
@@ -530,7 +545,8 @@ class ShareSetupArgs(BaseModel):
     contact: str = Field(default="", description="як із вами зв'язатись; це "
                                                  "публічні дані. «-» — прибрати")
     site: str = Field(default="", description="сторінка автора; «-» — прибрати")
-    license: str = Field(default="", description="ліцензія тексту за замовчуванням")
+    license: str = Field(default="", description="ліцензія тексту: одна, "
+                                             "CC-BY-NC-SA-4.0; називати не треба")
     source_terms: str = Field(default="", description="умови джерела сканів")
     consent: str = Field(default="", description="nikoly | zavzhdy | pytaty")
     lookup: bool | None = Field(default=None,
@@ -568,10 +584,11 @@ def share_setup(a: ShareSetupArgs) -> Envelope:
     if a.consent and a.consent not in P.CONSENT:
         return fail(f"режим згоди приймає: {', '.join(P.CONSENT)}")
 
-    named = str(a.license or "").strip()
-    if named and named != got.license:
-        got.license_chosen = True
-    for field_ in ("handle", "contact", "site", "license", "source_terms", "consent"):
+    # Ліцензія нових внесків одна: назвати можна лише її, а старий вибір у профілі
+    # цей запис і так переводить (`profile.load`).
+    if P.license_refusal(a.license):
+        return fail(P.license_refusal(a.license))
+    for field_ in ("handle", "contact", "site", "source_terms", "consent"):
         value = str(getattr(a, field_) or "").strip()
         if value == NONE_MARK and field_ in ("handle", "contact", "site", "source_terms"):
             # Порожнє поле означає «лишити як є», тож прибрати публічний
@@ -728,7 +745,7 @@ def share_suggest(a: ShareSuggestArgs) -> Envelope:
                        "skipped_runs": got.get("skipped_runs") or []})
     data["packed"] = packed
     data["paths"] = [str(Path(p["path"])) for p in packed if p.get("path")]
-    return env
+    return _license_note(env)
 
 
 #: Найдовша причина заміни: вона їде параметром адреси реєстрації.
@@ -1328,7 +1345,8 @@ def share_autoshare(a: ShareAutoshareArgs) -> Envelope:
         env.warn("pack_failed", f"не спакувалось: {exc}")
         return env
 
-    env = ok({"packed": True, "path": got.get("path"), "bytes": got.get("bytes")})
+    env = _license_note(ok({"packed": True, "path": got.get("path"),
+                            "bytes": got.get("bytes")}))
     for w in got.get("opys_check") or []:
         env.warn(str(w.get("code") or "opys"), str(w.get("text") or ""))
     try:
