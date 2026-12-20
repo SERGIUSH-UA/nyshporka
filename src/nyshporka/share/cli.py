@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import typer
@@ -54,38 +55,51 @@ def _show_gates(g: dict[str, Any]) -> None:
         console.print(f"  [bad]✗ {_e(r)}[/bad]")
 
 
-def _show_card(card: dict[str, Any], indent: str = "  ") -> None:
+def _polska_kartka() -> bool:
+    """Явна мова клієнта має перевагу. Не вгадуємо мову за архівом справи."""
+    for key in ("NYSHPORKA_LANG", "LC_ALL", "LC_MESSAGES", "LANG"):
+        if value := os.getenv(key):
+            return value.lower().replace("-", "_").split(".")[0].split("_")[0] == "pl"
+    return False
+
+
+def _show_card(card: dict[str, Any], indent: str = "  ", *, pl: bool = False) -> None:
     if not card:
         return
+    def pole(uk: str, pol: str, value: Any) -> None:
+        console.print(f"{indent}{pol if pl else uk}: {_e(value)}")
+
     if card.get("title"):
-        console.print(f"{indent}назва: {_e(card['title'])}")
+        pole("назва", "tytuł", card["title"])
     if card.get("years"):
         y = card["years"]
-        console.print(f"{indent}роки: {_e(y[0] if y[0] == y[-1] else f'{y[0]}–{y[-1]}')}")
+        pole("роки", "lata", y[0] if y[0] == y[-1] else f"{y[0]}–{y[-1]}")
     if card.get("places"):
-        console.print(f"{indent}місця: {_e('; '.join(card['places']))}")
+        pole("місця", "miejscowości", "; ".join(card["places"]))
     if card.get("doc_type"):
-        console.print(f"{indent}жанр: {_e(card['doc_type'])}")
+        pole("жанр", "rodzaj", card["doc_type"])
     if card.get("frames"):
-        console.print(f"{indent}кадрів: {_e(card['frames'])}")
+        pole("кадрів", "liczba skanów", card["frames"])
     if card.get("frames_unknown"):
-        console.print(f"{indent}кадрів не названо: {_e(card['frames_unknown'])}")
+        pole("кадрів не названо", "liczba skanów nieznana", card["frames_unknown"])
     scans = card.get("scans")
     if isinstance(scans, dict) and scans.get("url"):
         label = f"{scans['label']} — " if scans.get("label") else ""
-        console.print(f"{indent}кадри: {_e(label)}{_e(scans['url'])}")
+        pole("кадри", "skany", label + str(scans["url"]))
     selo = card.get("selo")
     if isinstance(selo, dict) and selo.get("qid"):
         oblast = f" ({selo['oblast']})" if selo.get("oblast") else ""
-        console.print(f"{indent}на карті: {_e(selo.get('nazva') or selo['qid'])}{_e(oblast)} "
-                      "— назвали ви")
+        opis = "wybór ręczny" if pl else "назвали ви"
+        pole("на карті", "na mapie", f"{selo.get('nazva') or selo['qid']}{oblast} — {opis}")
     if card.get("konfesiia"):
         from nyshporka.share import card as K
 
         kod = str(card["konfesiia"])
         pidpys = ("невідомо — каталог не вгадуватиме" if kod == K.NEVIDOMO
                   else K.KONFESII.get(kod, kod))
-        console.print(f"{indent}конфесія: {_e(pidpys)}")
+        if pl:
+            pidpys = "nieznane" if kod == K.NEVIDOMO else kod
+        pole("конфесія", "wyznanie", pidpys)
 
 
 # Прапорці картки однакові в `pack`, `suggest` і `card` — одна довідка.
@@ -414,22 +428,26 @@ def pack_print_cmd(
     _notes(env)
 
 
-@app.command("card")
+@app.command("card", help=("Karta jednostki archiwalnej. Bez opcji pokazuje zapisane dane. "
+                           "Pusta wartość usuwa pole. Zmiany dotyczą kolejnych pakietów."
+                           if _polska_kartka() else None))
 def card_cmd(
-    case: str = typer.Argument(..., help="шифра або ключ справи"),
-    title: str | None = typer.Option(None, "--title", help=_TITLE_HELP),
-    years: str | None = typer.Option(None, "--years", help=_YEARS_HELP),
-    place: list[str] = typer.Option([], "--place", help=_PLACE_HELP),
-    genre: str | None = typer.Option(None, "--genre", help=_GENRE_HELP),
-    frames: int | None = typer.Option(None, "--frames", help=_FRAMES_HELP),
+    case: str = typer.Argument(..., help="sygnatura lub klucz" if _polska_kartka() else "шифра або ключ справи"),
+    title: str | None = typer.Option(None, "--title", help="tytuł" if _polska_kartka() else _TITLE_HELP),
+    years: str | None = typer.Option(None, "--years", help="rok lub lata" if _polska_kartka() else _YEARS_HELP),
+    place: list[str] = typer.Option([], "--place", help="miejscowości" if _polska_kartka() else _PLACE_HELP),
+    genre: str | None = typer.Option(None, "--genre", help="rodzaj" if _polska_kartka() else _GENRE_HELP),
+    frames: int | None = typer.Option(None, "--frames", help="liczba skanów" if _polska_kartka() else _FRAMES_HELP),
     frames_unknown: str | None = typer.Option(None, "--frames-unknown",
-                                              help=_FRAMES_UNKNOWN_HELP),
-    scans: str | None = typer.Option(None, "--scans", help=_SCANS_HELP),
-    selo: str | None = typer.Option(None, "--selo", help=_SELO_HELP),
+                                              help="powód braku liczby skanów" if _polska_kartka() else _FRAMES_UNKNOWN_HELP),
+    scans: str | None = typer.Option(None, "--scans", help="opis=adres" if _polska_kartka() else _SCANS_HELP),
+    selo: str | None = typer.Option(None, "--selo", help=(
+        "Miejscowość na mapie, np. „Jarosław, powiat jarosławski, PL” lub klucz p:pl-simc-0972192."
+        if _polska_kartka() else _SELO_HELP)),
     konfesiia: str | None = typer.Option(None, "--konfesiia", "--denomination",
-                                         help=_KONFESIIA_HELP),
-    clear: bool = typer.Option(False, "--clear", help="прибрати картку цілком"),
-    as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
+                                         help="wyznanie" if _polska_kartka() else _KONFESIIA_HELP),
+    clear: bool = typer.Option(False, "--clear", help="usuń kartę" if _polska_kartka() else "прибрати картку цілком"),
+    as_json: bool = typer.Option(False, "--json", help="format JSON" if _polska_kartka() else "машинний вивід (JSON)"),
 ) -> None:
     """Картка справи для пулу: назва, роки, місця, жанр, де кадри — задані вами.
 
@@ -439,24 +457,33 @@ def card_cmd(
     """
     from nyshporka import ops as O
 
-    env = O.call("share.card", {"case": case, "clear": clear,
+    pl = not as_json and _polska_kartka()
+    env = O.call("share.card", {"case": case, "clear": clear, **({"mova": "pl"} if pl else {}),
                                 **_card_args(title, years, place, genre, frames,
                                              frames_unknown, scans, selo, konfesiia)})
     if _answer(env, as_json):
         return
     d = env.data or {}
-    console.print(f"справа: [bold]{_e(d.get('shifra') or d.get('case_key'))}[/bold]")
+    console.print(f"{'sygnatura' if pl else 'справа'}: [bold]{_e(d.get('shifra') or d.get('case_key'))}[/bold]")
     if d.get("card"):
-        _show_card(d["card"])
+        _show_card(d["card"], pl=pl)
+    elif pl:
+        console.print("  [muted]Brak karty. Przy pakowaniu zostaną użyte metadane folderu "
+                      "i inwentarza.[/muted]")
     else:
         console.print("  [muted]картки немає — назву й решту пакувальник бере з "
                       "паспорта теки й реєстру опису[/muted]")
     kadry = d.get("frames") or {}
+    opis = "liczba skanów" if pl else "кадрів справи"
     if kadry.get("total"):
-        console.print(f"  кадрів справи: {_e(kadry['total'])} "
-                      f"[muted]({_e(kadry.get('source'))})[/muted]")
+        source = str(kadry.get("source") or "")
+        if pl:
+            source = {"кадри на диску": "pliki na dysku", "паспорт теки": "metadane folderu",
+                      "бібліотека": "biblioteka", "реєстр опису": "inwentarz",
+                      "картка": "karta"}.get(source, source)
+        console.print(f"  {opis}: {_e(kadry['total'])} [muted]({_e(source)})[/muted]")
     elif kadry.get("unknown"):
-        console.print(f"  кадрів справи: невідомо — {_e(kadry['unknown'])}")
+        console.print(f"  {opis}: {'nieznana' if pl else 'невідомо'} — {_e(kadry['unknown'])}")
     _notes(env)
 
 

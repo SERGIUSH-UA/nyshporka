@@ -210,3 +210,39 @@ def test_tesky_v_odnii_hmini(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert vybir("p:pl-simc-0000004") == "p:pl-simc-0000004"
     with pytest.raises(karta.KartaError):
         vybir("Slizow, gmina Sycow, osada, UA")
+
+    with pytest.raises(karta.KartaError, match="kilka miejscowości") as exc:
+        karta.znaity_selo("Slizow, Sycow, PL", dlia_kartky=True, mova="pl")
+    assert "p:pl-simc-0000001" in str(exc.value)
+    assert karta.znaity_selo("Slizow, Sycow, osada, PL", mova="pl")["qid"] == "p:pl-simc-0000002"
+
+
+def test_mova_kartky(monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from nyshporka import ops
+    from nyshporka.core.envelope import ok
+    from nyshporka.share import cli
+
+    calls = []
+
+    def read_card(op, args):
+        assert op == "share.card"
+        calls.append(args)
+        return ok({"case_key": args["case"], "card": {
+            "selo": {"qid": "Q146595", "nazva": "Болехів"}}})
+
+    monkeypatch.setattr(ops, "call", read_card)
+    monkeypatch.delenv("NYSHPORKA_LANG", raising=False)
+    monkeypatch.setenv("LC_ALL", "pl_PL.UTF-8")
+    runner = CliRunner()
+    cmd = ["card", "AGAD/301/0/57"]
+    assert "na mapie: Болехів" in runner.invoke(cli.app, cmd).output
+    assert calls[-1]["mova"] == "pl"
+    pl_json = runner.invoke(cli.app, [*cmd, "--json"])
+    assert "mova" not in calls[-1]
+    monkeypatch.setenv("NYSHPORKA_LANG", "uk")
+    assert "на карті: Болехів" in runner.invoke(cli.app, cmd).output
+    uk_json = runner.invoke(cli.app, [*cmd, "--json"])
+    assert pl_json.exit_code == uk_json.exit_code == 0
+    assert json.loads(pl_json.output) == json.loads(uk_json.output)

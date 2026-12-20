@@ -130,7 +130,8 @@ def _card(a: Any) -> dict[str, Any]:
             except Exception:
                 repo = ""
             try:
-                selo = karta.znaity_selo(str(selo_tekst), repo=repo, dlia_kartky=True)
+                selo = karta.znaity_selo(str(selo_tekst), repo=repo, dlia_kartky=True,
+                                         mova=getattr(a, "mova", "uk"))
             except karta.KartaError as exc:
                 raise K.CardError(str(exc)) from exc
     return K.normalize(
@@ -333,6 +334,7 @@ def share_pack(a: SharePackArgs) -> Envelope:
 
 
 class ShareCardArgs(_CardFields):
+    mova: str = Field(default="uk", description="мова підказок для картки (uk, pl)")
     case: str = Field(description="шифра або ключ справи")
     clear: bool = Field(default=False, description="прибрати картку цілком")
 
@@ -379,6 +381,9 @@ def share_card(a: ShareCardArgs) -> Envelope:
               "frames": kadry, "path": str(K.cards_path())})
     if not kadry["total"] and not kadry["unknown"]:
         env.warn("frames_unknown",
+                 "Brak liczby skanów na dysku, w metadanych, bibliotece i inwentarzu. "
+                 "Aby utworzyć pakiet, podaj liczbę z katalogu lub inwentarza (--frames N). "
+                 'Jeśli nie można jej ustalić, użyj --frames-unknown "powód".' if a.mova == "pl" else
                  "числа кадрів справи немає ні на диску, ні в паспорті, ні в "
                  "бібліотеці, ні в реєстрі опису — без нього справа не спакується. "
                  "Назвіть його: --frames N (з каталогу чи опису); якщо взяти "

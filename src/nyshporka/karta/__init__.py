@@ -1646,7 +1646,8 @@ def _varianty_vyboru(kand: list[dict[str, Any]]) -> list[str]:
     return sorted(result)
 
 
-def znaity_selo(tekst: str, *, repo: str = "", dlia_kartky: bool = False) -> dict[str, Any]:
+def znaity_selo(tekst: str, *, repo: str = "", dlia_kartky: bool = False,
+                mova: str = "uk") -> dict[str, Any]:
     """«Капітанка, Голованівський р-н» → одне поселення довідника.
 
     Можна подати ключ реєстру («p:pl-simc-0972192»), назву з країною («Dolina, PL»)
@@ -1657,15 +1658,17 @@ def znaity_selo(tekst: str, *, repo: str = "", dlia_kartky: bool = False) -> dic
     """
     dov = dovidnyk()
     if dov is None:
-        raise KartaError("паку поселень немає в каталозі — `nysh catalog update`")
+        raise KartaError("Brak pakietu miejscowości. Uruchom `nysh catalog update`." if mova == "pl"
+                         else "паку поселень немає в каталозі — `nysh catalog update`")
     chastyny = [c.strip() for c in str(tekst or "").split(",") if c.strip()]
     if not chastyny:
-        raise KartaError("не названо села")
+        raise KartaError("Podaj miejscowość." if mova == "pl" else "не названо села")
     nazva = chastyny[0]
     if nazva.startswith("p:") and len(chastyny) == 1:
         vybrane = dov.za_vyborom.get(nazva)
         if not vybrane:
-            raise KartaError(f"«{nazva}» немає в довіднику поселень")
+            raise KartaError(f"Brak klucza „{nazva}” w wykazie miejscowości." if mova == "pl"
+                             else f"«{nazva}» немає в довіднику поселень")
         return {"qid": nazva, "nazva": nazva_poselennia(vybrane), "oblast": _oblast_vyboru(vybrane)}
     zvychni = _kandydaty(dov, nazva)
     dodatkovi = dov.vybir_nazvy.get(_kliuch_vyboru(nazva), {})
@@ -1676,6 +1679,9 @@ def znaity_selo(tekst: str, *, repo: str = "", dlia_kartky: bool = False) -> dic
         kod = chastyny.pop()
         kand = [d for d in kand if d["country"] == kod]
     if not kand:
+        if mova == "pl":
+            raise KartaError(f"Nie znaleziono „{nazva}”. Sprawdź pisownię i podaj obecną nazwę "
+                             "w mianowniku.")
         raise KartaError(f"«{nazva}» немає в довіднику поселень — перевірте написання "
                          "(сучасна назва, називний відмінок)")
     pidkazky = [_norm(_PIDKAZKA_SLUZHBOVI.sub(" ", c)).translate(STARE)
@@ -1717,19 +1723,29 @@ def znaity_selo(tekst: str, *, repo: str = "", dlia_kartky: bool = False) -> dic
         kand = kand[:1]
     if len(kand) != 1:
         if not kand:
-            raise KartaError(f"«{nazva}» з такою підказкою не знайдено")
+            raise KartaError(f"Brak miejscowości „{nazva}” spełniającej podane kryteria."
+                             if mova == "pl" else f"«{nazva}» з такою підказкою не знайдено")
         if any(d.get("manual_only") for d in kand):
             opysy = _varianty_vyboru(kand)
+            if mova == "pl":
+                raise KartaError(f"„{nazva}” — kilka miejscowości o tej nazwie ({len(opysy)}). "
+                                 + "; ".join(opysy[:8])
+                                 + ". Podaj gminę, rodzaj miejscowości i kraj lub klucz p:…")
             raise KartaError(f"«{nazva}» — кілька однойменних ({len(opysy)}): "
                              + "; ".join(opysy[:8])
                              + ". Уточніть місце, тип і країну або вкажіть ключ p:…")
         perelik = "; ".join(sorted({_z_raionom(d) for d in kand})[:8])
+        if mova == "pl":
+            raise KartaError(f"„{nazva}” — kilka miejscowości o tej nazwie. {perelik}. "
+                             f"Podaj rejon, np. „{nazva}, <rejon>”.")
         raise KartaError(f"«{nazva}» — кілька однойменних: {perelik}. Додайте район: "
                          f"«{nazva}, <район> р-н»")
     d = kand[0]
     # У клієнті немає ручних назв сервера. Єдиний збіг (як Kazimierka)
     # може бути також історичною назвою українського села.
     if dlia_kartky and d.get("manual_only") and not (kod or pidkazky):
+        if mova == "pl":
+            raise KartaError(f"Podaj kraj, np. „{nazva}, {d['country']}”, lub jednostkę administracyjną.")
         raise KartaError(f"Уточніть країну для картки: «{nazva}, {d['country']}» "
                          "або вкажіть адміністративну одиницю")
     return {"qid": d["qid"], "nazva": nazva_poselennia(d), "oblast": _oblast_vyboru(d)}
