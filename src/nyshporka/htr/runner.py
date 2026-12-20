@@ -1531,6 +1531,12 @@ def kraken_decode_crops(voice: tuple, crops: list, batch: int = 1) -> list[str]:
 #: 0 — вимкнено, кроп тотожний попередньому.
 PP_LINE_LIFT = [0.0]
 
+#: Запас ліворуч і праворуч для кропів PP-моделей, частка медіанної висоти рядка
+#: (`--pp-line-pad`). 0 — вимкнено, кроп тотожний попередньому.
+PP_LINE_PAD = [0.0]
+#: Куди подовжувати: "both" чи "right" (`--pp-line-pad-side`).
+PP_LINE_PAD_SIDE = ["both"]
+
 #: 🔢 Вузький рядок (рамка вища за ширину): ширина кропа, у висотах рамки (`--narrow-widen`).
 #: 0 — вимкнено. Рамка «вузька», коли ширина / висота < `NARROW_RATIO`.
 #:
@@ -1622,6 +1628,51 @@ def _lift_lines(seg, lift: float):
     return dataclasses.replace(seg, lines=out)
 
 
+def _pad_lines(seg, pad: float, width: int):
+    """Сегментація, у якій кожен рядок подовжено вліво й управо на `pad` медіанної висоти рядка.
+
+    Кінці базової лінії kraken стоять усередині слова: кінцеву літеру з розчерком і велику
+    початкову кроп ріже (відгук помічників Зводу, 17.12.2026).
+    Межа й лінія розсуваються від середини рядка: точки лівої половини — вліво, правої —
+    управо, тож вигин лінії той самий, а рядок довшає на 2·d. Рядок, вищий за ширину
+    (напис на полі боком), не чіпається. Геометрія рядка у виході — вихідна.
+    """
+    import dataclasses
+
+    hs = []
+    for ln in seg.lines:
+        pts = list(getattr(ln, "boundary", None) or [])
+        if pts:
+            ys = [p[1] for p in pts]
+            hs.append(max(ys) - min(ys))
+    if not hs:
+        return seg
+    d = round(pad * float(np.median(hs)))
+    if d <= 0:
+        return seg
+    out = []
+    for ln in seg.lines:
+        pts = list(getattr(ln, "boundary", None) or [])
+        base = list(getattr(ln, "baseline", None) or [])
+        if not pts or len(base) < 2:
+            out.append(ln)
+            continue
+        bx = [float(x) for x, _ in base]
+        by = [float(y) for _, y in base]
+        if max(bx) - min(bx) < max(by) - min(by):
+            out.append(ln)
+            continue
+        xm = (min(bx) + max(bx)) / 2
+
+        def _f(x, _xm=xm):
+            left = 0 if PP_LINE_PAD_SIDE[0] == "right" else d
+            return min(width - 1, max(0, int(x) + (d if float(x) >= _xm else -left)))
+
+        out.append(dataclasses.replace(ln, boundary=[(_f(x), y) for x, y in pts],
+                                       baseline=[(_f(x), y) for x, y in base]))
+    return dataclasses.replace(seg, lines=out)
+
+
 #: Мітка сегментації «кадр — це рядок» (`WholeLineSegmenter`), за нею `_line_crops`
 #: віддає кадр як є.
 WHOLE_LINE_TAG = "nysh-whole-line"
@@ -1659,7 +1710,7 @@ class WholeLineSegmenter:
                             script_detection=False, lines=[BBoxLine(id="l0", bbox=(0, 0, w, h))])
 
 
-def _line_crops(im: Image.Image, seg, lift: float = 0.0) -> list:
+def _line_crops(im: Image.Image, seg, lift: float = 0.0, pad: float = 0.0) -> list:
     """Кропи рядків із сегментації.
 
     `lift` > 0 — кропи вирізаються з межею, піднятою вгору (`_lift_lines`); рамки й полігони,
@@ -1734,6 +1785,8 @@ def _line_crops(im: Image.Image, seg, lift: float = 0.0) -> list:
 
     _reset()
     cut = _lift_lines(seg, lift) if lift > 0 else seg     # ріжемо з `cut`, геометрію беремо з `seg`
+    if pad > 0:
+        cut = _pad_lines(cut, pad, im.width)
     # лічильник розширених — на цю нарізку (пробні повороти сторінки не накопичуються)
     PAGE_LINES["widened"] = 0
     try:
@@ -2882,7 +2935,7 @@ def ocr_page_pp(im: Image.Image, segmenter, rec, seg_ctx: dict | None = None
     ctx = seg_ctx or {}
     seg = segmenter.segment(im, ctx.get("stem", ""), ctx.get("orient", 0),
                             ctx.get("enhanced", ""))
-    crops = _line_crops(im, seg, PP_LINE_LIFT[0])
+    crops = _line_crops(im, seg, PP_LINE_LIFT[0], PP_LINE_PAD[0])
     _note_line_extent(crops)
     boxes = list(getattr(_line_crops, "boxes", []) or [])
     polys = list(getattr(_line_crops, "polys", []) or [])
@@ -4500,6 +4553,11 @@ def main() -> int:
     ap.add_argument("--pp-line-lift", type=float, default=0.0,
                     help="запас угору для кропів PP-моделей, частка висоти рядка "
                          "(0.1 для Регента: виносні літери; 0 = вимкнено)")
+    ap.add_argument("--pp-line-pad", type=float, default=0.0,
+                    help="запас ліворуч і праворуч для кропів PP-моделей, частка висоти рядка "
+                         "(0 = вимкнено; замір 17.12.2026)")
+    ap.add_argument("--pp-line-pad-side", default="both", choices=("both", "right"),
+                    help="куди подовжувати кроп запасом --pp-line-pad")
     ap.add_argument("--narrow-widen", type=float, default=NARROW_WIDEN[0],
                     help="кроп рядка, вищого за ширину (цифрова графа таблиці), — "
                          "прямокутником завширшки стільки висот рамки (0 = вимкнено; "
@@ -4594,6 +4652,8 @@ def main() -> int:
                          "може дописуватись під час роботи")
     args = ap.parse_args()
     PP_LINE_LIFT[0] = max(0.0, float(args.pp_line_lift))
+    PP_LINE_PAD[0] = max(0.0, float(getattr(args, "pp_line_pad", 0.0) or 0.0))
+    PP_LINE_PAD_SIDE[0] = str(getattr(args, "pp_line_pad_side", "both") or "both")
     NARROW_WIDEN[0] = max(0.0, float(args.narrow_widen))
     if PP_LINE_LIFT[0]:
         print(f"[htr-run] кропи PP-моделей із запасом угору {PP_LINE_LIFT[0]:.0%} висоти рядка", flush=True)
