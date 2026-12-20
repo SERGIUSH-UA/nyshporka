@@ -3975,6 +3975,36 @@ def history_restore_cmd(
     console.print(f"↩ повернуто до {to}" + (f", збережено {rev}" if rev else " (уже був такий)"))
 
 
+@canon_app.command("import-research")
+def canon_import_research_cmd(
+    packet: Path = typer.Argument(..., exists=True, dir_okay=False, help="Добірка nyshporka.research/1"),
+    project: Path = typer.Argument(Path("."), file_okay=False, help="Проєкт з data/canonical"),
+    apply: bool = typer.Option(False, "--apply", help="Записати перевірені зміни"),
+    bind: list[str] = typer.Option([], "--bind", help="Перша відповідність WEB=LOCAL"),
+    take: list[str] = typer.Option([], "--take-web", help="Взяти поле з кабінету"),
+    keep: list[str] = typer.Option([], "--keep-local", help="Залишити поле локальної картки"),
+) -> None:
+    """Перенести картки з кабінету. Без --apply лише показує перелік змін."""
+    import json
+
+    from nyshporka.canon.research import perenesty
+
+    try:
+        links = {}
+        for pair in bind:
+            key, sep, value = pair.partition("=")
+            if not sep or not value or key in links:
+                raise ValueError("Вкажіть одну відповідність WEB=LOCAL для кожної картки")
+            links[key] = value
+        paths = perenesty(json.loads(packet.read_text(encoding="utf-8-sig")), project,
+                          apply=apply, bindings=links, take=set(take), keep=set(keep))
+    except (ValueError, KeyError, OSError, TypeError, AttributeError) as e:
+        raise typer.BadParameter(f"Перевірте добірку або проєкт. {e}") from e
+    typer.echo(("Застосовано" if apply else "Попередній перегляд") + f" · {len(paths)}")
+    for path in paths:
+        typer.echo(path)
+
+
 @canon_app.command("import")
 def canon_import_cmd(
     file: str = typer.Argument(..., help="файл .ged"),
