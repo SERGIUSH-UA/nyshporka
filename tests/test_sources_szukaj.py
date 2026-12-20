@@ -153,6 +153,16 @@ def test_zip_names_parse_from_the_right() -> None:
     assert SZ.sygn_parts("35/12/0/1/5")["zespol"] == "12"
 
 
+def test_zip_scan_number_not_file_id() -> None:
+    from nyshporka.core import framename
+
+    name = "56_2041_0_-_31_18_93263417"
+    for path in (name + ".jpg", "000009__" + name + ".txt"):
+        assert framename.parse(path) == framename.Frame(18, "93263417")
+    for path in ("000064__007815031_0941.jpg", "315_1_123_18_93263417.jpg", "1854_0012.jpg"):
+        assert framename.parse(path).n is None
+
+
 # ── маніфест ─────────────────────────────────────────────────────────────────
 def test_manifest_walks_every_list_page() -> None:
     portal = Portal()

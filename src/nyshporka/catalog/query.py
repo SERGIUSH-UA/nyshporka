@@ -21,6 +21,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Any
 
+from nyshporka.catalog.schema import MISTSEVI_NAZVY
 from nyshporka.catalog.store import (
     CatalogMissing,
     Coverage,
@@ -1450,6 +1451,9 @@ def _modern_index() -> dict[str, list[dict[str, Any]]]:
             for r in con.execute("SELECT qid, name_uk, name_ru, kind, admin, top, "
                                  "country, lat, lng, norm_uk, norm_ru, norm_alias "
                                  "FROM modern"):
+                # Пілотні країни не мають міняти ані точку газетира, ані псевдоніми UA.
+                if r["country"] in MISTSEVI_NAZVY:
+                    continue
                 d = _tag(dict(r), pack_id, archive)
                 keys = {d["norm_uk"], d["norm_ru"],
                         *(a for a in (d["norm_alias"] or "").split(" | ") if a)}

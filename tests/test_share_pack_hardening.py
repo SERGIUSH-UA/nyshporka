@@ -50,6 +50,45 @@ def _keep_only(d: Path, names: list[str]) -> None:
 
 # ── A2: які прогони — голоси пакета ─────────────────────────────────────────
 
+def test_dvi_ziomky(space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Старий паспорт без кадрів, другий прогін із іншою адресою та знаменником."""
+    from types import SimpleNamespace
+
+    from nyshporka import library
+    from nyshporka.share import card, publish
+
+    key = "DAHMO/315/1/8433"
+    a, b = [space / "data/raw" / n for n in ("persha", "druha")]
+    runs = []
+    for n, d in enumerate((a, b), 3):
+        d.mkdir(parents=True)
+        side = {"shifra": "ДАХмО 315-1-8433", "fetched_from": "familysearch",
+                "dgs": f"00700000{n}", "frames_got": n,
+                "files": [{"sha256": f"{i:064x}"} for i in range(n)]}
+        (d / "_source.json").write_text(json.dumps(side), encoding="utf-8")
+        run = make_run(_root(space), d.name, pages=n, case_key=key)
+        _meta(run, case_dir=str(d / "pages"))
+        runs.append(run)
+    row = {"key": key, "path": str(a), "extra_paths": [str(b)]}
+    monkeypatch.setattr(library, "library_lookup", lambda: SimpleNamespace(entries=[row]))
+    monkeypatch.setattr(card, "get", lambda k: {"frames": 999, "scans": {"url": "https://example.org"}})
+    info = {"key": key, "rows": []}
+    with pytest.raises(publish.PublishError, match="кілька зйомок"):
+        publish.build_manifest(key, runs=(runs, info))
+    for n, run in enumerate(runs, 3):
+        m, *_ = publish.build_manifest(key, runs=([run], info))
+        assert m.frames_total == n and m.pages == n and m.frames["set_sha256"]
+        assert [r["ref"] for r in m.refs] == [f"dgs:00700000{n}"]
+        assert not any("example.org" in x["url"] for x in m.links)
+    assert not publish._frame_set(b, 3)
+    _meta(runs[1], case_dir=str(space / "unregistered"))
+    with pytest.raises(publish.PublishError, match="Перевірте"):
+        publish.build_manifest(key, runs=([runs[1]], info))
+    # Різні номери вказують і на дві частини однієї книги.
+    (b / "_source.json").write_text(json.dumps({"dgs": "007000004", "split_from": {"from": 1}}))
+    assert publish._shooting_home(key, runs) is None
+
+
 def test_zamir_ne_ide(space: Path) -> None:
     from nyshporka.share.publish import choose_voices
 

@@ -270,6 +270,77 @@ def choose_voices(dirs: list[Path], key: str, *,
     return out, skipped
 
 
+def _frame_set(home: Path, total: int) -> str:
+    """Один ідентифікатор набору, якщо паспорт знає хеш КОЖНОГО кадру.
+
+    Не дає права накладати рамки на зображення. Для цього є align.
+    """
+    from nyshporka.cases.register import read_sidecar
+
+    side = read_sidecar(home)
+    for block, algo, size in (("files", "sha256", 64), ("pages", "md5", 32)):
+        rows = side.get(block)
+        if not isinstance(rows, list) or not total or len(rows) != total:
+            continue
+        hashes = [str(r.get(algo) or "").lower() for r in rows if isinstance(r, dict)]
+        if len(hashes) == total and all(re.fullmatch(f"[0-9a-f]{{{size}}}", h) for h in hashes):
+            return hashlib.sha256((algo + ":" + ",".join(hashes)).encode()).hexdigest()
+    return ""
+
+
+def _shooting_home(key: str, dirs: list[Path]) -> Path | None:
+    """У справи з кількома джерелами паспорт вибирає прогін.
+
+    Лише зареєстровані теки цієї справи. Шлях з мети (стейджинг,
+    хмарний слот) сам собою не дає права читати паспорт або кадри.
+    """
+    from nyshporka import htr_store as S
+    from nyshporka.cases.register import read_sidecar
+    from nyshporka.core.workspace import workspace
+    from nyshporka.library import library_lookup
+
+    try:
+        rows = align._rows_of(library_lookup().entries, key)
+    except (OSError, ValueError):
+        return None
+    paths = [workspace().hub / p for row in rows
+             for p in [row.get("path"), *(row.get("extra_paths") or [])] if p]
+    if len(paths) < 2:
+        return None
+
+    def root(p: Path) -> Path:
+        return (p.parent if p.name == align.FRAMES_SUBDIR else p).resolve()
+
+    homes = {root(p) for p in paths}
+    if len(homes) < 2:
+        return None
+    sources: dict[Path, str] = {}
+    for home in homes:
+        side = read_sidecar(home)
+        # Різні номери плівок самі по собі нічого не доводять. Справа
+        # може продовжуватися на наступній плівці. Вимагаємо власних
+        # переліків кадрів, не застосовуємо до розкладених частин.
+        if side.get("split_from") or not (side.get("files") or side.get("pages")):
+            continue
+        source = side.get("fetched_ref") or side.get("dgs") or side.get("source")
+        if source:
+            sources[home] = str((side.get("fetched_from"), source))
+    if len(set(sources.values())) < 2:
+        return None
+    selected: dict[str, tuple[Path, str]] = {}
+    for d in dirs:
+        raw = _meta_of(d).get("case_dir")
+        path = S.under_raw(raw) if raw else None
+        if not path or (home := root(path)) not in sources:
+            raise PublishError(f"У справи кілька зйомок. Перевірте теку кадрів прогону {d.name}.")
+        selected.setdefault(sources[home], (home, d.name))
+    if len(selected) != 1:
+        names = ", ".join(name for _, name in selected.values())
+        raise PublishError(f"У справи кілька зйомок. Пакуйте кожну окремо за назвою "
+                           f"прогону (nysh share pack <прогін>): {names or key}")
+    return next(iter(selected.values()))[0]
+
+
 def _case_block(scope_info: dict[str, Any], case_dir: Path | None) -> dict[str, Any]:
     """Шифра й опис справи — з паспорта теки, а не з нашого ключа.
 
@@ -953,14 +1024,16 @@ def build_manifest(scope: str, *,
     key = str(info.get("key") or "")
     guard_private(key, private_ok)
     seg_mode = segment_frames is not None
-    case_dir = align.case_dir_for(key) if key and not seg_mode else None
+    shooting = _shooting_home(key, run_dirs) if key and not seg_mode else None
+    case_dir = (align._frames_dir(shooting) if shooting else
+                align.case_dir_for(key) if key and not seg_mode else None)
     if seg_mode:
         frames = list(segment_frames or [])
     else:
         frames = align.frames_of(case_dir, hash_frames=hash_frames) if case_dir else []
     # Тека справи — паспорт — буває й без кадрів (прибрані після читання).
     # Кадри й відбиток — лише з `case_dir`; опис, посилання й знаменник — звідси.
-    home = align.case_home_for(key) if key else None
+    home = shooting or (align.case_home_for(key) if key else None)
     voices = [bundle.voice_of(d) for d in run_dirs]
     voices = [v for v in voices if v.pages]
     if not voices:
@@ -1007,7 +1080,7 @@ def build_manifest(scope: str, *,
         lic["source_terms"] = source_terms
     if not frames and not seg_mode:
         frames_block = _znamennyk_z_pasporta(frames_block, home)
-    if not frames_block.get("total") and key and not seg_mode:
+    if not frames_block.get("total") and key and not seg_mode and not shooting:
         # Паспорт мовчить, а бібліотека знає сторінки PDF — це й є кадри
         # справи, читаної з PDF. `listed` лишається нулем: зображень, до яких
         # прив'язувати текст, на диску немає.
@@ -1020,7 +1093,7 @@ def build_manifest(scope: str, *,
         # картці, доки архів не з'явиться в довіднику пакета.
         case["repo_name"] = archive_name.strip()[:120]
     row = opys.registry_row(str(case.get("shifra") or ""))
-    if not seg_mode:
+    if not seg_mode and not shooting:
         frames_block = _znamennyk(frames_block, row)
     # Паспорт мовчить або тримає робочу нотатку — назву й роки дає реєстр
     # опису: він вичитаний з друкованого опису фонду, а не складений нами.
@@ -1070,7 +1143,12 @@ def build_manifest(scope: str, *,
                 roky_perevirka["dropped"] = True
     # 🔴 Картка людини — ОСТАННЬОЮ, поверх усього зібраного: паспорт і
     # реєстр — здогад пакувальника, а задане руками — рішення.
-    kartka = {**K.get(key), **(card_fields or {})}
+    kartka = dict(K.get(key))
+    if shooting:
+        # Картка спільна. Число кадрів та адресу іншої зйомки не успадковуємо.
+        for field in ("frames", "frames_unknown", "scans"):
+            kartka.pop(field, None)
+    kartka.update(card_fields or {})
     if kartka:
         case = K.apply(case, kartka)
         nazva = str(case.get("title") or "")
@@ -1128,6 +1206,10 @@ def build_manifest(scope: str, *,
         described = {**(described or {}), "karta": karta_info}
     if described:
         case["details"] = described
+    if shooting and not frames:
+        digest = _frame_set(shooting, int(frames_block.get("total") or 0))
+        if digest:
+            frames_block["set_sha256"] = digest
     # «Де кадри» з картки — першим: це власник САМЕ ЦІЄЇ зйомки, і воно
     # мусить їхати з кожним пакуванням, а не лише з тим, де його назвали.
     scans = K.scans_link(kartka)
@@ -1142,7 +1224,7 @@ def build_manifest(scope: str, *,
         extra=dict(extra or {}), license=lic,
         tool=bundle._tool_version(), created=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
     details = {"skipped_runs": list(info.get("skipped_runs") or []),
-               "card": kartka, "key": key}
+               "card": kartka, "key": key, "multiple_shootings": bool(shooting)}
     return m, run_dirs, frames, details
 
 
@@ -1329,6 +1411,8 @@ def pack(scope: str, dest: Path | None = None, *, geometry: bool = True,
         meta["extra"] = {**(meta.get("extra") or {}), STUB_TITLE_OK: stub_title_ok.strip()}
     m, run_dirs, frames, details = build_manifest(
         scope, hash_frames=hash_frames, card_fields=card_fields, **meta)
+    if partial_why.strip():
+        m.extra["partial"] = partial_why.strip()
     verdict = gates.check(m, partial_why=partial_why)
     sketch = bundle.plan(run_dirs)
     geom_dirs = [d for d in run_dirs if bundle.has_geometry(d)]
@@ -1428,6 +1512,9 @@ def pack(scope: str, dest: Path | None = None, *, geometry: bool = True,
     if zavelykyi:
         raise PublishError(zavelykyi)
 
+    if card_fields and details["multiple_shootings"]:
+        card_fields = {k: v for k, v in card_fields.items()
+                       if k not in ("frames", "frames_unknown", "scans")}
     if card_fields and remember and details["key"]:
         # Задане на пакуванні живе й далі: наступне пакування (автовіддача,
         # `suggest --all`, дочитування новою моделлю) візьме ту саму картку.
@@ -1436,6 +1523,8 @@ def pack(scope: str, dest: Path | None = None, *, geometry: bool = True,
         out["card_saved"] = K.set_fields(details["key"], card_fields)
 
     name = bundle.suggest_name(m)
+    if details["multiple_shootings"]:
+        name = f"{Path(name).stem}_{m.decode['content_sha256'][:12]}{bundle.SUFFIX}"
     dest = Path(dest) if dest else (journal.share_dir() / journal.OUTBOX / name)
     if dest.is_dir():
         dest = dest / name

@@ -57,7 +57,7 @@ def net(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
 def test_off_by_default_no_network(state: Path, net: dict[str, int], monkeypatch: pytest.MonkeyPatch) -> None:
     """PRIVACY.md: фонової активності немає — поки людина сама не ввімкне."""
     monkeypatch.setattr(N, "logged_in", lambda: True)
-    assert N.settings() == {"updates": False, "supriaha": False}
+    assert N.settings() == {"updates": False, "supriaha": False, "archives": False}
     assert N.due() is False and N.refresh_later() is False
     env = O.call("notices.state", {})
     assert env.ok and env.data["refreshing"] is False

@@ -178,6 +178,7 @@ def _update(*, apply: bool, force: bool = False) -> str:
 @route("catalog update", mutates=True,
        when="поставити найновіший каталог довідників")
 def cmd_update(
+    archives: bool = typer.Option(False, "--archives", help="лише довідник архівів із api.nyshporka.online"),
     check: bool = typer.Option(False, "--check", help="лише подивитись, не ставити"),
 ) -> None:
     """Поставити найновіший каталог довідників із релізу, якщо стоїть не він.
@@ -185,6 +186,18 @@ def cmd_update(
     Той самий крок робить `nysh update` (вимкнути — `--no-catalog` чи
     `NYSH_NO_CATALOG=1`).
     """
+    if archives:
+        from nyshporka.setup import archive_update
+
+        try:
+            info = archive_update.update(manual=True, check=check)
+        except Exception as exc:
+            typer.echo(f"Довідник архівів не оновлено. {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+        typer.echo(f"Довідник архівів №{info['number']} від {info['published']}")
+        if not check and (conflicts := archive_update.snapshot().get("conflicts")):
+            typer.echo("Пропущено через конфлікт із локальними архівами — " + ", ".join(conflicts))
+        return
     _update(apply=not check)
 
 

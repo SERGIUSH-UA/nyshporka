@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from nyshporka.core.envelope import Envelope, fail, ok
 from nyshporka.core.ops import op
@@ -19,20 +19,21 @@ def _lang(v: str) -> str:
 
 
 class NetSettingsArgs(BaseModel):
+    archives: StrictBool | None = Field(default=None, description="фонове оновлення довідника архівів")
     updates: bool | None = Field(default=None, description="фонова перевірка нової версії "
                                                            "(pypi.org і примітки на порталі)")
     supriaha: bool | None = Field(default=None, description="сповіщення кабінету Супряги "
                                                             "в консолі (з ключем Супряги)")
 
     def only_shows(self) -> bool:
-        return self.updates is None and self.supriaha is None
+        return self.updates is None and self.supriaha is None and self.archives is None
 
 
 @op("settings.net", summary="Вимикачі мережі консолі: перевірка оновлень і сповіщення Супряги",
     args=NetSettingsArgs, mutates=True, section="core",
     when="увімкнути чи вимкнути фонову перевірку оновлень і сповіщення Супряги")
 def settings_net(a: NetSettingsArgs) -> Envelope:
-    """Типово обидва вимкнені: фонової активності в мережі немає (PRIVACY.md)."""
+    """Типово всі вимкнені: фонової активності в мережі немає (PRIVACY.md)."""
     from nyshporka.setup import notices as N
 
     # 🔴 Вхід перевіряється тут, у мить, коли людина вмикає сповіщення, а не
@@ -41,11 +42,12 @@ def settings_net(a: NetSettingsArgs) -> Envelope:
     # увімкнути сповіщення було неможливо взагалі (дослідник, 23.10.2026).
     if a.supriaha and not N.logged_in():
         return fail("щоб отримувати сповіщення Супряги, спершу увійдіть: nysh share login")
-    got = N.set_settings(updates=a.updates, supriaha=a.supriaha)
-    return ok({**got, "logged_in": N.logged_in()})
+    got = N.set_settings(updates=a.updates, supriaha=a.supriaha, archives=a.archives)
+    return ok({**got, "logged_in": got["supriaha"] and N.logged_in()})
 
 
 class NoticesStateArgs(BaseModel):
+    console: StrictBool = False
     lang: str = Field(default="uk", description="мова текстів з порталу")
 
 
@@ -57,17 +59,29 @@ def notices_state(a: NoticesStateArgs) -> Envelope:
     настав час — запускає її у фоні й не чекає; наступний виклик покаже свіже."""
     from nyshporka.setup import notices as N
 
-    started = N.refresh_later(_lang(a.lang))
+    started = N.refresh_later(_lang(a.lang), console=a.console)
     return ok({**N.snapshot(), "refreshing": started or N.refreshing()})
 
 
+class NoticesCheckArgs(NoticesStateArgs):
+    archives_only: StrictBool = False
+
+
 @op("notices.check", summary="Перевірити зараз: нова версія й сповіщення Супряги",
-    args=NoticesStateArgs, mutates=True, section="core",
+    args=NoticesCheckArgs, mutates=True, section="core",
     when="перевірити оновлення й сповіщення зараз")
-def notices_check(a: NoticesStateArgs) -> Envelope:
+def notices_check(a: NoticesCheckArgs) -> Envelope:
     """Явна дія людини — іде й з вимкненою фоновою перевіркою."""
     from nyshporka.setup import notices as N
 
+    if a.archives_only:
+        from nyshporka.setup import archive_update
+
+        try:
+            archive_update.update(manual=True)
+        except Exception:
+            return fail("Не вдалося оновити довідник архівів. Попередній довідник збережено.")
+        return ok(N.snapshot())
     N.refresh(force=True, lang=_lang(a.lang))
     env = ok(N.snapshot())
     for code, text in (env.data.get("why") or {}).items():

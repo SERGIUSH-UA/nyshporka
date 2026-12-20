@@ -550,18 +550,68 @@ def build_places(dump_json: Path, out: Path, *, pack_id: str, taken: str,
     """
     import json
 
-    con, tmp = _open_fresh(out, "places")
     rows = json.loads(dump_json.read_text(encoding="utf-8"))
     if isinstance(rows, dict):
         rows = rows.get("places") or rows.get("rows") or []
+    # Перевірити до відкриття SQLite. INSERT OR REPLACE злив би дві місцевості
+    # з однаковим кодом, а порожній qid пропав би при завантаженні карти.
+    starshe = {r.get("qid") for r in rows if r.get("country") not in schema.MISTSEVI_NAZVY}
+    pilot: set[str] = set()
+    alternate: dict[str, str] = {}
+    for r in rows:
+        country = r.get("country", "")
+        pole = schema.MISTSEVI_NAZVY.get(country)
+        if str(r.get("qid")).startswith("p:") and not (
+                pole and r["qid"].startswith(schema.PREFIKSY[country])):
+            raise ValueError(f"Ключ поселення {r['qid']} не відповідає країні {country}")
+        if not pole:
+            continue
+        if not (r.get(pole) or "").strip():
+            raise ValueError(f"{r.get('qid')}: бракує місцевої назви {pole}")
+        reiestr, dovzhyna, _ = schema.REIESTRY[country]
+        if reiestr in r:
+            kod = r[reiestr]
+            primary = schema.PREFIKSY[country] + str(kod)
+            if not isinstance(kod, str) or not schema.KLIUCH_MISTSIA.fullmatch(primary):
+                raise ValueError(f"{reiestr.upper()} має бути рядком із {dovzhyna} цифр")
+            other = r.get("qid")
+            if other and other != primary:
+                if (not isinstance(other, str) or not other.startswith("Q")
+                        or not schema.KLIUCH_MISTSIA.fullmatch(other)):
+                    raise ValueError(f"Некоректний QID {other}")
+                if other in starshe or other in pilot:
+                    raise ValueError(f"Повтор ключа поселення {other}")
+                alternate[other] = primary
+                pilot.add(other)
+            r["qid"] = primary
+        key = r.get("qid") or ""
+        if (not isinstance(key, str) or key.startswith("r:")
+                or not schema.KLIUCH_MISTSIA.fullmatch(key)):
+            raise ValueError(f"{r[pole]}: потрібен QID або код {reiestr.upper()}")
+        if key in pilot or key in starshe:
+            raise ValueError(f"Повтор ключа поселення {key}")
+        pilot.add(key)
+    con, tmp = _open_fresh(out, "places")
+    # Таблиця лише для паків із двома ключами. Старі паки читаються без неї.
+    if alternate:
+        con.execute("CREATE TABLE place_alias (alias TEXT PRIMARY KEY, qid TEXT NOT NULL)")
+    missing_coordinates = 0
     cols = ["qid", "name_uk", "name_ru", "name_pl", "name_en", "aliases", "kind",
             "admin", "top", "country", "lat", "lng", "norm_uk", "norm_ru",
             "norm_alias", "translit"]
     n = 0
+    # Старі паки UA/MD/PL лишаються без змін. Одна спільна додаткова колонка.
+    local = any(schema.MISTSEVI_NAZVY.get(r.get("country", "")) == "name_local" for r in rows)
+    if local:
+        con.execute("ALTER TABLE modern ADD COLUMN name_local TEXT")
+        cols.append("name_local")
     z_dodatkovymy = 0
     batch: list[tuple[Any, ...]] = []
     for r in rows:
-        if r.get("lat") is None or not (r.get("name_uk") or r.get("name_ru")):
+        if r.get("lat") is None or r.get("lng") is None:
+            missing_coordinates += 1
+            continue
+        if not (r.get("name_uk") or r.get("name_ru") or r.get("country") in schema.MISTSEVI_NAZVY):
             continue
         uk, ru = r.get("name_uk") or "", r.get("name_ru") or ""
         ro, en = r.get("name_ro") or "", r.get("name_en") or ""
@@ -588,7 +638,8 @@ def build_places(dump_json: Path, out: Path, *, pack_id: str, taken: str,
             r.get("top") or "", r.get("country") or "", float(r["lat"]),
             float(r["lng"]), _norm_name(uk), _norm_name(ru), " | ".join(norm_alias),
             # англійська — лише в латинку: назви FamilySearch пишуть нею
-            _translit(uk, ru, r.get("name_pl") or "", ro, en)))
+            _translit(uk, ru, r.get("name_pl") or "", ro, en),
+            *((r.get("name_local") or "",) if local else ())))
         n += 1
         if len(batch) >= 5000:
             con.executemany(f"INSERT OR REPLACE INTO modern ({','.join(cols)}) "
@@ -597,15 +648,18 @@ def build_places(dump_json: Path, out: Path, *, pack_id: str, taken: str,
     if batch:
         con.executemany(f"INSERT OR REPLACE INTO modern ({','.join(cols)}) "
                         f"VALUES ({','.join('?' * len(cols))})", batch)
+    if alternate:
+        con.executemany("INSERT INTO place_alias SELECT ?, qid FROM modern WHERE qid=?",
+                        alternate.items())
     coverage = [("region", t, k, None, "")
                 for t, k in con.execute("SELECT top, COUNT(*) FROM modern "
                                         "GROUP BY top ORDER BY COUNT(*) DESC")]
     res = finalize(con, tmp, out, domain="places", pack_id=pack_id, taken=taken,
                    source=source, built_from=_digest([dump_json]), rows=n,
                    coverage=coverage,
-                   note=f"{n} поселень із координатами (Wikidata)"
+                   note=f"{n} поселень із координатами, без координат пропущено {missing_coordinates}"
                    + (f"; другі назви GeoNames — у {z_dodatkovymy}" if z_dodatkovymy else ""))
     if verbose:
         print(f"✅ {out.name} — {n} поселень · {res['size'] / 1e6:.1f} МБ")
-    return {**res, "places": n}
+    return {**res, "places": n, "missing_coordinates": missing_coordinates}
 

@@ -628,6 +628,8 @@ def test_ruchne_misto_za_kordonom_maie_krai(
     assert heo.pereviryty_ruchni(_ruchni(yaml_)) == []
     d = heo.dovidnyk(ruchni=_ruchni(yaml_), pamiat=False)
     assert d is not None
+    assert heo._ruchnyi_zapys(_ruchni(yaml_)[0])["country"] == "PL"
+    assert heo.pereviryty_ruchni([{**_ruchni(yaml_)[0], "country": "Polska"}])
     t = heo.pryviazaty(d, repo="APK", place="Кельці, Радомська губернія", places=[],
                        title="Akta Deputacji Szlacheckiej Guberni Radomskiej")
     assert [(x.qid, x.rol, x.oblast) for x in t] == [("r:kieltsi-test", "tytul", "Польща")]
@@ -712,10 +714,10 @@ def test_selo_liudyny_staie_pokryttiam(dov: heo.Dovidnyk) -> None:
                        title="Метрична книга церкви с. Михайлівка Летичівського повіту")
     tyt = [x for x in t if x.rol == "tytul"]
     assert [(x.qid, x.sposib, x.pevnist) for x in tyt] == [("Q4", "lyudyna", "vysoka")]
-    # невідомий довіднику qid — звичайний розбір назви
+    # Явний ключ має перевагу навіть тоді, коли в довіднику його ще немає.
     t2 = heo.pryviazaty(dov, repo="CDIAK", place="", places=[], selo_lyudyny="Q999999",
                         title="Метрична книга церкви с. Михайлівка Летичівського повіту")
-    assert [x.qid for x in t2 if x.rol == "tytul"] == ["Q3"]
+    assert t2 == []
 
 
 def test_selo_v_kartsi_i_manifesti() -> None:

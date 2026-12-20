@@ -5,7 +5,7 @@
 в кабінеті Супряги є непрочитані сповіщення.
 
 🔴 **Фонова перевірка — лише якщо людина її ввімкнула** (рішення дослідника
-23.10.2026). `PRIVACY.md` обіцяє «фонової активності в мережі немає»; два
+23.10.2026). `PRIVACY.md` обіцяє «фонової активності в мережі немає»; три
 вимикачі тут — третій виняток того самого виду, що й два режими Супряги:
 типово вимкнено, вмикає людина, і сказано, що йде і куди. Кнопка «Перевірити
 зараз» — дія людини, вона йде й з вимкненими вимикачами.
@@ -24,6 +24,7 @@ from nyshporka import __version__
 
 #: Ключі у файлі стану машини (`state.json`): про машину, а не про проєкт.
 KEY_UPDATES = "net_updates"
+KEY_ARCHIVES = "net_archives"
 KEY_SUPRIAHA = "net_supriaha_notices"
 KEY_CACHE = "notices_cache"
 
@@ -43,14 +44,18 @@ def settings() -> dict[str, bool]:
     from nyshporka.core.workspace import state_all
 
     st = state_all()
-    return {"updates": bool(st.get(KEY_UPDATES, False)),
+    return {"archives": st.get(KEY_ARCHIVES) is True,
+            "updates": bool(st.get(KEY_UPDATES, False)),
             "supriaha": bool(st.get(KEY_SUPRIAHA, False))}
 
 
-def set_settings(*, updates: bool | None = None, supriaha: bool | None = None) -> dict[str, bool]:
+def set_settings(*, updates: bool | None = None, supriaha: bool | None = None,
+                 archives: bool | None = None) -> dict[str, bool]:
     from nyshporka.core.workspace import state_set
 
     fields: dict[str, Any] = {}
+    if archives is not None:
+        fields[KEY_ARCHIVES] = archives is True
     if updates is not None:
         fields[KEY_UPDATES] = bool(updates)
     if supriaha is not None:
@@ -166,7 +171,7 @@ def mark_read(ids: list[int] | None, lang: str = "uk") -> dict[str, Any]:
     return sup
 
 
-def refresh(*, force: bool = False, lang: str = "uk") -> dict[str, Any]:
+def refresh(*, force: bool = False, lang: str = "uk", console: bool = False) -> dict[str, Any]:
     """Спитати те, що настав час спитати (або все — `force`), і покласти в кеш.
 
     Кожне джерело — окремо: мовчазний портал не гасить новину про версію з
@@ -207,14 +212,25 @@ def refresh(*, force: bool = False, lang: str = "uk") -> dict[str, Any]:
         except Exception as exc:
             cache["supriaha_why"] = f"{type(exc).__name__}: {exc}"[:200]
             cache["supriaha_at"] = now - EVERY_SUPRIAHA + min(RETRY_AFTER_FAIL, EVERY_SUPRIAHA)
-    _save(cache, tuple(mine))
+    if mine:
+        _save(cache, tuple(mine))
+    if console and s["archives"]:
+        from nyshporka.setup import archive_update
+
+        if archive_update.due():
+            archive_update.update()
     return {**_cache()}
 
 
-def due() -> bool:
+def due(*, console: bool = False) -> bool:
     """Чи пора фоновій перевірці (і чи вона взагалі дозволена)."""
     s = settings()
     cache = _cache()
+    if console and s["archives"]:
+        from nyshporka.setup import archive_update
+
+        if archive_update.due():
+            return True
     return bool((s["updates"] and _due(cache.get("releases_at"), EVERY_RELEASES))
                 or (s["supriaha"] and logged_in()
                     and _due(cache.get("supriaha_at"), EVERY_SUPRIAHA)))
@@ -225,14 +241,14 @@ def refreshing() -> bool:
     return _LOCK.locked()
 
 
-def refresh_later(lang: str = "uk") -> bool:
+def refresh_later(lang: str = "uk", *, console: bool = False) -> bool:
     """Фонова перевірка, якщо дозволена й пора; не чекає. `True` — запущено."""
-    if not due() or not _LOCK.acquire(blocking=False):
+    if not due(console=console) or not _LOCK.acquire(blocking=False):
         return False
 
     def run() -> None:
         try:
-            refresh(lang=lang)
+            refresh(lang=lang, console=console)
         except Exception:
             pass
         finally:
@@ -284,6 +300,8 @@ def last_update() -> dict[str, Any]:
 
 def snapshot() -> dict[str, Any]:
     """Що показати: стан із кешу (без мережі) і число на дзвіночку."""
+    from nyshporka.setup import archive_update
+
     cache = _cache()
     s = settings()
     latest = str(cache.get("latest") or "")
@@ -306,6 +324,6 @@ def snapshot() -> dict[str, Any]:
             "releases": releases, "models": models, "models_newer": len(fresh_models),
             "supriaha": sup or {},
             "logged_in": signed, "settings": s, "badge": badge,
-            "last_update": last_update(),
+            "last_update": last_update(), "archives": archive_update.snapshot(),
             "checked_at": cache.get("releases_at"), "why": {
                 k: cache[k] for k in ("latest_why", "releases_why", "supriaha_why") if cache.get(k)}}

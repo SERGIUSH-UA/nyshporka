@@ -44,7 +44,7 @@ export async function fillBell() {
 
 /** Перечитати стан (або взяти готову відповідь `env`) і перемалювати крапку. */
 export async function bellLoad(env) {
-  const got = env || await callOp('notices.state', { lang: LANG });
+  const got = env || await callOp('notices.state', { lang: LANG, console: true });
   if (!got || !got.ok) return;
   NEWS = got.data || {};
   ST.news = NEWS;

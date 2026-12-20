@@ -70,21 +70,39 @@ export function paintUpdate(env) {
         <button data-act="up.models">${esc(t('up.models.get'))}</button><span id="up-models-job"></span></div></div>`
     : `<p class="muted">${esc(t('up.models.ok'))}</p>`}
     <h3 class="sub-h">${esc(t('up.net'))}</h3>
-    ${netBox(s, d.logged_in)}`);
+    ${netBox(s, d.logged_in, d.archives)}`);
   return undefined;
 }
 
 /** Вимикачі мережі — ті самі, що в Налаштуваннях: що йде і куди. */
-export function netBox(s, loggedIn) {
+export function netBox(s, loggedIn, archives = {}) {
+  const last = archives.failed ? t('net.archives.failed') : archives.checked
+    ? t('up.checked').replace('{d}', fmtDay(new Date(archives.checked * 1000).toISOString().slice(0, 10))) : '';
   return `<div class="card net-box">
     <label class="chk"><input type="checkbox" data-act="net.set" data-arg="updates"${s.updates ? ' checked' : ''}>
       <span><b>${esc(t('net.updates'))}</b><small class="muted">${esc(t('net.updates.why'))}</small></span></label>
+    <label class="chk"><input type="checkbox" data-act="net.set" data-arg="archives"${s.archives ? ' checked' : ''}>
+      <span><b>${esc(t('net.archives'))}</b><small class="muted">${esc(t('net.archives.why'))}</small></span></label>
+    <div class="up-acts"><button data-act="net.archives">${esc(t('net.archives.now'))}</button>
+      <small class="muted">${esc(last)}${archives.number ? ' · №' + esc(String(archives.number)) : ''}</small></div>
+    ${archives.conflicts?.length ? `<p class="warn">${esc(t('net.archives.conflicts'))} ${esc(archives.conflicts.join(', '))}</p>` : ''}
     <label class="chk"><input type="checkbox" data-act="net.set" data-arg="supriaha"${s.supriaha ? ' checked' : ''}>
       <span><b>${esc(t('net.sup'))}</b><small class="muted">${esc(s.supriaha && !loggedIn ? t('net.sup.login') : t('net.sup.why'))}</small></span></label>
   </div>`;
 }
 
 Object.assign(ACTIONS, {
+  'net.archives': async (_ev, elm) => {
+    elm.disabled = true;
+    try {
+      const env = await callOp('notices.check', { archives_only: true });
+      if (!env.ok) { toast(t('net.archives.failed'), { tone: 'err' }); return; }
+      const d = env.data || {};
+      const box = elm.closest('.net-box');
+      if (box) box.outerHTML = netBox(d.settings || {}, d.logged_in, d.archives);
+      toast(t('up.checked').replace('{d}', fmtDay(new Date(d.archives.checked * 1000).toISOString().slice(0, 10))) + ' · №' + d.archives.number, { tone: 'ok' });
+    } finally { elm.disabled = false; }
+  },
   'up.check': async () => {
     const env = await callOp('notices.check', { lang: LANG });
     if (!env.ok) { toast(env.error || t('common.error'), { tone: 'err' }); return; }

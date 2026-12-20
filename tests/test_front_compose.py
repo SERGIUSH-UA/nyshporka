@@ -462,6 +462,8 @@ def test_update_screen_shows_versions_notes_models_and_switches(hub) -> None:
     assert "Дзвіночок і оновлення" in v and 'href="https://nyshporka.online/onovlennia/nyshporka-0-37-0"' in v
     assert "Писар v28" in v and 'data-act="up.models"' in v
     assert 'data-act="net.set" data-arg="updates"' in v and 'data-arg="supriaha" checked' in v
+    assert 'data-arg="archives">' in v and 'data-act="net.archives"' in v
+    assert "api.nyshporka.online" in v
 
 
 def test_failed_update_still_reloads_to_show_the_log(hub) -> None:

@@ -30,6 +30,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from nyshporka.catalog.schema import KLIUCH_MISTSIA
+
 CARDS_NAME = "cards.json"
 
 #: Поля картки, які можна задати. `frames` — знаменник у `frames.total`,
@@ -249,7 +251,7 @@ def normalize(*, title: str | None = None, years: str | None = None,
     if scans is not None:
         out["scans"] = parse_scans(scans) if str(scans).strip() else ""
     if selo is not None:
-        if isinstance(selo, dict) and re.fullmatch(r"(Q\d+|r:[a-z0-9-]+)", str(selo.get("qid"))):
+        if isinstance(selo, dict) and KLIUCH_MISTSIA.fullmatch(str(selo.get("qid"))):
             out["selo"] = {"qid": str(selo["qid"]), "nazva": str(selo.get("nazva") or "")[:MAX_PLACE],
                            "oblast": str(selo.get("oblast") or "")[:MAX_PLACE]}
         elif not selo:

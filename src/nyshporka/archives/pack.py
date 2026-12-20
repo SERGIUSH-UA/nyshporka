@@ -6,7 +6,8 @@
 справами не є. Наслідок — новий архів можна було додати лише правкою коду, і
 чужий дослідник із власним фондом упирався в це першим.
 
-Тепер джерело одне — `data/archives.yaml`, а код лише читає.
+Основа — `data/archives.yaml`. Підписане доповнення з новими установами
+читається локально перед накладками користувача. Мережевих запитів тут немає.
 
 🔴 Що не переїхало в дані й чому. Розбір конкретних каталогів (TSV краулу
 ARCHIUM, курованих `CATALOG.md`, покажчика опису ф.315) лишається кодом: це
@@ -26,7 +27,7 @@ import os
 import re
 from collections.abc import Iterator
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -182,6 +183,7 @@ class ArchivesPack:
     skip_slugs: frozenset[str] = frozenset()
     record_type_labels: dict[str, str] = field(default_factory=dict)
     sources: tuple[Path, ...] = ()
+    conflicts: tuple[str, ...] = ()
 
     def sites(self, engine: str) -> tuple[tuple[str, Site], ...]:
         """Усі майданчики цього рушія: `(код архіву, майданчик)`."""
@@ -549,11 +551,31 @@ def _build(raw: dict[str, Any], sources: tuple[Path, ...]) -> ArchivesPack:
 def load(extra: Path | None = None) -> ArchivesPack:
     """Вбудований пак + накладки користувача (без кешу — для тестів)."""
     raw = _read(BUILTIN)
-    used = [BUILTIN]
-    for p in [*_overlay_paths(), *( [extra] if extra else [] )]:
+    from nyshporka.archives import release
+
+    overlays = [*_overlay_paths(), *([extra] if extra else [])]
+    target = release.path()
+    current = None
+    if target and (target.is_file() or release.previous(target).is_file()):
+        current = release.available(target, _build(raw, (BUILTIN,)))
+    for p in overlays:
         raw = _merge(raw, _read(p))
-        used.append(p)
-    return _build(raw, tuple(used))
+    local = _build(raw, (BUILTIN, *overlays))
+    if current is None:
+        return local
+
+    # Спільний файл не змінюємо. Лише в цьому просторі пропускаємо установи,
+    # код або написання яких уже належить локальному запису.
+    source, _, signed = current
+    accepted = {}
+    conflicts = []
+    for code, entry in signed.repositories.items():
+        if any(local.resolve_code(word) for word in (code, entry.label, *entry.aliases)):
+            conflicts.append(code)
+        else:
+            accepted[code] = entry.model_dump()
+    merged = _merge(raw, {"repositories": accepted})
+    return replace(_build(merged, (BUILTIN, source, *overlays)), conflicts=tuple(conflicts))
 
 
 def _pack_stamp() -> tuple[tuple[Any, ...], ...]:
@@ -567,7 +589,11 @@ def _pack_stamp() -> tuple[tuple[Any, ...], ...]:
 
 def _pack_stamp_now() -> tuple[tuple[Any, ...], ...]:
     out: list[tuple[Any, ...]] = []
-    for p in [BUILTIN, *_overlay_paths()]:
+    from nyshporka.archives import release
+
+    target = release.path()
+    files = [target, release.previous(target)] if target else []
+    for p in [BUILTIN, *files, *_overlay_paths()]:
         try:
             st = p.stat()
             out.append((str(p), st.st_mtime_ns, st.st_size))

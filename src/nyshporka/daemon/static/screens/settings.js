@@ -91,7 +91,7 @@ function renderVersion() {
       ${SUPPORT_URL ? `<a class="btn ghost" href="${SUPPORT_URL}" target="_blank" rel="noopener">${ic('heart', 'ic-sm')} ${t('support.link')} ↗</a>` : ''}</p>`;
   callOp('notices.state', { lang: LANG }).then((env) => {
     const nb = el('net-box');
-    if (nb && env.ok) nb.innerHTML = netBox((env.data || {}).settings || {}, (env.data || {}).logged_in);
+    if (nb && env.ok) nb.innerHTML = netBox((env.data || {}).settings || {}, (env.data || {}).logged_in, (env.data || {}).archives);
   });
 }
 

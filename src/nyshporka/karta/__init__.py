@@ -41,13 +41,14 @@ import hashlib
 import json
 import logging
 import math
-import os
 import re
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from nyshporka.catalog.schema import MISTSEVI_NAZVY
 
 log = logging.getLogger("nyshporka.karta")
 
@@ -311,6 +312,21 @@ def _lat(s: str) -> str:
     return t
 
 
+def _kliuch_vyboru(nazva: str) -> str:
+    # Для введення «Lodz» літера ó має бути o. Фонетичний пошук _lat дає u.
+    import unicodedata
+
+    s = _chystyty(nazva).replace("ł", "l")
+    return "".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c))
+
+
+def nazva_poselennia(d: dict[str, Any]) -> str:
+    """Підпис на мапі. Місцеву назву зберігаємо у власному полі."""
+    pole = MISTSEVI_NAZVY.get(d.get("country", ""))
+    mistseva = str(d.get(pole) or "").strip() if pole else ""
+    return mistseva or str(d.get("name_uk") or "")
+
+
 @dataclass
 class Dovidnyk:
     """Поселення паку з індексами під усі способи пошуку."""
@@ -321,6 +337,12 @@ class Dovidnyk:
     vsi: list[dict[str, Any]] = field(default_factory=list)
     mista: list[dict[str, Any]] = field(default_factory=list)
     haz: dict[str, list[dict[str, Any]]] = field(default_factory=lambda: defaultdict(list))
+    # Нові країни доступні для явного вибору. Вони не потрапляють у автоматичний
+    # пошук за назвою, повітом чи відстанню, доки не перевірено його якість.
+    za_vyborom: dict[str, dict[str, Any]] = field(default_factory=dict)
+    alternate: dict[str, str] = field(default_factory=dict)
+    vybir_nazvy: dict[str, dict[str, dict[str, Any]]] = field(
+        default_factory=lambda: defaultdict(dict))
     #: Корінь повіту → губернії, де такий повіт був (з карток газетира).
     povit_hub: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
     #: Латинка (`z_latynky`): пул поселень на повіт чи область і вибір на пару
@@ -337,6 +359,16 @@ class Dovidnyk:
         d["adm"] = (d["admin"] or "").lower().translate(STARE)
         kliuchi = {d["norm_uk"], d["norm_ru"], *(d["norm_alias"] or "").split(" | ")} - {None, ""}
         d["kl"] = {k.translate(STARE) for k in kliuchi}
+        if d["country"] in MISTSEVI_NAZVY and not d["qid"].startswith("r:"):
+            # Один підпис і набір ключів для картки та індексу Супряги.
+            d["nazva"] = nazva_poselennia(d)
+            d["manual_only"] = True
+            self.za_vyborom[d["qid"]] = d
+            for nazva in (*kliuchi, d["nazva"], d.get("name_en")):
+                if nazva and (k := _kliuch_vyboru(nazva)):
+                    d["kl"].update((_norm(nazva), k))
+                    self.vybir_nazvy[k][d["qid"]] = d
+            return
         korotki: set[str] = set()
         mistse_osnovy: set[int] = set()
         for k in kliuchi:
@@ -460,6 +492,8 @@ def pereviryty_ruchni(sela: list[dict[str, Any]]) -> list[str]:
             vady.append(f"{imia}: zlyte_z — Q-ідентифікатор Wikidata")
         if not isinstance(s.get("inshi_nazvy") or [], list):
             vady.append(f"{imia}: inshi_nazvy — перелік у квадратних дужках")
+        if "country" in s and not re.fullmatch("[A-Z]{2}", str(s["country"])):
+            vady.append(f"{imia}: country — дволітерний код країни, як UA чи PL")
         if s.get("krai") is not None and not str(s["krai"]).strip():
             vady.append(f"{imia}: krai — назва країни («Польща») або без поля")
     return vady
@@ -470,14 +504,19 @@ def _ruchnyi_zapys(s: dict[str, Any]) -> dict[str, Any]:
     lat, lng = float(s["lat"]), float(s["lng"])
     # Поза контурами областей — країна запису («Польща»): без неї точка в переліку
     # сіл під картою стояла без краю, а край людини (`app.krai`) — порожній.
-    oblast = oblast_tochky(lat, lng, str(s.get("krai") or "").strip())
+    krai = str(s.get("krai") or "").strip()
+    oblast = oblast_tochky(lat, lng, krai)
+    # Для старих ручних записів без коду зберігаємо відомі відповідності.
+    # Невідомий закордонний край не стає Україною.
+    country = s.get("country") or {"Молдова": "MD", "Польща": "PL"}.get(
+        oblast, "" if krai and oblast == krai else "UA")
     inshi = [str(x) for x in (s.get("inshi_nazvy") or []) if str(x).strip()]
     # Повіт — у адмінодиниці: за ним `_vybraty` розводить однойменні.
     admin = " | ".join(x for x in (f"{s['povit']} повіт" if s.get("povit") else "",
                                    f"{s['huberniia']} губернія" if s.get("huberniia") else "")
                        if x)
     return {"qid": f"r:{s['id']}", "name_uk": str(s["nazva"]), "kind": str(s["stan"]),
-            "top": oblast, "admin": admin, "country": "MD" if oblast == "Молдова" else "UA",
+            "top": oblast, "admin": admin, "country": country,
             "lat": lat, "lng": lng, "norm_uk": _norm(str(s["nazva"])), "norm_ru": "",
             "norm_alias": " | ".join(_norm(x) for x in inshi)}
 
@@ -496,8 +535,11 @@ def dovidnyk(ruchni: list[dict[str, Any]] | None = None, *,
     зібрати наново (сервер тримає свою пам'ять, тести міняють каталог).
     """
     sela_vkhid = [dict(x) for x in (ruchni or [])]
-    kliuch = (os.environ.get("NYSHPORKA_CATALOG", ""),
-              hashlib.sha256(json.dumps(sela_vkhid, ensure_ascii=False, sort_keys=True,
+    from nyshporka.catalog import store
+
+    root = store.catalog_dir()
+    kliuch = (str(root),
+              hashlib.sha256(json.dumps([sela_vkhid, store._stamps(root)], ensure_ascii=False, sort_keys=True,
                                         default=str).encode()).hexdigest()[:16])
     if pamiat and kliuch in _DOVIDNYKY:
         return _DOVIDNYKY[kliuch]
@@ -509,11 +551,27 @@ def dovidnyk(ruchni: list[dict[str, Any]] | None = None, *,
     except CatalogMissing:
         return None
     try:
+        seen: set[str] = set()
         for _pid, con in paky:
+            pole = "name_local" if any(c[1] == "name_local" for c in con.execute(
+                "PRAGMA table_info(modern)")) else "NULL AS name_local"
             for r in con.execute("SELECT qid, name_uk, kind, top, admin, country, lat, lng, "
-                                 "norm_uk, norm_ru, norm_alias, name_pl, name_en FROM modern "
+                                 "norm_uk, norm_ru, norm_alias, name_pl, name_en, " + pole
+                                 + " FROM modern "
                                  "WHERE lat IS NOT NULL"):
-                dov.dodaty(dict(r))
+                row = dict(r)
+                key = row["qid"]
+                if (key in dov.za_vyborom or key in dov.alternate
+                        or (row["country"] in MISTSEVI_NAZVY and key in seen)):
+                    raise ValueError(f"Повтор ключа поселення {key}")
+                seen.add(key)
+                dov.dodaty(row)
+            if con.execute("SELECT 1 FROM sqlite_master WHERE name='place_alias'").fetchone():
+                for alias, key in con.execute("SELECT alias, qid FROM place_alias"):
+                    if alias in seen or alias in dov.alternate or key not in dov.za_vyborom:
+                        raise ValueError(f"Конфлікт ключа поселення {alias}")
+                    dov.alternate[alias] = key
+                    dov.za_vyborom[key]["alias"] = alias
     finally:
         close_all(paky)
     # газетир — підмога для перейменованих; без нього розбір просто слабший
@@ -560,6 +618,7 @@ def dovidnyk(ruchni: list[dict[str, Any]] | None = None, *,
         d["obl"] += "".join(" " + " ".join([k, *v]) for k, v in HUBERNIIA.items()
                             if hub.startswith(k.translate(STARE)))
     if pamiat:
+        _DOVIDNYKY.clear()
         _DOVIDNYKY[kliuch] = dov
     return dov
 
@@ -578,6 +637,8 @@ class Tochka:
     #                   ruchnyi | nechitko | kvalifikator | prykmetnyk | latynka |
     #                   latynka_slabko | lyudyna
     dzherelo: str     # як місце стоїть у книзі
+    country: str = ""
+    manual_only: bool = False
 
     @property
     def pevnist(self) -> str:
@@ -958,7 +1019,9 @@ def _odne(rows: list[dict[str, Any]]) -> bool:
     не зводив (три записи), а крок «до 60 км від повітового міста» лишав два
     записи того самого села й казав «двозначно» (28.10.2026).
     """
-    return (len(rows) > 1 and len({d["name_uk"] for d in rows}) == 1
+    # Для ручного вибору сусідні однойменні місця залишаються окремими.
+    return (len(rows) > 1 and not any(d.get("country") in MISTSEVI_NAZVY for d in rows)
+            and len({d["name_uk"] for d in rows}) == 1
             and max(_km(rows[0], d) for d in rows) <= DUBL_KM)
 
 
@@ -1318,7 +1381,7 @@ def pryviazaty(dov: Dovidnyk, *, repo: str, title: str, place: str,
 
     `selo_lyudyny` — `qid` поселення, яке назвала людина (`nysh share card
     --selo`): воно й є покриттям справи (`tytul`, спосіб `lyudyna`), а розбір
-    назви лишає лише згадки з тексту. Невідомий довіднику `qid` — звичайний розбір.
+    назви лишає лише згадки з тексту. Невідомий ключ чекає на оновлення.
 
     `chomu` — куди дописати, чому точки з назви чи місця немає (для людини перед
     заливкою): `{"dzherelo", "chomu", "kandydaty"}`, де `chomu` — `nema` (такого
@@ -1327,7 +1390,19 @@ def pryviazaty(dov: Dovidnyk, *, repo: str, title: str, place: str,
     не названо зовсім (лише губернія чи повіт).
     """
     lyudyna = poselennia(dov, selo_lyudyny) if selo_lyudyny else None
+    if lyudyna is None and selo_lyudyny:
+        # Без паку країни не вгадувати українського тезку замість явного вибору.
+        if chomu is not None:
+            chomu.append({"dzherelo": selo_lyudyny, "chomu": "nevidomyi_kliuch", "kandydaty": []})
+        return []
     if lyudyna is not None:
+        if lyudyna.get("manual_only"):
+            # Збагачення картки скорочує «Kruhel Pełkiński» до «Kruhel».
+            # Самотній перший складник не доводить згадку українського Кругеля.
+            # Зберігаємо обидва написи в картці, відсіюємо тільки підказку для геокодування.
+            pochatky = {p.split()[0].casefold() for p in places if len(p.split()) > 1
+                        and p.casefold() in title.casefold() and re.match(r"[A-Za-z]", p)}
+            places = [p for p in places if p.casefold() not in pochatky]
         zvychaini = pryviazaty(dov, repo=repo, title=title, place=place, places=places,
                                seriia=seriia)
         return [_tochka(lyudyna, "tytul", "lyudyna", "людина"),
@@ -1440,23 +1515,14 @@ def pryviazaty(dov: Dovidnyk, *, repo: str, title: str, place: str,
     for z in zapysy:
         d = z.get("d")
         if d and (d["qid"], z["rol"]) not in out:
-            out[(d["qid"], z["rol"])] = Tochka(
-                qid=d["qid"], nazva=(d["name_uk"] or "")[:160],
-                oblast=oblast_tochky(float(d["lat"]), float(d["lng"]), d["top"] or "")[:80],
-                lat=float(d["lat"]), lng=float(d["lng"]), rol=z["rol"], sposib=z["rez"],
-                dzherelo=z["s"][:160])
+            out[(d["qid"], z["rol"])] = _tochka(d, z["rol"], z["rez"], z["s"])
     # Латинка — лише коли кирилицею села з назви й місця не знайшлось: FS-місце
     # чи польська назва в дужках тоді єдине, що каже, де книга.
     chomu_lat: list[dict[str, Any]] = []
     if not any(r == "tytul" for _, r in out):
         for d, sposib, dzherelo in z_latynky(dov, kt, title, place, places, chomu_lat):
             if (d["qid"], "tytul") not in out:
-                out[(d["qid"], "tytul")] = Tochka(
-                    qid=d["qid"], nazva=(d["name_uk"] or "")[:160],
-                    oblast=oblast_tochky(float(d["lat"]), float(d["lng"]), d["top"] or "")[:80],
-                    lat=float(d["lat"]), lng=float(d["lng"]), rol="tytul", sposib=sposib,
-                    dzherelo=dzherelo[:160])
-    # село з назви не дублюється згадкою з тексту
+                out[(d["qid"], "tytul")] = _tochka(d, "tytul", sposib, dzherelo)
     tyt_qid = {q for q, r in out if r == "tytul"}
     if chomu is not None and not tyt_qid:
         bez = [z for z in zapysy if z["rol"] == "tytul" and not z.get("d")]
@@ -1472,7 +1538,8 @@ def pryviazaty(dov: Dovidnyk, *, repo: str, title: str, place: str,
 def _z_raionom(d: dict[str, Any]) -> str:
     """«Капітанка (Голованівський район)» — щоб людина могла назвати, яке з однойменних."""
     adm = str(d.get("admin") or "").split(" | ")[0].strip()
-    return f"{d.get('name_uk') or '?'} ({adm})" if adm else str(d.get("name_uk") or "?")
+    nazva = nazva_poselennia(d) or "?"
+    return f"{nazva} ({adm})" if adm else nazva
 
 
 def dlia_spravy(repo: str, title: str, place: str, places: list[str],
@@ -1509,6 +1576,9 @@ def poiasnennia(info: dict[str, Any]) -> str:
             + (", назвали ви" if t.get("sposib") == "lyudyna" else "") + ")" for t in tochky)
     prychyny = []
     for c in info.get("chomu") or []:
+        if c.get("chomu") == "nevidomyi_kliuch":
+            return (f"вибране місце {c['dzherelo']} відсутнє в довіднику. "
+                    "Перевірте пак поселень. Вибір збережено без автоматичної заміни.")
         dzh = f"«{c['dzherelo']}» " if c.get("dzherelo") else ""
         kod = c.get("chomu")
         if kod == "bez_sela":
@@ -1524,20 +1594,30 @@ def poiasnennia(info: dict[str, Any]) -> str:
             + ". Назвіть село: `nysh share card <справа> --selo \"Назва, район\"`")
 
 
+def _oblast_vyboru(d: dict[str, Any]) -> str:
+    # На прикордонні спрощений контур UA може накрити сусіднє воєводство.
+    if d.get("manual_only"):
+        return str(d["top"] or "")
+    return oblast_tochky(float(d["lat"]), float(d["lng"]), d["top"] or "")
+
+
 def _tochka(d: dict[str, Any], rol: str, sposib: str, dzherelo: str) -> Tochka:
-    return Tochka(qid=d["qid"], nazva=(d["name_uk"] or "")[:160],
-                  oblast=oblast_tochky(float(d["lat"]), float(d["lng"]), d["top"] or "")[:80],
+    return Tochka(qid=d["qid"], nazva=nazva_poselennia(d)[:160],
+                  oblast=_oblast_vyboru(d)[:80],
                   lat=float(d["lat"]), lng=float(d["lng"]), rol=rol, sposib=sposib,
-                  dzherelo=dzherelo[:160])
+                  dzherelo=dzherelo[:160], country=d["country"],
+                  manual_only=bool(d.get("manual_only")))
 
 
 def poselennia(dov: Dovidnyk, qid: str) -> dict[str, Any] | None:
-    """Поселення довідника за `qid` (Wikidata чи `r:` ручного довідника)."""
+    """Поселення за ключем Wikidata, ручного довідника чи реєстру країни."""
     za_qid = getattr(dov, "_za_qid", None)
     if za_qid is None:
         za_qid = {d["qid"]: d for d in dov.vsi}
         dov._za_qid = za_qid  # type: ignore[attr-defined]
-    got: dict[str, Any] | None = za_qid.get(str(qid or "").strip())
+    key = str(qid or "").strip()
+    key = dov.alternate.get(key, key)
+    got: dict[str, Any] | None = za_qid.get(key) or dov.za_vyborom.get(key)
     return got
 
 
@@ -1550,10 +1630,11 @@ _PIDKAZKA_SLUZHBOVI = re.compile(r"\b(р-н|район|районі|обл\.?|о
                                  r"сільська|селищна|міська|рада)\b", re.IGNORECASE)
 
 
-def znaity_selo(tekst: str, *, repo: str = "") -> dict[str, Any]:
+def znaity_selo(tekst: str, *, repo: str = "", dlia_kartky: bool = False) -> dict[str, Any]:
     """«Капітанка, Голованівський р-н» → одне поселення довідника.
 
-    Перше — назва (кирилицею, у називному відмінку); далі — підказка: район,
+    Можна подати ключ реєстру («p:pl-simc-0972192»), назву з країною («Dolina, PL»)
+    чи уточнити польську назву повною назвою ґміни. Для старих паків підказки — район,
     громада, область (досить кореня: «Голованівськ»). Без підказки — серед
     областей архіву справи. Двозначно чи нічого — `KartaError` з переліком
     кандидатів і їхніх районів, щоб людина могла уточнити.
@@ -1565,7 +1646,19 @@ def znaity_selo(tekst: str, *, repo: str = "") -> dict[str, Any]:
     if not chastyny:
         raise KartaError("не названо села")
     nazva = chastyny[0]
-    kand = list(_kandydaty(dov, nazva).values())
+    if nazva.startswith("p:") and len(chastyny) == 1:
+        vybrane = dov.za_vyborom.get(nazva)
+        if not vybrane:
+            raise KartaError(f"«{nazva}» немає в довіднику поселень")
+        return {"qid": nazva, "nazva": nazva_poselennia(vybrane), "oblast": _oblast_vyboru(vybrane)}
+    zvychni = _kandydaty(dov, nazva)
+    dodatkovi = dov.vybir_nazvy.get(_kliuch_vyboru(nazva), {})
+    kand = list({**dodatkovi, **zvychni}.values())
+    # «Dolina, PL» — явне уточнення користувача, незалежне від архіву.
+    kod = ""
+    if len(chastyny) > 1 and re.fullmatch("[A-Z]{2}", chastyny[-1]):
+        kod = chastyny.pop()
+        kand = [d for d in kand if d["country"] == kod]
     if not kand:
         raise KartaError(f"«{nazva}» немає в довіднику поселень — перевірте написання "
                          "(сучасна назва, називний відмінок)")
@@ -1573,10 +1666,18 @@ def znaity_selo(tekst: str, *, repo: str = "") -> dict[str, Any]:
                 for c in chastyny[1:]]
     pidkazky = [p for p in pidkazky if len(p) >= 3]
     if pidkazky:
+        # «gmina X» і «gmina Y» можуть мати ті самі перші шість літер.
+        # Для ручного вибору звіряємо підказку цілком, також без діакритики.
+        def _z_pidkazkoiu(d: dict[str, Any], p: str, n: int) -> bool:
+            if d.get("manual_only"):
+                hint = _kliuch_vyboru(p)
+                return any(hint in (part, part.removeprefix("gmina ").removeprefix("powiat "))
+                           for part in map(_kliuch_vyboru, [*d["adm"].split("|"), d["obl"]]))
+            return p[:n] in (d["adm"] + " " + d["obl"]).translate(STARE)
+
         def _z_koreniamy(rows: list[dict[str, Any]], n: int) -> list[dict[str, Any]]:
             return [d for d in rows
-                    if all(p[:n] in (d["adm"] + " " + d["obl"]).translate(STARE)
-                           for p in pidkazky)]
+                    if all(_z_pidkazkoiu(d, p, n) for p in pidkazky)]
 
         # Шість літер зводять українську й російську форму району («Голованівськ» і
         # «Голованевский» паку). 🔴 Але вони ж зливали сусідні райони з тим самим
@@ -1599,9 +1700,18 @@ def znaity_selo(tekst: str, *, repo: str = "") -> dict[str, Any]:
     if len(kand) != 1:
         if not kand:
             raise KartaError(f"«{nazva}» з такою підказкою не знайдено")
+        if any(d.get("manual_only") for d in kand):
+            opysy = sorted(f"{nazva_poselennia(d)} ({d['admin']}), {d['country']} {d['qid']}"
+                           for d in kand)
+            raise KartaError(f"«{nazva}» — кілька однойменних ({len(opysy)}): "
+                             + "; ".join(opysy[:8]) + ". Уточніть місце або вкажіть ключ p:…")
         perelik = "; ".join(sorted({_z_raionom(d) for d in kand})[:8])
         raise KartaError(f"«{nazva}» — кілька однойменних: {perelik}. Додайте район: "
                          f"«{nazva}, <район> р-н»")
     d = kand[0]
-    return {"qid": d["qid"], "nazva": d["name_uk"],
-            "oblast": oblast_tochky(float(d["lat"]), float(d["lng"]), d["top"] or "")}
+    # У клієнті немає ручних назв сервера. Єдиний збіг (як Kazimierka)
+    # може бути також історичною назвою українського села.
+    if dlia_kartky and d.get("manual_only") and not (kod or pidkazky):
+        raise KartaError(f"Уточніть країну для картки: «{nazva}, {d['country']}» "
+                         "або вкажіть адміністративну одиницю")
+    return {"qid": d["qid"], "nazva": nazva_poselennia(d), "oblast": _oblast_vyboru(d)}

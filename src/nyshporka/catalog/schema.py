@@ -35,11 +35,25 @@
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 
 #: Версія схеми паків. Читач звіряє її й відмовляється працювати з чужою:
 #: мовчазна робота на незнайомій схемі дала б неповні відповіді, а не помилку.
 SCHEMA_VERSION = 1
+
+#: Країна → поле реєстру, довжина цифрового коду, поле підпису.
+#: Ці поселення доступні лише за вибором людини. Нові паки пишуть name_local,
+#: name_pl уже існує в старих паках і лишається сумісним з ними.
+REIESTRY = {"PL": ("simc", 7, "name_pl"), "SK": ("obec", 6, "name_local")}
+MISTSEVI_NAZVY = {kod: pole for kod, (_, _, pole) in REIESTRY.items()}
+PREFIKSY = {kod: f"p:{kod.lower()}-{pole}-" for kod, (pole, _, _) in REIESTRY.items()}
+
+# Один перелік для побудови пака, картки клієнта і воріт сервера.
+KLIUCH_MISTSIA = re.compile("|".join([
+    r"Q[0-9]{1,39}", r"r:[a-z0-9-]{3,38}",
+    *(rf"{prefiks}[0-9]{{{REIESTRY[kod][1]}}}" for kod, prefiks in PREFIKSY.items()),
+]))
 
 #: Сторінка 8 КБ: рядки тут короткі й численні, і на 4 КБ база помітно більша.
 _PRAGMA = "PRAGMA page_size=8192;"

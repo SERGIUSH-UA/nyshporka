@@ -120,7 +120,7 @@ def _card(a: Any) -> dict[str, Any]:
             except Exception:
                 repo = ""
             try:
-                selo = karta.znaity_selo(str(selo_tekst), repo=repo)
+                selo = karta.znaity_selo(str(selo_tekst), repo=repo, dlia_kartky=True)
             except karta.KartaError as exc:
                 raise K.CardError(str(exc)) from exc
     return K.normalize(
@@ -163,7 +163,8 @@ class _CardFields(BaseModel):
     selo: str | None = Field(
         default=None,
         description="село справи на карті Супряги, коли машина не розбирає його сама: "
-                    "«Назва[, район]» сучасною назвою; «» — стерти")
+                    "«Назва[, район]» сучасною назвою, для Польщі «Назва, PL», назва з ґміною "
+                    "або ключ p:pl-simc-…, «» — стерти")
     konfesiia: str | None = Field(
         default=None,
         description="конфесія книги в каталозі Супряги, коли автор знає певніше за "
