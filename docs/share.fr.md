@@ -702,6 +702,7 @@ Un compte sans adresse e-mail confirmée ne transmet des dossiers que sous `CC0-
 licence d'un tel compte est indiquée par le fonds, et le profil bascule de lui-même. Avant
 la transmission, le fonds doit avoir votre propre réponse « J'accepte » aux
 [conditions de Supriaha](https://nyshporka.online/fr/supriaha/umovy). Si elle manque,
-Nyshporka n'empaquette et n'envoie rien, et le fonds vous envoie une lettre avec un lien
-personnel : ouvrez-le, lisez les conditions et répondez, puis relancez la commande. Un agent
+Nyshporka n'empaquette et n'envoie rien et indique la page des conditions : ouvrez-la,
+connectez-vous avec le même compte, lisez les conditions et appuyez sur « J'accepte », puis
+relancez la commande. Le même bouton accepte aussi les conditions de Zasiky. Un agent
 n'accepte pas les conditions à votre place.

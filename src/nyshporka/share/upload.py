@@ -339,15 +339,6 @@ def umovy(*, base: str = "") -> dict[str, Any]:
     return _request("GET", f"{home}/contributions/umovy", auth=tok, timeout=20, attempts=2)
 
 
-def umovy_lyst(*, base: str = "") -> dict[str, Any]:
-    """Попросити сервер надіслати людині лист з особистим посиланням на сторінку
-    «Погоджуюсь / Не погоджуюсь». Сервер шле не частіше, ніж раз на добу."""
-    _merezha_dozvolena()
-    tok, home = _tok_i_dim(base)
-    return _request("POST", f"{home}/contributions/umovy/lyst", auth=tok, timeout=30,
-                    attempts=1)
-
-
 def withdraw(contribution: int, why: str, *, base: str = "") -> dict[str, Any]:
     """Забрати власний внесок із каталогу Супряги.
 

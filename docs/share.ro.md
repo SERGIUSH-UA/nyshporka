@@ -685,6 +685,6 @@ Un cont fără adresă de e-mail confirmată predă dosare numai sub `CC0-1.0`: 
 astfel de cont o numește fondul, iar profilul se schimbă singur. Înainte de predare, fondul
 trebuie să aibă răspunsul dumneavoastră propriu „Sunt de acord” la
 [condițiile Supriaha](https://nyshporka.online/ro/supriaha/umovy). Dacă lipsește, Nyshporka
-nu împachetează și nu încarcă nimic, iar fondul vă trimite o scrisoare cu un link personal:
-deschideți-l, citiți condițiile și răspundeți, apoi repetați comanda. Un agent nu acceptă
-condițiile în locul dumneavoastră.
+nu împachetează și nu încarcă nimic și numește pagina condițiilor: deschideți-o, intrați cu
+același cont, citiți condițiile și apăsați „Sunt de acord”, apoi repetați comanda. Același
+buton acceptă și condițiile Zasiky. Un agent nu acceptă condițiile în locul dumneavoastră.

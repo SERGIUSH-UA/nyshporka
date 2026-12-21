@@ -1,8 +1,8 @@
 """Умови Супряги перед віддачею (`share/umovy.py`, від 0.62.0).
 
 Сервер бере новий внесок лише з власною відповіддю людини або, від акаунта без
-пошти, під вільною ліцензією. Програма питає це до пакування, просить сервер
-надіслати лист з особистим посиланням і ніколи не приймає умов за людину.
+пошти, під вільною ліцензією. Програма питає це до пакування, називає сторінку
+умов (як у Засіках, без листів) і ніколи не приймає умов за людину.
 """
 from __future__ import annotations
 
@@ -27,17 +27,11 @@ class Server:
 
     def __init__(self) -> None:
         self.stan: dict[str, Any] = {}
-        self.lyst = "nadislano"
-        self.prosyly_lyst = 0
         self.packed: list[dict[str, Any]] = []
         self.sent: list[str] = []
 
     def umovy(self, *, base: str = "") -> dict[str, Any]:
         return dict(self.stan)
-
-    def umovy_lyst(self, *, base: str = "") -> dict[str, Any]:
-        self.prosyly_lyst += 1
-        return {**self.stan, "lyst": self.lyst}
 
     def pack(self, scope: str, dest: Any = None, **kw: Any) -> dict[str, Any]:
         self.packed.append({"case": scope, **kw})
@@ -59,7 +53,6 @@ def server(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     W.use(W.Workspace(root=tmp_path, name="тест", origin="test"))
     s = Server()
     monkeypatch.setattr(U, "umovy", s.umovy)
-    monkeypatch.setattr(U, "umovy_lyst", s.umovy_lyst)
     monkeypatch.setattr(PUB, "pack", s.pack)
     monkeypatch.setattr(U, "publish", s.publish)
     monkeypatch.setattr(U, "token", lambda: "t0k")
@@ -75,24 +68,27 @@ def _z_poshtoiu(**dodatok: Any) -> dict[str, Any]:
 
 
 def test_bez_vlasnoi_vidpovidi_nichoho_ne_pakuie(server: Server) -> None:
-    """Власної відповіді немає: програма просить лист, нічого не пакує й не заливає, і каже
-    агентові, що умов за людину він не приймає."""
+    """Власної відповіді немає: програма нічого не пакує й не заливає, називає сторінку умов
+    (як у Засіках) і каже агентові, що умов за людину він не приймає."""
     server.stan = _z_poshtoiu(potribne_vlasne=True, vlasna=False)
     env = O.call("share.push", {"jobs": 1, "cases": ["A/1/1", "A/1/2"]})
     assert not env.ok
-    assert server.prosyly_lyst == 1 and server.packed == [] and server.sent == []
+    assert server.packed == [] and server.sent == []
     tekst = str(env.error)
-    assert "щойно надіслано лист" in tekst and URL in tekst
+    assert f"Відкрийте {URL}, увійдіть тим самим акаунтом" in tekst
+    assert "приймає й умови Засік" in tekst and "лист" not in tekst
     assert "умов за людину не приймай" in tekst and "Нічого не спаковано" in tekst
-    assert env.data["refusal"] == "terms_not_accepted" and env.data["umovy"]["lyst"] == "nadislano"
+    assert env.data["refusal"] == "terms_not_accepted"
+    assert env.data["umovy"]["potribne_vlasne"] and "lyst" not in env.data["umovy"]
 
-    # Лист уже йшов протягом доби — кажемо саме це, другого не обіцяємо.
-    server.lyst = "nedavno"
-    assert "протягом останньої доби" in str(O.call("share.push", {"cases": ["A/1/1"]}).error)
-    # Людина відповіла «Не погоджуюсь» — без «відкрийте лист».
-    server.lyst = "vidmova"
+    # Людина відповіла «Не погоджуюсь» — без «відкрийте й натисніть».
+    server.stan = _z_poshtoiu(potribne_vlasne=True, vlasna=False, vidmovleno=True)
     tekst = str(O.call("share.push", {"cases": ["A/1/1"]}).error)
-    assert "відповіли «Не погоджуюсь»" in tekst and "надіслано лист" not in tekst
+    assert "відповіли «Не погоджуюсь»" in tekst and "Відкрийте" not in tekst
+    # Сервер адреси не назвав — стоїть типова.
+    server.stan = {"potribne_vlasne": True}
+    assert URL in str(O.call("share.push", {"cases": ["A/1/1"]}).error)
+    server.stan = _z_poshtoiu(potribne_vlasne=True, vlasna=False)
 
     # Заливка готового пакета — та сама відмова до реєстрації.
     pak = O.call("share.publish", {"path": "/outbox/A_1_1.nyshtext"})
@@ -103,7 +99,7 @@ def test_z_vlasnoiu_vidpovidiu_viddaie(server: Server) -> None:
     server.stan = _z_poshtoiu()
     env = O.call("share.push", {"jobs": 1, "cases": ["A/1/1"]})
     assert env.ok, env.error
-    assert server.prosyly_lyst == 0 and len(server.sent) == 1
+    assert len(server.sent) == 1
     assert server.packed[0]["license_text"] == "CC-BY-NC-SA-4.0"
     assert not [w for w in env.warnings if w.code == "license_account"]
 
@@ -113,7 +109,7 @@ def test_proba_nichoho_ne_pytaie(server: Server) -> None:
     server.stan = _z_poshtoiu(potribne_vlasne=True, vlasna=False)
     env = O.call("share.push", {"jobs": 1, "cases": ["A/1/1"], "dry_run": True})
     assert env.ok, env.error
-    assert server.prosyly_lyst == 0
+    assert server.sent == []
 
 
 def test_anonimnyi_akaunt_pakuie_pid_cc0(server: Server) -> None:
@@ -175,8 +171,7 @@ def test_paket_anonima_pid_nevilnoiu_litsenziieiu_ne_zalyvaietsia(
 
 
 def test_zaborona_merezhi_ne_pytaie_pul(monkeypatch: pytest.MonkeyPatch) -> None:
-    """🔴 У тестах і на закритих машинах запит про умови не йде: він несе справжній ключ, а
-    другий ще й просить сервер надіслати людині лист."""
+    """🔴 У тестах і на закритих машинах запит про умови не йде: він несе справжній ключ."""
     def _ne_smiie(*a: Any, **kw: Any) -> dict[str, Any]:
         raise AssertionError("запит до пулу при забороненій мережі")
 
@@ -184,8 +179,6 @@ def test_zaborona_merezhi_ne_pytaie_pul(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(U, "_request", _ne_smiie)
     with pytest.raises(U.UploadError, match="NYSHPORKA_NO_NETWORK"):
         U.umovy()
-    with pytest.raises(U.UploadError, match="NYSHPORKA_NO_NETWORK"):
-        U.umovy_lyst()
     assert UM.pered_viddacheiu() == UM.Stan()
 
 

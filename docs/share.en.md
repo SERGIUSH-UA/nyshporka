@@ -631,6 +631,6 @@ An account without a confirmed email shares files only under `CC0-1.0`: the pool
 the licence for such an account, and the profile switches by itself. Before sharing, the
 pool must have your own answer "I agree" to the
 [Supriaha terms](https://nyshporka.online/en/supriaha/umovy). If it is missing, Nyshporka
-packs and uploads nothing, and the pool sends you a letter with a personal link: open it,
-read the terms and give your answer, then repeat the command. An agent does not accept the
-terms for you.
+packs and uploads nothing and names the terms page: open it, sign in with the same account,
+read the terms and press "I agree", then repeat the command. The same button also accepts
+the Zasiky terms. An agent does not accept the terms for you.

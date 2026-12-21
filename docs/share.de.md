@@ -712,6 +712,7 @@ Ein Konto ohne bestätigte E-Mail-Adresse gibt Akten nur unter `CC0-1.0` ab: Die
 eines solchen Kontos nennt der Pool, und das Profil stellt sich selbst um. Vor der Abgabe
 muss dem Pool Ihre eigene Antwort „Ich stimme zu“ auf die
 [Supriaha-Bedingungen](https://nyshporka.online/de/supriaha/umovy) vorliegen. Fehlt sie,
-packt und lädt Nyshporka nichts, und der Pool schickt Ihnen einen Brief mit einem
-persönlichen Link: Öffnen Sie ihn, lesen Sie die Bedingungen und antworten Sie, dann
-wiederholen Sie den Befehl. Ein Agent akzeptiert die Bedingungen nicht für Sie.
+packt und lädt Nyshporka nichts und nennt die Seite mit den Bedingungen: Öffnen Sie sie,
+melden Sie sich mit demselben Konto an, lesen Sie die Bedingungen und drücken Sie „Ich
+stimme zu“, dann wiederholen Sie den Befehl. Dieselbe Schaltfläche akzeptiert auch die
+Zasiky-Bedingungen. Ein Agent akzeptiert die Bedingungen nicht für Sie.

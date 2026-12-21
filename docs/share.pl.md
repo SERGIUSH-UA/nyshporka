@@ -659,6 +659,7 @@ Konto bez potwierdzonego adresu e-mail przekazuje jednostki tylko na licencji `C
 licencję takiego konta wskazuje pula, a profil przestawia się sam. Przed przekazaniem pula
 musi mieć Państwa własną odpowiedź „Zgadzam się” na
 [warunki Supriahy](https://nyshporka.online/pl/supriaha/umovy). Jeśli jej nie ma, Nyshporka
-niczego nie pakuje ani nie wysyła, a pula wysyła list z osobistym linkiem: proszę go
-otworzyć, przeczytać warunki i odpowiedzieć, a potem powtórzyć polecenie. Agent nie
-przyjmuje warunków za Państwa.
+niczego nie pakuje ani nie wysyła i podaje stronę warunków: proszę ją otworzyć, zalogować
+się tym samym kontem, przeczytać warunki i nacisnąć „Zgadzam się”, a potem powtórzyć
+polecenie. Ten sam przycisk przyjmuje także warunki Zasiky. Agent nie przyjmuje warunków
+za Państwa.
