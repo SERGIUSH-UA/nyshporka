@@ -106,7 +106,9 @@ Dwa dalsze pola karty pomagają znaleźć księgę w puli:
 
 - `--selo "Село, Район р-н"` — wieś jednostki na mapie Supriahi, gdy nazwy nie
   udało się dopasować samej. Powiat w zapisie odróżnia wsie o tej samej nazwie.
-  Księga zbiorcza może mieć do 200 miejsc (`--place`).
+  Księga kilku wsi: `--selo` kilka razy, do 200; pierwsze to miejsce główne,
+  pozostałe trafiają na mapę obok; `--selo ""` czyści całą listę. Księga
+  zbiorcza może mieć do 200 miejsc (`--place`).
 - `--konfesiia <код>` (`--denomination`) — wyznanie księgi: `pravoslavna`,
   `rymo_katolytska`, `hreko_katolytska`, `yudeiska`, `tsyvilna` albo opis
   („rzymskokatolickie”); `-` — nieznane, `""` — skasować. Bez tego wyznanie

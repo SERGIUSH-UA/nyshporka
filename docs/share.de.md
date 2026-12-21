@@ -115,8 +115,10 @@ Zwei weitere Felder der Karteikarte helfen, das Buch im Pool zu finden:
 
 - `--selo "Село, Район р-н"` — das Dorf der Akte auf der Karte von Supriaha,
   wenn sich der Name nicht selbst zuordnen ließ. Der Rajon im Eintrag
-  unterscheidet gleichnamige Dörfer. Ein Sammelband kann bis zu 200 Orte haben
-  (`--place`).
+  unterscheidet gleichnamige Dörfer. Ein Band mehrerer Dörfer: `--selo`
+  mehrfach angeben, bis zu 200; das erste ist der Hauptort, die übrigen kommen
+  daneben auf die Karte; `--selo ""` löscht die ganze Liste. Ein Sammelband
+  kann bis zu 200 Orte haben (`--place`).
 - `--konfesiia <код>` (`--denomination`) — die Konfession des Buches:
   `pravoslavna`, `rymo_katolytska`, `hreko_katolytska`, `yudeiska`, `tsyvilna`
   oder eine Bezeichnung («римо-католицька»); `-` — unbekannt, `""` — löschen.
