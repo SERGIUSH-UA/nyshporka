@@ -11,23 +11,24 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import _hold_pack_lock, _is_pack
+from conftest import _hold_pack_lock
+from mistsia import povnyi
 
 
-def _cfg(*args: str, keyword: str = "", lf: bool = False) -> SimpleNamespace:
-    return SimpleNamespace(args=list(args), option=SimpleNamespace(keyword=keyword, lf=lf))
+def _cfg(*args: str, keyword: str = "") -> SimpleNamespace:
+    return SimpleNamespace(args=list(args), option=SimpleNamespace(keyword=keyword))
 
 
 @pytest.mark.parametrize("args", [("tests",), ("tests/sub",), ("tests", "tests/other")])
 def test_a_full_pack_takes_the_lock(args: tuple[str, ...]) -> None:
-    assert _is_pack(_cfg(*args))  # type: ignore[arg-type]
+    assert povnyi(_cfg(*args))  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("cfg", [
     _cfg("tests/test_lock.py"), _cfg("tests/test_lock.py::test_x"),
-    _cfg("tests/a.py", "tests/b.py"), _cfg("tests", keyword="trace"), _cfg("tests", lf=True)])
+    _cfg("tests/a.py", "tests/b.py"), _cfg("tests", keyword="trace")])
 def test_a_point_run_does_not_wait_for_a_pack(cfg: SimpleNamespace) -> None:
-    assert not _is_pack(cfg)  # type: ignore[arg-type]
+    assert not povnyi(cfg)  # type: ignore[arg-type]
 
 
 @pytest.fixture
@@ -57,7 +58,7 @@ def test_a_second_pack_waits_then_gives_up_naming_the_holder(
     monkeypatch.setenv("NYSH_PACK_WAIT", "0.3")
     own_lock.with_suffix(".who.json").write_text(json.dumps(
         {"pid": 4242, "cwd": "інша сесія", "since": "12:00"}), encoding="utf-8")
-    with _locked(own_lock, timeout=0), pytest.raises(pytest.exit.Exception) as got:
+    with _locked(own_lock, timeout=0), pytest.raises(pytest.UsageError) as got:
         _hold_pack_lock(_cfg("tests"))  # type: ignore[arg-type]
     assert "4242" in str(got.value)
     assert "інша сесія" in capsys.readouterr().err

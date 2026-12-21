@@ -27,8 +27,10 @@ import sys
 import tempfile
 from pathlib import Path
 
+import mistsia
 import pytest
 import typer.testing as typer_testing
+from mistsia import pytest_addoption  # noqa: F401 — `--reliz`
 
 from nyshporka.core import workspace as W
 from nyshporka.skills import ENV_NO_SYNC as SKILL_SYNC_OFF
@@ -219,10 +221,22 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers", "real_paths: не підміняти функції шляхів — тест перевіряє їх самі")
     config.addinivalue_line(
         "markers", "zahlushka: тест перевіряє відмову пакування за назвою-заглушкою")
-    _hold_pack_lock(config)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_cmdline_main(config: pytest.Config) -> None:
+    """Черга пака — до місць: пак, що чекає на інший пак, місць тримати не мусить."""
+    if getattr(config.option, "reliz", False) and not mistsia.bez_cherhy(config):
+        _hold_pack_lock(config)
+    try:
+        mistsia.pytest_cmdline_main(config)
+    except pytest.UsageError:
+        _drop_boot()  # до `pytest_unconfigure` відмова не доходить
+        raise
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
+    mistsia.zvilnyty()
     stack = getattr(config, "_nysh_pack_lock", None)
     if stack is not None:
         stack.close()
@@ -252,18 +266,6 @@ def _span(sec: float) -> str:
     return f"{sec:.0f} с" if sec < 120 else f"{sec / 60:.0f} хв"
 
 
-def _is_pack(config: pytest.Config) -> bool:
-    """Повний пак — теки без звуження; файл, вузол, `-k` чи `--lf` — точковий прогін.
-
-    🔴 Позиційні аргументи — вже розібрані (`config.args`), а не сирий рядок:
-    значення опцій (`--deselect x.py::t`, `--ignore x.py`) сирий розбір брав за
-    шляхи й лишав повний пак без замка (рецензія 20.10.2026).
-    """
-    if getattr(config.option, "keyword", "") or getattr(config.option, "lf", False):
-        return False
-    return not any("::" in a or a.endswith(".py") for a in config.args)
-
-
 def _pack_lock_path() -> Path:
     """Файл замка пака; `NYSH_PACK_LOCK_FILE` — свій (тести самого замка)."""
     own = os.environ.get("NYSH_PACK_LOCK_FILE")
@@ -277,17 +279,17 @@ def _hold_pack_lock(config: pytest.Config) -> None:
     пак, що йде 2,5 хв, тягнувся 10 хв, а на вичерпаній пам'яті воркер xdist
     падав («node down») і решта висіла. Другий пак чекає першого й каже, кого
     саме. Замок — файловий замок ОС: вбитий процес звільняє його сам, завислого
-    замка не буває. Точкові прогони (файл, вузол) його не беруть — вони легкі.
-    `NYSH_PACK_LOCK=0` — вимкнути (CI, де пак і так один).
+    замка не буває. Точкові прогони (файл, вузол) його не беруть: їх міряють
+    місця (`mistsia.py`). `NYSH_PACK_LOCK=0` — вимкнути.
     """
     import contextlib
     import json
     import time
     from datetime import datetime
 
-    if hasattr(config, "workerinput") or os.environ.get("NYSH_PACK_LOCK") == "0":
+    if os.environ.get("NYSH_PACK_LOCK") == "0":
         return
-    if not _is_pack(config):
+    if not mistsia.povnyi(config):
         return
     from nyshporka.core.xrate import LockTimeout, _locked
 
@@ -310,9 +312,9 @@ def _hold_pack_lock(config: pytest.Config) -> None:
         try:
             stack.enter_context(_locked(lock, timeout=wait))
         except LockTimeout:
-            pytest.exit(f"інший пак тестів Нишпорки тримає машину понад {_span(wait)} "
-                        f"(pid {held.get('pid', '?')}); дочекайтесь його або "
-                        f"NYSH_PACK_LOCK=0", returncode=3)
+            raise pytest.UsageError(
+                f"інший пак тестів Нишпорки тримає машину понад {_span(wait)} "
+                f"(pid {held.get('pid', '?')}); дочекайтесь його або NYSH_PACK_LOCK=0") from None
         print(f"▶ чужий пак скінчився за {time.monotonic() - t0:.0f} с — починаю",
               file=sys.stderr, flush=True)
     with contextlib.suppress(OSError):
@@ -376,22 +378,3 @@ def _fresh_profile_cache():
 def last_used_state(_state_file: Path) -> Path:
     """Той самий файл — для тестів, які перевіряють саме його вміст."""
     return _state_file
-
-
-try:
-    import xdist  # noqa: F401
-except ImportError:  # xdist не стоїть — хук не оголошується, інакше pytest його відкидає
-    pass
-else:
-    def pytest_xdist_auto_num_workers(config) -> int | None:
-        """`-n auto` лише для пака: вузол чи один файл ідуть в одному процесі.
-
-        Старт воркера — ще один інтерпретатор з імпортами (~6-8 с на Windows);
-        для одного тесту це чисте очікування. `None` — хай xdist рахує ядра сам.
-        """
-        paths = [a for a in config.invocation_params.args if not a.startswith("-")]
-        if any("::" in a for a in paths):
-            return 0
-        if len(paths) == 1 and paths[0].endswith(".py"):
-            return 0
-        return None
