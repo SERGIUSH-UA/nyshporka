@@ -1082,7 +1082,8 @@ def install_gpu_lock(lock_path: Path, device: str, keep_cache: bool = False) -> 
 
 
 # ── OCR ──────────────────────────────────────────────────────────────────────
-def load_recognizer(model: str, engine: str, device: str, half: bool = False):
+def load_recognizer(model: str, engine: str, device: str, half: bool = False,
+                    *, pp_vram_mb: int | None = None):
     """Розпізнавач для рушія. Для parseq — та сама завантажувалка, що в
     `pysar_lines_infer.load_pysar` (гіперпараметри беруться з чекпойнта, інакше
     `load_state_dict` тихо лишає половину ваг випадковими), імпортована, а не
@@ -1094,7 +1095,7 @@ def load_recognizer(model: str, engine: str, device: str, half: bool = False):
         from kraken.lib import models as kmodels
         return kmodels.load_any(model, device=device)
     if engine == "ppocr":
-        return load_pp(model, device)
+        return load_pp(model, device, vram_mb=pp_vram_mb)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from pysar_lines_infer import load_pysar
     net, hw = load_pysar(Path(model), device)
@@ -1192,6 +1193,9 @@ PP_MB_PER_KPX = 0.055 * 1000
 #: 7561 → 6535 МБ, розпізнавання 3.94 → 4.08 с/стор, стіна 4 шардів та сама.
 #: На 4-ГБ домашній карті 768 ≈ колишні 20% (820 МБ). Ручка — `--pp-vram-mb`.
 PP_VRAM_MB = 768
+#: На RX 7900 XT ліміт 768 МіБ змінював склад пачок Дяка (PR #54).
+#: Більший бюджет зменшує дроблення, але не гарантує збігу з CPU.
+PP_ROCM_VRAM_MB = 4096
 #: 🔴 Чому бюджет пам'яті, а не лише число рядків. Пачка з 16 найширших рядків
 #: коштує +1.57 ГБ, і на 4 ГБ поруч із Писарем `reserved` росло до 5.5 ГБ:
 #: Windows пускає CUDA у спільну системну пам'ять, і прохід мережі сповзав у
@@ -1237,7 +1241,14 @@ def _pp_half(rec, why: str = "") -> None:  # type: ignore[no-untyped-def]
 
 
 
-def load_pp(model: str, device: str) -> tuple:
+def _pp_budget_px(device: str, total_mb: float, requested_mb: int | None) -> float:
+    if requested_mb is None:
+        requested_mb = PP_ROCM_VRAM_MB if device_backend(device) == "rocm" else PP_VRAM_MB
+    mb = max(256.0, min(float(requested_mb), 0.5 * total_mb))
+    return mb / PP_MB_PER_KPX * 1000
+
+
+def load_pp(model: str, device: str, *, vram_mb: int | None = None) -> tuple:
     """PP-OCRv6 (`.safetensors`, kraken ≥ 7.1) → `(модель, конфіг, бюджет px)`.
 
     🔴 `num_line_workers=0` обов'язковий. Дефолт kraken — 2 процеси-нарізувачі,
@@ -1261,8 +1272,7 @@ def load_pp(model: str, device: str) -> tuple:
         cfg = RecognitionInferenceConfig(accelerator="gpu", device=[idx],
                                          batch_size=PP_BATCH, num_line_workers=0)
         total_mb = torch.cuda.get_device_properties(idx).total_memory / 2**20
-        mb = max(256.0, min(float(PP_VRAM_MB), 0.5 * total_mb))
-        budget_px = mb / PP_MB_PER_KPX * 1000
+        budget_px = _pp_budget_px(device, total_mb, vram_mb)
     elif device == "mps":
         # Lightning Fabric знає Apple-карту як окремий акселератор, і пристрій
         # там один.
@@ -4441,9 +4451,9 @@ def main() -> int:
     ap.add_argument("--pp-bucket", type=int, default=PP_BUCKET,
                     help="крок кошика ширини пачки PP у fp16, px (0 — без кошиків; без них "
                          "fp16 повільніший за fp32)")
-    ap.add_argument("--pp-vram-mb", type=int, default=PP_VRAM_MB,
-                    help="скільки VRAM дати одній пачці PP-OCRv6 у шарді, МБ (пачка "
-                         "закривається раніше, ніж вилізе за бюджет)")
+    ap.add_argument("--pp-vram-mb", type=int, default=None,
+                    help=f"бюджет пачки PP-OCRv6 у шарді, МіБ (ROCm {PP_ROCM_VRAM_MB}, "
+                         f"CUDA {PP_VRAM_MB}, до половини пам'яті карти)")
     ap.add_argument("--allow-any-kraken", action="store_true",
                     help=argparse.SUPPRESS)   # лише для `kraken_lineage_verify`
     ap.add_argument("--seg-cache", action=argparse.BooleanOptionalAction,
@@ -5171,10 +5181,10 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
         rec_model = None
     else:
         rec_model = _cached(cache, ("rec", args.model, device, half),
-                            lambda: load_recognizer(args.model, engine, device, half))
+                            lambda: load_recognizer(args.model, engine, device, half,
+                                                    pp_vram_mb=args.pp_vram_mb))
     globals()["VOICE_BATCH"] = max(1, int(args.voice_batch))
     globals()["PP_BATCH"] = max(1, int(args.pp_batch))
-    globals()["PP_VRAM_MB"] = max(0, int(args.pp_vram_mb))
     globals()["PP_FUSE"] = bool(args.pp_fuse)
     globals()["PP_PRECISION"] = str(args.pp_precision)
     globals()["PP_BUCKET"] = max(0, int(args.pp_bucket))
@@ -5223,7 +5233,7 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
             elif vengine == "ppocr":
                 extra_recs.append((tag, "ppocr", _cached(
                     cache, ("pp", str(p), device),
-                    lambda p=p: load_pp(str(p), device))))
+                    lambda p=p: load_pp(str(p), device, vram_mb=args.pp_vram_mb))))
             else:
                 extra_recs.append((tag, "parseq", _cached(
                     cache, ("rec", str(p), device, half),
@@ -5842,7 +5852,8 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
             # kraken-голосом ансамблю (`load_kraken_voice`), тож розійтись їм
             # більше нема де.
             rescue_engine = detect_engine(args.rescue)
-            voice = (load_pp(args.rescue, device) if rescue_engine == "ppocr"
+            voice = (load_pp(args.rescue, device, vram_mb=args.pp_vram_mb)
+                     if rescue_engine == "ppocr"
                      else load_kraken_voice(args.rescue, device))
             n_read = n_pg = 0
             for pd in sorted(p for p in rescue_dir.iterdir() if p.is_dir()):

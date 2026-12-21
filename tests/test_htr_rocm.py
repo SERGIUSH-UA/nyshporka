@@ -44,6 +44,25 @@ def test_rocm_requires_an_executed_kernel():
     assert not R.rocm_available(SimpleNamespace())
 
 
+@pytest.mark.parametrize(("hip", "gib", "override", "expected_mb"), [
+    ("7.14", 20, None, 4096),
+    ("7.14", 4, None, 2048),
+    ("7.14", 20, 768, 768),
+    ("7.14", 20, 1000000, 10240),
+    (None, 20, None, 768),
+    (None, 20, 1536, 1536),
+])
+def test_pp_budget_and_grouping(monkeypatch, hip, gib, override, expected_mb):
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(version=SimpleNamespace(hip=hip)))
+    budget = R._pp_budget_px("cuda:0", gib * 1024, override)
+    assert budget == pytest.approx(expected_mb / R.PP_MB_PER_KPX * 1000)
+    # 16 рядків разом потребують за оцінкою 1760 МіБ. За 768 МіБ група розпадається.
+    crops = [SimpleNamespace(width=2000, height=96, size=(2000, 96)) for _ in range(16)]
+    order = list(range(16))
+    groups = R._pp_groups(crops, order, 96, budget)
+    assert (groups == [order]) == (expected_mb >= 1760)
+
+
 def test_rocm_uses_the_same_cache_rules_as_mps(monkeypatch, tmp_path):
     fake = SimpleNamespace(version=SimpleNamespace(hip="7.0"), __version__="2.14.0+rocm")
     monkeypatch.setitem(sys.modules, "torch", fake)
