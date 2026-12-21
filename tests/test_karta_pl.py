@@ -89,12 +89,26 @@ def test_polski_nazvy_tilky_za_vyborom(tmp_path: Path, monkeypatch: pytest.Monke
     assert dov is not None
     assert pryv(dov) == before
     assert [d["qid"] for d in query._modern_index()["долина"]] == ["Q1"]
+    # Заміна старого ключа йде з паку нового місця (`replaces`), а не з коду.
+    zamina = tmp_path / "zamina"
+    zamina.mkdir()
+    (zamina / "ua.sqlite").write_bytes((tmp_path / "ua.sqlite").read_bytes())
+    nove = "p:pl-simc-7654321"
+    riadok = {**pl, "simc": "7654321", "name_pl": "Dolina", "replaces": ["Q1"]}
+    for zle, match in ((["Q1!"], "QID"), ("Q1", "списком"), (["Q1", "Q1"], "Повтор")):
+        dump.write_text(json.dumps([{**riadok, "replaces": zle}]), encoding="utf-8")
+        with pytest.raises(ValueError, match=match):
+            build_places(dump, zamina / "zle.sqlite", pack_id="zle", taken="2026-12-21")
+    dump.write_text(json.dumps([riadok]), encoding="utf-8")
+    build_places(dump, zamina / "pl.sqlite", pack_id="pl", taken="2026-12-21")
     with monkeypatch.context() as ctx:
-        ctx.setattr(karta, "PERENESENI", {"Q1": key})
+        ctx.setenv("NYSHPORKA_CATALOG", str(zamina))
         merged = karta.dovidnyk(pamiat=False)
         assert merged is not None
-        assert karta.poselennia(merged, "Q1") == karta.poselennia(merged, key)
-        assert "долина" in merged.za_vyborom[key]["kl"]
+        assert merged.pereneseni == {"Q1": nove}
+        assert karta.poselennia(merged, "Q1") == karta.poselennia(merged, nove)
+        assert "долина" in merged.za_vyborom[nove]["kl"]
+        assert not any(r["qid"] == "Q1" for r in merged.vsi)
         assert not pryv(merged)
     assert karta.znaity_selo("Dolina, UA")["qid"] == "Q1"
     assert karta.znaity_selo("Dolina, PL")["qid"] == "Q3"

@@ -353,6 +353,9 @@ class Dovidnyk:
     #: Ручні записи з повітом: назва → [(корінь повіту, поселення)] (`_z_ruchnoho`).
     ruchni_povit: dict[str, list[tuple[str, dict[str, Any]]]] = field(
         default_factory=lambda: defaultdict(list))
+    #: Старий ключ іншого паку → місце, яке його заступило (`place_replaces`).
+    #: Сервер бере звідси, які точки старого ключа вже не рахувати.
+    pereneseni: dict[str, str] = field(default_factory=dict)
 
     def dodaty(self, d: dict[str, Any]) -> None:
         d["obl"] = ((d["top"] or "") + " " + ("молдова" if d["country"] == "MD" else "")).lower()
@@ -524,11 +527,6 @@ def _ruchnyi_zapys(s: dict[str, Any]) -> dict[str, Any]:
 #: Зібрані довідники: (тека каталогу, відбиток ручних записів) → довідник.
 _DOVIDNYKY: dict[tuple[str, str], Dovidnyk] = {}
 
-# Перевірені перенесення зі старих паків. Старий QID діє як адреса
-# канонічного місця, коли його новий пак установлений.
-# https://www.wikidata.org/wiki/Q867005 прямо вказує SIMC 0972507.
-PERENESENI = {"Q867005": "p:pl-simc-0972507"}
-
 
 def dovidnyk(ruchni: list[dict[str, Any]] | None = None, *,
              pamiat: bool = True) -> Dovidnyk | None:
@@ -557,6 +555,16 @@ def dovidnyk(ruchni: list[dict[str, Any]] | None = None, *,
         return None
     try:
         seen: set[str] = set()
+        # Заміни старих ключів (`place_replaces`) — з паку, що несе нове місце:
+        # QID, який пак Wikidata записав за Україною, хоч місце в Польщі
+        # (Олешичі, Чесанів). Старий рядок не стає окремим місцем, а його ключ і
+        # назви ведуть до нового. Читаються наперед: пак України йде раніше.
+        zaminy: dict[str, str] = {}
+        for _pid, con in paky:
+            if con.execute("SELECT 1 FROM sqlite_master WHERE name='place_replaces'").fetchone():
+                for old, key in con.execute("SELECT old, qid FROM place_replaces"):
+                    if zaminy.setdefault(old, key) != key:
+                        raise ValueError(f"Конфлікт ключа поселення {old}")
         old_rows: dict[str, dict[str, Any]] = {}
         for _pid, con in paky:
             pole = "name_local" if any(c[1] == "name_local" for c in con.execute(
@@ -567,7 +575,7 @@ def dovidnyk(ruchni: list[dict[str, Any]] | None = None, *,
                                  "WHERE lat IS NOT NULL"):
                 row = dict(r)
                 key = row["qid"]
-                if key in PERENESENI:
+                if key in zaminy:
                     old_rows[key] = row
                     continue
                 if (key in dov.za_vyborom or key in dov.alternate
@@ -581,16 +589,21 @@ def dovidnyk(ruchni: list[dict[str, Any]] | None = None, *,
                         raise ValueError(f"Конфлікт ключа поселення {alias}")
                     dov.alternate[alias] = key
                     dov.za_vyborom[key]["alias"] = alias
-        for old, previous in old_rows.items():
-            key = PERENESENI[old]
+        for old, key in zaminy.items():
+            previous = old_rows.get(old)
             target = dov.za_vyborom.get(key)
             if target is None:
-                dov.dodaty(previous)
+                if previous:
+                    dov.dodaty(previous)
                 continue
-            if target.get("alias") not in (None, old) or dov.alternate.get(old, key) != key:
+            if (target.get("alias") not in (None, old) or old in seen
+                    or dov.alternate.get(old, key) != key):
                 raise ValueError(f"Конфлікт ключа поселення {old}")
             dov.alternate[old] = key
+            dov.pereneseni[old] = key
             target["alias"] = old
+            if previous is None:
+                continue
             for name in (previous["norm_uk"], previous["norm_ru"],
                          *(previous["norm_alias"] or "").split(" | ")):
                 if name and (k := _kliuch_vyboru(name)):

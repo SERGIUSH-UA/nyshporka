@@ -543,6 +543,8 @@ def build_places(dump_json: Path, out: Path, *, pack_id: str, taken: str,
     country, lat, lng). Необов'язкові: `name_ro` — румунська назва (молдовські
     й бессарабські села пишуть саме нею: «Mingir»), `aliases_extra` — другі
     назви з інших довідників (GeoNames: «Doluchioi» → Багате), через `|`.
+    `replaces` — список QID іншого паку, які це місце заступає (таблиця
+    `place_replaces`, лише в паку, де такі є).
 
     🔴 Схема пака не змінюється: румунська й другі назви їдуть у `aliases`,
     `norm_alias` і `translit`. Нова колонка підняла б версію схеми, а
@@ -558,6 +560,7 @@ def build_places(dump_json: Path, out: Path, *, pack_id: str, taken: str,
     starshe = {r.get("qid") for r in rows if r.get("country") not in schema.MISTSEVI_NAZVY}
     pilot: set[str] = set()
     alternate: dict[str, str] = {}
+    zaminy: dict[str, str] = {}
     for r in rows:
         country = r.get("country", "")
         pole = schema.MISTSEVI_NAZVY.get(country)
@@ -591,10 +594,27 @@ def build_places(dump_json: Path, out: Path, *, pack_id: str, taken: str,
         if key in pilot or key in starshe:
             raise ValueError(f"Повтор ключа поселення {key}")
         pilot.add(key)
+        # `replaces` — QID іншого паку, записаний там за чужою країною, хоч це
+        # саме це місце (Олешичі в паку Wikidata — у Львівській області). У
+        # `place_alias` його не можна: клієнт до 0.61 упав би на повторі ключа
+        # з паком України. Окрема таблиця старим клієнтам невидима.
+        stari = r.get("replaces") or []
+        if not isinstance(stari, list):
+            raise ValueError(f"{key}: replaces має бути списком QID")
+        for old in stari:
+            if (not isinstance(old, str) or not old.startswith("Q")
+                    or not schema.KLIUCH_MISTSIA.fullmatch(old)):
+                raise ValueError(f"Некоректний QID {old}")
+            if old in pilot or old in starshe:
+                raise ValueError(f"Повтор ключа поселення {old}")
+            pilot.add(old)
+            zaminy[old] = key
     con, tmp = _open_fresh(out, "places")
     # Таблиця лише для паків із двома ключами. Старі паки читаються без неї.
     if alternate:
         con.execute("CREATE TABLE place_alias (alias TEXT PRIMARY KEY, qid TEXT NOT NULL)")
+    if zaminy:
+        con.execute("CREATE TABLE place_replaces (old TEXT PRIMARY KEY, qid TEXT NOT NULL)")
     missing_coordinates = 0
     cols = ["qid", "name_uk", "name_ru", "name_pl", "name_en", "aliases", "kind",
             "admin", "top", "country", "lat", "lng", "norm_uk", "norm_ru",
@@ -651,6 +671,9 @@ def build_places(dump_json: Path, out: Path, *, pack_id: str, taken: str,
     if alternate:
         con.executemany("INSERT INTO place_alias SELECT ?, qid FROM modern WHERE qid=?",
                         alternate.items())
+    if zaminy:
+        con.executemany("INSERT INTO place_replaces SELECT ?, qid FROM modern WHERE qid=?",
+                        zaminy.items())
     coverage = [("region", t, k, None, "")
                 for t, k in con.execute("SELECT top, COUNT(*) FROM modern "
                                         "GROUP BY top ORDER BY COUNT(*) DESC")]
