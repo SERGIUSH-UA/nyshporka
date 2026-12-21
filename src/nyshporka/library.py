@@ -1765,7 +1765,7 @@ def _infer_record_types(*texts: str) -> list[str]:
 
 # ── канон ─────────────────────────────────────────────────────────────────────
 
-_REF_OPYS_RE = re.compile(r"(?:Опис|оп\.?)\s*(\d+)", re.IGNORECASE)
+_REF_OPYS_RE = re.compile(rf"(?:Опис|оп\.?)\s*({_ck.OPYS_NUMBER})", re.IGNORECASE)
 
 
 def _opys_from_ref(ref: str | None) -> str | None:

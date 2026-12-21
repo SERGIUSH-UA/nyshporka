@@ -406,17 +406,20 @@ def _normalize_shifra(case: dict[str, Any], key: str) -> dict[str, Any]:
         own = resolve_case(raw)
     except Exception:
         own = None
+    ref = own
     if own is not None and own.opys and own.opys != UNKNOWN:
-        return case
-    try:
-        ref = resolve_case(key) if key else None
-    except Exception:
-        ref = None
-    if ref is None and own is not None:
-        ref = own
+        if "." not in own.opys:
+            return case
+    elif key:
+        try:
+            ref = resolve_case(key)
+        except Exception:
+            ref = own
     if ref is None:
         return case
-    if not ref.opys or ref.opys == UNKNOWN:
+    if not ref.opys or ref.opys == UNKNOWN or "." in ref.opys:
+        # Супряга з клієнтом 0.62 приймає APRAD/44/30.4/1187, але відхиляє
+        # «APRad 44-30.4-1187». Відомий опис з паспорта має перевагу над ключем теки.
         # 🔴 Опис невідомий: шифру пул розбирає лише у формі ключа
         # (`HUNGARICANA/12/_/158`). Форму «HUNGARICANA 12-_-158» резолвер
         # клієнта приймає, а пул — ні, і заливка падала 400 «немає ні шифри,
