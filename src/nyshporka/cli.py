@@ -3976,6 +3976,8 @@ def history_restore_cmd(
 
 
 @canon_app.command("import-research")
+@route("canon import-research", when="Перенести JSON із кабінету Нишпорки до проєкту чи оновити картки після повторного експорту.",
+       scope="project", skill="keep-canon", mutates=True)
 def canon_import_research_cmd(
     packet: Path = typer.Argument(..., exists=True, dir_okay=False, help="Добірка nyshporka.research/1"),
     project: Path = typer.Argument(Path("."), file_okay=False, help="Проєкт з data/canonical"),

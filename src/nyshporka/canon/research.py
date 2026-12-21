@@ -14,7 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from nyshporka.canon.check import check
+from nyshporka.canon.check import Canon, check
 from nyshporka.canon.ids import new_id
 from nyshporka.models import Family, Hypothesis, Person, Source
 from nyshporka.storage.files import read_entity, write_entity
@@ -144,7 +144,7 @@ def _merge(
 def _prepare(
     data: Row, stage: Path, state: Row, bindings: dict[str, str], take: set[str], keep: set[str]
 ) -> list[Path]:
-    root = stage / "data" / "canonical"
+    root = Canon(stage).canonical
     mapping = state.setdefault("ids", {})
     snapshots = state.setdefault("fields", {})
     entries = []
@@ -290,7 +290,7 @@ def perenesty(
     ):
         raise ValueError("Невідомий формат добірки")
     _pereviryty_dokazy(packet)
-    root = project / "data" / "canonical"
+    root = Canon(project).canonical
     if not root.is_dir() or root.is_symlink():
         raise ValueError("Вкажіть проєкт із текою data/canonical")
     ref = root / (".online-" + packet["workspace"] + ".json")
@@ -302,7 +302,7 @@ def perenesty(
         raise ValueError("Перевірте відповідності й рішення щодо конфліктів")
     with TemporaryDirectory(dir=root.parent) as tmp:
         stage = Path(tmp)
-        copy = stage / "data" / "canonical"
+        copy = Canon(stage).canonical
         shutil.copytree(root, copy)
         statefile = copy / ref.name
         state = json.loads(statefile.read_text(encoding="utf8")) if statefile.exists() else {}
