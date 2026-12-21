@@ -67,7 +67,7 @@ quelle option, il enregistre seulement ce qui est indiqué et ne demande rien
 |---|---|---|
 | pseudonyme au catalogue | `--as` | sans nom |
 | contact (public) | `--contact`, pour le retirer — `--contact -` | aucun |
-| licence du texte | unique, sans choix | `CC-BY-NC-SA-4.0` |
+| licence du texte | sans choix | `CC-BY-NC-SA-4.0` ; compte sans adresse e-mail confirmée — `CC0-1.0` |
 | quand verser | `--consent nikoly \| pytaty \| zavzhdy` | `pytaty` — tenir une liste et le rappeler |
 | consulter la banque avant une lecture | `--lookup / --no-lookup` | **non** |
 | géométrie des lignes | `--geometry / --no-geometry` | oui |
@@ -697,3 +697,11 @@ licence de texte, `CC-BY-NC-SA-4.0` ; le fonds n'en accepte pas d'autre, et `--
 autre nom est refusé. Un profil qui portait une autre licence est basculé par Nyshporka, qui le
 dit une fois.
 Les contributions déjà versées gardent leur licence, notamment CC0-1.0.
+
+Un compte sans adresse e-mail confirmée ne transmet des dossiers que sous `CC0-1.0` : la
+licence d'un tel compte est indiquée par le fonds, et le profil bascule de lui-même. Avant
+la transmission, le fonds doit avoir votre propre réponse « J'accepte » aux
+[conditions de Supriaha](https://nyshporka.online/fr/supriaha/umovy). Si elle manque,
+Nyshporka n'empaquette et n'envoie rien, et le fonds vous envoie une lettre avec un lien
+personnel : ouvrez-le, lisez les conditions et répondez, puis relancez la commande. Un agent
+n'accepte pas les conditions à votre place.

@@ -321,6 +321,33 @@ def _tok_i_dim(base: str) -> tuple[str, str]:
     return tok, home
 
 
+def _merezha_dozvolena() -> None:
+    # 🔴 Заборона мережі (`NYSHPORKA_NO_NETWORK`, тести й закриті машини): запит про умови
+    # йде зі справжнім ключем зі сховища ключів, а другий ще й просить сервер надіслати
+    # людині лист — у прогоні тестів цього статись не сміє.
+    from nyshporka.sources.http import offline
+
+    if offline():
+        raise UploadError("мережу вимкнено (NYSHPORKA_NO_NETWORK) — пул про умови не питається")
+
+
+def umovy(*, base: str = "") -> dict[str, Any]:
+    """Умови Супряги для цього акаунта: чи візьме сервер внесок і під якою ліцензією
+    його пакувати (`share.umovy`). Один короткий запит перед віддачею."""
+    _merezha_dozvolena()
+    tok, home = _tok_i_dim(base)
+    return _request("GET", f"{home}/contributions/umovy", auth=tok, timeout=20, attempts=2)
+
+
+def umovy_lyst(*, base: str = "") -> dict[str, Any]:
+    """Попросити сервер надіслати людині лист з особистим посиланням на сторінку
+    «Погоджуюсь / Не погоджуюсь». Сервер шле не частіше, ніж раз на добу."""
+    _merezha_dozvolena()
+    tok, home = _tok_i_dim(base)
+    return _request("POST", f"{home}/contributions/umovy/lyst", auth=tok, timeout=30,
+                    attempts=1)
+
+
 def withdraw(contribution: int, why: str, *, base: str = "") -> dict[str, Any]:
     """Забрати власний внесок із каталогу Супряги.
 

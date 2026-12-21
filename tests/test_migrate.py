@@ -135,7 +135,8 @@ def test_an_old_workspace_has_the_migration_pending_until_done(space: Path) -> N
                                                "0.48.1", "0.48.2", "0.49.0", "0.49.2", "0.49.6", "0.49.7", "0.49.8", "0.49.9", "0.49.12", "0.49.14",
                                                "0.50.0", "0.51.0", "0.52.0", "0.53.0", "0.53.3", "0.53.4", "0.54.0",
                                                "0.54.1", "0.54.2", "0.55.0", "0.56.0", "0.56.1",
-                                               "0.57.0", "0.59.0", "0.60.0", "0.61.0"]
+                                               "0.57.0", "0.59.0", "0.60.0", "0.61.0",
+                                               "0.62.0"]
     assert M.pending(space, "0.19.0") == [] and M.pending(space, "0.20.0") == []
     assert not any(w.code == "agent_migration" for w in O.call("workspace.info", {}).warnings)
 

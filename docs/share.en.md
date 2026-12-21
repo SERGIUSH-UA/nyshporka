@@ -61,7 +61,7 @@ only records what was given and asks nothing (for scripts and the installer).
 |---|---|---|
 | pseudonym in the catalogue | `--as` | no name |
 | contact (public) | `--contact`, to remove — `--contact -` | none |
-| text licence | single, not chosen | `CC-BY-NC-SA-4.0` |
+| text licence | not chosen | `CC-BY-NC-SA-4.0`; account without a confirmed email — `CC0-1.0` |
 | when to share | `--consent nikoly \| pytaty \| zavzhdy` | `pytaty` — keep a list and remind |
 | ask the pool before reading | `--lookup / --no-lookup` | **no** |
 | line positions | `--geometry / --no-geometry` | yes |
@@ -626,3 +626,11 @@ source (`--source-terms`), if there are any. New contributions have a single tex
 `CC-BY-NC-SA-4.0`; the pool accepts no other, and `--license` with another name is refused.
 A profile that held another licence is switched by Nyshporka itself, which says so once.
 Contributions already shared keep their own licence, including CC0-1.0.
+
+An account without a confirmed email shares files only under `CC0-1.0`: the pool names
+the licence for such an account, and the profile switches by itself. Before sharing, the
+pool must have your own answer "I agree" to the
+[Supriaha terms](https://nyshporka.online/en/supriaha/umovy). If it is missing, Nyshporka
+packs and uploads nothing, and the pool sends you a letter with a personal link: open it,
+read the terms and give your answer, then repeat the command. An agent does not accept the
+terms for you.

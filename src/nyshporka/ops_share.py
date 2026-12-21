@@ -58,6 +58,64 @@ def _license_note(env: Envelope) -> Envelope:
     return env
 
 
+def _umovy_pered_viddacheiu() -> tuple[Envelope | None, str]:
+    """Умови Супряги до пакування й заливки (`share/umovy.py`).
+
+    Перше — готова відмова, коли сервер внеску не візьме: власної відповіді
+    «Погоджуюсь» з цього акаунта ще немає. Друге — рядок людині, якщо профіль
+    щойно перейшов на ліцензію, яку сервер назвав акаунтові.
+    """
+    from nyshporka.share import umovy as UM
+
+    stan = UM.pered_viddacheiu()
+    if stan.mozhna:
+        return None, stan.zmina
+    env = fail(stan.tekst)
+    env.data = {"refusal": "terms_not_accepted", "umovy": stan.server or {}}
+    env.suggest("share.push", "та сама команда після того, як людина сама відповість "
+                              "«Погоджуюсь» у листі чи на сторінці умов")
+    return env, stan.zmina
+
+
+def _z_litsenziieiu_akaunta(env: Envelope, zmina: str) -> Envelope:
+    if zmina:
+        env.warn("license_account", zmina)
+    return env
+
+
+def _paket_ne_pid_litsenziieiu_akaunta(shliakh: Any) -> Envelope | None:
+    """Акаунт без пошти віддає лише під вільною ліцензією. Пакет, спакований раніше, ніж
+    профіль про це дізнався (`share pack` сервер не питає), пул не візьме — кажемо це до
+    заливки й називаємо, що зробити, а не чекаємо відмови сервера після байтів."""
+    from pathlib import Path
+
+    from nyshporka.share import bundle
+    from nyshporka.share import profile as P
+
+    if not P.load().anonymous:
+        return None
+    p = Path(shliakh)
+    pakety = sorted(p.glob("*.nyshtext")) if p.is_dir() else [p]
+    for paket in pakety:
+        try:
+            nazvana = str(bundle.read_manifest(paket).license.get("text") or "")
+        except (bundle.BundleError, OSError):
+            continue  # битий чи відсутній пакет назве сама заливка
+        if P.free_license(nazvana):
+            continue
+        env = fail(
+            f"пакет {paket.name} спаковано під «{nazvana or 'не названо'}», а акаунт без "
+            f"підтвердженої пошти віддає справи в Супрягу лише під {P.ANON_LICENSE}. Профіль "
+            f"уже переведено: спакуйте справу знову (`nysh share pack <справа>`) і залийте "
+            f"новий пакет — або однією командою `nysh share push <справа>`. Щоб віддавати під "
+            f"{P.DEFAULT_LICENSE}, підтвердьте пошту в кабінеті на nyshporka.online й прийміть "
+            "Умови Супряги")
+        env.data = {"refusal": "anonymous_needs_free_license", "license": nazvana}
+        env.suggest("share.pack", f"спакувати справу знову — пакет вийде під {P.ANON_LICENSE}")
+        return env
+    return None
+
+
 def _links(raw: list[str]) -> list[dict[str, str]]:
     """`"звідки скани=https://…"` → запис посилання. Голе посилання — як є.
 
@@ -789,6 +847,14 @@ def share_publish(a: SharePublishArgs) -> Envelope:
     Повторний виклик із тим самим змістом безпечний: пул упізнає його за
     хешем змісту й скаже «вже є», а не заведе другий внесок.
     """
+    vidmova, zmina = _umovy_pered_viddacheiu()
+    if vidmova is not None:
+        return vidmova
+    ne_ta = _paket_ne_pid_litsenziieiu_akaunta(a.path)
+    return _z_litsenziieiu_akaunta(ne_ta if ne_ta is not None else _publish_paket(a), zmina)
+
+
+def _publish_paket(a: SharePublishArgs) -> Envelope:
     import sys
     from pathlib import Path
 
@@ -1061,6 +1127,17 @@ def share_give(a: SharePushArgs) -> Envelope:
 
 
 def _push(a: SharePushArgs, *, say: Any) -> Envelope:
+    """Пачка справ — після перевірки умов: без власної відповіді людини сервер не
+    візьме жодної, тож і пакувати нема чого. Проба (`--dry-run`) нічого не питає."""
+    if a.dry_run:
+        return _push_spravy(a, say=say)
+    vidmova, zmina = _umovy_pered_viddacheiu()
+    if vidmova is not None:
+        return vidmova
+    return _z_litsenziieiu_akaunta(_push_spravy(a, say=say), zmina)
+
+
+def _push_spravy(a: SharePushArgs, *, say: Any) -> Envelope:
     from pydantic import ValidationError
 
     from nyshporka.core.envelope import ALERT
@@ -1339,7 +1416,14 @@ def share_autoshare(a: ShareAutoshareArgs) -> Envelope:
                             f"{a.case} --private-ok")
         return env
 
-    defaults = P.pack_defaults(prof)
+    vidmova, zmina = _umovy_pered_viddacheiu()
+    if vidmova is not None:
+        env = ok({"skipped": "немає власної відповіді на Умови Супряги",
+                  "refusal": "terms_not_accepted"})
+        env.warn("terms", vidmova.error or "")
+        return env
+    # Після перевірки: вона могла перевести профіль на ліцензію акаунта.
+    defaults = P.pack_defaults()
     try:
         # 🔴 Геометрія за профілем, а не завжди. Вона важить ×10 від тексту,
         # і в режимі «завжди» людина на результат не дивиться — тобто
@@ -1353,10 +1437,11 @@ def share_autoshare(a: ShareAutoshareArgs) -> Envelope:
     except PublishError as exc:
         env = ok({"packed": False})
         env.warn("pack_failed", f"не спакувалось: {exc}")
-        return env
+        return _z_litsenziieiu_akaunta(env, zmina)
 
-    env = _license_note(ok({"packed": True, "path": got.get("path"),
-                            "bytes": got.get("bytes")}))
+    env = _z_litsenziieiu_akaunta(
+        _license_note(ok({"packed": True, "path": got.get("path"),
+                          "bytes": got.get("bytes")})), zmina)
     for w in got.get("opys_check") or []:
         env.warn(str(w.get("code") or "opys"), str(w.get("text") or ""))
     try:

@@ -29,6 +29,19 @@ from typing import Any
 #: під CC0 і CC BY текст комерційно використовує будь-хто. Наявні внески лишаються
 #: під тією ліцензією, з якою їх віддано: вона записана в маніфесті пакета.
 DEFAULT_LICENSE = "CC-BY-NC-SA-4.0"
+#: Ліцензія внесків акаунта без підтвердженої пошти (рішення власника 21.12.2026):
+#: підписати Умови Супряги такий акаунт не може, тож сервер бере його справи лише
+#: під вільною ліцензією. Чи акаунт такий, каже сервер (`share.umovy`), не людина.
+ANON_LICENSE = "CC0-1.0"
+#: З чого починається назва вільної ліцензії — той самий перелік, що на сервері Супряги
+#: (`VILNI_LITSENZII`): пакет анонімного акаунта під будь-якою з них сервер бере.
+FREE_PREFIXES = ("CC0", "CC-BY-4.0", "CC BY 4.0", "Public Domain")
+
+
+def free_license(named: str) -> bool:
+    """Чи названа ліцензія вільна (дозволяє комерційне використання будь-кому)."""
+    n = named.strip().lower()
+    return bool(n) and any(n.startswith(p.lower()) for p in FREE_PREFIXES)
 #: Колишня типова. До 0.37.0 профіль записував її у файл і тоді, коли людина
 #: нічого не обирала, тож без позначки `license_chosen` вона означає «не обрано»
 #: і переходить на нову типову (рішення дослідника 23.10.2026).
@@ -70,8 +83,12 @@ class Profile:
     #: Як зв'язатись. 🔴 Публічні дані, тож лише на явну згоду.
     contact: str = ""
     site: str = ""
-    #: Ліцензія тексту. З 20.12.2026 вона одна, і `load` іншої не віддає.
+    #: Ліцензія тексту. З 20.12.2026 людина її не обирає: `load` віддає
+    #: `DEFAULT_LICENSE`, а для акаунта без пошти (`anonymous`) — `ANON_LICENSE`.
     license: str = DEFAULT_LICENSE
+    #: Акаунт Супряги без підтвердженої пошти. Ставить `share.umovy` з відповіді
+    #: сервера перед віддачею; руками не правити — сервер однаково звірить.
+    anonymous: bool = False
     #: Спадок: до 20.12.2026 позначала, що людина назвала ліцензію сама. Поле
     #: лишилось, щоб старий профіль читався й писався без втрат.
     license_chosen: bool = False
@@ -152,7 +169,8 @@ def load() -> Profile:
 
     if got.accept_min not in _A.RANK or got.accept_min == _A.TEXT_ONLY:
         got.accept_min = ""
-    got.license = DEFAULT_LICENSE
+    got.anonymous = got.anonymous is True
+    got.license = ANON_LICENSE if got.anonymous else DEFAULT_LICENSE
     return got
 
 
@@ -163,9 +181,13 @@ def license_refusal(named: str) -> str:
     до пакування, а не від сервера після нього.
     """
     named = str(named or "").strip()
-    if not named or named == DEFAULT_LICENSE:
+    odna = load().license
+    if not named or named == odna:
         return ""
-    return (f"ліцензія тексту нових внесків у Супрягу одна — {DEFAULT_LICENSE}; "
+    if odna == ANON_LICENSE:
+        return (f"акаунт без підтвердженої пошти віддає справи в Супрягу лише під {odna}; "
+                f"«{named}» пул не приймає. Прапорець --license можна не називати")
+    return (f"ліцензія тексту нових внесків у Супрягу одна — {odna}; "
             f"«{named}» пул не приймає. Прапорець --license можна не називати")
 
 
@@ -181,7 +203,7 @@ def license_switched() -> str:
     try:
         raw = yaml.safe_load(config_path().read_text(encoding="utf-8")) or {}
         stored = str(raw.get("license") or "").strip() if isinstance(raw, dict) else ""
-        if not stored or stored == DEFAULT_LICENSE:
+        if not stored or stored == load().license:
             return ""
         chosen = bool(raw.get("license_chosen"))
         save(load())
@@ -230,6 +252,6 @@ def pack_defaults(profile: Profile | None = None) -> dict[str, str]:
         "publisher": p.handle,
         "contact": p.contact,
         "site": p.site,
-        "license": DEFAULT_LICENSE,
+        "license": p.license,
         "source_terms": p.source_terms,
     }
