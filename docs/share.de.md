@@ -69,7 +69,7 @@ Installationsprogramm).
 |---|---|---|
 | Pseudonym im Katalog | `--as` | ohne Namen |
 | Kontakt (öffentlich) | `--contact`, entfernen — `--contact -` | keiner |
-| Lizenz des Textes | eine einzige, keine Wahl | `CC-BY-NC-SA-4.0` |
+| Lizenz des Textes | keine Wahl | `CC-BY-NC-SA-4.0`; Konto ohne bestätigte E-Mail-Adresse — `CC0-1.0` |
 | wann teilen | `--consent nikoly \| pytaty \| zavzhdy` | `pytaty` — Liste führen und erinnern |
 | vor dem Lesen im Pool nachfragen | `--lookup / --no-lookup` | **nein** |
 | Zeilenpositionen | `--geometry / --no-geometry` | ja |
@@ -707,3 +707,12 @@ eine einzige Textlizenz, `CC-BY-NC-SA-4.0`; eine andere nimmt der Pool nicht an,
 `--license` mit einem anderen Namen wird abgelehnt. Ein Profil, in dem eine andere Lizenz
 stand, stellt Nyshporka selbst um und sagt es einmal.
 Bereits geteilte Beiträge bleiben unter ihrer Lizenz, darunter CC0-1.0.
+
+Ein Konto ohne bestätigte E-Mail-Adresse gibt Akten nur unter `CC0-1.0` ab: Die Lizenz
+eines solchen Kontos nennt der Pool, und das Profil stellt sich selbst um. Vor der Abgabe
+muss dem Pool Ihre eigene Antwort „Ich stimme zu“ auf die
+[Supriaha-Bedingungen](https://nyshporka.online/de/supriaha/umovy) vorliegen. Fehlt sie,
+packt und lädt Nyshporka nichts und nennt die Seite mit den Bedingungen: Öffnen Sie sie,
+melden Sie sich mit demselben Konto an, lesen Sie die Bedingungen und drücken Sie „Ich
+stimme zu“, dann wiederholen Sie den Befehl. Dieselbe Schaltfläche akzeptiert auch die
+Zasiky-Bedingungen. Ein Agent akzeptiert die Bedingungen nicht für Sie.

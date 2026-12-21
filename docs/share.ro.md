@@ -66,7 +66,7 @@ instalare).
 |---|---|---|
 | pseudonim în catalog | `--as` | fără nume |
 | contact (public) | `--contact`, ștergere — `--contact -` | nu există |
-| licența textului | una singură, nu se alege | `CC-BY-NC-SA-4.0` |
+| licența textului | nu se alege | `CC-BY-NC-SA-4.0`; cont fără adresă de e-mail confirmată — `CC0-1.0` |
 | când se oferă | `--consent nikoly \| pytaty \| zavzhdy` | `pytaty` — ține lista și amintește |
 | întreabă banca comună înaintea citirii | `--lookup / --no-lookup` | **nu** |
 | contururile rândurilor | `--geometry / --no-geometry` | da |
@@ -680,3 +680,11 @@ una singură — `CC-BY-NC-SA-4.0`; fondul nu primește alta, iar `--license` cu
 refuzat. Profilul în care era trecută altă licență este schimbat de Nyshporka, care o spune
 o singură dată.
 Contribuțiile deja date rămân sub licența lor, inclusiv CC0-1.0.
+
+Un cont fără adresă de e-mail confirmată predă dosare numai sub `CC0-1.0`: licența unui
+astfel de cont o numește fondul, iar profilul se schimbă singur. Înainte de predare, fondul
+trebuie să aibă răspunsul dumneavoastră propriu „Sunt de acord” la
+[condițiile Supriaha](https://nyshporka.online/ro/supriaha/umovy). Dacă lipsește, Nyshporka
+nu împachetează și nu încarcă nimic și numește pagina condițiilor: deschideți-o, intrați cu
+același cont, citiți condițiile și apăsați „Sunt de acord”, apoi repetați comanda. Același
+buton acceptă și condițiile Zasiky. Un agent nu acceptă condițiile în locul dumneavoastră.

@@ -63,7 +63,7 @@ podane i o nic nie pyta (dla skryptów i instalatora).
 |---|---|---|
 | pseudonim w katalogu | `--as` | bez imienia |
 | kontakt (publiczny) | `--contact`, usunąć — `--contact -` | brak |
-| licencja tekstu | jedna, bez wyboru | `CC-BY-NC-SA-4.0` |
+| licencja tekstu | bez wyboru | `CC-BY-NC-SA-4.0`; konto bez potwierdzonego adresu e-mail — `CC0-1.0` |
 | kiedy przekazywać | `--consent nikoly \| pytaty \| zavzhdy` | `pytaty` — prowadzić listę i przypominać |
 | pytać pulę przed odczytem | `--lookup / --no-lookup` | **nie** |
 | geometria wierszy | `--geometry / --no-geometry` | tak |
@@ -654,3 +654,12 @@ skanów (`--source-terms`), jeśli istnieją. Licencja tekstu nowych wkładów j
 `CC-BY-NC-SA-4.0`; innej pula nie przyjmuje, a `--license` z inną nazwą kończy się odmową.
 Profil, w którym stała inna licencja, Nyshporka przestawia sama i mówi o tym raz.
 Wkłady już przekazane pozostają na swojej licencji, w tym CC0-1.0.
+
+Konto bez potwierdzonego adresu e-mail przekazuje jednostki tylko na licencji `CC0-1.0`:
+licencję takiego konta wskazuje pula, a profil przestawia się sam. Przed przekazaniem pula
+musi mieć Państwa własną odpowiedź „Zgadzam się” na
+[warunki Supriahy](https://nyshporka.online/pl/supriaha/umovy). Jeśli jej nie ma, Nyshporka
+niczego nie pakuje ani nie wysyła i podaje stronę warunków: proszę ją otworzyć, zalogować
+się tym samym kontem, przeczytać warunki i nacisnąć „Zgadzam się”, a potem powtórzyć
+polecenie. Ten sam przycisk przyjmuje także warunki Zasiky. Agent nie przyjmuje warunków
+za Państwa.
