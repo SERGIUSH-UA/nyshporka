@@ -1129,6 +1129,7 @@ def _sum_fold(parts: list[Any]) -> dict[str, Any]:
 def _merge_finds(q: str, sc: dict[str, Any], one: list[tuple[str, dict[str, Any]]],
                  *, limit: int) -> dict[str, Any]:
     """Звести відповіді по справах в одну — з переліком справ у журналі."""
+    from nyshporka.search import couples as COUPLES
     from nyshporka.search import rank as RANK
 
     def top(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1147,6 +1148,7 @@ def _merge_finds(q: str, sc: dict[str, Any], one: list[tuple[str, dict[str, Any]
     hits: list[dict[str, Any]] = []
     anchors: list[dict[str, Any]] = []
     records: list[dict[str, Any]] = []
+    couples: list[dict[str, Any]] = []
     cases: list[dict[str, Any]] = []
     for k, r in one:
         led = r["ledger"]
@@ -1157,6 +1159,10 @@ def _merge_finds(q: str, sc: dict[str, Any], one: list[tuple[str, dict[str, Any]
         anc = r.get("anchor") or {}
         for h in anc.get("hits") or []:
             anchors.append({**h, "case_key": r.get("case_key") or k})
+        cpl = r.get("couple") or {}
+        for h in cpl.get("hits") or []:
+            couples.append({**h, "case_key": r.get("case_key") or k,
+                            "shifra": shifra or h.get("shifra") or ""})
         rec = r.get("record") or {}
         for h in rec.get("hits") or []:
             records.append({**h, "case_key": r.get("case_key") or k,
@@ -1165,7 +1171,7 @@ def _merge_finds(q: str, sc: dict[str, Any], one: list[tuple[str, dict[str, Any]
         cases.append({
             "key": r.get("case_key") or "", "scope": k, "shifra": shifra,
             "total": int(r.get("total") or 0), "anchor": int(anc.get("total") or 0),
-            "record": int(rec.get("total") or 0),
+            "couple": int(cpl.get("total") or 0), "record": int(rec.get("total") or 0),
             "pages": led.get("pages_scoped"), "frames": led.get("frames"),
             "decoded": led.get("decoded"), "runs": led.get("runs"),
             "shared": bool(led.get("shared")),
@@ -1181,7 +1187,7 @@ def _merge_finds(q: str, sc: dict[str, Any], one: list[tuple[str, dict[str, Any]
         ran = [c for c in got if c.get("ran")]
         out: dict[str, Any] = {"id": cid, "label": label, "ran": bool(ran),
                                "of_cases": len(one), "ran_cases": len(ran)}
-        if cid in ("surname", "anchor", "record", "notebook"):
+        if cid in ("surname", "anchor", "couple", "record", "notebook"):
             out["hits"] = sum(int(c.get("hits") or 0) for c in got)
         if cid == "record":
             merged: dict[str, list[str]] = {}
@@ -1219,6 +1225,7 @@ def _merge_finds(q: str, sc: dict[str, Any], one: list[tuple[str, dict[str, Any]
         "short_stems": sorted({v for x in leds for v in x.get("short_stems") or []}),
         "pages_scoped": total_of("pages_scoped"),
         "channels": [chan("surname", "прізвище"), chan("anchor", "якорі"),
+                     chan("couple", "подружжя канону в одному записі"),
                      chan("record", "запис"),
                      chan("latin", "латинський голос"),
                      chan("selfcheck", "самоперевірка на аркушах, виписаних оком"),
@@ -1237,6 +1244,9 @@ def _merge_finds(q: str, sc: dict[str, Any], one: list[tuple[str, dict[str, Any]
             "stems_dropped": sorted({s for _, r in one for s in r.get("stems_dropped") or []}),
             "anchor": {"on": any(c["anchor"] for c in cases), "hits": top(anchors),
                        "total": sum(c["anchor"] for c in cases)},
+            "couple": {"on": any(r.get("couple", {}).get("on") for _, r in one),
+                       "hits": sorted(couples, key=COUPLES.sort_key)[:limit],
+                       "total": sum(c["couple"] for c in cases)},
             "record": {"on": any(r.get("record", {}).get("on") for _, r in one),
                        "hits": top(records), "total": sum(c["record"] for c in cases)},
             "family": next((r.get("family") for _, r in one if r.get("family")), None),
@@ -1319,6 +1329,7 @@ def _find_one(q: str, scope: str = "", *, thresh: int = 78, limit: int = 40,
     if res.get("error") and not res.get("hits"):
         return {"error": str(res["error"])}
     anchor: dict[str, Any] = res.get("anchor") or {"on": False}
+    couple: dict[str, Any] = res.get("couple") or {"on": False}
     record: dict[str, Any] = res.get("record") or {"on": False}
     # 🔴 Побитий файл профілів інакше читався б як «запит не про рід»: пошук ішов
     # одним набраним словом, а журнал казав, що так і треба.
@@ -1380,6 +1391,13 @@ def _find_one(q: str, scope: str = "", *, thresh: int = 78, limit: int = 40,
                        and not (anchor.get("given") and anchor.get("patronymic"))
                        else "у профілі й каноні немає пари ім'я + по батькові у вікні "
                        f"{anchor.get('years') or 'справи'}" if anchor.get("on") else ""))},
+        {"id": "couple", "label": "подружжя: чоловік і дружина з канону в одному записі",
+         "ran": bool(couple.get("couples")), "hits": int(couple.get("total") or 0),
+         "couples": int(couple.get("couples") or 0),
+         "why": ("лише в межах однієї справи: подружжя звужуються її роками" if not in_case
+                 else not_family if not about_profile
+                 else "у каноні немає подружжя, де в обох є ім'я й по батькові, "
+                      "у вікні років справи" if not couple.get("couples") else "")},
         {"id": "record",
          "label": "запис: ознаки родини в межах одного запису, через усі колонки",
          "ran": bool(record.get("on")) and bool(record.get("terms")),
@@ -1474,7 +1492,8 @@ def _find_one(q: str, scope: str = "", *, thresh: int = 78, limit: int = 40,
             # Скільки склейок злито з рядком початку слова (див. `fold_glue_hits`).
             "glue_fold": res.get("glue_fold"),
             "stems": res.get("stems"), "stems_dropped": res.get("stems_dropped") or [],
-            "anchor": anchor, "record": record, "family": res.get("family"),
+            "anchor": anchor, "couple": couple, "record": record,
+            "family": res.get("family"),
             "notebook": notebook, "selfcheck": selfcheck, "ledger": ledger}
 
 
