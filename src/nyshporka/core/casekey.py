@@ -34,6 +34,7 @@ __all__ = [
     "LETTERS",
     "LETTER_TO_LAT",
     "OPYS_LABEL",
+    "OPYS_NUMBER",
     "OPYS_TOKEN",
     "SPR_LABEL",
     "SPR_TOKEN",
@@ -77,7 +78,9 @@ FOND_TOKEN = r"(?:[А-ЯЄІЇҐA-Z]{1,2}-)?\d+"      # 315 · Р-6129 · R-6129
 #: Опис - до трьох літер суфікса (`5доп`, `3дод`, `1д`): за ним завжди стоїть
 #: роздільник, тож широкий суфікс слова не хапає. `_` — опис невідомий: шифру
 #: «AGAD 0-_-1413» пише сама `nysh case`, і розбір мусить її читати.
-OPYS_TOKEN = rf"(?:\d+[{LETTERS}]{{0,3}}|{UNKNOWN})"   # 1 · 24 · 4б · 5доп · _
+#: Серія 30.4 у Радомі — окремий опис. Крапка й нулі після неї належать номеру.
+OPYS_NUMBER = r"\d+(?:\.\d+)?"
+OPYS_TOKEN = rf"(?:\d+[{LETTERS}]{{1,3}}|{OPYS_NUMBER}|{UNKNOWN})"
 #: Справа - ОДНА літера, і лише коли за нею не йде ще літера: у прозі шифра
 #: нічим не замикається («227-1-261Справа про…»), і літера-початок слова дала б
 #: фантомну справу `261С`. Злите слово літерою не стає: справа — `261`.
@@ -169,7 +172,10 @@ def norm_part(s: object) -> str | None:
     """
     if s is None or s == "":
         return None
-    out = str(s).strip().lower().lstrip("0") or "0"
+    raw = str(s).strip().lower()
+    out = raw.lstrip("0") or "0"
+    if raw.startswith("0") and out.startswith(".") and out[1:].isdigit():
+        return "0" + out
     # Зв'язка: «38св48», «8 св. 38», «8а, св. 038» → `38sv48`, `8sv38`, `8asv38`.
     z = _ZV_RE.match(out)
     if z:
