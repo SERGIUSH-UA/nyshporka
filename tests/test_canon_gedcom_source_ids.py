@@ -220,11 +220,11 @@ def test_backfill_adds_only_aliases_and_keeps_manual_edits(gspace: Path) -> None
     path.write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
     before = _cards(gspace)
 
-    dry = backfill(gspace, ged, dry_run=True)
+    dry = backfill(W.workspace(), ged, dry_run=True)
     assert (dry.updated, dry.skipped, dry.written) == (3, [], False)
     assert _cards(gspace) == before, "--dry-run нічого не пише"
 
-    rep = backfill(gspace, ged)
+    rep = backfill(W.workspace(), ged)
     assert rep.written and rep.updated == 3 and not rep.unverified_file
     assert _card(gspace, "persons", 1) == [
         "GED:MH:I1", "PamyatNaroda:7", "MH:I1", "UID:3F2504E0-4F89-11D3-9A0C-0305E82C3301",
@@ -238,7 +238,7 @@ def test_backfill_adds_only_aliases_and_keeps_manual_edits(gspace: Path) -> None
     assert b"\n" not in after[path.name].replace(b"\r\n", b""), "кінці рядків картки ті самі"
     assert "# мій" in after[path.name].decode("utf-8")
 
-    again = backfill(gspace, ged)
+    again = backfill(W.workspace(), ged)
     assert (again.updated, again.already) == (0, 3)
     assert _cards(gspace) == after, "повтор нічого не міняє"
 
@@ -252,7 +252,7 @@ def test_backfill_leaves_cards_that_do_not_match(gspace: Path) -> None:
     assert "'1800'" in text
     path.write_text(text.replace("'1800'", "'1812'"), encoding="utf-8")
     before = path.read_bytes()
-    rep = backfill(gspace, ged)
+    rep = backfill(W.workspace(), ged)
     assert {s.id for s in rep.skipped} == {person_id(1), family_id(1)}
     assert "1800" in rep.skipped[0].why and "1812" in rep.skipped[0].why
     assert person_id(1) in rep.skipped[1].why, "родина — лише зі звіреним подружжям"
@@ -271,7 +271,7 @@ def test_backfill_refuses_a_newer_export(gspace: Path) -> None:
     newer.write_text(GED.replace("0 TRLR", "0 @I3@ INDI\n1 NAME Петро /Коваль/\n0 TRLR"),
                      encoding="utf-8")
     with pytest.raises(G.GedcomError, match="не той файл"):
-        backfill(gspace, newer)
+        backfill(W.workspace(), newer)
     assert _cards(gspace) == before
 
 

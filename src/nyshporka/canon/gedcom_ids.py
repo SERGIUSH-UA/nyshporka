@@ -26,6 +26,7 @@ import yaml
 from pydantic import ValidationError
 
 from nyshporka.canon import gedcom as G
+from nyshporka.core.workspace import Workspace
 from nyshporka.ids import family_id, person_id
 from nyshporka.models import Family, Person
 from nyshporka.models.citation import Citation
@@ -64,7 +65,7 @@ class BackfillReport:
                 "unverified_file": self.unverified_file, "written": self.written}
 
 
-def backfill(root: Path, ged_path: Path, opts: G.Options | None = None, *,
+def backfill(ws: Workspace, ged_path: Path, opts: G.Options | None = None, *,
              dry_run: bool = False) -> BackfillReport:
     """Дописати `aliases` карткам, засіяним із `ged_path`. Нічого іншого не міняє."""
     try:
@@ -74,11 +75,10 @@ def backfill(root: Path, ged_path: Path, opts: G.Options | None = None, *,
 
     opts = replace(opts or G.Options(), save_source_id=True, import_media=False,
                    import_sources=False)
-    canonical = root / "data" / "canonical"
     if not ged_path.is_file():
         raise G.GedcomError(f"файлу немає: {ged_path}")
     raw = ged_path.read_bytes()
-    rep = BackfillReport(unverified_file=not _same_as_seeded(root, raw, opts.source_id))
+    rep = BackfillReport(unverified_file=not _same_as_seeded(ws, raw, opts.source_id))
 
     data, _fixes = G.fix_orphan_continuations(raw)
     try:
@@ -130,7 +130,7 @@ def backfill(root: Path, ged_path: Path, opts: G.Options | None = None, *,
 
     def take(kind: str, model: type[Any], cid: str, ids: list[tuple[str, str]],
              differs: Callable[[Any], str]) -> None:
-        path = canonical / kind / f"{cid}.md"
+        path = ws.canonical / kind / f"{cid}.md"
         if not path.is_file():
             rep.skipped.append(Skipped(cid, "картки немає"))
             return
@@ -175,9 +175,9 @@ def backfill(root: Path, ged_path: Path, opts: G.Options | None = None, *,
     return rep
 
 
-def _same_as_seeded(root: Path, raw: bytes, source_id: str) -> bool:
+def _same_as_seeded(ws: Workspace, raw: bytes, source_id: str) -> bool:
     """Чи файл — той, з якого засіяно. Копії в просторі немає — `False`; інший файл — відмова."""
-    card = root / "data" / "canonical" / "sources" / f"{source_id}.md"
+    card = ws.canonical / "sources" / f"{source_id}.md"
     if not card.is_file():
         raise G.GedcomError(
             f"картки джерела {source_id} немає — канон засіяно не імпортом GEDCOM або з "
@@ -186,7 +186,7 @@ def _same_as_seeded(root: Path, raw: bytes, source_id: str) -> bool:
         rel = read_source(card).raw_path
     except (ValidationError, yaml.YAMLError, ValueError) as exc:
         raise G.GedcomError(f"картку джерела {source_id} не прочитано: {exc}") from exc
-    kept = root / rel if rel else None
+    kept = ws.proot / rel if rel else None
     if kept is None or not kept.is_file():
         return False
     if hashlib.sha256(kept.read_bytes()).digest() != hashlib.sha256(raw).digest():

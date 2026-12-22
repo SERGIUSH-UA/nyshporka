@@ -464,12 +464,13 @@ def canon_import(a: ImportArgs) -> Envelope:
 def _backfill_ids(a: ImportArgs) -> Envelope:
     from nyshporka.canon import gedcom as G
     from nyshporka.canon.gedcom_ids import backfill
+    from nyshporka.core.workspace import workspace
 
     if not a.save_source_id:
         return fail("--no-source-id і --backfill-source-id разом не мають змісту")
     opts = G.Options(source_id=a.source_id, alias_prefix=a.alias_prefix or None)
     try:
-        rep = backfill(_root(), Path(a.file).expanduser(), opts, dry_run=a.dry_run)
+        rep = backfill(workspace(), Path(a.file).expanduser(), opts, dry_run=a.dry_run)
     except G.GedcomError as exc:
         return fail(str(exc))
     env = ok(rep.as_dict())
