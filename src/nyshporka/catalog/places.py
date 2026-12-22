@@ -45,6 +45,12 @@ REGIONY = {
     "pl-30": ("Великопольське", "wielkopolskie"),
     "pl-32": ("Західнопоморське", "zachodniopomorskie"),
 }
+#: Підкарпаття до першого релізу `places-*` і до заміни файла в ньому 21.12.2026: у
+#: релізах цих файлів уже немає, але це не своя збірка, і `catalog update` їх оновлює.
+KOLYSHNI = frozenset({
+    "60f683243e51393e260cae42f472298334524813db164c5f1f87df784f0180e0",
+    "d20f0f64207ee9450b4057335e0dbd01d4cf637ebdab24e883a20f3fed42ad22",
+})
 
 
 @dataclass(frozen=True)
@@ -96,7 +102,8 @@ def available(*, get_json: Any = None) -> tuple[list[Pak], str]:
         if key in tut:
             sha = _sha(tut[key])
             state = ("current" if sha == zrizy[0].sha256
-                     else "old" if any(sha == z.sha256 for z in zrizy) else "own")
+                     else "old" if sha in KOLYSHNI or any(sha == z.sha256 for z in zrizy)
+                     else "own")
         out.append(Pak(key, zrizy[0], state))
     return out, ""
 

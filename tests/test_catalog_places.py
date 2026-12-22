@@ -138,6 +138,17 @@ def test_svoiu_zbirku_ne_zaminiuie(faily: dict[str, bytes], catalog: Path,
     assert svoia.read_bytes() == faily["06-novyi"]
 
 
+def test_fail_z_reliziv_do_places_onovliuietsia(faily: dict[str, bytes], catalog: Path,
+                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """Підкарпаття з v0.59.0 — не своя збірка, хоч у релізах `places-*` його немає."""
+    _merezha(monkeypatch, ("places-2026-12-20", {"pl-18": faily["18"]}))
+    catalog.mkdir()
+    (catalog / "places-pl-18.sqlite").write_bytes(faily["06-staryi"])
+    monkeypatch.setattr(places, "KOLYSHNI",
+                        frozenset({hashlib.sha256(faily["06-staryi"]).hexdigest()}))
+    assert places.available()[0][0].state == "old"
+
+
 def test_bez_postavlenykh_merezhi_ne_pytaie(catalog: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from nyshporka.catalog.cli import _update_places
 
