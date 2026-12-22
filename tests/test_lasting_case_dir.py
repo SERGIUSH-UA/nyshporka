@@ -90,3 +90,11 @@ def test_frames_in_the_pages_subdir_of_the_case(layout: dict[str, Path]) -> None
         f.rename(pages / f.name)
     got = S.lasting_case_dir(layout["stage"], "CDIAK/2/84", ["0001.jpg", "0002.jpg"])
     assert got == str(pages).replace("\\", "/")
+
+
+def test_the_case_dir_with_uncompressed_names_is_recognised(layout: dict[str, Path]) -> None:
+    """У справі `0001.jpeg`, а в стейджингу стиснений `0001.jpg` — тека та сама
+    (відгук порталу №52)."""
+    (layout["case"] / "0001.jpg").rename(layout["case"] / "0001.jpeg")
+    got = S.lasting_case_dir(layout["stage"], "CDIAK/2/84", ["0001.jpg", "0002.jpg"])
+    assert got == str(layout["case"]).replace("\\", "/")

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -1490,3 +1491,104 @@ def test_engine_frame_turns_a_sideways_frame_like_the_cloud_copy(space: Path, ta
     assert g.getpixel((10, 10)) < 80, "темний кут мав лишитись лівим верхом аркуша"
     assert g.getpixel((5990, 8990)) > 200
     assert got["k"] == 2.0
+
+
+# ── кадр з іншим розширенням (відгук порталу №52) ────────────────────────────
+
+
+def _phone_frames(space: Path, *, ext: str = ".jpeg", size: tuple[int, int] = (1800, 1400),
+                  case_dir: str | None = None) -> Path:
+    """Справа з фото: у меті прогону `0004.jpg` (стиснута копія для хмари), а в
+    теці той самий кадр під іншим розширенням і в іншому розмірі."""
+    from PIL import Image
+
+    from nyshporka import htr_store as S
+
+    folder = space / "data" / "raw" / "dahmo_315" / "spr-8433"
+    (folder / "0004.jpg").unlink()
+    frame = folder / f"0004{ext}"
+    Image.new("RGB", size, "white").save(frame, format="PNG" if ext == ".png" else "JPEG")
+    if case_dir is not None:
+        mp = space / "reports" / "htr" / "проба" / "_htr_meta.json"
+        meta = json.loads(mp.read_text(encoding="utf-8"))
+        meta["case_dir"] = case_dir
+        mp.write_text(json.dumps(meta), encoding="utf-8")
+    S._CACHE.clear()
+    S._RUNS_CACHE = None
+    return frame
+
+
+def _recorded(space: Path) -> tuple[int, int]:
+    """Розмір, у якому кадр бачив рушій у фікстурі."""
+    from nyshporka import htr_store as S
+
+    size = S._recorded_size("проба", "0004.jpg")
+    assert size, "фікстура без розміру в геометрії — тест нічого не звіряв би"
+    return int(size[0]), int(size[1])
+
+
+@pytest.mark.parametrize("ext", [".jpeg", ".JPG", ".png"])
+@pytest.mark.parametrize("case_dir", [None, "/tmp/htrcase/pages_dl_02"])
+def test_a_frame_with_another_extension_is_found_and_cropped(
+        case_space: Path, ext: str, case_dir: str | None) -> None:
+    """Стискання перед хмарою перейменовує `IMG.jpeg` на `IMG.jpg`: кропу не було
+    на жодній сторінці, хоча кадри лежать у теці справи."""
+    from nyshporka import htr_store as S
+    from nyshporka import ops as O
+
+    w, h = _recorded(case_space)
+    frame = _phone_frames(case_space, ext=ext, size=(w * 2, h * 2), case_dir=case_dir)
+    got = S.resolve_scan_how("проба", "0004.jpg")
+    assert got is not None
+    assert os.path.samefile(got[0], frame)
+    assert got[2] == ("meta" if case_dir is None else "registry")
+    env = O.call("text.crop", {"case": "проба", "page": "4", "line": 3,
+                               "out": str(case_space / "c.png")})
+    assert env.ok, env
+
+
+def test_a_sideways_frame_is_still_the_same_sheet(case_space: Path) -> None:
+    w, h = _recorded(case_space)
+    _phone_frames(case_space, size=(h, w))
+    from nyshporka import htr_store as S
+
+    assert S.resolve_scan("проба", "0004.jpg") is not None
+
+
+def test_a_frame_of_other_proportions_is_refused_with_the_reason(case_space: Path) -> None:
+    """Однакова основа імені ще не доводить аркуша: чужий кадр гірший за жоден."""
+    from nyshporka import htr_store as S
+    from nyshporka.search import textops as T
+
+    w, h = _recorded(case_space)
+    _phone_frames(case_space, size=(w * 3, h))
+    assert S.resolve_scan("проба", "0004.jpg") is None
+    with pytest.raises(T.FrameError, match="пропорції"):
+        T.engine_frame("проба", "0004.jpg")
+
+
+def test_two_frames_with_one_stem_are_not_guessed(case_space: Path) -> None:
+    from nyshporka import htr_store as S
+    from nyshporka.htr import view as V
+
+    size = _recorded(case_space)
+    _phone_frames(case_space, ext=".jpeg", size=size)
+    from PIL import Image
+
+    Image.new("RGB", size, "white").save(
+        case_space / "data" / "raw" / "dahmo_315" / "spr-8433" / "0004.png")
+    assert S.resolve_scan("проба", "0004.jpg") is None
+    with pytest.raises(V.ViewError, match="кілька кадрів"):
+        V._page_image("проба", "0004.jpg")
+
+
+def test_the_exact_name_wins_over_a_twin(case_space: Path) -> None:
+    """Поруч із прочитаним `0004.jpg` лежить `0004.png` — кадр той, що в меті."""
+    from PIL import Image
+
+    from nyshporka import htr_store as S
+
+    folder = case_space / "data" / "raw" / "dahmo_315" / "spr-8433"
+    Image.new("RGB", (50, 50), "white").save(folder / "0004.png")
+    got = S.resolve_scan("проба", "0004.jpg")
+    assert got is not None and got[0].name == "0004.jpg"
