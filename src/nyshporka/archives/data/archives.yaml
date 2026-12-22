@@ -724,6 +724,10 @@ repositories:
         url: https://csamm.archives.gov.ua
       archium:
         url: https://ksi-csamm.archives.gov.ua
+        # 🔴 22.12.2026 сайт пускає лише браузер: на кожну адресу — перевірка Cloudflare
+        # «ви людина» (403), і `curl_cffi` її не проходить, тож `shield: tls` тут не
+        # допоможе. Джерело лишається: архів може перевірку зняти, а відмова каже,
+        # що робити (`sources.http.explain`).
         # Перевірено 03.11.2026: справа file:156122 — 11 кадрів. `/api/v1/fond-groups/` віддає 500,
         # тож груп фондів не показуємо, як у ЦДІАК.
         fond_groups: false

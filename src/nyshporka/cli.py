@@ -511,7 +511,10 @@ def find(q: str = typer.Argument(..., help="село, прізвище, слов
 def browse(source: str = typer.Argument(..., help="id джерела (`nysh sources`)"),
            ref: str = typer.Argument("", help="вузол; порожньо = верхній рівень")) -> None:
     """Що лежить у фонді, описі, теці дзеркала."""
+    from rich.markup import escape
+
     from nyshporka.sources.base import SourceError, need
+    from nyshporka.sources.http import HttpError, explain
 
     _need("material")
     src = _pick(source)
@@ -520,6 +523,9 @@ def browse(source: str = typer.Argument(..., help="id джерела (`nysh sour
         nodes = src.browse(ref or None)
     except SourceError as exc:
         console.print(f"[err]{exc}[/err]")
+        raise typer.Exit(code=1) from None
+    except HttpError as exc:
+        console.print(f"[err]{escape(explain(exc))}[/err]")
         raise typer.Exit(code=1) from None
     for n in nodes:
         frames = f"{n.frames:>7} кадрів" if n.frames else " " * 14
@@ -741,7 +747,10 @@ def crawl(source: str = typer.Argument("archium", help="id джерела"),
     Для ARCHIUM без цього кроку пошук неможливий у принципі — і саме тому він
     відмовляється відповідати нулем.
     """
+    from rich.markup import escape
+
     from nyshporka.sources.base import SourceError
+    from nyshporka.sources.http import HttpError, explain
 
     _need("material")
     src = _pick(source)
@@ -773,8 +782,12 @@ def crawl(source: str = typer.Argument("archium", help="id джерела"),
         console.print(f"  [muted]{done}/{total} {unit or 'фонд'} · {note}[/muted]",
                       end="\r")
 
-    stats = src.crawl(tuple(g.strip() for g in groups.split(",") if g.strip()) or None,
-                      on_progress=progress, resume=not fresh)
+    try:
+        stats = src.crawl(tuple(g.strip() for g in groups.split(",") if g.strip()) or None,
+                          on_progress=progress, resume=not fresh)
+    except HttpError as exc:
+        console.print(f"\n[err]{escape(explain(exc))}[/err]")
+        raise typer.Exit(code=1) from None
     if stats.get("summary"):
         # Джерело, чий каталог не складається з фондів і описів, звітує своїми словами.
         console.print(f"\n✓ {stats['summary']}")

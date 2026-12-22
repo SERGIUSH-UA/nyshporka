@@ -1514,6 +1514,7 @@ def catalog_crawl(a: CrawlArgs) -> Envelope:
     """
     from nyshporka.core import progress as P
     from nyshporka.sources.base import SourceError
+    from nyshporka.sources.http import HttpError, explain
 
     src = _registry().get(a.source)
     if src is None:
@@ -1540,6 +1541,8 @@ def catalog_crawl(a: CrawlArgs) -> Envelope:
         return env
     except SourceError as exc:
         return fail(str(exc))
+    except HttpError as exc:
+        return fail(explain(exc))
     env = ok({"source": src.id, **stats})
     if stats.get("short"):
         # Неповний опис — частина відповіді: без цього рядка каталог виглядав
@@ -1775,6 +1778,7 @@ class BrowseArgs(BaseModel):
     when="погортати фонд, опис, теку дзеркала архіву")
 def catalog_browse(a: BrowseArgs) -> Envelope:
     from nyshporka.sources.base import SourceError, need
+    from nyshporka.sources.http import HttpError, explain
 
     try:
         src = _source(a.source)
@@ -1782,6 +1786,8 @@ def catalog_browse(a: BrowseArgs) -> Envelope:
         nodes = src.browse(a.ref or None)
     except SourceError as exc:
         return fail(str(exc))
+    except HttpError as exc:
+        return fail(explain(exc))
     return ok({"source": a.source, "ref": a.ref,
                "nodes": [{"ref": n.ref, "label": n.label, "kind": n.kind,
                           "frames": n.frames, "size": n.size} for n in nodes]})
@@ -1799,6 +1805,7 @@ class ManifestArgs(BaseModel):
     when="що саме принесе завантаження — до того, як воно почалось")
 def catalog_manifest(a: ManifestArgs) -> Envelope:
     from nyshporka.sources.base import SourceError, need
+    from nyshporka.sources.http import HttpError, explain
 
     try:
         src = _source(a.source)
@@ -1806,6 +1813,8 @@ def catalog_manifest(a: ManifestArgs) -> Envelope:
         m = src.manifest(a.ref)
     except SourceError as exc:
         return fail(str(exc))
+    except HttpError as exc:
+        return fail(explain(exc))
     env = ok({"source": m.source, "ref": m.ref, "title": m.title,
               "frames": m.frames, "bytes_estimate": m.bytes_estimate,
               "sheets": [{"from": s.frm, "to": s.to, "label": s.label}
