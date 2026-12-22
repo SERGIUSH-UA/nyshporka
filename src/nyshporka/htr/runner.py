@@ -606,7 +606,8 @@ DEVICE_ENV = "NYSH_HTR_DEVICE"
 #: розворот 24 Мпікс, кадр 369×897; на двох піднято контраст): сегментація 24/24,
 #: рамки 24/24, тексти 3921/3921 рядків — Писар v31, Скриба-PP v3 і Дяк v16
 #: голосом. Не перевірено: перепуск зі стелею (щільних таблиць у вибірці не було).
-SEG_DEVICE_PROVEN_ON: dict[str, tuple[str, ...]] = {"mps": ("2.14",)}
+#: ROCm — до звірки `--device cpu --device-b rocm` на AMD жодної доведеної версії.
+SEG_DEVICE_PROVEN_ON: dict[str, tuple[str, ...]] = {"mps": ("2.14",), "rocm": ()}
 
 #: Доведені пристрої для torch ЦЬОГО процесу. Виставляє `main` одразу після
 #: імпорту torch (`proven_devices`); до того — порожньо, тобто нічого не доведено.
@@ -621,37 +622,59 @@ def proven_devices(torch_version: str,
     return frozenset(d for d, versions in rows.items() if mm and mm in versions)
 
 #: Що приймає `--device`.
-_DEVICE_RE = re.compile(r"^(auto|cpu|mps|cuda(:\d+)?)$")
+_DEVICE_RE = re.compile(r"^(auto|cpu|mps|rocm|cuda(:\d+)?)$")
 
 
 def resolve_device(requested: str, *, cuda_ok: bool, mps_ok: bool,
+                   cuda_backend: str = "cuda",
                    proven: frozenset[str] | None = None) -> tuple[str, str]:
     """Запитаний пристрій → `(пристрій, пояснення для лога або '')`.
 
-    `auto` бере карту NVIDIA, коли вона є, далі MPS — лише доведений
-    (`SEG_DEVICE_PROVEN`), інакше процесор. Явно названий пристрій, якого на
-    машині немає, падає на процесор із поясненням: так було для `cuda:0` і
-    доти, а прогін, що відмовився стартувати, гірший за повільний.
-
-    🔴 MPS тут не обирається «бо доступний». Доступність — властивість заліза, а
-    право на нього — властивість сегментації: інші полігони рядків дали б інший
-    текст без сліду в лозі.
+    NVIDIA й AMD мають спільний API torch.cuda, але різні ядра. До імені
+    пристрою torch переходимо лише після вибору за доведеною тотожністю.
+    Явно названий недоступний пристрій падає на процесор із поясненням.
     """
     proven = SEG_DEVICE_PROVEN if proven is None else proven
     req = (requested or "auto").strip().lower()
     if not _DEVICE_RE.match(req):
-        raise ValueError(f"невідомий пристрій {requested!r}: auto · cpu · mps · cuda[:N]")
+        raise ValueError(f"невідомий пристрій {requested!r}: auto · cpu · mps · cuda[:N] · rocm")
     if req == "auto":
-        if cuda_ok:
+        if cuda_ok and (cuda_backend == "cuda" or cuda_backend in proven):
             return "cuda:0", ""
         if mps_ok and "mps" in proven:
             return "mps", ""
         return "cpu", ""
-    if req.startswith("cuda") and not cuda_ok:
+    if req.startswith("cuda") and (not cuda_ok or cuda_backend != "cuda"):
         return "cpu", "CUDA недоступна — падаю на cpu (~20 с – 1 хв/стор)"
     if req == "mps" and not mps_ok:
         return "cpu", "MPS недоступний (не Apple Silicon або torch без MPS) — падаю на cpu"
+    if req == "rocm":
+        if not cuda_ok or cuda_backend != "rocm":
+            return "cpu", "ROCm недоступний — падаю на cpu"
+        why = "" if req in proven else "експериментальний ROCm (AMD): тотожність ще не доведено"
+        return "cuda:0", why
     return req, ""
+
+
+def hip_version(torch: Any) -> str:
+    """Версія HIP із самого torch, а не назва API torch.cuda."""
+    return str(getattr(getattr(torch, "version", None), "hip", None) or "")
+
+
+def rocm_available(torch: Any) -> bool:
+    """Карта мусить виконати ядро, а не лише з'явитися у списку."""
+    try:
+        return bool(hip_version(torch) and torch.cuda.is_available()
+                    and float((torch.ones(4, device="cuda:0") * 2).sum()) == 8.0)
+    except Exception:
+        return False
+
+
+def device_backend(device: str) -> str:
+    """Назва для таблиці доведеності, ключа кешу й походження сегментації."""
+    if device.startswith("cuda") and hip_version(sys.modules.get("torch")):
+        return "rocm"
+    return device.split(":")[0]
 
 
 def mps_available(torch: Any) -> bool:
@@ -1011,7 +1034,8 @@ def machine_label(device: str) -> str:
         try:
             import torch
 
-            return torch.cuda.get_device_name(torch.device(device))
+            name = torch.cuda.get_device_name(torch.device(device))
+            return f"{name} (ROCm {hip_version(torch)})" if device_backend(device) == "rocm" else name
         except Exception:
             return device
     if device == "mps":
@@ -1069,7 +1093,8 @@ def install_gpu_lock(lock_path: Path, device: str, keep_cache: bool = False) -> 
 
 
 # ── OCR ──────────────────────────────────────────────────────────────────────
-def load_recognizer(model: str, engine: str, device: str, half: bool = False):
+def load_recognizer(model: str, engine: str, device: str, half: bool = False,
+                    *, pp_vram_mb: int | None = None):
     """Розпізнавач для рушія. Для parseq — та сама завантажувалка, що в
     `pysar_lines_infer.load_pysar` (гіперпараметри беруться з чекпойнта, інакше
     `load_state_dict` тихо лишає половину ваг випадковими), імпортована, а не
@@ -1081,7 +1106,7 @@ def load_recognizer(model: str, engine: str, device: str, half: bool = False):
         from kraken.lib import models as kmodels
         return kmodels.load_any(model, device=device)
     if engine == "ppocr":
-        return load_pp(model, device)
+        return load_pp(model, device, vram_mb=pp_vram_mb)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from pysar_lines_infer import load_pysar
     net, hw = load_pysar(Path(model), device)
@@ -1105,6 +1130,8 @@ def pysar_fp16_wanted(mode: str, device: str) -> tuple[bool, str]:
         return False, "вимкнено" if mode == "off" else "не cuda"
     if mode == "on":
         return True, "примусово"
+    if device_backend(device) == "rocm":
+        return False, "ROCm: fp16 auto ще не доведено"
     import torch
     idx = int(device.split(":")[1]) if ":" in device else 0
     name = torch.cuda.get_device_name(idx)
@@ -1177,6 +1204,9 @@ PP_MB_PER_KPX = 0.055 * 1000
 #: 7561 → 6535 МБ, розпізнавання 3.94 → 4.08 с/стор, стіна 4 шардів та сама.
 #: На 4-ГБ домашній карті 768 ≈ колишні 20% (820 МБ). Ручка — `--pp-vram-mb`.
 PP_VRAM_MB = 768
+#: На RX 7900 XT ліміт 768 МіБ змінював склад пачок Дяка (PR #54).
+#: Більший бюджет зменшує дроблення, але не гарантує збігу з CPU.
+PP_ROCM_VRAM_MB = 4096
 #: 🔴 Чому бюджет пам'яті, а не лише число рядків. Пачка з 16 найширших рядків
 #: коштує +1.57 ГБ, і на 4 ГБ поруч із Писарем `reserved` росло до 5.5 ГБ:
 #: Windows пускає CUDA у спільну системну пам'ять, і прохід мережі сповзав у
@@ -1222,7 +1252,14 @@ def _pp_half(rec, why: str = "") -> None:  # type: ignore[no-untyped-def]
 
 
 
-def load_pp(model: str, device: str) -> tuple:
+def _pp_budget_px(device: str, total_mb: float, requested_mb: int | None) -> float:
+    if requested_mb is None:
+        requested_mb = PP_ROCM_VRAM_MB if device_backend(device) == "rocm" else PP_VRAM_MB
+    mb = max(256.0, min(float(requested_mb), 0.5 * total_mb))
+    return mb / PP_MB_PER_KPX * 1000
+
+
+def load_pp(model: str, device: str, *, vram_mb: int | None = None) -> tuple:
     """PP-OCRv6 (`.safetensors`, kraken ≥ 7.1) → `(модель, конфіг, бюджет px)`.
 
     🔴 `num_line_workers=0` обов'язковий. Дефолт kraken — 2 процеси-нарізувачі,
@@ -1246,8 +1283,7 @@ def load_pp(model: str, device: str) -> tuple:
         cfg = RecognitionInferenceConfig(accelerator="gpu", device=[idx],
                                          batch_size=PP_BATCH, num_line_workers=0)
         total_mb = torch.cuda.get_device_properties(idx).total_memory / 2**20
-        mb = max(256.0, min(float(PP_VRAM_MB), 0.5 * total_mb))
-        budget_px = mb / PP_MB_PER_KPX * 1000
+        budget_px = _pp_budget_px(device, total_mb, vram_mb)
     elif device == "mps":
         # Lightning Fabric знає Apple-карту як окремий акселератор, і пристрій
         # там один.
@@ -2140,7 +2176,7 @@ def _made_by(device: str = "") -> dict:
     t = sys.modules.get("torch")
     out = {"kraken": KRAKEN_PIN_VERSION, "torch": str(getattr(t, "__version__", ""))}
     if device:
-        out["device"] = device.split(":")[0]
+        out["device"] = device_backend(device)
     return out
 
 
@@ -2500,10 +2536,10 @@ class Segmenter:
             k["autocast"] = True
         # 🔴 Той самий принцип для пристрою: поле з'являється ЛИШЕ на пристрої,
         # тотожність якого ще не доведено (`SEG_DEVICE_PROVEN`). Ключі CUDA й
-        # процесора лишаються байт у байт тими самими, а сегментація MPS не
-        # бере чужого кешу й не підкладає свій прогонам інших машин.
-        if self._device == "mps" and "mps" not in SEG_DEVICE_PROVEN:
-            k["device"] = "mps"
+        # процесора лишаються байт у байт тими самими.
+        backend = device_backend(self._device)
+        if backend in SEG_DEVICE_PROVEN_ON and backend not in SEG_DEVICE_PROVEN:
+            k["device"] = backend
         k["v"] = SEG_CACHE_VERSION
         return k
 
@@ -4440,8 +4476,8 @@ def main() -> int:
                     help="модель розпізнавання: .mlmodel (kraken/Скриба) "
                          "або .pt (PARSeq/Писар) — рушій визначається розширенням")
     ap.add_argument("--device", default=os.environ.get(DEVICE_ENV) or "auto",
-                    help="auto · cpu · mps · cuda[:N]; auto = карта NVIDIA, далі "
-                         "доведений MPS, інакше процесор. Дефолт машини — змінна "
+                    help="auto · cpu · mps · cuda[:N] · rocm (експериментально); auto = NVIDIA, далі "
+                         "доведений ROCm або MPS, інакше процесор. Дефолт машини — змінна "
                          f"{DEVICE_ENV}")
     ap.add_argument("--limit", type=int, default=0, help="перші N сторінок")
     ap.add_argument("--pages", default="", help="діапазони 1-based: '1-50,60'")
@@ -4552,9 +4588,9 @@ def main() -> int:
     ap.add_argument("--pp-bucket", type=int, default=PP_BUCKET,
                     help="крок кошика ширини пачки PP у fp16, px (0 — без кошиків; без них "
                          "fp16 повільніший за fp32)")
-    ap.add_argument("--pp-vram-mb", type=int, default=PP_VRAM_MB,
-                    help="скільки VRAM дати одній пачці PP-OCRv6 у шарді, МБ (пачка "
-                         "закривається раніше, ніж вилізе за бюджет)")
+    ap.add_argument("--pp-vram-mb", type=int, default=None,
+                    help=f"бюджет пачки PP-OCRv6 у шарді, МіБ (ROCm {PP_ROCM_VRAM_MB}, "
+                         f"CUDA {PP_VRAM_MB}, до половини пам'яті карти)")
     ap.add_argument("--allow-any-kraken", action="store_true",
                     help=argparse.SUPPRESS)   # лише для `kraken_lineage_verify`
     ap.add_argument("--seg-cache", action=argparse.BooleanOptionalAction,
@@ -5007,7 +5043,10 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
     globals()["SEG_DEVICE_PROVEN"] = proven_devices(str(getattr(torch, "__version__", "")))
     try:
         device, why = resolve_device(args.device, cuda_ok=torch.cuda.is_available(),
+                                     cuda_backend=device_backend("cuda"),
                                      mps_ok=mps_available(torch))
+        if device_backend(device) == "rocm" and not rocm_available(torch):
+            device, why = "cpu", "ROCm: проба ядра не пройшла — падаю на cpu"
     except ValueError as exc:
         print(f"[htr-run] ✖ {exc}", flush=True)
         emit(prog, "done", pages=0, skipped=0, failed=0, error=str(exc))
@@ -5175,7 +5214,7 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
         og = old_meta.get("guard")
         if isinstance(og, dict):
             for k in guard_state:
-                if isinstance(og.get(k), (int, float)):
+                if isinstance(og.get(k), int | float):
                     guard_state[k] = og[k]
     old_guard = guard_state["checks"] > 0
 
@@ -5269,7 +5308,7 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
         else:
             print("[htr-run] ⚠ порядок читання kraken без прискорення (--no-fast-order)",
                   flush=True)
-        if args.fast_clahe and device.startswith("cuda"):
+        if args.fast_clahe and device_backend(device) == "cuda":
             # CLAHE вицвілих сторінок: інтерполяція на карті (01.10.2026: 15 %
             # часу шарда на блідих справах; результат до біта той самий)
             sys.path.insert(0, str(_PATCHES_DIR))
@@ -5312,10 +5351,10 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
         rec_model = None
     else:
         rec_model = _cached(cache, ("rec", args.model, device, half),
-                            lambda: load_recognizer(args.model, engine, device, half))
+                            lambda: load_recognizer(args.model, engine, device, half,
+                                                    pp_vram_mb=args.pp_vram_mb))
     globals()["VOICE_BATCH"] = max(1, int(args.voice_batch))
     globals()["PP_BATCH"] = max(1, int(args.pp_batch))
-    globals()["PP_VRAM_MB"] = max(0, int(args.pp_vram_mb))
     globals()["PP_FUSE"] = bool(args.pp_fuse)
     globals()["PP_PRECISION"] = str(args.pp_precision)
     globals()["PP_BUCKET"] = max(0, int(args.pp_bucket))
@@ -5364,7 +5403,7 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
             elif vengine == "ppocr":
                 extra_recs.append((tag, "ppocr", _cached(
                     cache, ("pp", str(p), device),
-                    lambda p=p: load_pp(str(p), device))))
+                    lambda p=p: load_pp(str(p), device, vram_mb=args.pp_vram_mb))))
             else:
                 extra_recs.append((tag, "parseq", _cached(
                     cache, ("rec", str(p), device, half),
@@ -5983,7 +6022,8 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
             # kraken-голосом ансамблю (`load_kraken_voice`), тож розійтись їм
             # більше нема де.
             rescue_engine = detect_engine(args.rescue)
-            voice = (load_pp(args.rescue, device) if rescue_engine == "ppocr"
+            voice = (load_pp(args.rescue, device, vram_mb=args.pp_vram_mb)
+                     if rescue_engine == "ppocr"
                      else load_kraken_voice(args.rescue, device))
             n_read = n_pg = 0
             for pd in sorted(p for p in rescue_dir.iterdir() if p.is_dir()):

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -69,6 +70,8 @@ class EnvReport:
     #: torch стоїть (метадані є), а `import torch` падає — чому саме. Порожньо,
     #: коли torch вантажиться або його немає зовсім.
     torch_broken: str = ""
+    #: HIP у збірці torch; cuda тут означає працездатність спільного API torch.cuda.
+    hip: str = ""
 
 
 #: Змінні, якими батьківський Python каже дитині, ДЕ її стандартна бібліотека.
@@ -176,6 +179,9 @@ def _torch_load_error(py: Path) -> str:
 #: read` — rc=1 при GPU 0%).
 CUDA_WORKS = ("import torch; print(torch.cuda.is_available() and "
               "float((torch.ones(4, device='cuda') * 2).sum()) == 8.0)")
+ROCM_WORKS = ("import torch; print(bool(getattr(torch.version, 'hip', None)) and "
+              "torch.cuda.is_available() and "
+              "float((torch.ones(4, device='cuda:0') * 2).sum()) == 8.0)")
 #: Те саме для карти Apple: «доступний» і «рахує» — різні відповіді, і питається
 #: друга. На не-macOS проба не запускається зовсім — там MPS немає за побудовою.
 MPS_WORKS = ("import torch; m = getattr(torch.backends, 'mps', None); "
@@ -219,14 +225,17 @@ def _inspect(venv: Path, man: M.Manifest | None = None) -> EnvReport:
             missing.append(v["name"])
 
     kraken = _version_of(py, "kraken")
-    torch_v = _probe(py, "import torch; print(torch.__version__)") or ""
+    # HIP належить збірці: бачимо його й тоді, коли окрема проба ядра впаде.
+    build = _probe(py, "import torch; print(torch.__version__, "
+                       "getattr(torch.version, 'hip', None) or '', sep='|')")
+    torch_v, _, hip = (build or "").partition("|")
     # 🔴 Метадані torch є, а імпорт — ні: пакет стоїть, але не вантажиться.
     # Доти цей випадок не потрапляв ні в «бракує», ні в проблеми, і звіт казав
     # «рушії готові» там, де читання не запускалось (Windows без Visual C++).
     torch_broken = _torch_load_error(py) if not torch_v and _version_of(py, "torch") else ""
     cuda = _probe(py, CUDA_WORKS) == "True"
     cap = _probe(py, "import torch; print('%d.%d' % torch.cuda.get_device_capability(0))") \
-        if cuda else ""
+        if cuda and not hip else ""
     mps = (sys.platform == "darwin" and bool(torch_v) and not cuda
            and _probe(py, MPS_WORKS) == "True")
 
@@ -259,7 +268,7 @@ def _inspect(venv: Path, man: M.Manifest | None = None) -> EnvReport:
     rep = EnvReport(ok=not missing and not problems, python=py, kraken=kraken,
                     torch=torch_v, cuda=cuda, capability=cap or "", mps=mps,
                     missing=tuple(missing), problems=tuple(problems),
-                    stale=tuple(stale), torch_broken=torch_broken)
+                    stale=tuple(stale), torch_broken=torch_broken, hip=hip)
     # Свіжий вдалий огляд — найкраща відповідь і для плану читання: діагностика
     # головної (`home.machine`) так заздалегідь прогріває `inspect_cached`, і
     # перше «Що робитимемо» за сесію не чекає десяти процесів.
@@ -745,6 +754,27 @@ def _pinned_torch(py: Path, man: M.Manifest) -> list[str]:
     return out
 
 
+def _ensure_rocm(py: Path, man: M.Manifest, uv: str, tag: str) -> None:
+    """Експериментальний індекс PyTorch, обраний користувачем, лише Linux."""
+    if sys.platform != "linux" or not re.fullmatch(r"rocm\d+\.\d+(?:\.\d+)?", tag):
+        print("⚠ ROCm: потрібні Linux і тег rocmX.Y (або rocmX.Y.Z); torch не змінено")
+        return
+    if _probe(py, ROCM_WORKS) == "True":
+        print("✓ torch уже бачить карту AMD (ROCm; експериментально)")
+        return
+    print(f"③ доставляю torch під AMD (ROCm → {tag})…")
+    try:
+        _run([uv, "pip", "install", "--python", str(py), "--reinstall",
+              *_pinned_torch(py, man), "--index-url", man.cuda_index_url(tag)])
+    except subprocess.CalledProcessError:
+        print(f"⚠ ROCm: колесо {tag} не встало; звірте версії torch, ROCm і драйвер")
+        return
+    if _probe(py, ROCM_WORKS) == "True":
+        print(f"✓ ROCm рахує; для проби задайте {gpu.DEVICE_ENV}=rocm")
+    else:
+        print("⚠ ROCm: проба ядра не пройшла; підтримку карти не підтверджено")
+
+
 def _ensure_cuda(venv: Path, man: M.Manifest, uv: str = "uv", force_tag: str = "") -> None:
     """Доставити CUDA-збірку torch за карткою, яку показує ДРАЙВЕР, не torch.
 
@@ -759,6 +789,13 @@ def _ensure_cuda(venv: Path, man: M.Manifest, uv: str = "uv", force_tag: str = "
     стати без помилки й усе одно не побачити карту.
     """
     py = venv_python(venv)
+    if force_tag.startswith("rocm"):
+        _ensure_rocm(py, man, uv, force_tag)
+        return
+    if not force_tag and os.environ.get(gpu.DEVICE_ENV, "").strip().lower() == "rocm":
+        if _probe(py, ROCM_WORKS) != "True":
+            print("⚠ ROCm не рахує: потрібне сумісне колесо torch; CUDA не доставляю")
+        return
     if sys.platform == "darwin":
         # CUDA на macOS немає за побудовою — ні колеса, ні драйвера; питати
         # `nvidia-smi` тут означало б друкувати «карти не видно» на кожному Mac.
@@ -827,6 +864,7 @@ def write_contract(path: Path, venv: Path, *, model_path: Path | None = None,
         "kraken": rep.kraken,
         "torch": rep.torch,
         "cuda": rep.cuda,
+        "hip": rep.hip,
         "capability": rep.capability,
         "model_path": str(model_path) if model_path else "",
         "engines": [{"id": e.id, "kind": e.kind, "script": e.script,
@@ -865,7 +903,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--check", action="store_true", help="лише огляд, нічого не ставити")
     ap.add_argument("--no-cuda", action="store_true", help="не чіпати torch")
     ap.add_argument("--cuda", default="", metavar="ТЕГ",
-                    help="поставити колесо вручну, напр. cu126 (замість детекту карти)")
+                    help="поставити колесо вручну: cu126 або rocmX.Y (Linux, експериментально)")
     a = ap.parse_args(argv)
 
     venv = Path(a.venv)
