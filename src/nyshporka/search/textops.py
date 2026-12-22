@@ -357,6 +357,8 @@ def engine_frame(run: str, page: str, *, online: bool = False) -> dict[str, Any]
             base, orient, pdf, index = V.pdf_page(run, page, width=width)
             frame, frame_source = f"{pdf} · с.{index + 1}", "pdf"
         except V.ViewError as exc:
+            if (why := S.why_no_frame(run, page)) and not online:
+                raise FrameError(f"кадр для {run} · {page} не взято: {why}") from exc
             if not online:
                 raise FrameError(f"кадру для {run} · {page} на цій машині немає, і з PDF "
                                  f"справи його не відтворити: {exc}") from exc

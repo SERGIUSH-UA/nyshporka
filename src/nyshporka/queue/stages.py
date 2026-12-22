@@ -261,6 +261,10 @@ def fetch_run(item: dict[str, Any], ctx: Ctx) -> Outcome:
         meta = _loader_meta(Path(plan["case_dir"]))
         causes = dict(meta.get("fetch_causes") or {})
         text = str(exc)
+        if B.HUMAN_CHECK in causes:
+            return blocked("human_check", text,
+                           "сайт пускає лише людину в браузері — збережіть кадри "
+                           "звідти й додайте теку: nysh queue add <тека>")
         if B.DENIED in causes:
             return blocked("denied", text,
                            "джерело не віддає без входу чи з цієї мережі — візьміть "

@@ -53,7 +53,32 @@ export function indexData(data) {
       if (!list.includes(f)) list.push(f);
     }
   }
-  return { nodes, fams, childFam, spouseFams };
+  // Нерідні ребра (#43): тип стоїть лише на них. Рідна дитина сюди не потрапляє.
+  const rels = new Map();
+  for (const l of data.links || []) {
+    if (l.type === 'parent' && l.relation) rels.set(`${l.family_id}|${l.source}|${l.target}`, l.relation);
+  }
+  return { nodes, fams, childFam, spouseFams, rels };
+}
+
+const relOf = (ix, f, parent, child) => ix.rels.get(`${f.id}|${parent}|${child}`) || null;
+
+// Ключі підписів споріднення (`site/i18n.py`) — ті самі, що й на сторінці особи.
+const GENDERED = new Set(['step', 'adopted', 'foster', 'guardian']);
+export function parentKey(rel, side) {
+  if (!rel) return null;
+  return GENDERED.has(rel) ? `rel.${rel}.${side === 'father' ? 'M' : 'F'}` : `rel.${rel}`;
+}
+export function childKey(rel, sex) {
+  if (!rel) return null;
+  return GENDERED.has(rel) && (sex === 'M' || sex === 'F') ? `kid.${rel}.${sex}` : 'kid.other';
+}
+export function siblingKey(kind, sex) {
+  if (!kind) return null;
+  const known = sex === 'M' || sex === 'F';
+  if (kind === 'other' || (kind === 'step' && !known)) return 'rel.other';
+  const k = known ? kind : kind.replace(/^half_/, '');
+  return k === 'father' || k === 'mother' ? `sib.${k}` : `sib.${k}.${sex}`;
 }
 
 // Батьки особи: підтверджений слот важить більше за гіпотетичний.
@@ -61,25 +86,58 @@ export function parentsOf(ix, pid) {
   const cf = ix.childFam.get(pid);
   if (!cf) return null;
   const f = cf.fam;
-  const slot = (main, hyp) => {
-    if (main && ix.nodes.has(main)) return { id: main, hyp: cf.hyp };
-    if (hyp && ix.nodes.has(hyp)) return { id: hyp, hyp: true };
+  const slot = (main, hyp, side) => {
+    const rel = (id) => parentKey(relOf(ix, f, id, pid), side);
+    if (main && ix.nodes.has(main)) return { id: main, hyp: cf.hyp, rel: rel(main) };
+    if (hyp && ix.nodes.has(hyp)) return { id: hyp, hyp: true, rel: rel(hyp) };
     return null;
   };
-  const father = slot(f.husband_id, f.hypothetical_husband_id);
-  const mother = slot(f.wife_id, f.hypothetical_wife_id);
+  const father = slot(f.husband_id, f.hypothetical_husband_id, 'father');
+  const mother = slot(f.wife_id, f.hypothetical_wife_id, 'mother');
   if (!father && !mother) return null;
   return { fam: f, father, mother, hyp: cf.hyp };
 }
+
+// Батьки з інших батьківських родин: мачуха, вітчим, опікуни. У дереві над особою
+// стоїть одна родина, тож цих показує панель деталей.
+export function otherParentsOf(ix, pid) {
+  const own = parentsOf(ix, pid);
+  const seen = new Set([pid, own?.father?.id, own?.mother?.id]);
+  const out = [];
+  for (const fid of ix.nodes.get(pid)?.other_parent_family_ids || []) {
+    const f = ix.fams.get(fid);
+    for (const [id, side] of f ? [[f.husband_id, 'father'], [f.wife_id, 'mother']] : []) {
+      if (!id || seen.has(id) || !ix.nodes.has(id)) continue;
+      seen.add(id);
+      out.push({ id, hyp: false, rel: parentKey(relOf(ix, f, id, pid), side) });
+    }
+  }
+  return out;
+}
+
+// Діти батька чи матері від іншого шлюбу: не в ряду фокуса, лише в панелі.
+export function otherSiblingsOf(ix, pid) {
+  const near = new Set(siblingsOf(ix, pid).map((s) => s.id));
+  return Object.keys(ix.nodes.get(pid)?.sibling_rel || {})
+    .filter((id) => !near.has(id) && ix.nodes.has(id))
+    .map((id) => ({ id, hyp: false, rel: sibRel(ix, pid, id) }))
+    .sort(byBirth(ix));
+}
+const sibRel = (ix, pid, sib) => siblingKey(ix.nodes.get(pid)?.sibling_rel?.[sib], ix.nodes.get(sib)?.sex);
+
+// Чи дитина нерідна хоч комусь із показаної пари: лінія до неї — пунктиром.
+const nonbirth = (ix, f, child) => [f.husband_id, f.wife_id, f.hypothetical_husband_id, f.hypothetical_wife_id]
+  .some((p) => p && ix.nodes.has(p) && relOf(ix, f, p, child));
 
 export function siblingsOf(ix, pid) {
   const cf = ix.childFam.get(pid);
   if (!cf) return [];
   const f = cf.fam;
   const out = [];
-  for (const c of f.children_ids || []) if (c !== pid && ix.nodes.has(c)) out.push({ id: c, hyp: cf.hyp });
+  const sib = (c, hyp) => ({ id: c, hyp, rel: sibRel(ix, pid, c), nb: nonbirth(ix, f, c) });
+  for (const c of f.children_ids || []) if (c !== pid && ix.nodes.has(c)) out.push(sib(c, cf.hyp));
   for (const c of f.hypothetical_children_ids || []) {
-    if (c !== pid && ix.nodes.has(c) && !out.some((x) => x.id === c)) out.push({ id: c, hyp: true });
+    if (c !== pid && ix.nodes.has(c) && !out.some((x) => x.id === c)) out.push(sib(c, true));
   }
   return out.sort(byBirth(ix));
 }
@@ -96,9 +154,11 @@ export function familiesOf(ix, pid) {
     if (main && main !== pid && ix.nodes.has(main)) partner = { id: main, hyp: selfHyp };
     else if (alt && alt !== pid && ix.nodes.has(alt)) partner = { id: alt, hyp: true };
     const children = [];
-    for (const c of f.children_ids || []) if (ix.nodes.has(c)) children.push({ id: c, hyp: selfHyp });
+    const kid = (c, hyp) => ({ id: c, hyp, nb: nonbirth(ix, f, c),
+      rel: childKey(relOf(ix, f, pid, c), ix.nodes.get(c).sex) });
+    for (const c of f.children_ids || []) if (ix.nodes.has(c)) children.push(kid(c, selfHyp));
     for (const c of f.hypothetical_children_ids || []) {
-      if (ix.nodes.has(c) && !children.some((x) => x.id === c)) children.push({ id: c, hyp: true });
+      if (ix.nodes.has(c) && !children.some((x) => x.id === c)) children.push(kid(c, true));
     }
     out.push({ fam: f, partner, children: children.sort(byBirth(ix)) });
   }
@@ -121,10 +181,10 @@ export function layout(ix, focusId, { up = 3, down = 2 } = {}) {
     for (const p of [par.father, par.mother]) {
       if (!p) continue;
       if (seen.has(p.id)) {
-        node.parents.push({ id: p.id, hyp: p.hyp, ref: true, parents: [] });
+        node.parents.push({ id: p.id, hyp: p.hyp, rel: p.rel, ref: true, parents: [] });
       } else {
         seen.add(p.id);
-        node.parents.push({ ...buildAnc(p.id, depth - 1), hyp: p.hyp });
+        node.parents.push({ ...buildAnc(p.id, depth - 1), hyp: p.hyp, rel: p.rel });
       }
     }
     return node;
@@ -138,7 +198,14 @@ export function layout(ix, focusId, { up = 3, down = 2 } = {}) {
   // ---- нащадки: особа з подружжям, під кожним шлюбом — діти -----------------
   function buildDesc(id, depth) {
     const unit = { id, fams: [] };
-    for (const f of familiesOf(ix, id)) {
+    const own = familiesOf(ix, id);
+    // Дитина в кількох родинах цієї особи (з рідною матір'ю і з мачухою) стоїть
+    // карткою в рідній, а в іншій — посиланням, хоч би котра йшла першою.
+    const elsewhere = (c, f) => {
+      const home = ix.childFam.get(c)?.fam;
+      return home && home !== f && own.some((x) => x.fam === home);
+    };
+    for (const f of own) {
       let partner = null;
       if (f.partner) {
         partner = { ...f.partner, ref: seen.has(f.partner.id) };
@@ -147,11 +214,11 @@ export function layout(ix, focusId, { up = 3, down = 2 } = {}) {
       const kids = [];
       if (depth > 0) {
         for (const c of f.children) {
-          if (seen.has(c.id)) {
-            kids.push({ id: c.id, hyp: c.hyp, ref: true, fams: [] });
+          if (seen.has(c.id) || elsewhere(c.id, f.fam)) {
+            kids.push({ id: c.id, hyp: c.hyp, rel: c.rel, nb: c.nb, ref: true, fams: [] });
           } else {
             seen.add(c.id);
-            kids.push({ ...buildDesc(c.id, depth - 1), hyp: c.hyp });
+            kids.push({ ...buildDesc(c.id, depth - 1), hyp: c.hyp, rel: c.rel, nb: c.nb });
           }
         }
       }
@@ -184,7 +251,7 @@ export function layout(ix, focusId, { up = 3, down = 2 } = {}) {
     const leftSide = withPartner.filter((_, i) => i % 2 === 1).reverse();
     const order = [...leftSide, null, ...rightSide];
     let x = left + (unit.w - unit.rowW) / 2 + CARD.w / 2;
-    const self = { key: unit.id, id: unit.id, x: 0, y, role, hyp: !!hyp };
+    const self = { key: unit.id, id: unit.id, x: 0, y, role, hyp: !!hyp, rel: unit.rel || null };
     for (const slot of order) {
       if (slot === null) {
         self.x = x;
@@ -231,13 +298,13 @@ export function layout(ix, focusId, { up = 3, down = 2 } = {}) {
       const xs = [];
       for (const k of f.kids) {
         if (k.ref) {
-          const c = addCard({ key: `ref:${k.id}:${unit.id}`, id: k.id, x: kl + CARD.w / 2, y: childY,
-            role: 'desc', hyp: k.hyp, ref: true });
-          xs.push([c.x, k.hyp]);
+          const c = addCard({ key: `ref:${k.id}:${f.fam.id}`, id: k.id, x: kl + CARD.w / 2, y: childY,
+            role: 'desc', hyp: k.hyp, rel: k.rel, ref: true });
+          xs.push([c.x, k.hyp, k.nb]);
           kl += CARD.w + GAP;
         } else {
           placeDesc(k, kl, childY, 'desc', k.hyp);
-          xs.push([k.x, k.hyp]);
+          xs.push([k.x, k.hyp, k.nb]);
           kl += k.w + GAP;
         }
       }
@@ -254,7 +321,7 @@ export function layout(ix, focusId, { up = 3, down = 2 } = {}) {
     const hi = Math.max(jx, ...xs.map((x) => x[0]));
     links.push({ kind: 'stem', hyp: false, pts: [[jx, jy], [jx, busY]] });
     if (hi > lo) links.push({ kind: 'bus', hyp: false, pts: [[lo, busY], [hi, busY]] });
-    for (const [x, hyp] of xs) links.push({ kind: 'child', hyp, pts: [[x, busY], [x, childY]] });
+    for (const [x, hyp, nb] of xs) links.push({ kind: 'child', hyp, nb: !!nb, pts: [[x, busY], [x, childY]] });
   }
 
   function placeAnc(node, cx, y) {
@@ -266,7 +333,7 @@ export function layout(ix, focusId, { up = 3, down = 2 } = {}) {
     for (const p of node.parents) {
       const px = left + p.w / 2;
       addCard({ key: p.ref ? `ref:${p.id}:${node.id}` : p.id, id: p.id, x: px, y: py,
-        role: 'anc', hyp: p.hyp, ref: !!p.ref });
+        role: 'anc', hyp: p.hyp, rel: p.rel, ref: !!p.ref });
       placed.push([px, p.hyp]);
       if (!p.ref) placeAnc(p, px, py);
       left += p.w + GAP;
@@ -281,7 +348,8 @@ export function layout(ix, focusId, { up = 3, down = 2 } = {}) {
     }
     node.junction = [jx, jy];
     if (node.id !== focusId) {
-      bus(jx, jy, py + CARD.h + (ROW - CARD.h) / 2, [[cx, !!node.par?.hyp]], y);
+      bus(jx, jy, py + CARD.h + (ROW - CARD.h) / 2,
+        [[cx, !!node.par?.hyp, node.parents.some((p) => p.rel)]], y);
     }
   }
 
@@ -308,16 +376,16 @@ export function layout(ix, focusId, { up = 3, down = 2 } = {}) {
     if (fy !== null && sy !== null && sy < fy) older.push(s);
     else younger.push(s);
   }
-  const sibXs = [[focusX, !!anc.par?.hyp]];
+  const sibXs = [[focusX, !!anc.par?.hyp, anc.parents.some((p) => p.rel)]];
   older.reverse().forEach((s, i) => {
     const x = minX - GAP * 1.5 - CARD.w / 2 - i * (CARD.w + GAP);
-    addCard({ key: s.id, id: s.id, x, y: 0, role: 'sib', hyp: s.hyp });
-    sibXs.push([x, s.hyp]);
+    addCard({ key: s.id, id: s.id, x, y: 0, role: 'sib', hyp: s.hyp, rel: s.rel });
+    sibXs.push([x, s.hyp, s.nb]);
   });
   younger.forEach((s, i) => {
     const x = maxX + GAP * 1.5 + CARD.w / 2 + i * (CARD.w + GAP);
-    addCard({ key: s.id, id: s.id, x, y: 0, role: 'sib', hyp: s.hyp });
-    sibXs.push([x, s.hyp]);
+    addCard({ key: s.id, id: s.id, x, y: 0, role: 'sib', hyp: s.hyp, rel: s.rel });
+    sibXs.push([x, s.hyp, s.nb]);
   });
   if (anc.junction) {
     const [jx, jy] = anc.junction;

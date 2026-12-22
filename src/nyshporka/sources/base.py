@@ -202,6 +202,7 @@ class FetchResult:
 #: Причини, які джерело справді може відрізнити за відповіддю.
 NOT_FOUND = "not_found"
 DENIED = "denied"
+HUMAN_CHECK = "human_check"
 RATE_LIMITED = "rate_limited"
 HOST_DOWN = "host_down"
 REDIRECT_LOOP = "redirect_loop"
@@ -213,6 +214,8 @@ OTHER = "other"
 CAUSE_TEXT = {
     NOT_FOUND: "джерело таких кадрів не має (404): адреса застаріла або кадр прибрано",
     DENIED: "джерело відмовило в доступі (401/403): без входу чи з цієї мережі не віддає",
+    HUMAN_CHECK: "сайт пускає лише людину в браузері (перевірка Cloudflare): повтор не "
+                 "допоможе — збережіть кадри з браузера й додайте теку",
     RATE_LIMITED: "джерело відсікає за темпом (429): зачекати й повторити",
     HOST_DOWN: "хост не відповідає (обрив, тайм-аут, 5xx): лежить або відсік за адресою",
     REDIRECT_LOOP: "джерело переадресовує запит по колу (301 сам на себе): зламане "
@@ -239,6 +242,10 @@ def cause_of(exc: BaseException) -> str:
     status = getattr(exc, "status", None)
     if isinstance(exc, OSError) and status is None and not hasattr(exc, "body"):
         return LOCAL
+    from nyshporka.sources.http import human_check
+
+    if human_check(exc):
+        return HUMAN_CHECK
     if status is None or int(status) >= 500:
         return HOST_DOWN
     if int(status) == 404:

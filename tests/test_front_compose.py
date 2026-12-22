@@ -124,6 +124,9 @@ out.named = BT.named('Чоловік I9001, [[PL9001]], [[I9002|Петро]], **
 out.namedTwice = BT.named('[[I9001]] — це I9001', refs);
 out.namedRest = BT.named('дочка Никити I9036, а свідок I9001, син Никити [[I9036]]', { I9036: 'Никита Леонтійович Сидорук', I9001: 'Іван Сидорук' });
 out.day = [BT.fmtDay('2026-07-23T00:00:00Z'), BT.fmtDay('1993-08-28'), BT.fmtDay('1850')];
+out.rels = BT.fieldValue('child_relations', { I9001: { father: 'birth', mother: 'step' },
+  I9002: { father: 'adopted', mother: 'adopted' }, I9036: { father: 'unknown', mother: 'birth' } });
+out.relsNamed = BT.named(out.rels, refs);
 out.forms = BT.fieldValue('name_variants', [{ form: 'Городківка' }, { form: 'Городковка' }]);
 out.models = ['logofet_ro_v9.safetensors', 'regent_v2.safetensors', 'pysar_x18_v1.pt', 'pysar_cyr_v28.pt+diak_v10.mlmodel', 'other_thing_v3.pt'].map((m) => BT.modelName(m));
 out.md = BT.mdLite(['Вступ', '', '| Справа | Сторінок |', '|---|---|', '| [[I9001]] | 12 |', '',
@@ -307,6 +310,9 @@ def test_canon_text_names_ids_and_renders_marks(hub) -> None:
     assert twice.count("<span") == 2 and "&gt;" not in twice and 'title="<' not in twice
     assert hub["day"] == ["23.07.2026", "28.08.1993", "1850"]
     assert hub["forms"] == "Городківка, Городковка", "варіанти назв, а не «записів: 2»"
+    assert hub["rels"] == ("I9001 — мачуха; I9002 — усиновлювач, усиновлювачка; "
+                           "I9036 — батько: зв'язок не встановлено"), "тип словами, рідний бік мовчить"
+    assert "Іван Сидорук" in hub["relsNamed"] and "мачуха" in hub["relsNamed"]
 
 
 def test_report_tables_are_tables(hub) -> None:

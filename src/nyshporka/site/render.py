@@ -367,6 +367,7 @@ def _build(
     # Картки родичів — з редагованих: рік у картці живого не точніший за його сторінку.
     viewed_by_id = {p.id: redact_person(p, view) for p in persons_raw}
     card = _card_factory(viewed_by_id, hidden)
+    siblings_of = kin.SiblingIndex(persons_raw, families)
     person_tpl = env.get_template("person.md.j2")
     for p in persons:
         if public and _touches_hidden(p, families_by_id, hidden):
@@ -383,7 +384,7 @@ def _build(
             person_tpl.render(
                 person=p,
                 me=card(p.id),
-                kin=_kin(p, families_by_id, card, viewed_by_id),
+                kin=_kin(p, families_by_id, card, viewed_by_id, siblings_of),
                 life=life,
                 life_crops=_fact_crops(
                     life, project_root, docs_dir,
@@ -1269,9 +1270,18 @@ def _card_factory(raw_by_id: dict[str, Person],
 _GENDERED_REL = frozenset({"step", "adopted", "foster", "guardian"})
 
 
+def sibling_key(kind: str, sex: str) -> str:
+    """Ключ підпису брата чи сестри; стать невідома — підпис без роду."""
+    if kind == "other" or (kind == "step" and sex not in ("M", "F")):
+        return "rel.other"
+    if kind.startswith("half_") and sex not in ("M", "F"):
+        kind = kind.removeprefix("half_")
+    return f"sib.{kind}" if kind in ("father", "mother") else f"sib.{kind}.{sex}"
+
+
 def _kin(person: Person, families_by_id: dict[str, Family],
          card: Callable[..., dict[str, Any]],
-         raw_by_id: dict[str, Person]) -> dict[str, Any]:
+         raw_by_id: dict[str, Person], siblings_of: kin.SiblingIndex) -> dict[str, Any]:
     """Родина особи картками: батьки, брати й сестри, кожен шлюб із дітьми.
 
     Підтверджене й гіпотетичне — окремо: гіпотетичний батько не стає поруч із
@@ -1286,7 +1296,9 @@ def _kin(person: Person, families_by_id: dict[str, Family],
         """Картка з підписом нерідного зв'язку (#43): «мачуха», «пасинок»."""
         kid = raw_by_id.get(child)
         rel = kin.parent_relation(fam, child, parent, kid)
-        if rel == "birth":
+        # Прихована дитина на відкритому сайті — без «усиновлений»: це відомість
+        # про живу людину, а батьків поруч названо на ім'я.
+        if rel == "birth" or (c["id"] is None and not as_parent):
             return c
         side = kin.side_of(fam, parent)
         if as_parent:
@@ -1338,14 +1350,25 @@ def _kin(person: Person, families_by_id: dict[str, Family],
             })
         return out
 
-    parents, siblings = parents_of(person.parent_family, False)
+    def sibling(s: kin.Sibling) -> dict[str, Any]:
+        c = card(s.id, s.hypothetical)
+        if s.kind == "full" or c["id"] is None:
+            return c
+        return {**c, "rel": _t(sibling_key(s.kind, c["sex"]))}
+
+    parents, _ = parents_of(person.parent_family, False)
     # Інші батьківські родини (#43): мачуха, вітчим, опікуни — поруч із рідними,
-    # кожен із підписом. Брати й сестри звідти — наступним етапом (зведені).
+    # кожен із підписом.
     for fid in person.other_parent_families:
         parents += [p for p in parents_of(fid, False)[0]
                     if all(p["id"] != q["id"] or not p["id"] for q in parents)]
+    siblings = sorted((sibling(s) for s in siblings_of.of(person.id)), key=birth_key)
     hyp_parents, hyp_siblings = ([], []) if person.hypothetical_parent_family == person.parent_family \
         else parents_of(person.hypothetical_parent_family, True)
+    for fid in person.hypothetical_other_parent_families:
+        hyp_parents += [p for p in parents_of(fid, True)[0]
+                        if all(p["id"] != q["id"] or not p["id"]
+                               for q in (*parents, *hyp_parents))]
     return {
         "parents": parents, "siblings": siblings,
         "families": marriages(list(person.spouse_families), False),
@@ -1559,6 +1582,24 @@ def _fact_context(fact_type: str) -> str:
 _NODE_KEEP = {"id", "parent_ids", "child_ids", "spouse_ids", "sibling_ids", "parent_family_id",
               "spouse_family_ids", "generation", "branch_id", "era_index", "is_root",
               "private", "ancestor_count", "descendant_count"}
+
+
+def _redact_kin(nodes: list[dict[str, Any]], links: list[dict[str, Any]],
+                closed: set[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Без типу споріднення закритих людей: «усиновлений», «єдинокровний» — теж
+    відомість про них, хоч вузол і без імені. Топологія лишається."""
+    out = []
+    for n in nodes:
+        if "sibling_rel" in n:
+            rel = {k: v for k, v in n["sibling_rel"].items() if k not in closed}
+            n = {k: v for k, v in n.items() if k != "sibling_rel"}
+            if rel and n.get("id") not in closed:
+                n["sibling_rel"] = rel
+        out.append(n)
+    return out, [{k: v for k, v in x.items() if k != "relation"}
+                 if x.get("relation") and x.get("target") in closed else x for x in links]
+
+
 _PRIVATE_NAME = "(приватна особа)"
 
 
@@ -1579,7 +1620,7 @@ def _living_view(n: dict[str, Any], view: PrivateView = STRICT) -> dict[str, Any
 
     Білий перелік, як і в `_anon`: нове поле вузла саме не потрапить на сайт.
     Без кількості фактів; фото — лише з `media: true`."""
-    out = {k: v for k, v in n.items() if k in _NODE_KEEP | {"name", "sex", "initials"}}
+    out = {k: v for k, v in n.items() if k in _NODE_KEEP | {"name", "sex", "initials", "sibling_rel"}}
     keep_photo = view.media and bool(n.get("has_photo"))
     no_dates = view.dates == "none"
     out.update({"photo_url": n.get("photo_url") if keep_photo else None,
@@ -1659,7 +1700,8 @@ def _redact_graph(raw: dict[str, Any], hidden: set[str] | frozenset[str] = froze
     events = [e for e in raw.get("events", [])
               if not _closed_event(e, set(hidden), closed_families_with(closed_families, hidden))
               and not _closed_event(e, private, closed_families or {}, view)]
-    return {"nodes": nodes, "links": raw.get("links", []), "events": events}
+    nodes, links = _redact_kin(nodes, raw.get("links", []), private if public else set(hidden))
+    return {"nodes": nodes, "links": links, "events": events}
 
 
 def _redact_tree_graph(raw: dict[str, Any], hidden: set[str] | frozenset[str] = frozenset(),
@@ -1685,8 +1727,9 @@ def _redact_tree_graph(raw: dict[str, Any], hidden: set[str] | frozenset[str] = 
     events = [e for e in raw.get("events", [])
               if not _closed_event(e, set(hidden), closed_families_with(closed_families, hidden))
               and not _closed_event(e, private, closed_families or {}, view)]
+    nodes, links = _redact_kin(nodes, raw.get("links", []), private if public else set(hidden))
     meta = dict(raw.get("meta") or {})
     meta["redacted"] = True
     return {"meta": meta, "generations": raw.get("generations", {"min": 0, "max": 0}),
-            "nodes": nodes, "links": raw.get("links", []), "families": families,
+            "nodes": nodes, "links": links, "families": families,
             "events": events}

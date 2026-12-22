@@ -41,7 +41,8 @@ export function createPanel(aside, { onClose } = {}) {
   return {
     body,
     show(nodes, { expand = false } = {}) {
-      body.replaceChildren(...nodes);
+      // Порожня група — `null`, а `replaceChildren` надрукував би його словом «null».
+      body.replaceChildren(...nodes.filter((n) => n != null));
       body.scrollTop = 0;
       const cur = aside.dataset.state;
       if (narrow()) set(expand ? 'half' : (cur === 'closed' ? 'peek' : cur));

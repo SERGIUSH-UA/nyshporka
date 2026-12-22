@@ -181,7 +181,12 @@ def _page_image(run: str, page: str) -> Any:
 
         src, orient = got
         return _open_run_scan(src, orient, _geometry_size(run, page))
-    im, orient, _pdf, _index = pdf_page(run, page)
+    try:
+        im, orient, _pdf, _index = pdf_page(run, page)
+    except ViewError as exc:
+        if why := S.why_no_frame(run, page):
+            raise ViewError(f"сторінку «{page}» показати нічим: {why}") from exc
+        raise
     return turn(im, orient)
 
 

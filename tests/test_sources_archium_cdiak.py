@@ -278,6 +278,55 @@ def test_site_refusal_is_explained_not_bare(code: int, word: str) -> None:
     assert f"HTTP {code}" in msg
 
 
+#: Початок справжньої відповіді `ksi-csamm.archives.gov.ua` (22.12.2026), без ключів.
+CHALLENGE = ('<!DOCTYPE html><html lang="en-US"><head><title>Just a moment...</title>'
+             '<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">'
+             '<script>window._cf_chl_opt = {}</script></head></html>')
+
+
+def test_a_human_check_is_told_apart_from_a_refusal() -> None:
+    """Відгук порталу №53: на перевірку Cloudflare програма радила писати у «Відгук»,
+    бо «це лагодиться в застосунку», — а пройти її може лише людина в браузері."""
+    from nyshporka.sources.base import DENIED, HUMAN_CHECK, cause_of
+    from nyshporka.sources.http import HttpError, explain
+
+    url = "https://ksi-csamm.archives.gov.ua/file-viewer/1"
+    exc = HttpError(f"{url}: HTTP 403", status=403, body=CHALLENGE)
+    msg = explain(exc)
+    assert "браузері" in msg and "nysh case" in msg and url in msg
+    assert "Відгук" not in msg
+    assert cause_of(exc) == HUMAN_CHECK
+    # Скрипт Cloudflare у чужій сторінці 403 — ще не перевірка.
+    plain = HttpError(f"{url}: HTTP 403", status=403,
+                      body="<h1>Forbidden</h1><script src=/cdn-cgi/challenge-platform/x.js>")
+    assert cause_of(plain) == DENIED and "Відгук" in explain(plain)
+
+
+@pytest.mark.parametrize(("name", "method", "args"), [
+    ("catalog.browse", "browse", {"ref": "fond:1"}),
+    ("catalog.manifest", "manifest", {"ref": "file:1"}),
+    ("catalog.crawl", "crawl", {}),
+])
+def test_ops_explain_the_refusal_of_a_site(monkeypatch: pytest.MonkeyPatch, name: str,
+                                           method: str, args: dict[str, str]) -> None:
+    """Перегляд, маніфест і обхід показували «HttpError: … HTTP 403» як є."""
+    from nyshporka import ops as O
+    from nyshporka import ops_builtin as B
+    from nyshporka.sources.http import HttpError
+
+    src = _cdiak()
+
+    def refuse(*_a: object, **_k: object) -> None:
+        raise HttpError("https://x/1: HTTP 403", status=403, body=CHALLENGE)
+
+    monkeypatch.setattr(src, method, refuse, raising=False)
+    monkeypatch.setattr(B, "_source", lambda _id: src)
+    monkeypatch.setattr(B, "_registry", lambda: {src.id: src})
+    env = O.call(name, {"source": src.id, **args})
+    assert not env.ok
+    assert "браузері" in str(env.error) and "HttpError" not in str(env.error)
+
+
 def test_search_title_keeps_spaces_around_the_highlighted_match() -> None:
     """Сайт обгортає збіг тегом; заголовок не клеїться в «м-каМеджибіжЛетичівського»."""
     html = ('<div class="row"><div class="left"><span>Фонд 224</span><span>Опис 1</span>'

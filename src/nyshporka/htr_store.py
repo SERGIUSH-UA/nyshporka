@@ -190,6 +190,37 @@ def under_raw(path: str | Path) -> Path | None:
     return None
 
 
+def same_stem_frames(folder: Path, page: str) -> list[Path]:
+    """Кадри теки з основою імені `page`, але з іншим розширенням (чи регістром).
+
+    🔴 Стискання перед хмарою кладе кожен кадр як `<основа>.jpg`
+    (`cloud.frames`), і прогін пише в мету саме це ім'я, а в теці справи лежить
+    `IMG_8919.jpeg`. Доти такий кадр не знаходився зовсім: у відгуку порталу №52
+    (20.12.2026) справа на 720 фото з телефона лишилась без жодного кропу.
+
+    Перевіряються лише імена, які може мати кадр, а не вся тека: на справі з
+    тисячами аркушів обхід на кожну сторінку коштував би дорожче за сам кроп.
+    """
+    from nyshporka.cases.walk import IMG_EXT
+
+    stem = Path(page).stem
+    found: list[Path] = []
+    for ext in sorted(IMG_EXT):
+        for suffix in (ext, ext.upper()):
+            p = folder / f"{stem}{suffix}"
+            # Диск без регістру віддає той самий файл під обома іменами.
+            if p.is_file() and not any(os.path.samefile(p, q) for q in found):
+                found.append(p)
+    return found
+
+
+def same_stem_frame(folder: Path, page: str) -> Path | None:
+    """Єдиний кадр із тією самою основою; кілька — `None`: котрий із них читав
+    рушій, за іменем не видно, а чужий аркуш гірший за жоден."""
+    got = same_stem_frames(folder, page)
+    return got[0] if len(got) == 1 else None
+
+
 def lasting_case_dir(case_dir: str | Path, case_key: str = "",
                      names: Sequence[str] = ()) -> str:
     """Тека кадрів для мети прогону — та, що переживе прибирання.
@@ -221,7 +252,8 @@ def lasting_case_dir(case_dir: str | Path, case_key: str = "",
             continue
         # кадри справи бувають і в самій теці, і в її `pages/`
         for cand in (d, d / "pages"):
-            if cand.is_dir() and all((cand / n).is_file() for n in names):
+            if cand.is_dir() and all((cand / n).is_file() or same_stem_frame(cand, n)
+                                     for n in names):
                 return str(cand).replace("\\", "/")
     return given
 
@@ -2289,6 +2321,10 @@ def resolve_scan_how(name: str, page: str) -> tuple[Path, int, str] | None:
 
     Гарди як у decode_hits.scan_path: `page` — голе ім'я, тека справи — під
     data/raw (junction'и на T: лінковані туди ж), результат — прямо в ній.
+
+    Точне ім'я має перевагу в обох каналах. Немає його ніде — береться кадр із
+    тією самою основою й іншим розширенням (`same_stem_frames`), якщо він один і
+    його пропорції ті, в яких сторінку бачив рушій.
     """
     if not page or "/" in page or "\\" in page or page.startswith("."):
         return None
@@ -2324,11 +2360,85 @@ def resolve_scan_how(name: str, page: str) -> tuple[Path, int, str] | None:
     # лежать PDF-ом: прогін читав рендер, якого на цій машині ніколи не було,
     # і вгадувати відповідність «кадр → сторінка PDF» тут не можна — показати
     # не той аркуш гірше, ніж не показати нічого.
-    for cand in _case_dirs_via_registry(name):
+    registry = _case_dirs_via_registry(name)
+    for cand in registry:
         target = Path(os.path.abspath(cand / page))
         if target.parent == cand and target.is_file():
             return target, orient, "registry"
+    for folder, how in _frame_folders(meta, registry):
+        twin = same_stem_frame(folder, page)
+        if twin is not None and _same_shape(name, page, twin):
+            return twin, orient, how
     return None
+
+
+def _frame_folders(meta: dict[str, Any], registry: list[Path]) -> list[tuple[Path, str]]:
+    """Теки, де шукається кадр прогону, і канал кожної (`meta` | `registry`)."""
+    base = under_raw(meta.get("case_dir") or "")
+    out = [(base, "meta")] if base is not None and base.is_dir() else []
+    return out + [(d, "registry") for d in registry if d != base]
+
+
+def _shape_differs(size: Sequence[float], real: Sequence[float]) -> bool:
+    """Чи інші пропорції в кадру, ніж у тому, що бачив рушій. Поворот на 90° —
+    не інший кадр: рушій міг крутити аркуш, тож звіряється в обидва боки."""
+    want = size[0] / size[1] if size[1] else 0.0
+    here = real[0] / real[1] if real[1] else 0.0
+    return bool(want and here and min(abs(want - here), abs(want - 1 / here)) > 0.02)
+
+
+def _recorded_size(name: str, page: str) -> list[float] | None:
+    """Розмір кадру, записаний самим рушієм (`size` у `.lines.json`), — свій, а в
+    голосу без геометрії базового прогону.
+
+    🔴 Не `page_lines`: той добирає відсутній розмір із файла скану через
+    `resolve_scan`, тобто питав би розмір у кадру, який тут і перевіряється.
+    """
+    from nyshporka.htr import layout as HL
+
+    for run in (name, voice_base(name)):
+        d = _case_dir(run) if run else None
+        f = HL.geometry_path(d, Path(page).stem) if d else None
+        if f is None or f.parent != d:
+            continue
+        try:
+            data = HL.read_geometry(f)
+        except (OSError, ValueError):
+            continue
+        size = _numbers(data.get("size")) if isinstance(data, dict) else None
+        if size and len(size) >= 2:
+            return size
+    return None
+
+
+def _same_shape(name: str, page: str, frame: Path) -> bool:
+    """Кадр з іншим розширенням — той самий аркуш за пропорціями геометрії.
+    Геометрії чи розміру немає — звіряти нічим, і вирішує основа імені."""
+    size = _recorded_size(name, page)
+    real = _image_size(frame) if size else None
+    return not (size and real and _shape_differs(size, real))
+
+
+def why_no_frame(name: str, page: str) -> str:
+    """Чому кадр із тією самою основою імені не взято; порожньо — такого немає.
+
+    🔴 Без цього відмова називала лише запасний шлях («номер кадру поза межами
+    справи — інший матеріал»), хоча кадри лежали в теці, і людина шукала
+    причину не там (відгук порталу №52).
+    """
+    meta = load_meta(name)
+    if meta is None or not page or "/" in page or "\\" in page or page.startswith("."):
+        return ""
+    for folder, _how in _frame_folders(meta, _case_dirs_via_registry(name)):
+        got = same_stem_frames(folder, page)
+        if len(got) > 1:
+            return (f"у теці {folder.name} кілька кадрів з іменем «{Path(page).stem}» "
+                    f"({', '.join(p.name for p in got)}) — котрий із них прочитано, "
+                    f"не видно; лишіть у теці один")
+        if got:
+            return (f"у теці {folder.name} є {got[0].name}, але пропорції в нього інші, "
+                    f"ніж у прочитаного кадру, — це інший аркуш")
+    return ""
 
 
 def frames_match_meta(run: str, sample: int = 3) -> tuple[bool, str]:
@@ -2379,10 +2489,7 @@ def frames_match_meta(run: str, sample: int = 3) -> tuple[bool, str]:
         if not real:
             continue
         checked += 1
-        # Рушій міг крутити кадр, тож пропорція звіряється в обидва боки.
-        want = size[0] / size[1] if size[1] else 0.0
-        here = real[0] / real[1] if real[1] else 0.0
-        if want and here and min(abs(want - here), abs(want - 1 / here)) > 0.02:
+        if _shape_differs(size, real):
             bad += 1
     if bad:
         return False, (f"пропорції кадру не сходяться з тим, у чому читав рушій:"

@@ -199,6 +199,21 @@ export function fmtDay(v) {
 export const fieldLabel = (k) => tOr(`canon.f.${k}`, k);
 
 /**
+ * Нерідні зв'язки дітей родини словами: «I9004 — мачуха; I9007 — вітчим».
+ * Рідний бік не називається: він і без того стоїть у картці чоловіком чи дружиною.
+ */
+function childRelations(v) {
+  const word = (rel, side) => {
+    const own = tOr(`canon.rel.${rel}.${side}`, '');
+    return own || `${t(`canon.rel.${side}`)}: ${tOr(`canon.rel.${rel}`, rel)}`;
+  };
+  return Object.entries(v).map(([id, rel]) => {
+    const sides = ['father', 'mother'].filter((s) => rel?.[s] && rel[s] !== 'birth');
+    return sides.length ? `${id} — ${sides.map((s) => word(rel[s], s)).join(', ')}` : '';
+  }).filter(Boolean).join('; ') || '—';
+}
+
+/**
  * Значення поля картки як текст: стать, так/ні, дата-об'єкт, перелік,
  * вкладені записи (факти, цитати) — коротко, без JSON.
  */
@@ -206,6 +221,7 @@ export function fieldValue(k, v) {
   if (v === null || v === undefined || v === '') return '—';
   if (k === 'sex') return tOr(`canon.sex.${v}`, String(v));
   if (k === 'status') return tOr(`hyp.st.${v}`, tOr(`canon.fs.${v}`, String(v)));
+  if (k === 'child_relations' && typeof v === 'object') return childRelations(v);
   if (k === 'type' || k === 'kind') return tOr(`canon.type.${v}`, String(v));
   if (typeof v === 'boolean') return v ? t('canon.yes') : t('canon.no');
   if (Array.isArray(v)) {

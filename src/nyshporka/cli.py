@@ -511,7 +511,10 @@ def find(q: str = typer.Argument(..., help="село, прізвище, слов
 def browse(source: str = typer.Argument(..., help="id джерела (`nysh sources`)"),
            ref: str = typer.Argument("", help="вузол; порожньо = верхній рівень")) -> None:
     """Що лежить у фонді, описі, теці дзеркала."""
+    from rich.markup import escape
+
     from nyshporka.sources.base import SourceError, need
+    from nyshporka.sources.http import HttpError, explain
 
     _need("material")
     src = _pick(source)
@@ -520,6 +523,9 @@ def browse(source: str = typer.Argument(..., help="id джерела (`nysh sour
         nodes = src.browse(ref or None)
     except SourceError as exc:
         console.print(f"[err]{exc}[/err]")
+        raise typer.Exit(code=1) from None
+    except HttpError as exc:
+        console.print(f"[err]{escape(explain(exc))}[/err]")
         raise typer.Exit(code=1) from None
     for n in nodes:
         frames = f"{n.frames:>7} кадрів" if n.frames else " " * 14
@@ -741,7 +747,10 @@ def crawl(source: str = typer.Argument("archium", help="id джерела"),
     Для ARCHIUM без цього кроку пошук неможливий у принципі — і саме тому він
     відмовляється відповідати нулем.
     """
+    from rich.markup import escape
+
     from nyshporka.sources.base import SourceError
+    from nyshporka.sources.http import HttpError, explain
 
     _need("material")
     src = _pick(source)
@@ -773,8 +782,12 @@ def crawl(source: str = typer.Argument("archium", help="id джерела"),
         console.print(f"  [muted]{done}/{total} {unit or 'фонд'} · {note}[/muted]",
                       end="\r")
 
-    stats = src.crawl(tuple(g.strip() for g in groups.split(",") if g.strip()) or None,
-                      on_progress=progress, resume=not fresh)
+    try:
+        stats = src.crawl(tuple(g.strip() for g in groups.split(",") if g.strip()) or None,
+                          on_progress=progress, resume=not fresh)
+    except HttpError as exc:
+        console.print(f"\n[err]{escape(explain(exc))}[/err]")
+        raise typer.Exit(code=1) from None
     if stats.get("summary"):
         # Джерело, чий каталог не складається з фондів і описів, звітує своїми словами.
         console.print(f"\n✓ {stats['summary']}")
@@ -4031,6 +4044,9 @@ def canon_import_cmd(
     include_identifiers: bool = typer.Option(
         False, "--include-identifiers",
         help="переносити SSN, IDNO, контакти — лише для осіб, не позначених private"),
+    backfill_source_id: bool = typer.Option(
+        False, "--backfill-source-id",
+        help="канон уже засіяно з цього файлу: дописати карткам лише ID записів"),
     dry_run: bool = typer.Option(False, "--dry-run", help="лише порахувати"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
@@ -4048,10 +4064,15 @@ def canon_import_cmd(
         "save_source_id": not no_source_id,
         "import_sources": import_sources, "import_media": not no_media,
         "private_born_after": private_born_after, "trust_tree": trust_tree,
-        "include_identifiers": include_identifiers, "dry_run": dry_run})
+        "include_identifiers": include_identifiers,
+        "backfill_source_id": backfill_source_id, "dry_run": dry_run})
     if _answer(env, as_json):
         return
     d = env.data
+    if backfill_source_id:
+        _print_backfill(d)
+        _notes(env)
+        return
     console.print(f"{'✅' if d['written'] else '🔎'} осіб {d['persons']} · родин "
                   f"{d['families']} · місць {d['places']} · живих {d['private']}"
                   f" · файл → {d['copied_to']}")
@@ -4084,6 +4105,16 @@ def canon_import_cmd(
         console.print(f"ID записів в aliases (префікс {_untrusted(d['alias_prefix'])}): "
                       + ", ".join(f"{k} {n}" for k, n in ids.items()))
     _notes(env)
+
+
+def _print_backfill(d: dict[str, Any]) -> None:
+    console.print(f"{'✅ дописано ID у' if d['written'] else '🔎 ID буде дописано у'} карток: "
+                  f"{d['updated']} з {d['persons'] + d['families']} · уже мали {d['already']}")
+    if ids := d["source_ids"]:
+        console.print(f"ID записів (префікс {_untrusted(d['alias_prefix'])}): "
+                      + ", ".join(f"{k} {n}" for k, n in ids.items()))
+    for s in d["skipped"]:
+        console.print(f"[yellow]не зачеплено {s['id']}:[/] {_untrusted(s['why'])}")
 
 
 def _print_gedcom_tags(d: dict[str, Any]) -> None:

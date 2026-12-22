@@ -25,7 +25,8 @@ class Person(BaseModel):
     """Канонічна модель особи. SoT у data/canonical/persons/{id}.md."""
 
     model_config = ConfigDict(extra="forbid")
-    OMIT_IF_DEFAULT: ClassVar[frozenset[str]] = frozenset({"other_parent_families"})
+    OMIT_IF_DEFAULT: ClassVar[frozenset[str]] = frozenset({
+        "other_parent_families", "hypothetical_other_parent_families"})
 
     id: str
     names: list[NameVariant]
@@ -45,6 +46,10 @@ class Person(BaseModel):
     # Render/reindex показують їх окремо, щоб не змішувати рівні впевненості.
     hypothetical_parent_family: str | None = None
     hypothetical_spouse_families: list[str] = []
+    hypothetical_other_parent_families: list[str] = Field(
+        default_factory=list,
+        description="Те саме, що `other_parent_families`, але виведене без джерела: дитина "
+                    "стоїть у `hypothetical_children` такої родини (#43).")
     media: list[MediaRef] = []
     aliases: list[str] = []
     floruit: Floruit | None = None

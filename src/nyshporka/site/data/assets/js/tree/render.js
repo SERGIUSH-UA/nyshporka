@@ -6,6 +6,7 @@ import { t } from '../strings.js';
 /* global d3 */
 
 const NAME_FONT = '600 13px Inter, system-ui, sans-serif';
+const YEARS_FONT = '500 11.5px Inter, system-ui, sans-serif';
 const PAD = 12;
 let measureCtx = null;
 
@@ -94,7 +95,7 @@ export function createView(svgEl, { onTap, onActivate }) {
     gLinks.selectAll('path')
       .data(result.links)
       .join('path')
-      .attr('class', (l) => `link link--${l.kind}${l.hyp ? ' is-hyp' : ''}`)
+      .attr('class', (l) => `link link--${l.kind}${l.hyp ? ' is-hyp' : ''}${l.nb ? ' is-nonbirth' : ''}`)
       .attr('d', (l) => path(l.pts))
       .attr('opacity', 0)
       .transition(tr)
@@ -123,14 +124,19 @@ export function createView(svgEl, { onTap, onActivate }) {
       const anon = isAnon(n);
       g.attr('class', ['card', `card--${(n?.sex || 'u').toLowerCase()}`, `role-${c.role}`,
         c.hyp ? 'is-hyp' : '', c.ref ? 'is-ref' : '', anon ? 'is-anon' : '',
+        c.rel ? 'is-nonbirth' : '',
         c.id === selectedId ? 'is-selected' : ''].filter(Boolean).join(' '));
-      g.attr('aria-label', `${anon ? t('private.person') : n?.name || c.id}${c.ref ? t('tree.ref.aria') : ''}`);
+      const rel = c.rel ? t(c.rel) : '';
+      g.attr('aria-label', `${anon ? t('private.person') : n?.name || c.id}${rel ? `, ${rel}` : ''}${c.ref ? t('tree.ref.aria') : ''}`);
       const lines = wrapName(anon ? t('private.person') : n?.name || c.id, CARD.w - PAD * 2);
       const name = g.select('.card__name');
       name.selectAll('tspan').data(lines).join('tspan')
         .attr('x', PAD).attr('dy', (_, i) => (i ? 15 : 0)).text((s) => s);
       name.attr('y', lines.length > 1 ? 20 : 26);
-      g.select('.card__years').text(c.ref ? t('tree.ref') : yearsLabel(n));
+      // «мачуха · 1825–1890»; не влізло — лише підпис: роки є в панелі деталей.
+      const years = c.ref ? t('tree.ref') : yearsLabel(n);
+      const both = [rel, years].filter(Boolean).join(' · ');
+      g.select('.card__years').text(rel && textWidth(both, YEARS_FONT) > CARD.w - PAD * 2 ? rel : both);
 
       const up = g.select('.card__up');
       up.selectAll('*').remove();
