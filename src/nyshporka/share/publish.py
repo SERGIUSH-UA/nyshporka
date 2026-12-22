@@ -24,6 +24,7 @@ from nyshporka.share import (
     journal,
     opys,
     opys_check,
+    znimok,
 )
 from nyshporka.share import segment as SG
 from nyshporka.share.bundle import Manifest
@@ -49,8 +50,13 @@ def resolve_runs(scope: str, *,
     scope = (scope or "").strip()
     if not scope:
         raise PublishError("не названо, що пакувати: шифра справи або ім'я прогону")
+    zn = znimok.potochnyi()
     try:
-        got = S.runs_for_scope(scope)
+        # Пачка вже знає прогони справи (`share/znimok.py`): перелік усього
+        # простору в кожному воркері — гігабайт пам'яті й хвилини перебудов.
+        got = zn.oblast(scope) if zn is not None else None
+        if got is None:
+            got = S.runs_for_scope(scope)
     except ValueError as exc:
         raise PublishError(str(exc)) from exc
     if got.get("kind") not in ("case", "run"):
@@ -116,7 +122,9 @@ def _align_live_view(dirs: list[Path], skipped: list[dict[str, str]]) -> list[Pa
 
     from nyshporka.cases import owners as OW
 
-    repl = OW.replaced_bulk([d.name for d in dirs])
+    zn = znimok.potochnyi()
+    repl = (zn.zamineno if zn is not None and all(d.name in zn.imena for d in dirs)
+            else OW.replaced_bulk([d.name for d in dirs]))
     if not repl:
         return dirs
     out: list[Path] = []
@@ -125,7 +133,8 @@ def _align_live_view(dirs: list[Path], skipped: list[dict[str, str]]) -> list[Pa
         if not repl.get(d.name):
             out.append(d)
             continue
-        hid = OW.hidden(d.name) or frozenset()
+        hid = (zn.skhovano.get(d.name) if zn is not None and repl is zn.zamineno
+               else OW.hidden(d.name)) or frozenset()
         files = [f for f in d.iterdir() if f.is_file()]
 
         def gone(name: str, hid: frozenset[str] = hid) -> bool:
@@ -208,7 +217,8 @@ def choose_voices(dirs: list[Path], key: str, *,
     try:
         from nyshporka.cases import owners as OW
 
-        films = OW.film_runs()
+        zn = znimok.potochnyi()
+        films = zn.plivky if zn is not None else OW.film_runs()
     except Exception:
         films = set()
     own_set = {n for n in own if n}

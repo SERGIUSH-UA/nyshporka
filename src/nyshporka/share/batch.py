@@ -25,11 +25,14 @@ import sys
 import time
 from collections.abc import Callable
 from concurrent.futures import BrokenExecutor, Executor, Future, as_completed
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from nyshporka.share.znimok import Novi, Znimok
 
 #: Скільки справ іде одночасно, коли не сказано інакше.
 JOBS = 4
-#: Стеля паралелі пакування: кожен воркер — процес із пакетом у пам'яті, а
+#: Стеля паралелі пакування: кожен воркер — процес із довідниками в пам'яті, а
 #: пакування — диск і процесор тієї самої машини.
 MAX_JOBS = 8
 #: Скільки справ одночасно ЗАЛИВАЄТЬСЯ, хоч би скільки пакувалось.
@@ -58,6 +61,11 @@ CHEKATY_NAIDOVSHE = 26 * 3600.0
 #: Скільки секунд воркер бере той самий обхід кореня прогонів, замість свіжого
 #: на кожну справу (`htr_store.reuse_scan`): ~1 с на справу.
 SCAN_REUSE_SEC = 30.0
+
+#: Скільки разів пачка знімає простір: удруге — для справ, чиї прогони змінились
+#: посеред неї (`znimok.Znimok.zastarilo`). Удруге застаріла — рядок із причиною:
+#: справу міняють просто зараз, і ганятися за нею пачка не має.
+ZAKHODIV = 2
 
 #: Службове поле справи пачки: лише проба (`share push --dry-run`) — спакувати
 #: без запису й без заливки, віддати картку. У `share.pack` їде як `dry_run`.
@@ -106,9 +114,13 @@ def stderr(text: str) -> None:
 
 #: Слоти заливки цього процесу (`PUBLISH_SLOTS`); `None` — справи йдуть по одній.
 _SLOTY: Any = None
+#: Знімок простору цього воркера (`share/znimok.py`); `None` — поза пачкою.
+_ZNIMOK: Znimok | None = None
+#: Прогони, що з'явились після знімка, — пам'ять цього процесу.
+_NOVI: Novi | None = None
 
 
-def _init(ws: Any, sloty: Any = None) -> None:
+def _init(ws: Any, sloty: Any = None, zn: Znimok | None = None) -> None:
     """Воркер працює в тому самому просторі, що й той, хто покликав пачку.
 
     🔴 Простір передається явно, а не шукається драбиною заново: людина могла
@@ -116,9 +128,10 @@ def _init(ws: Any, sloty: Any = None) -> None:
     процесі. Без цього воркер пакував би справи з іншого простору.
 
     `sloty` — спільний на всі воркери семафор заливки: межу пулу тримають усі
-    процеси разом, а не кожен свою.
+    процеси разом, а не кожен свою. `zn` — знімок простору: які прогони в кожної
+    справи пачки, щоб воркер не тримав переліку всіх прогонів.
     """
-    global _SLOTY
+    global _SLOTY, _ZNIMOK
     from nyshporka import htr_store
     from nyshporka.core.tls import use_system_trust
     from nyshporka.core.workspace import use
@@ -127,6 +140,7 @@ def _init(ws: Any, sloty: Any = None) -> None:
     use_system_trust()
     use(ws)
     _SLOTY = sloty
+    _ZNIMOK = zn
     # Воркер прогонів не пише, а справи пачки вирішено до її початку.
     htr_store.reuse_scan(SCAN_REUSE_SEC)
 
@@ -135,7 +149,7 @@ def slots_in_range(slots: int) -> int:
     return max(1, min(MAX_SLOTS, int(slots)))
 
 
-def _protsesy(jobs: int, slots: int = PUBLISH_SLOTS) -> Executor:
+def _protsesy(jobs: int, slots: int = PUBLISH_SLOTS, zn: Znimok | None = None) -> Executor:
     import multiprocessing as mp
     from concurrent.futures import ProcessPoolExecutor
 
@@ -145,7 +159,31 @@ def _protsesy(jobs: int, slots: int = PUBLISH_SLOTS) -> Executor:
     # успадковує їхні замки в довільному стані.
     ctx = mp.get_context("spawn")
     return ProcessPoolExecutor(max_workers=jobs, mp_context=ctx, initializer=_init,
-                               initargs=(workspace(), ctx.BoundedSemaphore(slots)))
+                               initargs=(workspace(), ctx.BoundedSemaphore(slots), zn))
+
+
+def _zniaty(items: list[Item], *, okremo: bool) -> Znimok | None:
+    """Знімок простору для справ пачки; `okremo` — окремим процесом.
+
+    🔴 Окремим, бо перелік усіх прогонів — це гігабайт, який після знімка не
+    потрібен: процес завершується й віддає пам'ять, а не тримає її всю пачку.
+
+    Простір не читається (побиті прив'язки тощо) — `None`: кожна справа впреться
+    в ту саму ваду сама й назве її у своєму рядку. Убитий процес — не вада
+    простору, а брак пам'яті, і йде вгору (`BrokenExecutor`).
+    """
+    from nyshporka.share import znimok as Z
+
+    spravy = [str(it.get("case") or "") for it in items]
+    try:
+        if not okremo:
+            return Z.zniaty(spravy)
+        with _protsesy(1) as ex:
+            return ex.submit(Z.zniaty, spravy).result()
+    except BrokenExecutor:
+        raise
+    except Exception:
+        return None
 
 
 #: Службове поле справи пачки: причина заміни свого чинного внеску
@@ -204,7 +242,7 @@ def _notatnyk(case: str, private_ok: bool = False) -> str:
     return NOTES_OK if env.ok else (env.error or "note.push відмовив")
 
 
-def odna(item: Item, notes: bool = False) -> Row:
+def odna(item: Item, notes: bool = False, zn: Znimok | None = None) -> Row:
     """Одна справа: `share.pack` → `share.publish` (→ `note.push`). Не кидає.
 
     Відповідь — рядок звіту. 🔴 Справа, що не спакувалась чи не залилась, не
@@ -212,10 +250,17 @@ def odna(item: Item, notes: bool = False) -> Row:
     лише стеля пулу (429), що не минула за `CHEKATY`, і вирішує це той, хто
     роздає справи (`viddaty`).
     Відмова нотатника справу невіддану не робить: текст у пулі вже лежить.
+
+    `zn` — знімок простору (`share/znimok.py`); воркер-процес має свій (`_init`).
+    Прогони справи змінились після знімка — рядок із `zastarilo`, нічого не
+    спаковано: що з цим робити, вирішує той, хто роздає справи.
     """
+    global _NOVI
     from nyshporka import ops as O
+    from nyshporka.share import znimok as Z
     from nyshporka.share.upload import OUTCOME_TEXT, VIDDANO, VZHE_Ye
 
+    zn = zn if zn is not None else _ZNIMOK
     pochatok = time.monotonic()
     row: Row = {"case": str(item.get("case") or ""), "ok": False, "stage": PACK,
                 "warnings": []}
@@ -223,7 +268,16 @@ def odna(item: Item, notes: bool = False) -> Row:
         args = {k: v for k, v in item.items() if k not in (REPLACE_WHY, DRY)}
         if item.get(DRY):
             args["dry_run"] = True
-        spakovano = O.call("share.pack", args)
+        if zn is not None:
+            if _NOVI is None:
+                _NOVI = Z.Novi()
+            why = zn.zastarilo(row["case"].strip(), _NOVI)
+            if why:
+                row.update(zastarilo=why, error=f"{why} посеред пачки — справу не "
+                                                f"віддано, повторіть її окремо")
+                return row
+        with Z.za_znimkom(zn):
+            spakovano = O.call("share.pack", args)
         row["warnings"] += [w.as_dict() for w in spakovano.warnings]
         if not spakovano.ok:
             row["error"] = spakovano.error
@@ -370,10 +424,13 @@ def viddaty(items: list[Item], *, jobs: int = JOBS, notes: bool = False,
     (`progress.stopped`, кнопка «Зупинити» консолі) зупиняє пачку так само, як
     стеля пулу: розпочаті справи доходять до кінця, решта — у `not_started`,
     і відповідь каже `stopped`.
+
+    Перелік прогонів простору читається один раз на пачку (`_zniaty`), а не в
+    кожному воркері. Справа, чиї прогони тим часом змінились, іде другим
+    заходом за свіжим знімком (`ZAKHODIV`).
     """
     from nyshporka.core import progress
 
-    global _SLOTY
     jobs = jobs_in_range(jobs)
     slots = slots_in_range(slots)
     total = len(items)
@@ -395,24 +452,59 @@ def viddaty(items: list[Item], *, jobs: int = JOBS, notes: bool = False,
         if progress.stopped():
             spyneno = True
 
-    if jobs == 1 or total <= 1:
-        for i, item in enumerate(items):
-            if stop is not None or spyneno or progress.stopped():
-                spyneno = spyneno or progress.stopped()
-                break
-            _pryiniaty(i, odna(item, notes))
-    else:
+    def _zlamano(i: int) -> Row:
+        return {"case": str(items[i].get("case") or ""), "ok": False,
+                "stage": WORKER, "warnings": [], "pool_broken": True,
+                "error": POOL_BROKEN_TEXT}
+
+    def _zakhid(cherha: list[int], ostannii: bool) -> list[int]:
+        """Один захід пачки за одним знімком → справи, що застаріли посеред нього."""
+        global _SLOTY
+        nonlocal spyneno
+        zastarili: list[int] = []
+
+        def _vziaty(i: int, row: Row) -> None:
+            if row.get("zastarilo") and not ostannii:
+                zastarili.append(i)
+            else:
+                _pryiniaty(i, row)
+
+        po_odnii = jobs == 1 or total <= 1
+        protsesamy = pool is None and not po_odnii
+        if protsesamy and say is not None:
+            say("перелік прогонів простору — один раз на пачку…")
+        zn = None
+        if total > 1:                   # одній справі знімок нічого не заощадить
+            try:
+                zn = _zniaty([items[i] for i in cherha], okremo=protsesamy)
+            except BrokenExecutor:
+                for i in cherha:
+                    _pryiniaty(i, _zlamano(i))
+                return []
+        if po_odnii:
+            for i in cherha:
+                if stop is not None or spyneno or progress.stopped():
+                    spyneno = spyneno or progress.stopped()
+                    break
+                _vziaty(i, odna(items[i], notes, zn))
+            return zastarili
+        if progress.stopped():
+            spyneno = True
+            return []
+        skilky = min(jobs, len(cherha))
         if pool is None:
-            ex = _protsesy(min(jobs, total), slots)
+            ex = _protsesy(skilky, slots, zn)
         else:
             import threading
 
             # Потоки цього процесу ділять один семафор так само, як процеси — свій.
             _SLOTY = threading.BoundedSemaphore(slots)
-            ex = pool(min(jobs, total))
+            ex = pool(skilky)
+        # Процес дістав знімок при старті (`_init`), потокам він іде з рук у руки.
+        svii = zn if pool is not None else None
         futs: dict[Future[Row], int] = {}
         try:
-            futs = {ex.submit(odna, item, notes): i for i, item in enumerate(items)}
+            futs = {ex.submit(odna, items[i], notes, svii): i for i in cherha}
             for f in as_completed(futs):
                 if f.cancelled():
                     continue
@@ -426,14 +518,12 @@ def viddaty(items: list[Item], *, jobs: int = JOBS, notes: bool = False,
                     # причиною «BrokenProcessPool» — двісті «вад справ» там, де вада
                     # одна й не в них. Позначка `pool_broken` і текст кажуть правду:
                     # справа не віддана через пул, і її досить повторити.
-                    row = {"case": str(items[i].get("case") or ""), "ok": False,
-                           "stage": WORKER, "warnings": [], "pool_broken": True,
-                           "error": POOL_BROKEN_TEXT}
+                    row = _zlamano(i)
                 except Exception as exc:  # воркер упав посеред справи
                     row = {"case": str(items[i].get("case") or ""), "ok": False,
                            "stage": WORKER, "warnings": [],
                            "error": f"{type(exc).__name__}: {exc}"}
-                _pryiniaty(i, row)
+                _vziaty(i, row)
                 if stop is not None or spyneno:
                     for g in futs:
                         g.cancel()
@@ -441,6 +531,13 @@ def viddaty(items: list[Item], *, jobs: int = JOBS, notes: bool = False,
             ex.shutdown(wait=True, cancel_futures=True)
             if pool is not None:
                 _SLOTY = None
+        return zastarili
+
+    cherha = list(range(total))
+    for zakhid in range(1, ZAKHODIV + 1):
+        if not cherha or stop is not None or spyneno:
+            break
+        cherha = _zakhid(cherha, ostannii=zakhid == ZAKHODIV)
 
     done = [r for r in rows if r is not None]
     not_started = [str(items[i].get("case") or "") for i, r in enumerate(rows) if r is None]
