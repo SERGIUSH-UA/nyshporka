@@ -353,6 +353,8 @@ body { background: var(--nysh-bg); }
 .nysh-chip:hover { border-color: var(--nysh-accent); }
 .nysh-chip.is-on { background: var(--nysh-accent-soft); border-color: var(--nysh-accent); color: var(--nysh-accent); }
 .nysh-chip.is-hyp { border-style: dashed; border-color: var(--nysh-hyp); }
+.nysh-chip.is-nonbirth:not(.is-hyp) { border-style: dotted; border-color: var(--nysh-ink-2); }
+.nysh-chip__rel { font-weight: 500; font-style: italic; color: var(--nysh-muted); white-space: nowrap; }
 .nysh-chip.is-anon { color: var(--nysh-muted); }
 .nysh-chip__dot { width: 0.65rem; height: 0.65rem; border-radius: 50%; background: var(--chip, var(--nysh-u)); flex: none; }
 .nysh-chip__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

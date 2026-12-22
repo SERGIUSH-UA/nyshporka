@@ -463,7 +463,8 @@ def _links(c: Canon, r: Report) -> None:
             if cid not in P:
                 r.add("ERROR", "missing_ref", fid, f"hypothetical_children → немає {cid}")
             elif fid not in (P[cid].hypothetical_parent_family, P[cid].parent_family,
-                             *P[cid].other_parent_families):
+                             *P[cid].other_parent_families,
+                             *P[cid].hypothetical_other_parent_families):
                 r.add("WARN", "one_sided", fid,
                       f"hypothetical_children містить {cid}, але його "
                       f"(hypothetical_)parent_family вказує деінде",
@@ -499,6 +500,28 @@ def _kin(c: Canon, r: Report) -> None:
             elif pid not in fam.child_relations:
                 r.add("WARN", "kin_unknown", fid,
                       f"{pid} в other_parent_families, а в child_relations типу немає",
+                      say="Дитину записано в другій батьківській родині, а тип зв'язку "
+                          "(мачуха, опікун, прийомні) — ні",
+                      who=pid)
+        for fid in p.hypothetical_other_parent_families:
+            if fid not in F:
+                r.add("ERROR", "missing_ref", pid,
+                      f"hypothetical_other_parent_families → немає {fid}")
+                continue
+            if fid in (p.parent_family, *p.other_parent_families):
+                r.add("WARN", "both_levels", pid,
+                      f"{fid} і доведена батьківська родина, і в "
+                      f"hypothetical_other_parent_families",
+                      say="Батьківську родину записано і як доведену, і як гіпотетичну")
+            elif pid not in F[fid].hypothetical_children:
+                r.add("WARN", "one_sided", pid,
+                      f"hypothetical_other_parent_families містить {fid}, але в "
+                      f"{fid}.hypothetical_children її немає",
+                      say=f"Батьківська родина {fid} не має цієї особи серед гіпотетичних дітей")
+            elif pid not in F[fid].child_relations:
+                r.add("WARN", "kin_unknown", fid,
+                      f"{pid} в hypothetical_other_parent_families, а в child_relations "
+                      f"типу немає",
                       say="Дитину записано в другій батьківській родині, а тип зв'язку "
                           "(мачуха, опікун, прийомні) — ні",
                       who=pid)
@@ -772,8 +795,8 @@ def _hypotheses(c: Canon, r: Report) -> None:
 
     covered = {x for h in c.hypotheses.values() for x in h.about}
     for pid, p in c.persons.items():
-        if ((p.hypothetical_parent_family or p.hypothetical_spouse_families)
-                and pid not in covered):
+        if ((p.hypothetical_parent_family or p.hypothetical_spouse_families
+             or p.hypothetical_other_parent_families) and pid not in covered):
             r.add("WARN", "hypothetical_unlinked", pid,
                   "гіпотетичний родинний зв'язок без гіпотези, що має цю особу в `about`",
                   say="Гіпотетичний родинний зв'язок не описано жодною гіпотезою")
@@ -943,7 +966,7 @@ def _orphans(c: Canon, r: Report) -> None:
     for pid, p in c.persons.items():
         if (p.parent_family or p.other_parent_families or p.spouse_families
                 or p.hypothetical_parent_family or p.hypothetical_spouse_families
-                or pid in linked):
+                or p.hypothetical_other_parent_families or pid in linked):
             continue
         r.add("INFO", "orphan", pid, f"{p.primary_name}: жодного зв'язку, навіть гіпотетичного",
               say="Жодного родинного зв'язку, навіть гіпотетичного")

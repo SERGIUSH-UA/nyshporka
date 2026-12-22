@@ -1,6 +1,6 @@
 // Дерево роду: фокус в адресі (`family-tree.html#I9001`), «назад» повертає
 // попередню особу. Тап по картці — деталі, ще тап (або подвійний клік) — центр.
-import { indexData, layout, parentsOf, siblingsOf, familiesOf, rootOf } from './layout.js';
+import { indexData, layout, parentsOf, otherParentsOf, siblingsOf, otherSiblingsOf, familiesOf, rootOf } from './layout.js';
 import { createView, yearsLabel, isAnon } from './render.js';
 import { createPanel, el } from '../panel.js';
 import { attach, loadIndex } from '../search.js';
@@ -88,9 +88,10 @@ async function main() {
   function personChip(p) {
     const n = nodes.get(p.id);
     const anon = isAnon(n);
-    return el('button.nysh-chip' + (p.hyp ? '.is-hyp' : '') + (anon ? '.is-anon' : ''),
+    return el('button.nysh-chip' + (p.hyp ? '.is-hyp' : '') + (p.rel ? '.is-nonbirth' : '') + (anon ? '.is-anon' : ''),
       { type: 'button', title: p.hyp ? t('hyp.word') : null, onclick: () => focusOn(p.id) },
       el('span.nysh-chip__name', {}, anon ? t('private.person') : n.name),
+      p.rel ? el('span.nysh-chip__rel', {}, t(p.rel)) : null,
       el('span.nysh-chip__years', {}, yearsLabel(n)));
   }
   function group(title, people) {
@@ -106,7 +107,13 @@ async function main() {
     const par = parentsOf(ix, id);
     const fams = familiesOf(ix, id);
     const card = state.result?.cards.find((c) => c.id === id && !c.ref);
-    const kids = fams.flatMap((f) => f.children);
+    // Дитина двох родин (рідної і з мачухою) — раз, із підписом рідної родини.
+    const kids = [];
+    for (const c of fams.flatMap((f) => f.children)) {
+      const i = kids.findIndex((k) => k.id === c.id);
+      if (i < 0) kids.push(c);
+      else if (kids[i].rel && !c.rel) kids[i] = c;
+    }
     const sex = { M: t('tree.sex.m'), F: t('tree.sex.f') }[n.sex];
     const head = el('header.nysh-panel__head', {},
       el('h2', {}, anon ? t('private.title') : n.name),
@@ -119,14 +126,14 @@ async function main() {
     const actions = el('div.nysh-panel__actions', {},
       id !== state.focus ? el('button.md-button.md-button--primary', { type: 'button', onclick: () => focusOn(id) }, t('tree.center')) : null,
       entry ? el('a.md-button' + (id === state.focus ? '.md-button--primary' : ''), { href: `persons/${id}.html` }, t('tree.page')) : null);
-    const parents = par ? [par.father, par.mother].filter(Boolean) : [];
+    const parents = [...(par ? [par.father, par.mother].filter(Boolean) : []), ...otherParentsOf(ix, id)];
     const spouses = fams.map((f) => f.partner).filter(Boolean);
     panel.show([
       head, actions, tags,
       group(t('kin.parents'), parents),
       group(spouses.length > 1 ? t('tree.spouses') : t('tree.spouse'), spouses),
       group(t('kin.children'), kids),
-      group(t('kin.siblings'), siblingsOf(ix, id)),
+      group(t('kin.siblings'), [...siblingsOf(ix, id), ...otherSiblingsOf(ix, id)]),
       entry?.h ? el('p.nysh-panel__hyp', {}, el('a', { href: `persons/${id}.html#hypotheses` },
         t('tree.open_hyp', { n: entry.h }))) : null,
       el('p.nysh-meta', {}, t('tree.counts', { a: n.ancestor_count || 0, d: n.descendant_count || 0 })),

@@ -81,6 +81,9 @@ CREATE TABLE family_children (
     family_id TEXT NOT NULL REFERENCES families(id),
     person_id TEXT NOT NULL REFERENCES persons(id),
     hypothetical INTEGER NOT NULL DEFAULT 0,
+    -- Тип зв'язку з чоловіком і дружиною родини (#43): birth, step, adopted…
+    father_rel TEXT NOT NULL DEFAULT 'birth',
+    mother_rel TEXT NOT NULL DEFAULT 'birth',
     PRIMARY KEY (family_id, person_id)
 );
 CREATE INDEX idx_family_children_person ON family_children(person_id);
@@ -372,6 +375,7 @@ def _write_sqlite(
     sources: list[Source],
 ) -> int:
     cur = conn.cursor()
+    by_id = {p.id: p for p in persons}
 
     # sources перші — на них посилається foreign key citations.source_id.
     for s in sources:
@@ -468,19 +472,13 @@ def _write_sqlite(
         for alias in dict.fromkeys(f.aliases):
             cur.execute("INSERT INTO aliases (card_id, kind, alias) VALUES (?,?,?)",
                         (f.id, "family", alias))
-        for child in f.children:
+        for child in dict.fromkeys((*f.children, *f.hypothetical_children)):
+            rel = K.relation(f, child, by_id.get(child))
             cur.execute(
-                "INSERT INTO family_children (family_id, person_id, hypothetical) "
-                "VALUES (?,?,0)",
-                (f.id, child),
-            )
-        for child in f.hypothetical_children:
-            if child in f.children:
-                continue  # уже у підтверджених
-            cur.execute(
-                "INSERT INTO family_children (family_id, person_id, hypothetical) "
-                "VALUES (?,?,1)",
-                (f.id, child),
+                "INSERT INTO family_children "
+                "(family_id, person_id, hypothetical, father_rel, mother_rel) "
+                "VALUES (?,?,?,?,?)",
+                (f.id, child, int(child not in f.children), rel.father, rel.mother),
             )
 
     for p in persons:

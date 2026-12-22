@@ -47,9 +47,12 @@ def build_tree_graph(persons: list[Person], families: list[Family],
     eras = _compute_eras(persons, lived_map)
     ancestor_counts = _compute_relation_counts(persons, line_parents)
     descendant_counts = _compute_relation_counts(persons, line_children)
+    kin = K.SiblingIndex(persons, families)
 
     nodes: list[dict[str, Any]] = []
     for p in persons:
+        # Єдинокровні, єдиноутробні, зведені (R17): рідних тут не названо.
+        not_full = {s.id: s.kind for s in kin.of(p.id) if s.kind != "full"}
         birth = _year_of("birth", p.facts)
         death = _year_of("death", p.facts)
         lived = lived_map[p.id]
@@ -91,6 +94,7 @@ def build_tree_graph(persons: list[Person], families: list[Family],
                 # без них лишається байт у байт тим самим.
                 **({"other_parent_family_ids": list(p.other_parent_families)}
                    if p.other_parent_families else {}),
+                **({"sibling_rel": not_full} if not_full else {}),
             }
         )
 

@@ -416,3 +416,158 @@ def test_a_childhood_event_does_not_feed_the_adult_lifespan_estimate() -> None:
     p = _p("I9033").model_copy(update={"facts": [
         Fact(type="adoption", date=GedDate(value="1930", precision="year"))]})
     assert _compute_own_lived(p)["from"] != 1910
+
+
+# ── брати й сестри: рідні, єдинокровні, зведені (R17) ────────────────────────
+
+
+def _two_marriages() -> tuple[list[Person], list[Family]]:
+    """I9001 має сина I9004 від I9002 (F9001) і доньку I9006 від I9003 (F9002), де I9004
+    — пасинок. I9007 — донька I9003 від I9008 (F9004), у F9002 — падчерка I9001.
+    I9009 — усиновлена у F9001. I9010 — син I9001 без записаної матері (F9005)."""
+    persons = [
+        _p("I9001", born=1790), _p("I9002", "F", born=1795), _p("I9003", "F", born=1800),
+        _p("I9004", pf="F9001", other=["F9002"], born=1820),
+        _p("I9005", "F", pf="F9001", born=1822),
+        _p("I9006", "F", pf="F9002", born=1830),
+        _p("I9007", "F", pf="F9004", other=["F9002"], born=1825),
+        _p("I9008", born=1798), _p("I9009", "F", pf="F9001", born=1826),
+        _p("I9010", pf="F9005", born=1812)]
+    fams = [
+        Family(id="F9001", husband="I9001", wife="I9002", children=["I9004", "I9005", "I9009"],
+               child_relations={"I9009": ChildRelation(father="adopted", mother="adopted")}),
+        Family(id="F9002", husband="I9001", wife="I9003", children=["I9004", "I9006", "I9007"],
+               child_relations={"I9004": ChildRelation(mother="step"),
+                                "I9007": ChildRelation(father="step")}),
+        Family(id="F9004", husband="I9008", wife="I9003", children=["I9007"]),
+        Family(id="F9005", husband="I9001", children=["I9010"])]
+    return persons, fams
+
+
+def test_siblings_are_told_apart_by_the_birth_parents_they_share() -> None:
+    ix = K.SiblingIndex(*_two_marriages())
+
+    def kinds(pid: str) -> dict[str, str]:
+        return {s.id: s.kind for s in ix.of(pid)}
+
+    assert kinds("I9004") == {
+        "I9005": "full", "I9009": "other", "I9006": "half_father", "I9007": "step",
+        # Матері I9010 не записано: рідний він чи єдинокровний, канон не знає.
+        "I9010": "father"}
+    assert kinds("I9006") == {"I9004": "half_father", "I9005": "half_father",
+                              "I9007": "half_mother", "I9010": "father"}
+    for pid in ("I9004", "I9005", "I9006", "I9007", "I9009", "I9010"):
+        for sid, kind in kinds(pid).items():
+            assert kinds(sid).get(pid) == kind, f"{pid} ↔ {sid}: споріднення взаємне"
+
+
+def test_an_old_canon_keeps_its_siblings_and_its_tree() -> None:
+    """Без нових полів і без другого шлюбу вузол дерева не дістає нічого нового."""
+    persons = [_p("I9001"), _p("I9002", "F"), _p("I9003", pf="F9001"), _p("I9004", pf="F9001")]
+    fams = [Family(id="F9001", husband="I9001", children=["I9003", "I9004"])]
+    assert [s.kind for s in K.SiblingIndex(persons, fams).of("I9003")] == ["full"]
+    assert all("sibling_rel" not in n for n in build_tree_graph(persons, fams)["nodes"])
+
+
+def test_the_index_keeps_the_relation_of_every_parent_family(gspace: Path) -> None:
+    import sqlite3
+
+    from nyshporka.storage.reindex import reindex
+
+    _import(gspace)
+    reindex(gspace)
+    con = sqlite3.connect(next((gspace / "data" / "derived").glob("*.sqlite")))
+    try:
+        rows = {(f, p): (a, b) for f, p, a, b in con.execute(
+            "SELECT family_id, person_id, father_rel, mother_rel FROM family_children")}
+    finally:
+        con.close()
+    assert rows == {
+        (family_id(1), person_id(4)): ("birth", "birth"),
+        (family_id(2), person_id(4)): ("birth", "step"),
+        (family_id(3), person_id(4)): ("guardian", "guardian"),
+        (family_id(3), person_id(7)): ("adopted", "adopted")}
+
+
+def test_the_site_labels_half_and_step_siblings(tmp_path: Path) -> None:
+    from nyshporka.site import build as B
+
+    _write(tmp_path, *_two_marriages())
+    W.use(W.Workspace(root=tmp_path, name="t", origin="test"))
+    docs = B.build(tmp_path, public=False, html=False).out / "docs"
+    son = (docs / "persons" / "I9004.md").read_text(encoding="utf-8")
+    assert "єдинокровна сестра" in son and "зведена сестра" in son and "спільний батько" in son
+    daughter = (docs / "persons" / "I9006.md").read_text(encoding="utf-8")
+    assert "єдинокровний брат" in daughter and "єдиноутробна сестра" in daughter
+    tree = json.loads((docs / "assets" / "tree.json").read_text(encoding="utf-8"))
+    node = next(n for n in tree["nodes"] if n["id"] == "I9004")
+    assert node["sibling_rel"]["I9006"] == "half_father" and "I9005" not in node["sibling_rel"]
+
+
+def test_the_public_tree_does_not_say_who_of_the_hidden_is_adopted() -> None:
+    from nyshporka.site import render as R
+
+    persons, fams = _two_marriages()
+    persons = [p.model_copy(update={"private": True}) if p.id == "I9009" else p for p in persons]
+    raw = build_tree_graph(persons, fams)
+    out = R._redact_tree_graph(raw, {"I9009"}, public=True)
+    assert not [x for x in out["links"] if x["target"] == "I9009" and "relation" in x]
+    nodes = {n["id"]: n for n in out["nodes"]}
+    assert "sibling_rel" not in nodes["I9009"]
+    assert "I9009" not in nodes["I9004"]["sibling_rel"]
+    assert nodes["I9004"]["sibling_rel"]["I9006"] == "half_father", "видимих не чіпає"
+    assert [x for x in out["links"] if x.get("relation") == "step"]
+
+
+def test_the_public_page_of_a_parent_does_not_call_a_hidden_child_adopted() -> None:
+    from nyshporka.site import render as R
+
+    persons, fams = _two_marriages()
+    by_id, fam_by_id = {p.id: p for p in persons}, {f.id: f for f in fams}
+    card = R._card_factory(by_id, {"I9009"})
+    father = by_id["I9001"].model_copy(update={"spouse_families": ["F9001", "F9002"]})
+    kin = R._kin(father, fam_by_id, card, by_id, K.SiblingIndex(persons, fams))
+    hidden = [c for f in kin["families"] for c in f["children"] if c["id"] is None]
+    assert hidden and all("rel" not in c for c in hidden)
+    sister = R._kin(by_id["I9005"], fam_by_id, card, by_id, K.SiblingIndex(persons, fams))
+    assert all("rel" not in c for c in sister["siblings"] if c["id"] is None)
+
+
+def test_a_possible_second_parent_family_is_checked_on_both_sides(tmp_path: Path) -> None:
+    child = _p("I9003", pf="F9001").model_copy(
+        update={"hypothetical_other_parent_families": ["F9002", "F9009"]})
+    fams = [Family(id="F9001", husband="I9001", children=["I9003"]),
+            Family(id="F9002", husband="I9002", hypothetical_children=["I9003"])]
+    fathers = [_p(f"I900{n}").model_copy(update={"spouse_families": [f"F900{n}"]}) for n in (1, 2)]
+    _write(tmp_path, [*fathers, child], fams)
+    codes = _codes(tmp_path)
+    assert ("ERROR", "missing_ref", "I9003") in codes, "родини F9009 немає"
+    assert ("WARN", "kin_unknown", "F9002") in codes, "тип не записано"
+    assert not [c for c in codes if c[1] == "one_sided"]
+    assert K.relation(fams[1], "I9003", child) == K.UNKNOWN, "другої рідної родини не буває"
+    assert "hypothetical_other_parent_families" not in (
+        tmp_path / "data" / "canonical" / "persons" / "I9001.md").read_text(encoding="utf-8")
+
+
+def test_sibling_labels_are_one_rule_on_the_page_and_in_the_tree() -> None:
+    """Ключі підписів рахує і Python (сторінка), і JS (дерево): хай збігаються."""
+    import shutil
+    import subprocess
+
+    from nyshporka.site import i18n as I18N
+    from nyshporka.site.render import sibling_key
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node не встановлено")
+    kinds = ["half_father", "half_mother", "father", "mother", "step", "other"]
+    want = {f"{k}|{s}": sibling_key(k, s) for k in kinds for s in "MFU"}
+    layout = (Path(__file__).resolve().parents[1]
+              / "src/nyshporka/site/data/assets/js/tree/layout.js").as_uri()
+    code = (f"import {{ siblingKey }} from {json.dumps(layout)};"
+            f"const o = {{}}; for (const k of {json.dumps(kinds)}) for (const s of 'MFU')"
+            f" o[`${{k}}|${{s}}`] = siblingKey(k, s); console.log(JSON.stringify(o));")
+    run = subprocess.run([node, "--input-type=module", "-e", code],
+                         capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert json.loads(run.stdout) == want, run.stderr
+    assert set(want.values()) <= set(I18N.S[I18N.DEFAULT])

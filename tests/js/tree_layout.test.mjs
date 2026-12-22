@@ -1,7 +1,7 @@
 // node --test tests/js — інваріанти розкладки дерева на вигаданих родинах (I9…, F9…).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CARD, indexData, layout, rootOf } from '../../src/nyshporka/site/data/assets/js/tree/layout.js';
+import { CARD, indexData, layout, otherParentsOf, otherSiblingsOf, rootOf } from '../../src/nyshporka/site/data/assets/js/tree/layout.js';
 
 const n = (id, birth, extra = {}) => ({ id, name: `Тест ${id}`, sex: 'M', birth, child_ids: [], ...extra });
 
@@ -113,4 +113,71 @@ test('рідна родина вузла — батьки в дереві, хо�
   ];
   const ix = indexData({ nodes, families });
   assert.equal(ix.childFam.get('I9104').fam.id, 'F9102');
+});
+
+// Батько I9201: син I9204 від I9202 (F9201), донька I9205 від I9203 (F9202); у F9202
+// I9204 — пасинок. I9206 — усиновлений парою F9201.
+function mixed() {
+  const nodes = [
+    n('I9201', '1800', { child_ids: ['I9204', 'I9205', 'I9206'] }),
+    n('I9202', '1802', { sex: 'F', child_ids: ['I9204', 'I9206'] }),
+    n('I9203', '1805', { sex: 'F', child_ids: ['I9204', 'I9205'] }),
+    n('I9204', '1825', { parent_family_id: 'F9201', other_parent_family_ids: ['F9202'],
+      sibling_rel: { I9205: 'half_father', I9206: 'other' } }),
+    n('I9205', '1835', { sex: 'F', parent_family_id: 'F9202', sibling_rel: { I9204: 'half_father' } }),
+    n('I9206', '1830', { parent_family_id: 'F9201', sibling_rel: { I9204: 'other' } }),
+  ];
+  const families = [
+    { id: 'F9201', husband_id: 'I9201', wife_id: 'I9202', children_ids: ['I9204', 'I9206'] },
+    { id: 'F9202', husband_id: 'I9201', wife_id: 'I9203', children_ids: ['I9204', 'I9205'] },
+  ];
+  const links = [
+    { type: 'parent', family_id: 'F9202', source: 'I9203', target: 'I9204', relation: 'step' },
+    { type: 'parent', family_id: 'F9202', source: 'I9201', target: 'I9204' },
+    { type: 'parent', family_id: 'F9201', source: 'I9201', target: 'I9206', relation: 'adopted' },
+    { type: 'parent', family_id: 'F9201', source: 'I9202', target: 'I9206', relation: 'adopted' },
+  ];
+  return indexData({ nodes, families, links });
+}
+
+test('нерідні батьки підписані й на пунктирі, рідні — ні (#43)', () => {
+  const adopted = layout(mixed(), 'I9206', { up: 1, down: 0 });
+  const label = Object.fromEntries(adopted.cards.filter((c) => c.role === 'anc').map((c) => [c.id, c.rel]));
+  assert.deepEqual(label, { I9201: 'rel.adopted.M', I9202: 'rel.adopted.F' });
+  assert.equal(adopted.links.filter((l) => l.kind === 'child' && l.nb).length, 1, 'пунктир — лише до фокуса');
+  const son = layout(mixed(), 'I9204', { up: 1, down: 0 });
+  assert.ok(son.cards.filter((c) => c.role === 'anc').every((c) => !c.rel));
+  assert.equal(son.cards.find((c) => c.id === 'I9206').rel, 'rel.other');
+});
+
+test('пасинок підписаний під мачухою, а під батьком — ні (#43)', () => {
+  const kid = (focus) => layout(mixed(), focus, { up: 0, down: 1 }).cards
+    .filter((c) => c.role === 'desc' && c.id === 'I9204');
+  assert.deepEqual(kid('I9203').map((c) => c.rel), ['kid.step.M']);
+  assert.ok(kid('I9201').every((c) => !c.rel));
+});
+
+test('панель: мачуха серед батьків, діти від іншого шлюбу серед братів і сестер (#43)', () => {
+  const ix = mixed();
+  assert.deepEqual(otherParentsOf(ix, 'I9204').map((p) => [p.id, p.rel]), [['I9203', 'rel.step.F']]);
+  assert.deepEqual(otherSiblingsOf(ix, 'I9204').map((s) => [s.id, s.rel]), [['I9205', 'sib.half_father.F']]);
+  assert.deepEqual(otherParentsOf(ix, 'I9205'), []);
+});
+
+test('дитина двох родин — карткою в рідній, у родині з мачухою посиланням (#43)', () => {
+  // F9200 з мачухою йде першою: картка однаково стоїть під рідною F9201.
+  const ix = indexData({
+    nodes: [n('I9201', '1800'), n('I9202', '1802', { sex: 'F' }), n('I9203', '1805', { sex: 'F' }),
+      n('I9204', '1825', { parent_family_id: 'F9201', other_parent_family_ids: ['F9200'] })],
+    families: [
+      { id: 'F9200', husband_id: 'I9201', wife_id: 'I9203', children_ids: ['I9204'] },
+      { id: 'F9201', husband_id: 'I9201', wife_id: 'I9202', children_ids: ['I9204'] },
+    ],
+    links: [{ type: 'parent', family_id: 'F9200', source: 'I9203', target: 'I9204', relation: 'step' }],
+  });
+  const { cards, links } = layout(ix, 'I9201', { up: 0, down: 1 });
+  const kid = cards.filter((c) => c.id === 'I9204');
+  assert.equal(kid.filter((c) => !c.ref).length, 1);
+  const dashed = links.filter((l) => l.kind === 'child' && l.nb).map((l) => l.pts[1][0]);
+  assert.deepEqual(dashed, [kid.find((c) => c.ref).x], 'пунктир — до посилання під мачухою');
 });
