@@ -10,6 +10,7 @@ from __future__ import annotations
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -353,8 +354,10 @@ def notatnyky(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     from nyshporka.pagestore import store
 
     stan: dict[str, Any] = {"pushed": [], "sklad": {"A/1/1", "A/1/3"}}
-    monkeypatch.setattr(store, "resolve_case", lambda c: c)
-    monkeypatch.setattr(store, "load_case", lambda ref: object() if ref in stan["sklad"] else None)
+    monkeypatch.setattr(store, "resolve_case",
+                        lambda c: SimpleNamespace(key=c, shifra=c, path=""))
+    monkeypatch.setattr(store, "load_case",
+                        lambda ref: object() if ref.key in stan["sklad"] else None)
     spravzhnii = O.call
 
     def _call(name: str, payload: dict[str, Any] | None = None) -> Any:

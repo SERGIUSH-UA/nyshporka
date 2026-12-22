@@ -162,28 +162,33 @@ def _protsesy(jobs: int, slots: int = PUBLISH_SLOTS, zn: Znimok | None = None) -
                                initargs=(workspace(), ctx.BoundedSemaphore(slots), zn))
 
 
-def _zniaty(items: list[Item], *, okremo: bool) -> Znimok | None:
+def _zniaty(items: list[Item], *, okremo: bool) -> tuple[Znimok | None, str]:
     """Знімок простору для справ пачки; `okremo` — окремим процесом.
 
     🔴 Окремим, бо перелік усіх прогонів — це гігабайт, який після знімка не
     потрібен: процес завершується й віддає пам'ять, а не тримає її всю пачку.
 
-    Простір не читається (побиті прив'язки тощо) — `None`: кожна справа впреться
-    в ту саму ваду сама й назве її у своєму рядку. Убитий процес — не вада
-    простору, а брак пам'яті, і йде вгору (`BrokenExecutor`).
+    Простір не читається (побиті прив'язки тощо) і з другої спроби — `None` і
+    причина: справи підуть без знімка, і кожна назве ту саму ваду у своєму рядку.
+    🔴 Причину показують одразу: без знімка кожен воркер читає весь простір сам,
+    тобто бере гігабайт. Убитий процес — не вада простору, а брак пам'яті, і йде
+    вгору (`BrokenExecutor`).
     """
     from nyshporka.share import znimok as Z
 
     spravy = [str(it.get("case") or "") for it in items]
-    try:
-        if not okremo:
-            return Z.zniaty(spravy)
-        with _protsesy(1) as ex:
-            return ex.submit(Z.zniaty, spravy).result()
-    except BrokenExecutor:
-        raise
-    except Exception:
-        return None
+    why = ""
+    for _ in range(2):                  # файл міг саме переписувати сусідній процес
+        try:
+            if not okremo:
+                return Z.zniaty(spravy), ""
+            with _protsesy(1) as ex:
+                return ex.submit(Z.zniaty, spravy).result(), ""
+        except BrokenExecutor:
+            raise
+        except Exception as exc:
+            why = f"{type(exc).__name__}: {exc}"
+    return None, why
 
 
 #: Службове поле справи пачки: причина заміни свого чинного внеску
@@ -439,6 +444,7 @@ def viddaty(items: list[Item], *, jobs: int = JOBS, notes: bool = False,
     stop: Row | None = None
     spyneno = False
     gotovo = 0
+    bez_znimka = ""
 
     def _pryiniaty(i: int, row: Row) -> None:
         nonlocal stop, gotovo, spyneno
@@ -460,7 +466,7 @@ def viddaty(items: list[Item], *, jobs: int = JOBS, notes: bool = False,
     def _zakhid(cherha: list[int], ostannii: bool) -> list[int]:
         """Один захід пачки за одним знімком → справи, що застаріли посеред нього."""
         global _SLOTY
-        nonlocal spyneno
+        nonlocal spyneno, bez_znimka
         zastarili: list[int] = []
 
         def _vziaty(i: int, row: Row) -> None:
@@ -476,11 +482,16 @@ def viddaty(items: list[Item], *, jobs: int = JOBS, notes: bool = False,
         zn = None
         if total > 1:                   # одній справі знімок нічого не заощадить
             try:
-                zn = _zniaty([items[i] for i in cherha], okremo=protsesamy)
+                zn, why = _zniaty([items[i] for i in cherha], okremo=protsesamy)
             except BrokenExecutor:
                 for i in cherha:
                     _pryiniaty(i, _zlamano(i))
                 return []
+            if why:
+                bez_znimka = why
+                if say is not None:
+                    say(f"⚠ перелік прогонів не прочитано ({why}) — кожна справа читатиме "
+                        f"його сама, це довше й потребує більше пам'яті")
         if po_odnii:
             for i in cherha:
                 if stop is not None or spyneno or progress.stopped():
@@ -550,6 +561,7 @@ def viddaty(items: list[Item], *, jobs: int = JOBS, notes: bool = False,
         "failed": [r["case"] for r in done if not r.get("ok")],
         "not_started": not_started,
         "stopped": spyneno,
+        "bez_znimka": bez_znimka,
         "rate_limited": ({k: stop.get(k) for k in ("error", "retry_after", "next_attempt_at")}
                          if stop is not None else None),
         "sec": sec,
@@ -579,6 +591,7 @@ def viddaty_dochekuiuchys(items: list[Item], *, jobs: int = JOBS, notes: bool = 
     got = viddaty(items, jobs=jobs, notes=notes, say=say, pool=pool, slots=slots)
     po_spravi: dict[str, Row] = {r["case"]: r for r in got["rows"]}
     chekano = 0.0
+    bez_znimka = got["bez_znimka"]
     while True:
         if got.get("stopped"):
             break                       # людина спинила — не чекаємо стелі й не тягнемо далі
@@ -600,12 +613,14 @@ def viddaty_dochekuiuchys(items: list[Item], *, jobs: int = JOBS, notes: bool = 
         chekano += pauza
         got = viddaty(cherha, jobs=jobs, notes=notes, say=say, pool=pool, slots=slots)
         po_spravi.update({r["case"]: r for r in got["rows"]})
+        bez_znimka = got["bez_znimka"] or bez_znimka
 
     rows = [po_spravi[c] for c in (str(it.get("case") or "") for it in items) if c in po_spravi]
     sec = round(time.monotonic() - pochatok, 1)
     pratsiuvalo = sec - chekano
     return {
         **got,
+        "bez_znimka": bez_znimka,
         "rows": rows,
         "total": len(items),
         "summary": pidsumok(rows),

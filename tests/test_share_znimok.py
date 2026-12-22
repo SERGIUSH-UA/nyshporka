@@ -181,15 +181,83 @@ def _prohin_znyk(space: Path) -> None:
     (space / "reports/htr/pysar-diak/_htr_meta.json").unlink()
 
 
-@pytest.mark.parametrize("zmina", [
-    _novyi_holos, _novyi_za_kliuchem, _novyi_za_tekoiu, _svii_stav_chuzhym, _prohin_znyk,
-    lambda s: _bind(s, "pysar-diak", None), lambda s: _bind(s, "inshyi", KEY)])
+def _shyfra(space: Path, spr: str, nova: str) -> None:
+    """Людина виправила шифру в паспорті, бібліотеку перебудовано (`nysh case`)."""
+    from nyshporka import library as L
+    from nyshporka.cases import register as REG
+
+    REG.describe(space / f"data/raw/cdiak_127/op1013-spr-{spr}", shifra=nova)
+    L._sidecar_case.cache_clear()
+    L.write_library(L.build_library())
+
+
+def _vypravleno_opys(space: Path) -> None:
+    _shyfra(space, "5", "ЦДІАК 127-1014-5")
+
+
+def _pokryttia(space: Path) -> None:
+    from nyshporka.cases import owners as OW
+
+    p = OW.reels_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"version": 1, "mirrors": [], "coverage": [
+        {"key": KEY, "reel": "005601612", "from": 1, "to": 3}]}), encoding="utf-8")
+
+
+ZMINY = [_novyi_holos, _novyi_za_kliuchem, _novyi_za_tekoiu, _svii_stav_chuzhym,
+         _prohin_znyk, _vypravleno_opys, _pokryttia,
+         lambda s: _bind(s, "pysar-diak", None), lambda s: _bind(s, "inshyi", KEY)]
+
+
+@pytest.mark.parametrize("zmina", ZMINY)
 def test_zmina_prohoniv_spravy_zastariuie_znimok(dvi: Path, zmina: Any) -> None:
     zn = Z.zniaty([KEY, INSHA])
     novi = Z.Novi()
     assert zn.zastarilo(KEY, novi) == ""
     zmina(dvi)
     assert zn.zastarilo(KEY, novi)
+
+
+@pytest.mark.parametrize("zmina", ZMINY)
+def test_zmina_pid_chas_znimannia_ne_hubytsia(dvi: Path, monkeypatch: pytest.MonkeyPatch,
+                                              zmina: Any) -> None:
+    """🔴 Перелік великого простору читається майже хвилину. Зміна, що сталась між
+    ним і кінцем знімка, не сміє потрапити в знімок як «так і було»: рядки
+    прогонів уже старі, і справа поїхала б за ними."""
+    from nyshporka import htr_store as S
+
+    spravzhnii, bulo = S.runs_for_scope, []
+
+    def _z_podiieiu(scope: Any) -> Any:
+        got = spravzhnii(scope)
+        if scope == INSHA and not bulo:
+            bulo.append(1)
+            zmina(dvi)
+        return got
+
+    monkeypatch.setattr(S, "runs_for_scope", _z_podiieiu)
+    zn = Z.zniaty([KEY, INSHA])
+    assert bulo and zn.zastarilo(KEY, Z.Novi())
+
+
+def test_sprava_zminyla_arkhiv_u_kliuchi(space: Path) -> None:
+    """🔴 Виправлений паспорт переводить прогони під інший ключ, не торкаючись їхніх
+    мет: застаріли і справа, звідки вони пішли, і та, куди прийшли."""
+    from nyshporka import library as L
+
+    stara, nova = "MOM/655/1/1", "DAKRO/655/1/1"
+    d = frames(space, "mom_655-1-1", 3)
+    L.write_library(L.build_library())
+    _prohin(space, "mom-pysar", d, stara)
+    zn = Z.zniaty([stara, nova, KEY])
+    assert [r["name"] for r in zn.oblasti[stara]["rows"]] == ["mom-pysar"]
+    (d / "_source.json").write_text(json.dumps(
+        {"shifra": "ДАКрО 655-1-1", "repo": "DAKRO"}, ensure_ascii=False), encoding="utf-8")
+    L._sidecar_case.cache_clear()
+    L.write_library(L.build_library())
+    assert _vybir(nova)["runs"] == ["mom-pysar"]
+    assert zn.zastarilo(stara, Z.Novi()) and zn.zastarilo(nova, Z.Novi())
+    assert zn.zastarilo(KEY, Z.Novi()) == ""
 
 
 def test_chuzhi_zminy_znimka_ne_zastariuiut(dvi: Path) -> None:
@@ -200,7 +268,9 @@ def test_chuzhi_zminy_znimka_ne_zastariuiut(dvi: Path) -> None:
     _prohin(dvi, "susid", frames(dvi, "cdiak_127/op1013-spr-9", 3), "CDIAK/127/1013/9")
     _meta(dvi, "pysar", updated="2026-12-22T01:00:00")
     _bind(dvi, "susid", "CDIAK/127/1013/9")
+    _shyfra(dvi, "6", "ЦДІАК 127-1014-6")       # бібліотека змінилась, ця справа — ні
     assert zn.zastarilo(KEY, novi) == ""
+    assert zn.zastarilo(INSHA, novi)
 
 
 def test_teka_bez_mety_perepytuietsia(dvi: Path) -> None:
@@ -265,6 +335,31 @@ def test_spravzhni_protsesy(dvi: Path) -> None:
     got = B.viddaty(items, jobs=2, say=khid.append)
     assert [r["kartka"]["runs"] for r in got["rows"]] == [["pysar", "pysar-diak"], ["inshyi"]]
     assert "один раз на пачку" in khid[0]
+
+
+@pytest.mark.parametrize("nevdach", [1, 9])
+def test_neprochytanyi_perelik_nazvano(dvi: Path, monkeypatch: pytest.MonkeyPatch,
+                                       nevdach: int) -> None:
+    """🔴 Без знімка кожен воркер читає весь простір сам — гігабайт на процес. Це не
+    сміє статись мовчки: спершу ще одна спроба, далі — причина словами."""
+    spravzhnii, sprob = Z.zniaty, []
+
+    def _zniaty(spravy: Any) -> Z.Znimok:
+        sprob.append(1)
+        if len(sprob) <= nevdach:
+            raise OSError("диск зайнятий")
+        return spravzhnii(spravy)
+
+    monkeypatch.setattr(Z, "zniaty", _zniaty)
+    khid: list[str] = []
+    items = [{"case": c, "frames": 3, B.DRY: True} for c in (KEY, INSHA)]
+    got = B.viddaty(items, jobs=1, say=khid.append)
+    assert len(sprob) == 2 and all(r.get("kartka") for r in got["rows"])
+    if nevdach == 1:
+        assert not got["bez_znimka"] and not any("диск зайнятий" in x for x in khid)
+    else:
+        assert "диск зайнятий" in got["bez_znimka"]
+        assert any("диск зайнятий" in x for x in khid)
 
 
 def test_ubytyi_protses_znimka_ne_vada_sprav(dvi: Path, monkeypatch: pytest.MonkeyPatch) -> None:

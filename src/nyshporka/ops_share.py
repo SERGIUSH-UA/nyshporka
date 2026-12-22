@@ -1252,6 +1252,10 @@ def _push_spravy(a: SharePushArgs, *, say: Any) -> Envelope:
     else:
         got = B.viddaty(cherha, jobs=a.jobs, notes=a.notes, say=say, slots=a.slots)
     env = _z_pryvatnymy(ok(got), pryvatni)
+    if got.get("bez_znimka"):
+        env.warn("bez_znimka", f"перелік прогонів простору не прочитано раз на пачку "
+                               f"({got['bez_znimka']}): кожна справа читала його сама, "
+                               f"довше й з більшою пам'яттю")
     if skipped:
         env.warn("private", f"пропущено готові справи з позначкою private: "
                             f"{', '.join(skipped[:10])}{' …' if len(skipped) > 10 else ''}"

@@ -16,8 +16,9 @@
 пустили б у відкритий пул текст, який уже заборонили.
 
 🔴 Знімок не вгадує, а каже, що застарів (`zastarilo`): з'явився новий прогін
-справи, свій прогін став чужим, змінилась прив'язка чи декларація плівки. Така
-справа не пакується зі старого — пачка знімає простір ще раз (`batch.viddaty`).
+справи, свій прогін став чужим, змінилась прив'язка, декларація плівки чи запис
+справи в бібліотеці (виправлена шифра). Така справа не пакується зі старого —
+пачка знімає простір ще раз (`batch.viddaty`).
 Зміни, що справи не стосуються (сусідня сесія читає інший фонд), її не чіпають.
 """
 from __future__ import annotations
@@ -60,6 +61,10 @@ class Znimok:
     pryviazani: dict[str, frozenset[tuple[str, str]]] = field(default_factory=dict)
     #: ключ справи → відбиток декларацій плівок (`reels.json`), що її називають
     deklaratsii: dict[str, str] = field(default_factory=dict)
+    #: штамп бібліотеки справ і карти переїзду ключів (`htr_store._canon_stamp`)
+    biblioteka: tuple[str, str] = ("", "")
+    #: ключ справи → відбиток її записів у бібліотеці (`Biblioteka.vidbytok`)
+    zapysy: dict[str, str] = field(default_factory=dict)
 
     def oblast(self, scope: str) -> dict[str, Any] | None:
         """Область справи або `None` — справи у знімку немає. ValueError — той
@@ -88,7 +93,8 @@ class Znimok:
         from nyshporka import htr_store as S
 
         key = str(got.get("key") or "")
-        if key and _deklaratsii({key}).get(key, "") != self.deklaratsii.get(key, ""):
+        if key and (_deklaratsii({key}, _pokryttia()).get(key, "")
+                    != self.deklaratsii.get(key, "")):
             return "змінилися декларації плівок цієї справи"
         moi = [str(r.get("name") or "") for r in got.get("rows") or []]
         for name in moi:
@@ -97,6 +103,10 @@ class Znimok:
                 return f"прогону {name} вже немає"
             if teper != self.svoi.get(name):
                 return f"прогін {name} тепер іншої справи чи теки"
+        if S._canon_stamp() != self.biblioteka:
+            why = self._inshyi_kliuch(scope, got)
+            if why:
+                return why
         if Pryviazky().spravy(key, moi) != self.pryviazani.get(scope, frozenset()):
             return "змінилися ручні прив'язки справи"
         teky = {S.frames_dir_key(self.svoi[n][1]) for n in moi if n in self.svoi} - {""}
@@ -105,6 +115,33 @@ class Znimok:
                     or S.frames_dir_key(teka) in teky
                     or any(name.startswith(n + "-") for n in moi)):
                 return f"з'явився новий прогін {name}"
+        return ""
+
+    def _inshyi_kliuch(self, scope: str, got: dict[str, Any]) -> str:
+        """Бібліотека змінилась — чи зачепило це справу. Чию книгу читав прогін,
+        каже не лише його мета, а й запис його теки: виправлена людиною шифра
+        переводить прогони під інший ключ, не торкаючись мет.
+
+        🔴 Питається саме ця справа: файл бібліотеки один на простір і міняється
+        від роботи з будь-якою."""
+        from nyshporka import htr_store as S
+        from nyshporka.library import describe_case
+        from nyshporka.pagestore.store import resolve_case
+
+        key = str(got.get("key") or "")
+        if key and Biblioteka().vidbytok(key) != self.zapysy.get(key, ""):
+            return "змінився запис справи в бібліотеці"
+        for r in got.get("rows") or []:
+            teper = S._decorate({k: r.get(k) for k in ("case_dir", "case_key")}, describe_case)
+            if teper["case_canon"] != str(r.get("case_canon") or ""):
+                return f"прогін {r.get('name')} тепер справи {teper['case_canon'] or 'без ключа'}"
+        if got.get("kind") == "case":
+            try:
+                teper_key = resolve_case(scope).key
+            except ValueError as exc:
+                return f"справу «{scope}» більше не розпізнано ({exc})"
+            if teper_key != key:
+                return f"«{scope}» тепер означає справу {teper_key}"
         return ""
 
 
@@ -173,18 +210,49 @@ def _tozhsamist(name: str) -> Tozhsamist | None:
     return str(meta.get("case_key") or "").strip(), str(meta.get("case_dir") or "")
 
 
-def _deklaratsii(kliuchi: set[str]) -> dict[str, str]:
-    """Відбитки декларацій покриття (`reels.json`) за ключем справи. Чужі
-    декларації справи не міняють, тож звіряються лише її записи."""
+def _vidbytok(riadky: Iterable[str]) -> str:
+    return hashlib.blake2b("\n".join(sorted(riadky)).encode("utf-8"), digest_size=8).hexdigest()
+
+
+def _pokryttia() -> list[dict[str, Any]]:
+    """Декларації покриття плівок (`reels.json`) на цю мить."""
     from nyshporka.cases import owners as OW
 
+    return list(OW.load_reels()["coverage"])
+
+
+def _deklaratsii(kliuchi: set[str], pokryttia: list[dict[str, Any]]) -> dict[str, str]:
+    """Відбитки декларацій покриття за ключем справи. Чужі декларації справи не
+    міняють, тож звіряються лише її записи."""
     out: dict[str, list[str]] = {}
-    for c in OW.load_reels()["coverage"]:
+    for c in pokryttia:
         key = str(c.get("key") or "")
         if key in kliuchi:
             out.setdefault(key, []).append(json.dumps(c, sort_keys=True, ensure_ascii=False))
-    return {k: hashlib.blake2b("\n".join(sorted(v)).encode("utf-8"), digest_size=8).hexdigest()
-            for k, v in out.items()}
+    return {k: _vidbytok(v) for k, v in out.items()}
+
+
+class Biblioteka:
+    """Бібліотека справ і карта переїзду ключів на цю мить."""
+
+    #: Від чого в записі залежить, чиї це прогони і що стоятиме в пакеті.
+    POLIA = ("key", "path", "raw_path", "shifra", "title", "frames")
+
+    def __init__(self) -> None:
+        from nyshporka import htr_store as S
+        from nyshporka.library import library_lookup
+
+        # Штамп — до читання: зміниться файл між ними, і справу перевірять зайвий раз.
+        self.shtamp = S._canon_stamp_now()
+        self._zapysy = library_lookup().entries
+        self._pereizdy = S._recorded_moves()
+
+    def vidbytok(self, key: str) -> str:
+        """Записи цієї справи й ключі, що переїхали в неї; порожньо — жодного."""
+        svoi = [json.dumps([str(e.get(p) or "") for p in self.POLIA], ensure_ascii=False)
+                for e in self._zapysy if e.get("key") == key]
+        svoi += [f"{z} → {key}" for z, kudy in self._pereizdy.items() if kudy == key]
+        return _vidbytok(svoi) if svoi else ""
 
 
 class Pryviazky:
@@ -219,10 +287,15 @@ def zniaty(spravy: Iterable[str]) -> Znimok:
     from nyshporka.core.scope import read_scope
 
     zn = Znimok()
-    # 🔴 Імена — ДО переліку. Прогін, що з'явився, поки перелік
-    # читається, виглядатиме «новим»: зайва перевірка, а не мовчки пропущений голос.
+    # 🔴 Усе, чим знімок звіряється, — ДО переліку. Він читається десятки секунд, і
+    # зміна, що сталась тим часом, виглядатиме новою: зайвий захід, а не справа,
+    # яка мовчки поїхала за старими рядками.
     OW._ovr_sig()
     zn.imena = teky_prohoniv(S.htr_root())
+    bib = Biblioteka()
+    zn.biblioteka = bib.shtamp
+    ruchni = Pryviazky()
+    pokryttia = _pokryttia()
     with read_scope(), S.one_listing():
         for scope in dict.fromkeys(str(s or "").strip() for s in spravy):
             if not scope:
@@ -238,19 +311,18 @@ def zniaty(spravy: Iterable[str]) -> Znimok:
         zn.zamineno = OW.replaced_bulk(sorted(zn.imena))
         zn.skhovano = OW.hidden_bulk(sorted(zn.zamineno))
         kliuchi = {str(o.get("key") or "") for o in zn.oblasti.values()} - {""}
-        zn.deklaratsii = _deklaratsii(kliuchi)
-        ruchni = Pryviazky()
-        for scope, o in zn.oblasti.items():
-            if o.get("kind") in SPRAVA:
-                zn.pryviazani[scope] = ruchni.spravy(
-                    str(o.get("key") or ""), [str(r.get("name") or "") for r in o["rows"]])
-    for o in zn.oblasti.values():
+    zn.deklaratsii = _deklaratsii(kliuchi, pokryttia)
+    zn.zapysy = {k: bib.vidbytok(k) for k in kliuchi}
+    for scope, o in zn.oblasti.items():
         if o.get("kind") not in SPRAVA:
             continue                    # серія фонду — не справа, пакувальник відмовить
-        for r in o.get("rows") or []:
-            name = str(r.get("name") or "")
-            if name not in zn.svoi and (hto := _tozhsamist(name)) is not None:
-                zn.svoi[name] = hto
+        rows = o.get("rows") or []
+        zn.pryviazani[scope] = ruchni.spravy(str(o.get("key") or ""),
+                                             [str(r.get("name") or "") for r in rows])
+        for r in rows:
+            # 🔴 З рядка, а не з мети наново: звірятись має те, за чим справу дібрано.
+            zn.svoi[str(r.get("name") or "")] = (str(r.get("case_key") or "").strip(),
+                                                 str(r.get("case_dir") or ""))
     return zn
 
 
