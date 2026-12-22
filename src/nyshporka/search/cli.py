@@ -597,6 +597,20 @@ def print_records(hits: list[dict[str, Any]], *, series: bool = False) -> None:
                           f"рядок {m.get('line_no')} · [muted]{m.get('line')}[/muted]")
 
 
+def print_couples(hits: list[dict[str, Any]], *, series: bool = False) -> None:
+    """💍 Подружжя канону — першими: чоловік, дружина і рядок, де прочитано кожного."""
+    for h in hits:
+        head = f"{h.get('name')} · {h.get('page')}"
+        if series and (h.get("shifra") or h.get("case_key")):
+            head = f"{h.get('shifra') or h['case_key']} · {head}"
+        known = " · [muted]уже в каноні[/muted]" if h.get("in_canon") else ""
+        console.print(f"[accent]💍[/accent] [bold]{h.get('score')}[/bold]  {head} · "
+                      f"{h.get('family')} {h.get('couple')}{known}")
+        for who, no, line in ((h.get("he"), h.get("line_no"), h.get("line")),
+                              (h.get("she"), h.get("she_line_no"), h.get("she_line"))):
+            console.print(f"      [warn]{who}[/warn] · рядок {no} · [muted]{line}[/muted]")
+
+
 # ── етап 3: find ─────────────────────────────────────────────────────────────
 @app.command("near")
 def near_cmd(
@@ -689,6 +703,7 @@ def find_cmd(
     if _answer(env, as_json):
         return
     d = env.data
+    print_couples((d.get("couple") or {}).get("hits") or [], series=d.get("scope") == "cases")
     for h in d.get("hits") or []:
         head = f"{h.get('name')} · {h.get('page')} · рядок {h.get('line_no')}"
         if d.get("scope") == "cases" and (h.get("shifra") or h.get("case_key")):
@@ -768,7 +783,7 @@ def find_cmd(
     if cases:
         # Серія — це перелік справ, а не одна велика: знаменник і нуль
         # називаються по кожній, інакше справа без прочитаного ховається в сумі.
-        with_hits = [c for c in cases if c["total"] or c["anchor"] or c.get("record")]
+        with_hits = [c for c in cases if c["total"] or c["anchor"] or c.get("couple") or c.get("record")]
         console.print(f"[bold]справ:[/bold] {len(cases)} · з хітами {len(with_hits)} · "
                       f"без жодного {len(cases) - len(with_hits)}")
         ser = led.get("series") or {}
@@ -782,7 +797,7 @@ def find_cmd(
                           + (f" · [warn]не прочитано {unread}[/warn]" if unread else ""))
         for c in sorted(with_hits, key=lambda c: -(c["total"] + c["anchor"])):
             console.print(f"  {c['shifra'] or c['key'] or c['scope']}: прізвище {c['total']}"
-                          f" · якорі {c['anchor']} · записи {c.get('record', 0)}"
+                          f" · якорі {c['anchor']} · подружжя {c.get('couple', 0)} · записи {c.get('record', 0)}"
                           f" · сторінок {c['pages'] if c['pages'] is not None else '?'}"
                           f" · кадрів {c['frames'] if c['frames'] is not None else '?'}")
     if d.get("stems_dropped"):
