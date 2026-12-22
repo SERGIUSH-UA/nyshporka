@@ -178,3 +178,136 @@ def test_the_private_site_does_not_print_aliases_of_the_living(space: Path) -> N
     text = "\n".join(f.read_text(encoding="utf-8") for f in docs.rglob("*")
                      if f.is_file() and f.suffix in (".md", ".json", ".geojson"))
     assert "Оксана" in text and "777004" not in text
+
+
+# ── дописати ID у вже засіяний канон (#44, R7) ───────────────────────────────
+
+
+def _seeded_without_ids(root: Path) -> Path:
+    from nyshporka.canon import gedcom as G
+
+    ged = _ged(root)
+    G.import_file(root, ged, G.Options(save_source_id=False))
+    return ged
+
+
+def _cards(root: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in (root / "data" / "canonical").rglob("*.md")}
+
+
+def _without_aliases(blob: bytes) -> list[str]:
+    """Рядки картки без поля `aliases` і його елементів."""
+    out, inside = [], False
+    for line in blob.decode("utf-8").splitlines(keepends=True):
+        if line.startswith("aliases:"):
+            inside = True
+        elif not (inside and line.lstrip().startswith("- ")):
+            inside = False
+            out.append(line)
+    return out
+
+
+def test_backfill_adds_only_aliases_and_keeps_manual_edits(gspace: Path) -> None:
+    from nyshporka.canon.gedcom_ids import backfill
+
+    ged = _seeded_without_ids(gspace)
+    path = gspace / "data" / "canonical" / "persons" / f"{person_id(1)}.md"
+    # Ручні правки: коментар, порядок ключів, свій ID, текст у тілі, кінці рядків Windows.
+    text = path.read_text(encoding="utf-8")
+    text = text.replace("sex: M\n", "sex: M  # звірено\n")
+    text = text.replace("- GED:MH:I1\n", "- GED:MH:I1\n- PamyatNaroda:7  # мій\n")
+    text = text.rstrip("\n") + "\n\nКоваль зі слободи --- так у сповідці.\n"
+    path.write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+    before = _cards(gspace)
+
+    dry = backfill(gspace, ged, dry_run=True)
+    assert (dry.updated, dry.skipped, dry.written) == (3, [], False)
+    assert _cards(gspace) == before, "--dry-run нічого не пише"
+
+    rep = backfill(gspace, ged)
+    assert rep.written and rep.updated == 3 and not rep.unverified_file
+    assert _card(gspace, "persons", 1) == [
+        "GED:MH:I1", "PamyatNaroda:7", "MH:I1", "UID:3F2504E0-4F89-11D3-9A0C-0305E82C3301",
+        "MH:REFN:123", "EXID:https://www.familysearch.org/:KWCB-QS8"]
+    assert _card(gspace, "persons", 2) == ["MH:I2"]
+    assert _card(gspace, "families", 1) == ["MH:F1", "UID:F00D"]
+    after = _cards(gspace)
+    assert after.keys() == before.keys()
+    for name, blob in before.items():
+        assert _without_aliases(after[name]) == _without_aliases(blob), name
+    assert b"\n" not in after[path.name].replace(b"\r\n", b""), "кінці рядків картки ті самі"
+    assert "# мій" in after[path.name].decode("utf-8")
+
+    again = backfill(gspace, ged)
+    assert (again.updated, again.already) == (0, 3)
+    assert _cards(gspace) == after, "повтор нічого не міняє"
+
+
+def test_backfill_leaves_cards_that_do_not_match(gspace: Path) -> None:
+    from nyshporka.canon.gedcom_ids import backfill
+
+    ged = _seeded_without_ids(gspace)
+    path = gspace / "data" / "canonical" / "persons" / f"{person_id(1)}.md"
+    text = path.read_text(encoding="utf-8")
+    assert "'1800'" in text
+    path.write_text(text.replace("'1800'", "'1812'"), encoding="utf-8")
+    before = path.read_bytes()
+    rep = backfill(gspace, ged)
+    assert {s.id for s in rep.skipped} == {person_id(1), family_id(1)}
+    assert "1800" in rep.skipped[0].why and "1812" in rep.skipped[0].why
+    assert person_id(1) in rep.skipped[1].why, "родина — лише зі звіреним подружжям"
+    assert path.read_bytes() == before
+    assert _card(gspace, "persons", 2) == ["MH:I2"], "решту дописано"
+
+
+def test_backfill_refuses_a_newer_export(gspace: Path) -> None:
+    """Однакові імена в іншому порядку: ID лягли б на чужих людей."""
+    from nyshporka.canon import gedcom as G
+    from nyshporka.canon.gedcom_ids import backfill
+
+    _seeded_without_ids(gspace)
+    before = _cards(gspace)
+    newer = gspace / "incoming" / "newer.ged"
+    newer.write_text(GED.replace("0 TRLR", "0 @I3@ INDI\n1 NAME Петро /Коваль/\n0 TRLR"),
+                     encoding="utf-8")
+    with pytest.raises(G.GedcomError, match="не той файл"):
+        backfill(gspace, newer)
+    assert _cards(gspace) == before
+
+
+def test_backfill_without_the_kept_copy_warns(gspace: Path) -> None:
+    ged = _seeded_without_ids(gspace)
+    for kept in (gspace / "data" / "source" / "gedcom").glob("*.ged"):
+        kept.unlink()
+    env = O.call("canon.import", {"file": str(ged), "backfill_source_id": True})
+    assert env.ok and env.data["updated"] == 3
+    assert "unverified_file" in {w.code for w in env.warnings}
+
+
+def test_backfill_needs_a_canon_seeded_from_gedcom(gspace: Path) -> None:
+    env = O.call("canon.import", {"file": str(_ged(gspace)), "backfill_source_id": True})
+    assert not env.ok and "S_GEDCOM" in str(env.error)
+
+
+@pytest.mark.parametrize("field", [
+    "aliases: []\n", "aliases: []  # порожньо\n", "aliases:\n", "",
+    "aliases:\n- A:1\n", "aliases:\n  - A:1\n  # далі\n", "aliases: [A:1]\n",
+])
+@pytest.mark.parametrize("last", [False, True])
+def test_aliases_are_added_to_any_way_the_field_is_written(field: str, last: bool) -> None:
+    import yaml
+
+    from nyshporka.canon.gedcom_ids import add_aliases
+
+    rest = "names:\n- form: Іван\nsex: M\n"
+    head = "id: I9001\n" + (rest + field if last else field + rest)
+    out = add_aliases(f"---\n{head}---\n\nТіло\n".encode(), ["B:2", "EXID:https://x/:3"])
+    assert out is not None
+    text = out.decode("utf-8")
+    assert text.endswith("---\n\nТіло\n")
+    data = yaml.safe_load(text.split("---\n")[1])
+    assert data.pop("aliases") == [*(["A:1"] if "A:1" in field else []), "B:2",
+                                   "EXID:https://x/:3"]
+    assert data == {"id": "I9001", "names": [{"form": "Іван"}], "sex": "M"}
+    if "#" in field:
+        assert field.split("#")[1] in text, "коментар лишився"

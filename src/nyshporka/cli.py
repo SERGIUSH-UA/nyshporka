@@ -4044,6 +4044,9 @@ def canon_import_cmd(
     include_identifiers: bool = typer.Option(
         False, "--include-identifiers",
         help="переносити SSN, IDNO, контакти — лише для осіб, не позначених private"),
+    backfill_source_id: bool = typer.Option(
+        False, "--backfill-source-id",
+        help="канон уже засіяно з цього файлу: дописати карткам лише ID записів"),
     dry_run: bool = typer.Option(False, "--dry-run", help="лише порахувати"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
@@ -4061,10 +4064,15 @@ def canon_import_cmd(
         "save_source_id": not no_source_id,
         "import_sources": import_sources, "import_media": not no_media,
         "private_born_after": private_born_after, "trust_tree": trust_tree,
-        "include_identifiers": include_identifiers, "dry_run": dry_run})
+        "include_identifiers": include_identifiers,
+        "backfill_source_id": backfill_source_id, "dry_run": dry_run})
     if _answer(env, as_json):
         return
     d = env.data
+    if backfill_source_id:
+        _print_backfill(d)
+        _notes(env)
+        return
     console.print(f"{'✅' if d['written'] else '🔎'} осіб {d['persons']} · родин "
                   f"{d['families']} · місць {d['places']} · живих {d['private']}"
                   f" · файл → {d['copied_to']}")
@@ -4097,6 +4105,16 @@ def canon_import_cmd(
         console.print(f"ID записів в aliases (префікс {_untrusted(d['alias_prefix'])}): "
                       + ", ".join(f"{k} {n}" for k, n in ids.items()))
     _notes(env)
+
+
+def _print_backfill(d: dict[str, Any]) -> None:
+    console.print(f"{'✅ дописано ID у' if d['written'] else '🔎 ID буде дописано у'} карток: "
+                  f"{d['updated']} з {d['persons'] + d['families']} · уже мали {d['already']}")
+    if ids := d["source_ids"]:
+        console.print(f"ID записів (префікс {_untrusted(d['alias_prefix'])}): "
+                      + ", ".join(f"{k} {n}" for k, n in ids.items()))
+    for s in d["skipped"]:
+        console.print(f"[yellow]не зачеплено {s['id']}:[/] {_untrusted(s['why'])}")
 
 
 def _print_gedcom_tags(d: dict[str, Any]) -> None:

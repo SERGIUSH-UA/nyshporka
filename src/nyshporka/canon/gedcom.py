@@ -1155,25 +1155,30 @@ def _source_id(sub: Any, prefix: str) -> str | None:
 _ID_KIND = {"_UID": "UID", "UID": "UID", "_FSFTID": "EXID"}
 
 
-def _aliases(record: Any, key: str, ctx: _Ctx) -> list[str]:
-    """ID запису: xref, `RIN` і (з `save_source_id`) решта `_ID_TAGS`, без повторів."""
-    prefix = ctx.opts.alias_prefix or "GED"
+def _record_ids(record: Any, key: str, opts: Options) -> list[tuple[str, str]]:
+    """(вид, ID) запису: xref, `RIN` і (з `save_source_id`) решта `_ID_TAGS`, без повторів."""
+    prefix = opts.alias_prefix or "GED"
     found: list[tuple[str, str]] = []
-    if ctx.opts.save_source_id and not key.startswith("#"):
+    if opts.save_source_id and not key.startswith("#"):
         found.append(("xref", _prefixed(prefix, key.strip("@"))))
     rin = _sub(record, "RIN")
     if isinstance(rin, str) and rin.strip():
         found.append(("RIN", _prefixed(prefix, rin.strip())))
-    if ctx.opts.save_source_id:
+    if opts.save_source_id:
         for sub in record.sub_records:
             if sub.tag in _ID_TAGS and (alias := _source_id(sub, prefix)):
                 found.append((_ID_KIND.get(sub.tag, sub.tag), alias))
-    out: list[str] = []
+    out: dict[str, str] = {}
     for kind, alias in found:
-        if alias not in out:
-            out.append(alias)
-            ctx.rep.source_ids[kind] += 1
-    return out
+        out.setdefault(alias, kind)
+    return [(kind, alias) for alias, kind in out.items()]
+
+
+def _aliases(record: Any, key: str, ctx: _Ctx) -> list[str]:
+    """ID запису для `aliases` картки — з підрахунком за видами у звіт."""
+    ids = _record_ids(record, key, ctx.opts)
+    ctx.rep.source_ids.update(kind for kind, _ in ids)
+    return [alias for _, alias in ids]
 
 
 def _ref(xref: Any, table: dict[str, str], ctx: _Ctx) -> str | None:

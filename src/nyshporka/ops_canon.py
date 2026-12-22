@@ -399,6 +399,9 @@ class ImportArgs(BaseModel):
     include_identifiers: bool = Field(
         default=False,
         description="переносити SSN, IDNO, контакти — лише для осіб, не позначених private")
+    backfill_source_id: bool = Field(
+        default=False,
+        description="канон уже засіяно з цього файлу: дописати карткам лише ID записів (aliases)")
     dry_run: bool = Field(default=False, description="лише порахувати, нічого не писати")
 
 
@@ -412,9 +415,12 @@ def canon_import(a: ImportArgs) -> Envelope:
 
     🔴 Лише в порожній канон; далі канон ведуть файлами. Факти за замовчуванням
     `hypothesis`: дерево з іншої програми — переказ джерел, а не джерело.
+    `backfill_source_id` — виняток: у засіяний канон дописує самі `aliases`.
     """
     from nyshporka.canon import gedcom as G
 
+    if a.backfill_source_id:
+        return _backfill_ids(a)
     opts = G.Options(source_id=a.source_id, source_title=a.source_title,
                      authority=a.authority, alias_prefix=a.alias_prefix or None,
                      save_source_id=a.save_source_id,
@@ -450,6 +456,31 @@ def canon_import(a: ImportArgs) -> Envelope:
     if rep.dates_as_text:
         env.warn("dates_as_text",
                  f"дат, яких розбирач не зрозумів: {rep.dates_as_text} — їхній текст у note факту")
+    if a.dry_run:
+        env.warn("dry_run", "пробний прогін — нічого не записано")
+    return env
+
+
+def _backfill_ids(a: ImportArgs) -> Envelope:
+    from nyshporka.canon import gedcom as G
+    from nyshporka.canon.gedcom_ids import backfill
+
+    if not a.save_source_id:
+        return fail("--no-source-id і --backfill-source-id разом не мають змісту")
+    opts = G.Options(source_id=a.source_id, alias_prefix=a.alias_prefix or None)
+    try:
+        rep = backfill(_root(), Path(a.file).expanduser(), opts, dry_run=a.dry_run)
+    except G.GedcomError as exc:
+        return fail(str(exc))
+    env = ok(rep.as_dict())
+    if rep.skipped:
+        env.warn("cards_skipped",
+                 f"карток не зачеплено, бо не звірились із файлом: {len(rep.skipped)} — "
+                 f"перелік у `skipped`")
+    if rep.unverified_file:
+        env.warn("unverified_file",
+                 "копії файлу засіву в просторі немає: що це той самий файл, підтверджують "
+                 "лише імена й дати. Перегляньте кілька карток, перш ніж покладатись на ID")
     if a.dry_run:
         env.warn("dry_run", "пробний прогін — нічого не записано")
     return env
