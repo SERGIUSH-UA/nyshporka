@@ -63,16 +63,13 @@ def _get_json(url: str, timeout: float) -> Any:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def latest(timeout: float = TIMEOUT, *, get_json: Any = None) -> CatalogRelease:
-    """Найновіший опублікований `catalog-*` з архівом і його sha256.
-
-    Мережа мовчить чи релізу немає — `why`, а не виняток: «не знаємо» не
-    поламка, і `nysh update` мусить дійти до кінця.
-    """
+def published(tag: re.Pattern[str], timeout: float = TIMEOUT, *,
+              get_json: Any = None) -> tuple[list[dict[str, Any]], str]:
+    """Опубліковані релізи з таким тегом за всіма сторінками. → (релізи, чому не знаємо)."""
     from nyshporka.sources.http import offline
 
     if offline():
-        return CatalogRelease(why="мережу вимкнено в цьому середовищі — релізи не питали")
+        return [], "мережу вимкнено в цьому середовищі — релізи не питали"
     fetch = get_json or _get_json
     found: list[dict[str, Any]] = []
     for page in range(1, MAX_PAGES + 1):
@@ -80,14 +77,24 @@ def latest(timeout: float = TIMEOUT, *, get_json: Any = None) -> CatalogRelease:
             rows = fetch(f"{API}&page={page}", timeout)
         except Exception as exc:
             if page == 1:
-                return CatalogRelease(why=f"до GitHub не дійшли ({type(exc).__name__})")
+                return [], f"до GitHub не дійшли ({type(exc).__name__})"
             break                      # уже прочитане чесніше за повну відмову
         if not rows:
             break
         found += [r for r in rows if isinstance(r, dict) and not r.get("draft")
-                  and TAG.match(str(r.get("tag_name") or ""))]
+                  and tag.match(str(r.get("tag_name") or ""))]
+    return found, ""
+
+
+def latest(timeout: float = TIMEOUT, *, get_json: Any = None) -> CatalogRelease:
+    """Найновіший опублікований `catalog-*` з архівом і його sha256.
+
+    Мережа мовчить чи релізу немає — `why`, а не виняток: «не знаємо» не
+    поламка, і `nysh update` мусить дійти до кінця.
+    """
+    found, why = published(TAG, timeout, get_json=get_json)
     if not found:
-        return CatalogRelease(why="на GitHub немає жодного релізу catalog-*")
+        return CatalogRelease(why=why or "на GitHub немає жодного релізу catalog-*")
     rel = max(found, key=lambda r: str(r["tag_name"]))
     for a in rel.get("assets") or []:
         name = str(a.get("name") or "")

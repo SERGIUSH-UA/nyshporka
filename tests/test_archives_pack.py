@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from nyshporka.archives import pack as P
+from nyshporka.archives import release
 
 # ── еталони: копії констант із дослідницького репо ───────────────────────────
 # ⚠ Один запис свідомо РОЗХОДИТЬСЯ з тим, що було в коді, і саме тому він тут
@@ -790,3 +791,14 @@ def test_a_bare_oblast_abbreviation_names_both_archives(tmp_path) -> None:
         P.add_repository("DAZO", "ДАЗО", "Запорізький", "UA")
     with pytest.raises(P.PackError, match=r"ДАДнО.*ДАДоО"):
         P.add_repository("DADO", "ДАДонО", "Донецький", "UA")
+
+
+def test_voronezh_ne_zabyraie_vinnytsi_i_volyni() -> None:
+    """«ДАВО» — Вінниця, «ДАВоО» — Волинь; Воронеж додано поруч, а не замість (22.12.2026)."""
+    pk = release.builtin_pack()
+    assert [pk.resolve_code(x) for x in ("ДАВО", "DAVO", "ДАВіО", "ДАВоО", "ДАВорО")] == [
+        "DAVIO", "DAVIO", "DAVIO", "DAVOO", "DAVORO"]
+    assert not pk.resolve_code("ГАВО")
+    assert [pk.repositories[k].country for k in ("DAVORO", "KAW", "LNNB", "CNBKHNU")] == [
+        "RU", "AT", "UA", "UA"]
+    assert pk.resolve_code("ЛННБ ім. Стефаника") == "LNNB"

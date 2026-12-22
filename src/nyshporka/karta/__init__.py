@@ -1672,6 +1672,67 @@ _PIDKAZKA_SLUZHBOVI = re.compile(r"\b(р-н|район|районі|обл\.?|о
                                  r"сільська|селищна|міська|рада)\b", re.IGNORECASE)
 
 
+def _pidkazka(s: str) -> str:
+    return _norm(_PIDKAZKA_SLUZHBOVI.sub(" ", s)).translate(STARE)
+
+
+@functools.lru_cache(maxsize=1)
+def _raiony_md() -> dict[str, str]:
+    """Інше написання району Молдови → написання довідника, обидва як підказки."""
+    from nyshporka.karta.raiony_md import INAKSHE_MD
+
+    return {_pidkazka(x): _pidkazka(raion) for raion, inakshi in INAKSHE_MD.items()
+            for x in inakshi}
+
+
+def _bez_paku(dov: Dovidnyk, kod: str, nazva: str, mova: str) -> None:
+    """Країну названо, а довідника її місць немає (чи є не всі регіони) — сказати саме це.
+
+    «Перевірте написання» тут посилало шукати помилку в правильній назві.
+    """
+    if kod not in MISTSEVI_NAZVY:
+        return
+    if not any(d["country"] == kod for d in dov.za_vyborom.values()):
+        raise KartaError(
+            f"Brak wykazu miejscowości kraju {kod}. Regiony pokaże `nysh catalog places`, "
+            "zainstaluje np. `nysh catalog places 18`." if mova == "pl" else
+            f"довідника місць країни {kod} не встановлено: регіони покаже `nysh catalog places`, "
+            "поставить, наприклад, `nysh catalog places 18`")
+    from nyshporka.catalog.places import REGIONY, installed
+
+    stoiat = [k for k in installed() if k.startswith(f"{kod.lower()}-")]
+    if stoiat:
+        perelik = ", ".join(REGIONY.get(k, (k, k))[1 if mova == "pl" else 0] for k in stoiat)
+        raise KartaError(
+            f"Nie znaleziono „{nazva}”. Zainstalowane regiony: {perelik}. Pozostałe pokaże "
+            "`nysh catalog places`." if mova == "pl" else
+            f"«{nazva}» немає серед установлених довідників місць ({perelik}): перевірте "
+            "написання або поставте потрібний регіон — `nysh catalog places`")
+
+
+def _lyshe_chastyna(d: dict[str, Any], nazva: str, mova: str) -> None:
+    """Єдиний збіг, а стоять довідники не всіх регіонів: справжнє місце може бути в решті.
+
+    🔴 З Люблінським і Підкарпатським «Kraków, PL» мовчки ставало хутором на Люблінщині,
+    і картка йшла з ним у пул (22.12.2026).
+    """
+    from nyshporka.catalog.places import REGIONY, installed
+
+    kod = d["country"].lower() + "-"
+    usi = [k for k in REGIONY if k.startswith(kod)]
+    stoiat = [k for k in installed() if k in usi]
+    if not stoiat or len(stoiat) == len(usi):
+        return
+    de = _varianty_vyboru([d])[0]
+    raise KartaError(
+        f"„{nazva}” znaleziono tylko tu: {de}. Zainstalowano {len(stoiat)} z {len(usi)} regionów, "
+        "w pozostałych może być inna miejscowość o tej nazwie. Podaj klucz lub gminę albo "
+        "zainstaluj resztę: `nysh catalog places --all`." if mova == "pl" else
+        f"«{nazva}» знайдено лише тут: {de}. Довідники стоять для {len(stoiat)} із {len(usi)} "
+        "регіонів, у решті може бути інше місце з цією назвою. Якщо це воно — подайте ключ або "
+        "ґміну; якщо ні — поставте решту: `nysh catalog places --all`")
+
+
 def _varianty_vyboru(kand: list[dict[str, Any]]) -> list[str]:
     """У тій самій ґміні можуть збігтися й назва, й тип. Код лишається остаточним вибором."""
     # Та сама стара назва може вести до різних сучасних назв.
@@ -1709,6 +1770,8 @@ def znaity_selo(tekst: str, *, repo: str = "", dlia_kartky: bool = False,
     if nazva.startswith("p:") and len(chastyny) == 1:
         vybrane = dov.za_vyborom.get(nazva)
         if not vybrane:
+            if m := re.match(r"p:([a-z]{2})-", nazva):
+                _bez_paku(dov, m[1].upper(), nazva, mova)
             raise KartaError(f"Brak klucza „{nazva}” w wykazie miejscowości." if mova == "pl"
                              else f"«{nazva}» немає в довіднику поселень")
         return {"qid": nazva, "nazva": nazva_poselennia(vybrane), "oblast": _oblast_vyboru(vybrane)}
@@ -1721,13 +1784,13 @@ def znaity_selo(tekst: str, *, repo: str = "", dlia_kartky: bool = False,
         kod = chastyny.pop()
         kand = [d for d in kand if d["country"] == kod]
     if not kand:
+        _bez_paku(dov, kod, nazva, mova)
         if mova == "pl":
             raise KartaError(f"Nie znaleziono „{nazva}”. Sprawdź pisownię i podaj obecną nazwę "
                              "w mianowniku.")
         raise KartaError(f"«{nazva}» немає в довіднику поселень — перевірте написання "
                          "(сучасна назва, називний відмінок)")
-    pidkazky = [_norm(_PIDKAZKA_SLUZHBOVI.sub(" ", c)).translate(STARE)
-                for c in chastyny[1:]]
+    pidkazky = [_pidkazka(c) for c in chastyny[1:]]
     pidkazky = [p for p in pidkazky if len(p) >= 3]
     if pidkazky:
         # «gmina X» і «gmina Y» можуть мати ті самі перші шість літер.
@@ -1739,7 +1802,11 @@ def znaity_selo(tekst: str, *, repo: str = "", dlia_kartky: bool = False,
                     return True
                 return any(hint in (part, part.removeprefix("gmina ").removeprefix("powiat "))
                            for part in map(_kliuch_vyboru, [*d["adm"].split("|"), d["obl"]]))
-            return p[:n] in (d["adm"] + " " + d["obl"]).translate(STARE)
+            de = (d["adm"] + " " + d["obl"]).translate(STARE)
+            # «Сорокський р-н» довідник пише «Сороцький». Лише для місць Молдови:
+            # українські підказки звіряються, як і доти.
+            md = _raiony_md().get(p, "") if d["country"] == "MD" else ""
+            return p[:n] in de or (bool(md) and md[:n] in de)
 
         def _z_koreniamy(rows: list[dict[str, Any]], n: int) -> list[dict[str, Any]]:
             return [d for d in rows
@@ -1790,4 +1857,6 @@ def znaity_selo(tekst: str, *, repo: str = "", dlia_kartky: bool = False,
             raise KartaError(f"Podaj kraj, np. „{nazva}, {d['country']}”, lub jednostkę administracyjną.")
         raise KartaError(f"Уточніть країну для картки: «{nazva}, {d['country']}» "
                          "або вкажіть адміністративну одиницю")
+    if dlia_kartky and d.get("manual_only") and not pidkazky:
+        _lyshe_chastyna(d, nazva, mova)
     return {"qid": d["qid"], "nazva": nazva_poselennia(d), "oblast": _oblast_vyboru(d)}
