@@ -304,6 +304,8 @@ nysh registry merge --repo ЦДІАК --fond 224            # звести в о
 ```bash
 nysh catalog update                              # свіжий каталог із релізу
 nysh catalog install --from <завантажений zip>   # офлайн
+nysh catalog places                              # місця Польщі: які воєводства є, що стоїть
+nysh catalog places 06 підкарпатське             # поставити два воєводства
 nysh geog find "Липовеньке"      # де взагалі є документи цього села
 nysh church find "Липовеньке"    # чи була тут церква ~1772, чия — і де її книги
 nysh church near "Шумилів" --km 12   # сусідні парафії того ж часу

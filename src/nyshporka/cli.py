@@ -1124,10 +1124,11 @@ def _catalog_step(*, check: bool, skip: bool) -> None:
     if skip or os.environ.get("NYSH_NO_CATALOG", "").strip() in ("1", "true", "yes"):
         console.print("[muted]каталог довідників: не чіпаю (--no-catalog / NYSH_NO_CATALOG)[/muted]")
         return
-    from nyshporka.catalog.cli import _update
+    from nyshporka.catalog.cli import _update, _update_places
 
     try:
         _update(apply=not check)
+        _update_places(apply=not check)
     except typer.Exit:
         console.print("[warn]каталог довідників не оновився — старі паки лишаються; "
                       "повторити: nysh catalog update[/warn]")
