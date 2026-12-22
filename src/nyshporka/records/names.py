@@ -185,6 +185,52 @@ def expand_given(value: str | None) -> list[str]:
     return list(_NEST.get(_TO_CANON.get(n, n), (n,)))
 
 
+def _stem(form: str) -> str:
+    return form.rstrip("aeiou") or form
+
+
+#: Основа імені без кінцевих голосних → основи всього гнізда: «matv» → «matf», «matv».
+_PATR_NEST: dict[str, tuple[str, ...]] = {}
+for _forms_all in _NEST.values():
+    _stems = tuple(sorted({_stem(_f) for _f in _forms_all if len(_stem(_f)) >= 3}))
+    for _s in _stems:
+        _PATR_NEST[_s] = tuple(sorted({*_PATR_NEST.get(_s, ()), *_stems}))
+
+
+#: «-івна» й «-ич» — форми сучасної картки канону: «Матвіївна», «Никитич».
+_PATR_MODERN = re.compile(r"(?<!ov)(?<!ev)(ivna|ic)$")
+
+
+def search_patronymic(value: str | None) -> str:
+    """Основа по батькові для ПОШУКУ: як `norm_patronymic`, і «-івна», «-ич» теж.
+
+    🔴 `norm_patronymic` лишає від «Матвіївна» `matviivn`, а від «Матвѣева» з книги
+    — `matv`: жінка, записана в каноні українською, збігу не давала (22.12.2026).
+    Саму `norm_patronymic` не змінено: на ній стоять уже зведені особи.
+    """
+    n = normalize_archival(value or "")
+    base = _PATR_MODERN.sub("", n)
+    if base == n or not base or n.endswith(("ovic", "evic")):
+        return norm_patronymic(value)
+    base = _PATR_TAIL.sub("", base) or base
+    return _TO_CANON.get(base, base)
+
+
+def expand_patronymic(value: str | None) -> list[str]:
+    """Основи по батькові від усіх написань імені батька: «Матвіївна» → matv, matf.
+
+    У документі стоїть одне написання, у картці інше («Матѳеева», «Матвѣева»).
+    """
+    base = search_patronymic(value)
+    if not base:
+        return []
+    out = [base, *_PATR_NEST.get(_stem(base), ())]
+    # «Яківна», «Левівна»: «-ів» тут належить імені, а не суфіксові.
+    whole = re.sub(r"(na|ic)$", "", normalize_archival(value or ""))
+    out += _PATR_NEST.get(_stem(whole), ())
+    return list(dict.fromkeys(out))
+
+
 def known_given(value: str | None) -> bool:
     """Чи є ім'я в довіднику гнізд (після нормалізації)."""
     n = normalize_archival(value or "")

@@ -2924,7 +2924,7 @@ def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
         if not got.get("cancelled"):
             TRACE.note(scope["key"], q=q, thresh=thresh, hits=len(raw_hits),
                        pages=unique_pages(rows), models=models,
-                       channels=["surname"] + (["anchor"] if anchors else [])
+                       channels=["surname"] + (["anchor", "couple"] if anchors else [])
                        + (["record"] if record else []))
     elif scope.get("kind") == "cases" and scope.get("keys") and not got.get("cancelled"):
         # 🧾 Перелік справ (повторений `--case`, відбір за роком чи архівом)
@@ -2949,6 +2949,20 @@ def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
                        "people": keys.people, "undated": keys.undated,
                        "years": list(keys.years) if keys.years else [],
                        "canon_problems": list(keys.canon_problems)})
+    # 💍 Подружжя канону в одному записі: чотири слова замість двох, тож видача —
+    # одиниці, а не тисячі рядків каналу імен.
+    couple: dict[str, Any] = {"on": bool(anchors)}
+    if anchors:
+        from nyshporka.search import couples as CP
+
+        y1, y2 = case_years(scope["key"]) if scope["key"] else (None, None)
+        couple.update(CP.scan(rows, [c for c in CP.from_canon(fam) if c.fits(y1, y2)],
+                              limit=limit))
+        by_name = {r["name"]: r for r in rows}
+        for h in couple["hits"]:
+            row = by_name.get(h["name"]) or {}
+            h["case_key"] = (row.get("case_key") or "").strip()
+            h["shifra"] = row.get("shifra") or ""
     # 🏠 Третій канал — теж окремим списком і з тієї самої причини. Він дивиться
     # не на рядок, а на запис: ознаки родини з різних колонок одного запису.
     rec: dict[str, Any] = {"on": bool(record)}
@@ -2981,7 +2995,7 @@ def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
             "rank_dead": list(rul.dead), "rank_broken": list(rul.broken),
             # Чиї написання підмішано. Порожньо — профіль не впізнав запит
             # своїм, і це теж відповідь: шукали лише набраним.
-            "profile_of": whose, "anchor": anchor, "record": rec,
+            "profile_of": whose, "anchor": anchor, "couple": couple, "record": rec,
             # Чому профіль не допоміг, коли причина — побитий файл, а не запит.
             "profile_broken": profile_broken,
             "family": ({"name": fam.name, "display": fam.display or fam.name}
