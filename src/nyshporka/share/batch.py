@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import sys
 import time
 from collections.abc import Callable
@@ -113,6 +114,17 @@ def stderr(text: str) -> None:
     enc = getattr(sys.stderr, "encoding", None) or "utf-8"
     sys.stderr.write(text.encode(enc, "replace").decode(enc) + "\n")
     sys.stderr.flush()
+
+
+def _nezlamnyi(say: Callable[[str], None] | None) -> Callable[[str], None] | None:
+    """Рядок ходу, який не може обірвати пачку (`upload._tykhyi`).
+
+    🔴 Пачка на ніч друкує годинами, і читач її виводу встигає закритись: на Windows
+    запис у такий пайп — `OSError [Errno 22]`, і рядок «сплю до 06:46» коштував би
+    всіх справ, що лишились."""
+    from nyshporka.share.upload import _tykhyi
+
+    return None if say is None else _tykhyi(say)
 
 
 #: Слоти заливки цього процесу (`PUBLISH_SLOTS`); `None` — справи йдуть по одній.
@@ -468,6 +480,7 @@ def viddaty(items: list[Item], *, jobs: int = JOBS, notes: bool = False,
     """
     from nyshporka.core import progress
 
+    say = _nezlamnyi(say)
     jobs = jobs_in_range(jobs)
     slots = slots_in_range(slots)
     total = len(items)
@@ -609,11 +622,11 @@ def lichylnyk(rows: list[Row], total: int) -> dict[str, int]:
     🔴 Справа, що вперлась у стелю, — це «лишилось», а не «не віддано»: після паузи
     вона піде знову, і рахувати її збоєм означало б лякати тим, чого не сталось.
     """
-    p = pidsumok(rows)
-    given = p["viddano"] + p["geometry_attached"]
+    already = pidsumok(rows)["vzhe_ye"]
+    ok = sum(1 for r in rows if r.get("ok"))
     failed = sum(1 for r in rows if not r.get("ok") and not r.get("rate_limited"))
-    return {"given": given, "already": p["vzhe_ye"], "failed": failed,
-            "left": total - given - p["vzhe_ye"] - failed, "total": total}
+    return {"given": ok - already, "already": already, "failed": failed,
+            "left": total - ok - failed, "total": total}
 
 
 def _lichylnyk_slovamy(ch: dict[str, int]) -> str:
@@ -690,6 +703,7 @@ def viddaty_dochekuiuchys(items: list[Item], *, jobs: int = JOBS, notes: bool = 
                f"{_lichylnyk_slovamy(ch)}")
         progress.report(total - ch["left"], total, f"стеля пулу: сплю до {koly}")
 
+    say = _nezlamnyi(say)
     total = len(items)
     pochatok = time.monotonic()
     got = viddaty(items, jobs=jobs, notes=notes, say=say, pool=pool, slots=slots)
@@ -718,7 +732,7 @@ def viddaty_dochekuiuchys(items: list[Item], *, jobs: int = JOBS, notes: bool = 
         progress.report(total - ch["left"], total,
                         f"стеля пулу: сплю до {_o_kotrii(prokynus)}")
         kroky.record(kroky.WAIT, until=time.strftime(STAMP, time.localtime(prokynus)),
-                     sec=round(pauza), error=chomu, **ch)
+                     sec=round(pauza), error=chomu, pid=os.getpid(), **ch)
         spano, spyneno = _spaty(pauza, _nahadaty, sleep or time.sleep)
         chekano += spano
         if spyneno:
@@ -726,7 +740,7 @@ def viddaty_dochekuiuchys(items: list[Item], *, jobs: int = JOBS, notes: bool = 
             got = {**got, "stopped": True}
             break
         _kazhy(f"▶ продовжую · {_lichylnyk_slovamy(ch)}")
-        kroky.record(kroky.RESUME, **ch)
+        kroky.record(kroky.RESUME, pid=os.getpid(), **ch)
         got = viddaty(cherha, jobs=jobs, notes=notes, say=say, pool=pool, slots=slots)
         po_spravi.update({r["case"]: r for r in got["rows"]})
         bez_znimka = got["bez_znimka"] or bez_znimka

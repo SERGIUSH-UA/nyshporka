@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -303,7 +304,7 @@ def test_son_vydno_na_dysku_bez_riadkiv_khodu(pul: _Pul, fail_krokiv: Path) -> N
 
     B.viddaty_dochekuiuchys(_spravy(3), jobs=1, sleep=_son)
     w = zasnula[0]
-    assert w["event"] == kroky.WAIT
+    assert w["event"] == kroky.WAIT and w["pid"] == os.getpid()
     assert (w["given"], w["failed"], w["left"], w["total"]) == (1, 0, 2, 3)
     dali = time.mktime(time.strptime(w["until"][:19], "%Y-%m-%dT%H:%M:%S")) - time.time()
     assert 7440 - 30 < dali <= 7440 + RETRY_AFTER_PAD_S + 1
@@ -323,6 +324,31 @@ def test_lichylnyk_skhodytsia_za_kilka_zakhodiv(pul: _Pul, fail_krokiv: Path) ->
     for r in zasynala:
         assert r["given"] + r["already"] + r["failed"] + r["left"] == r["total"] == 7
     assert got["summary"]["viddano"] == 7
+
+
+def test_zakrytyi_vyvid_ne_obryvaie_pachky(pul: _Pul, fail_krokiv: Path) -> None:
+    """🔴 Агент пішов, його пайп закрито — нічна пачка мусить доспати й віддати решту."""
+    pul.mezha = 1
+
+    def _son(sec: float) -> None:
+        pul.mezha = None
+
+    def _say(text: str) -> None:
+        if text[0] in "⏳✓":
+            raise OSError(22, "Invalid argument")
+
+    got = B.viddaty_dochekuiuchys(_spravy(4), jobs=1, sleep=_son, say=_say)
+    assert got["summary"]["viddano"] == 4 and not got["not_started"]
+
+
+def test_lichylnyk_iz_dozalytoiu_heometriieiu() -> None:
+    """Довезена геометрія — віддане, хоч би як пул назвав сам текст."""
+    rows = [{"ok": True, "outcome": upload.VZHE_Ye, "geometry_attached": True},
+            {"ok": True, "outcome": upload.VIDDANO, "geometry_attached": True},
+            {"ok": True, "outcome": upload.VZHE_Ye},
+            {"ok": False, "stage": B.PACK},
+            {"ok": False, "stage": B.PUBLISH, "rate_limited": True}]
+    assert B.lichylnyk(rows, 9) == {"given": 2, "already": 1, "failed": 1, "left": 5, "total": 9}
 
 
 def test_zupynka_posered_snu(pul: _Pul, fail_krokiv: Path) -> None:
