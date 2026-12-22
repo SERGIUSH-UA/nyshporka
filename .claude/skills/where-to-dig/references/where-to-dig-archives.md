@@ -28,7 +28,7 @@
 | ЦДІАЛ | `archium.tsdial.archives.gov.ua` | `archium-cdial` |
 | ЦДАВО | `e-resource.tsdavo.gov.ua` | `archium-cdavo` |
 | ЦДАГОУ | `e.tsdahou.archives.gov.ua` | `archium-cdahou` |
-| ЦДАМЛМ | `ksi-csamm.archives.gov.ua` | `archium-cdamlm` — у грудні 2026 сайт пускає лише браузер (перевірка Cloudflare): кадри зберегти з браузера, теку додати `nysh case` |
+| ЦДАМЛМ | `ksi-csamm.archives.gov.ua` | `archium-cdamlm` — у грудні 2026 сайт пускає лише браузер (перевірка Cloudflare): кадри зберегти з браузера, теку додати `nysh case` (поза простором — з `--adopt`) |
 | ДАКО | `archium.dako.gov.ua` | `archium-dako` |
 | ДАКрО | `archium.krop.archives.gov.ua` (лише http; дзеркало `185.250.20.62`) | `archium-dakro` |
 | ДАЛО | `e.archivelviv.gov.ua` | `archium-dalo` |
