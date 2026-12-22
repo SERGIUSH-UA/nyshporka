@@ -358,3 +358,15 @@ def test_canon_checks_look_into_the_open_project(tmp_path: Path,
                       hub_only=True))
     res = M.run_check("canon_present", hub)
     assert res.state == "ok" and "1" in res.detail
+
+
+@pytest.mark.parametrize(("line", "stale"), [
+    ("one_sided на пасинкові лишаємо: він записаний і в родині мачухи", "one-sided-stepchild"),
+    ("ID записів дерева вже не дописати, імпорт одноразовий", "seeded-canon-without-ids"),
+    ("після хмари правлю _htr_meta: IMG_1.jpg → IMG_1.jpeg", "jpeg-rename-after-cloud"),
+    ("one_sided на шлюбі виправлено в обох картках", ""),
+])
+def test_the_kin_migration_catches_only_its_own_theses(line: str, stale: str) -> None:
+    mig = M.get("0.63.0")
+    assert mig is not None
+    assert [s.id for s in mig.stale if s.pattern.search(line)] == ([stale] if stale else [])
