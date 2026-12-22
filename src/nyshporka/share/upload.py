@@ -60,6 +60,11 @@ class UploadError(RuntimeError):
         #: політики воріт — коли пул їх назвав. Текст для людини — у повідомленні.
         self.details: list[dict[str, Any]] = []
         self.policy: str = ""
+        #: На якому кроці впала заливка (`register`, `put_text`, `complete`…).
+        #: Порожньо — до першого запиту не дійшло.
+        self.krok: str = ""
+        #: Стеля пулу числами, коли він їх назвав: скільки взято й межа.
+        self.norma: dict[str, Any] = {}
 
 
 class _Etapy:
@@ -69,32 +74,62 @@ class _Etapy:
     звіт користувача 29.09.2026) не каже, ДЕ пішов час — у пакуванні, у
     реєстрації, у байтах чи в перевірці пулом. Без поетапного заміру
     «повільно» не має адреси. Підписаних посилань тут немає — лише назви
-    етапів і числа, тож рядок можна показувати й копіювати.
+    етапів, числа й адреси без параметрів (`kroky.adresa`), тож рядок можна
+    показувати й копіювати.
+
+    Кожен крок, щойно скінчився, лягає й на диск (`share/kroky.py`): вбитий чи
+    завислий процес інакше не лишав сліду, де саме він зупинився.
     """
 
     def __init__(self) -> None:
         self.rows: list[dict[str, Any]] = []
+        #: Чия це заливка — для рядка на диску: файл, справа, номер внеску.
+        self.pro: dict[str, Any] = {}
 
     @contextmanager
-    def __call__(self, etap: str, nbytes: int = 0) -> Iterator[None]:
+    def __call__(self, etap: str, nbytes: int = 0, *, method: str = "",
+                 url: str = "") -> Iterator[dict[str, Any]]:
         import time
 
+        from nyshporka.share import kroky
+
         row: dict[str, Any] = {"etap": etap}
+        if method:
+            row["method"] = method
+        if url:
+            row["url"] = url
         if nbytes:
             row["bytes"] = nbytes
+        chomu, klas = "", ""
         start = time.monotonic()
         try:
-            yield
+            yield row
         except UploadError as exc:
             row["status"] = exc.status
             row["failed"] = True
+            if exc.retry_after is not None:
+                row["retry_after"] = round(exc.retry_after)
+            chomu, klas = kroky.tekst(str(exc)), exc.klas
             raise
-        except BaseException:
+        except BaseException as exc:
             row["failed"] = True
+            # Лише тип і код: текст помилки ОС несе шлях з ім'ям користувача.
+            chomu = _kod_os(exc) if isinstance(exc, OSError) else type(exc).__name__
             raise
         finally:
             row["sec"] = round(time.monotonic() - start, 2)
             self.rows.append(row)
+            kroky.record(kroky.STEP, **self.pro, ok=not row.get("failed"),
+                         **{("step" if k == "etap" else k): v for k, v in row.items()
+                            if k != "failed"}, klas=klas, error=chomu)
+
+    def zbii(self) -> str:
+        """Крок, на якому заливка впала, — останній із невдалих.
+
+        Останній, а не перший: коли пряме сховище не пустило, а запасний шлях через
+        сервер спрацював, невдалий `put_text` лишається в переліку, але впало не на
+        ньому."""
+        return next((str(r["etap"]) for r in reversed(self.rows) if r.get("failed")), "")
 
     def summary(self) -> str:
         """«реєстрація 0.4 с · текст 1.2 с · …» — один рядок для людини."""
@@ -105,7 +140,14 @@ class _Etapy:
 _ETAP_NAZVY = {"manifest": "читання пакета", "register": "реєстрація",
                "put_text": "текст", "put_text_server": "текст через сервер",
                "put_geom": "геометрія", "complete": "перевірка пулом",
-               "attach_geom": "довезення геометрії"}
+               "attach_geom": "довезення геометрії",
+               "complete_again": "завершення після перезапуску порталу",
+               "check_state": "звірка стану"}
+
+
+def nazva_kroku(krok: str) -> str:
+    """Крок заливки словами для людини; незнайомий — як є."""
+    return _ETAP_NAZVY.get(krok, krok)
 
 
 #: Класи збою заливки. 🔴 Розрізняються, бо порада різна: «повторіть» на
@@ -170,6 +212,7 @@ def _request(method: str, url: str, *, body: Any = None, auth: str = "",
         mashynne = catalog.refusal(exc)
         vidmova.details = mashynne.get("details") or []
         vidmova.policy = mashynne.get("policy") or ""
+        vidmova.norma = mashynne.get("norma") or {}
         raise vidmova from exc
     except catalog.PoolError as exc:
         raise UploadError(str(exc)) from exc
@@ -387,6 +430,7 @@ def publish(path: Path, *, base: str = "", auth: str = "",
                        replace_own=replace_own)
     except UploadError as exc:
         exc.etapy = etapy.rows
+        exc.krok = etapy.zbii()
         raise
     if etapy.rows:
         _tykhyi(say)(f"етапи: {etapy.summary()}")
@@ -449,11 +493,12 @@ def _publish(path: Path, *, base: str, auth: str,
     повільному каналі триває хвилини, і агент-помічник убивав її за
     тайм-аутом свого інструмента як завислу — внесок лишався без байтів.
     """
-    from nyshporka.share import bundle
+    from nyshporka.share import bundle, kroky
 
     path = Path(path)
     if not path.exists():
         raise UploadError(f"немає файлу {path}")
+    etapy.pro["file"] = path.name
     # 🔴 Файл геометрії — не пакет. `geom_path` від нього повертає його ж, тож
     # він їхав і на місце тексту, і на місце геометрії: 28.09.2026 так 31
     # внесок ліг у пул без жодної сторінки тексту, коли `publish` кликали
@@ -484,19 +529,23 @@ def _publish(path: Path, *, base: str, auth: str,
             manifest = bundle.read_manifest(path)
     except (OSError, ValueError, bundle.BundleError, EOFError) as exc:
         raise UploadError(f"не прочитати пакет {path.name}: {exc}") from exc
+    pro_spravu = getattr(manifest, "case", None) or {}
+    etapy.pro.update(case_key=pro_spravu.get("key_local"), shifra=pro_spravu.get("shifra"))
     # 🔒 Остання лінія: пакет міг зібратись до того, як справу позначили private.
     if not private_ok:
         from nyshporka.cases import privacy
 
-        key = str((getattr(manifest, "case", None) or {}).get("key_local") or "")
+        key = str(pro_spravu.get("key_local") or "")
         passport = privacy.is_private(key) if key else None
         if passport is not None:
             raise UploadError(privacy.refusal(key, passport, "віддача в Супрягу"),
                               klas="private")
 
-    with etapy("register"):
-        got = _request("POST", _adresa_reiestratsii(home, replaces, why, replace_own),
-                       body=manifest.as_json(), auth=tok)
+    reiestratsiia = _adresa_reiestratsii(home, replaces, why, replace_own)
+    with etapy("register", method="POST", url=kroky.adresa(reiestratsiia)):
+        got = _request("POST", reiestratsiia, body=manifest.as_json(), auth=tok)
+    etapy.pro["contribution"] = got.get("contribution")
+    pro_vnesok = f"{kroky.adresa(home)}/contributions/{got.get('contribution')}"
     if got.get("duplicate"):
         if got.get("rejudge") and got.get("contribution"):
             # 🔴 Пул відхиляв цей текст ІНШИМИ воротами, ніж має зараз, і
@@ -504,9 +553,10 @@ def _publish(path: Path, *, base: str, auth: str,
             # ваду воріт, лишався відхиленим і після її виправлення: дубль
             # посилань не видає, а вердикт ніхто не переглядав.
             _tykhyi(say)("пул відхиляв цей текст старими воротами — перевіряє наново…")
-            with etapy("complete"):
+            with etapy("complete", method="POST", url=f"{pro_vnesok}/complete"):
                 done = _complete(home, got["contribution"], tok)
             return _public({**got, **done, "duplicate": False, "rejudged": True})
+        # Без методу й адреси: найчастіше це «геометрія вже там», і запиту немає.
         with etapy("attach_geom"):
             return _public(_attach_geometry(got, path, home=home, tok=tok,
                                             manifest=manifest))
@@ -526,7 +576,8 @@ def _publish(path: Path, *, base: str, auth: str,
     try:
         tekst = path.read_bytes()
         try:
-            with etapy("put_text", len(tekst)):
+            with etapy("put_text", len(tekst), method="PUT",
+                       url=kroky.adresa(upload["text"], lyshe_host=True)):
                 _zalyty(upload["text"], tekst, "текст", kazhy)
         except UploadError as exc:
             if exc.klas not in _ZAPASNYI_KLASY:
@@ -536,7 +587,8 @@ def _publish(path: Path, *, base: str, auth: str,
             # каже, що зламано на шляху людини до сховища.
             kazhy("пряме сховище недоступне — заливаю текст через сервер Супряги…")
             try:
-                with etapy("put_text_server", len(tekst)):
+                with etapy("put_text_server", len(tekst), method="PUT",
+                           url=f"{pro_vnesok}/text"):
                     prijniato = _zalyty(f"{home}/contributions/{vnesok}/text", tekst,
                                         "текст через сервер", kazhy,
                                         put=lambda url, blob: _zapasnyi_put(url, blob, tok))
@@ -559,12 +611,13 @@ def _publish(path: Path, *, base: str, auth: str,
         if upload.get("geom") and _geom_fresh(path, geom) and not cherez_server:
             etap = "put_geom"
             blob = geom.read_bytes()
-            with etapy("put_geom", len(blob)):
+            with etapy("put_geom", len(blob), method="PUT",
+                       url=kroky.adresa(upload["geom"], lyshe_host=True)):
                 _zalyty(upload["geom"], blob, "геометрію", kazhy)
 
         etap = "complete"
         kazhy("пул перевіряє пакет…")
-        with etapy("complete"):
+        with etapy("complete", method="POST", url=f"{pro_vnesok}/complete"):
             done = _complete(home, vnesok, tok)
     except UploadError as exc:
         # 🔴 429 і 409 на `complete` — не завжди відмова: так відповідає пул,
@@ -576,7 +629,11 @@ def _publish(path: Path, *, base: str, auth: str,
         if exc.status is not None and exc.status < 500 and not sumnivnyi:
             raise
         if etap == "complete" and exc.status in RESTART_STATUSY:
-            pislia = _complete_pislia_restartu(home, tok, vnesok, kazhy)
+            # Окремим кроком: без нього прийнята справа лишалась би на диску з
+            # останнім рядком «complete — відмова 502».
+            with etapy("complete_again", method="POST", url=f"{pro_vnesok}/complete") as krok:
+                pislia = _complete_pislia_restartu(home, tok, vnesok, kazhy)
+                krok["result"] = _vyrok_stanu(pislia)
             if pislia is not None:
                 return _public({**got, **pislia, "after_restart": True,
                                 **({"via_server": True} if cherez_server else {})})
@@ -584,7 +641,9 @@ def _publish(path: Path, *, base: str, auth: str,
             # 🔴 Обрив на `complete` не каже, чи пул устиг прийняти внесок:
             # відповідь могла загубитись уже після прийняття. Звіт про збій і
             # «повторіть» на прийнятий внесок — неправда, тож спершу питаємо.
-            stan = _dochekatysia(home, tok, vnesok, kazhy)
+            with etapy("check_state", method="GET", url=pro_vnesok) as krok:
+                stan = _dochekatysia(home, tok, vnesok, kazhy)
+                krok["result"] = _vyrok_stanu(stan)
             if sumnivnyi and not (stan is not None and stan.get("ready")):
                 raise
             if stan is not None and stan.get("ready"):
@@ -756,6 +815,15 @@ def _zvit_pro_zbii(home: str, tok: str, vnesok: Any, etap: str, prychyna: str) -
     except Exception:
         # Звіт про збій сам не падає.
         pass
+
+
+def _vyrok_stanu(stan: dict[str, Any] | None) -> str:
+    """Чим скінчилась звірка після обриву — словом для рядка кроку."""
+    if stan is None:
+        return "no_answer"
+    if stan.get("ready"):
+        return "accepted"
+    return "rejected" if stan.get("status") == "vidkhyleno" else "not_accepted"
 
 
 def _stan_vnesku(home: str, tok: str, vnesok: Any) -> dict[str, Any] | None:

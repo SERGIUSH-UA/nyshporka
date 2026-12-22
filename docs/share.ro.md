@@ -202,6 +202,14 @@ numește în fiecare asemenea refuz, până la o zi) și oferă restul: așa se
 poate repeta: ce s-a oferit deja banca comună recunoaște după hash-ul
 conținutului și nu îl înregistrează a doua oară.
 
+Cât timp doarme, lotul scrie la fiecare zece minute până la ce oră așteaptă, câte
+dosare s-au oferit și câte au rămas. Aceste rânduri merg în stderr; în răspunsul
+`--json` nu apar. Începutul fiecărei pauze, cu aceleași cifre, și fiecare pas al
+fiecărei încărcări (cererea, codul de răspuns, cât a cerut banca comună să se
+aștepte) se află în `data/derived/share/upload-steps.jsonl`: acolo se vede
+exact ce cerere a fost refuzată. Fișierul servește doar la depanare, iar cele mai
+vechi rânduri dispar din el.
+
 Pentru zeci de dosare este de multe ori mai rapid decât `pack` și `publish` unul
 câte unul. Acolo fiecare pas pornește Nyshporka din nou, iar dosarele merg
 strict unul după altul.

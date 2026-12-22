@@ -194,6 +194,14 @@ takiej odmowie, do doby) i przekazuje resztę: tak setki jednostek przesyła si�
 w nocy bez nadzoru. To samo polecenie można powtórzyć: to, co już przekazane,
 pula rozpoznaje po hashu zawartości i nie założy drugi raz.
 
+Kiedy paczka czeka, co dziesięć minut pisze, do której godziny, ile jednostek
+przekazano i ile zostało. Te wiersze idą do stderr, w odpowiedzi `--json` ich nie
+ma. Początek każdej przerwy z tymi samymi liczbami i każdy krok każdego przesłania
+(zapytanie, kod odpowiedzi, czas, o który prosiła pula) są w
+`data/derived/share/upload-steps.jsonl`: widać tam, które dokładnie zapytanie
+odrzucono. Plik służy tylko do szukania przyczyny awarii, najstarsze wiersze z
+niego znikają.
+
 Dla dziesiątek jednostek jest to wielokrotnie szybsze niż `pack` i `publish` po
 jednej. Tam każdy krok uruchamia Nyshporkę od nowa, a jednostki idą ściśle jedna
 po drugiej.

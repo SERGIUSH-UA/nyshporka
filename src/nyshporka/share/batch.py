@@ -57,6 +57,9 @@ CHEKATY_SAM = 60.0
 #: Найдовше, скільки `share push --wait` чекає на стелю пулу за раз. Денна норма
 #: ковзна, тож довше за добу (і запас на годинники) пул не просить.
 CHEKATY_NAIDOVSHE = 26 * 3600.0
+#: Як часто пачка, що спить на стелі пулу, нагадує про себе. Один рядок на дві
+#: години сну не відрізнити від зависання (звіт користувача, 22.12.2026).
+PULS_WAIT_S = 600.0
 
 #: Скільки секунд воркер бере той самий обхід кореня прогонів, замість свіжого
 #: на кожну справу (`htr_store.reuse_scan`): ~1 с на справу.
@@ -306,6 +309,9 @@ def odna(item: Item, notes: bool = False, zn: Znimok | None = None) -> Row:
         if not viddano.ok:
             row.update(error=viddano.error, status=v.get("status"), klas=v.get("klas"),
                        rate_limited=bool(v.get("rate_limited")))
+            # `stage` лишається «publish»: на нього дивляться чужі сценарії. Котрий
+            # саме крок заливки відмовив — окремим полем.
+            row.update({k: v[k] for k in ("step", "norma") if v.get(k)})
             if v.get("retry_after") is not None:
                 row["retry_after"] = v.get("retry_after")
                 row["next_attempt_at"] = v.get("next_attempt_at")
@@ -405,9 +411,35 @@ def riadok(row: Row, n: int, total: int) -> str:
         server = (f" (сервер {row['complete_sec']} с)"
                   if row.get("complete_sec") is not None else "")
         return f"✓ {head} · {tail} · {row.get('sec')} с{server}"
-    krok = {PACK: "пакування", PUBLISH: "заливка"}.get(str(row.get("stage")), "воркер")
     first = str(row.get("error") or "").strip().splitlines()
-    return f"✗ {head} · {krok}: {(first[0] if first else '?')[:200]}"
+    return f"✗ {head} · {de_vpalo(row)}: {(first[0] if first else '?')[:200]}"
+
+
+def de_vpalo(row: Row) -> str:
+    """«пакування», «заливка, реєстрація» — де саме зупинилась справа."""
+    from nyshporka.share.upload import nazva_kroku
+
+    stage = {PACK: "пакування", PUBLISH: "заливка"}.get(str(row.get("stage")), "воркер")
+    return f"{stage}, {nazva_kroku(str(row['step']))}" if row.get("step") else stage
+
+
+def norma_slovamy(norma: Any) -> str:
+    """ « (1000 із 1000 справ за 24 год)» — яка саме стеля; без чисел — порожньо.
+
+    🔴 Лише вичерпане: «0,1 із 20 ГБ» поруч із «1000 із 1000 справ» знову лишало б
+    людину вгадувати, у що вона вперлась.
+    """
+    if not isinstance(norma, dict):
+        return ""
+    vycherpano = norma.get("exceeded") or []
+    bits: list[str] = []
+    n, mezha = norma.get("contributions"), norma.get("contributions_cap")
+    if "contributions" in vycherpano and n is not None and mezha is not None:
+        bits.append(f"{n} із {mezha} справ")
+    n, mezha = norma.get("bytes"), norma.get("bytes_cap")
+    if "bytes" in vycherpano and n is not None and mezha is not None:
+        bits.append(f"{n / (1 << 30):.1f} із {mezha / (1 << 30):.1f} ГБ")
+    return f" ({', '.join(bits)} за 24 год)" if bits else ""
 
 
 def viddaty(items: list[Item], *, jobs: int = JOBS, notes: bool = False,
@@ -562,12 +594,65 @@ def viddaty(items: list[Item], *, jobs: int = JOBS, notes: bool = False,
         "not_started": not_started,
         "stopped": spyneno,
         "bez_znimka": bez_znimka,
-        "rate_limited": ({k: stop.get(k) for k in ("error", "retry_after", "next_attempt_at")}
+        "rate_limited": ({k: stop.get(k)
+                          for k in ("error", "retry_after", "next_attempt_at", "norma")}
                          if stop is not None else None),
         "sec": sec,
         "per_min": round(len(done) / sec * 60, 1) if sec > 0 else None,
         "complete_sec_median": _mediana([r.get("complete_sec") for r in done]),
     }
+
+
+def lichylnyk(rows: list[Row], total: int) -> dict[str, int]:
+    """Де пачка зараз: віддано, вже було в Супрязі, не віддано, лишилось — разом `total`.
+
+    🔴 Справа, що вперлась у стелю, — це «лишилось», а не «не віддано»: після паузи
+    вона піде знову, і рахувати її збоєм означало б лякати тим, чого не сталось.
+    """
+    p = pidsumok(rows)
+    given = p["viddano"] + p["geometry_attached"]
+    failed = sum(1 for r in rows if not r.get("ok") and not r.get("rate_limited"))
+    return {"given": given, "already": p["vzhe_ye"], "failed": failed,
+            "left": total - given - p["vzhe_ye"] - failed, "total": total}
+
+
+def _lichylnyk_slovamy(ch: dict[str, int]) -> str:
+    bits = [f"віддано {ch['given']}"]
+    if ch["already"]:
+        bits.append(f"уже в Супрязі {ch['already']}")
+    if ch["failed"]:
+        bits.append(f"не віддано {ch['failed']}")
+    return " · ".join([*bits, f"лишилось {ch['left']} із {ch['total']}"])
+
+
+def _o_kotrii(epoch: float) -> str:
+    """«06:46», а не сьогодні — «23.12 06:46»: на добовій нормі година без дати бреше."""
+    t = time.localtime(epoch)
+    return time.strftime("%H:%M" if t[:3] == time.localtime()[:3] else "%d.%m %H:%M", t)
+
+
+def _spaty(sekund: float, nahadaty: Callable[[float], None],
+           sleep: Callable[[float], None]) -> tuple[float, bool]:
+    """Проспати `sekund` шматками по `PULS_WAIT_S` → (скільки спали, чи спинили).
+
+    `nahadaty(лишилось)` — після кожного шматка, крім останнього. Лишок рахується
+    арифметикою, а годинник лише вкорочує його: машина, що засинала разом із
+    пачкою, інакше доспала б своє вже після того, як пул звільнився.
+    """
+    from nyshporka.core import progress
+
+    kinets = time.time() + sekund
+    lyshylos, spano = sekund, 0.0
+    while lyshylos > 0:
+        shmat = min(PULS_WAIT_S, lyshylos)
+        sleep(shmat)
+        spano += shmat
+        lyshylos = min(lyshylos - shmat, kinets - time.time())
+        if progress.stopped():
+            return spano, True
+        if lyshylos >= 60:
+            nahadaty(lyshylos)
+    return spano, False
 
 
 def viddaty_dochekuiuchys(items: list[Item], *, jobs: int = JOBS, notes: bool = False,
@@ -584,9 +669,28 @@ def viddaty_dochekuiuchys(items: list[Item], *, jobs: int = JOBS, notes: bool = 
     🔴 Чекає лише на число пулу (`retry_after`). 429 без нього — відповідь
     старого сервера, і тут він зупиняє пачку так само, як `viddaty`: вгадувати
     паузу означало б або стукати марно, або простояти ніч.
+
+    Поки спить — каже про себе: рядок із годиною пробудження й лічильником на
+    початку, кожні `PULS_WAIT_S` і після пробудження. Те саме без рядків ходу
+    (`--json`, відкинутий stderr) видно на диску: події `wait` і `resume` у файлі
+    кроків (`share/kroky.py`).
     """
+    from nyshporka.core import progress
+    from nyshporka.share import kroky
+    from nyshporka.share.journal import STAMP
     from nyshporka.sources.http import RETRY_AFTER_PAD_S
 
+    def _kazhy(text: str) -> None:
+        if say is not None:
+            say(text)
+
+    def _nahadaty(sekund: float) -> None:
+        koly = _o_kotrii(time.time() + sekund)
+        _kazhy(f"⏳ стеля пулу: сплю до {koly}, ще {sekund / 60:.0f} хв · "
+               f"{_lichylnyk_slovamy(ch)}")
+        progress.report(total - ch["left"], total, f"стеля пулу: сплю до {koly}")
+
+    total = len(items)
     pochatok = time.monotonic()
     got = viddaty(items, jobs=jobs, notes=notes, say=say, pool=pool, slots=slots)
     po_spravi: dict[str, Row] = {r["case"]: r for r in got["rows"]}
@@ -604,13 +708,25 @@ def viddaty_dochekuiuchys(items: list[Item], *, jobs: int = JOBS, notes: bool = 
         cherha = [it for it in items if str(it.get("case") or "") in znovu]
         if not cherha:
             break
-        if say is not None:
-            koly = time.strftime("%H:%M", time.localtime(time.time() + prosyt))
-            say(f"⏸ стеля пулу: чекаю до {koly} ({prosyt / 60:.0f} хв), "
-                f"лишилось {len(cherha)} справ")
         pauza = float(prosyt) + RETRY_AFTER_PAD_S
-        (sleep or time.sleep)(pauza)
-        chekano += pauza
+        prokynus = time.time() + pauza
+        ch = lichylnyk(list(po_spravi.values()), total)
+        chomu = kroky.tekst(str(stop.get("error") or "")) + norma_slovamy(stop.get("norma"))
+        _kazhy(f"⏸ {chomu}")
+        _kazhy(f"⏸ чекаю до {_o_kotrii(prokynus)} ({pauza / 60:.0f} хв) · "
+               f"{_lichylnyk_slovamy(ch)}")
+        progress.report(total - ch["left"], total,
+                        f"стеля пулу: сплю до {_o_kotrii(prokynus)}")
+        kroky.record(kroky.WAIT, until=time.strftime(STAMP, time.localtime(prokynus)),
+                     sec=round(pauza), error=chomu, **ch)
+        spano, spyneno = _spaty(pauza, _nahadaty, sleep or time.sleep)
+        chekano += spano
+        if spyneno:
+            # Спинили посеред сну: решта так і лишилась не початою.
+            got = {**got, "stopped": True}
+            break
+        _kazhy(f"▶ продовжую · {_lichylnyk_slovamy(ch)}")
+        kroky.record(kroky.RESUME, **ch)
         got = viddaty(cherha, jobs=jobs, notes=notes, say=say, pool=pool, slots=slots)
         po_spravi.update({r["case"]: r for r in got["rows"]})
         bez_znimka = got["bez_znimka"] or bez_znimka

@@ -212,6 +212,14 @@ den Rest: So werden Hunderte Akten über Nacht ohne Aufsicht hochgeladen.
 Derselbe Befehl lässt sich wiederholen: Schon Geteiltes erkennt der Pool am
 Hash des Inhalts und legt es nicht ein zweites Mal an.
 
+Solange der Stapel schläft, schreibt er alle zehn Minuten, bis wann er wartet,
+wie viele Akten geteilt sind und wie viele noch fehlen. Diese Zeilen gehen nach
+stderr, in der Antwort von `--json` stehen sie nicht. Der Beginn jeder Pause mit
+denselben Zahlen und jeder Schritt jedes Uploads (Anfrage, Antwortcode, vom Pool
+verlangte Wartezeit) liegen in `data/derived/share/upload-steps.jsonl`:
+Dort sieht man, welche Anfrage genau abgelehnt wurde. Die Datei dient nur der
+Fehlersuche, ihre ältesten Zeilen fallen weg.
+
 Bei Dutzenden Akten ist das um ein Vielfaches schneller als `pack` und
 `publish` einzeln. Dort startet jeder Schritt Nyshporka neu, und die Akten
 gehen strikt eine nach der anderen.

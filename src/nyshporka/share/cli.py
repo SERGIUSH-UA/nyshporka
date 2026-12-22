@@ -760,7 +760,9 @@ def push_cmd(
                                help="після заливки віддати й нотатник справи (note push)"),
     wait: bool = typer.Option(False, "--wait",
                               help="на стелі пулу чекати, скільки просить пул (до доби), "
-                                   "і віддавати далі — для заливки сотень справ без нагляду"),
+                                   "і віддавати далі — для заливки сотень справ без нагляду; "
+                                   "доки спить, кожні 10 хв каже в stderr, до котрої й "
+                                   "скільки лишилось"),
     private_ok: bool = typer.Option(False, "--private-ok",
                                     help=_PRIVATE_OK_HELP + "; лише на названі справи "
                                          "(не на відібране --ready)"),
@@ -788,6 +790,7 @@ def push_cmd(
     (`failed`) або не почались через стелю пулу (`not_started`).
     """
     from nyshporka import ops as O
+    from nyshporka.share.batch import de_vpalo
 
     if not dry_run:
         _kliuch_abo_vkhid(as_json)
@@ -834,10 +837,11 @@ def push_cmd(
     for r in d.get("rows") or []:
         if r.get("ok"):
             continue
-        krok = {"pack": "пакування", "publish": "заливка"}.get(str(r.get("stage")), "воркер")
         first = (str(r.get("error") or "").strip().splitlines() or ["?"])[0]
-        console.print(f"  [bad]✗[/bad] {_e(r.get('shifra') or r.get('case'))} · {krok}: "
-                      f"{_e(first)}")
+        console.print(f"  [bad]✗[/bad] {_e(r.get('shifra') or r.get('case'))} · "
+                      f"{_e(de_vpalo(r))}: {_e(first)}")
+    if d.get("failed") and d.get("steps_log"):
+        console.print(f"[dim]кожен крок заливки з кодом відповіді: {_e(d['steps_log'])}[/dim]")
     console.print("\n[dim]що справді в пулі: nysh share sync[/dim]")
     _notes(env)
     _push_exit(env, dry_run=dry_run)

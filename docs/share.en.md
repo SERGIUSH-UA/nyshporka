@@ -187,6 +187,13 @@ until that time by itself (the pool names it in every such refusal, up to a day)
 the rest: this is how hundreds of files are uploaded overnight unattended. The same command can
 be repeated: the pool recognises what has already been shared by the content hash and will not create it twice.
 
+While the batch sleeps, every ten minutes it writes until what time it is waiting, how
+many files have been shared and how many are left. These lines go to stderr; the `--json`
+answer does not contain them. The start of each pause with the same numbers, and every step
+of every upload (the request, the response code, how long the pool asked to wait), are kept in
+`data/derived/share/upload-steps.jsonl`: it shows exactly which request was refused.
+The file is only for troubleshooting, and its oldest lines are dropped.
+
 For dozens of files this is several times faster than `pack` and `publish` one by one. There
 each step starts Nyshporka anew, and the files go strictly one after another.
 

@@ -58,8 +58,12 @@ def inbox() -> Path:
     return share_dir() / INBOX
 
 
+#: Мітка часу в журналах обміну: місцевий час зі зсувом.
+STAMP = "%Y-%m-%dT%H:%M:%S%z"
+
+
 def _now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    return time.strftime(STAMP)
 
 
 def record(event: str, **fields: Any) -> dict[str, Any]:

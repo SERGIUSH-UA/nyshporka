@@ -208,6 +208,15 @@ et verse le reste : ainsi des centaines de dossiers sont versés pendant la nui
 sans surveillance. On peut relancer la même commande : ce qui est déjà versé, la
 banque le reconnaît par le hachage du contenu et ne le crée pas une seconde fois.
 
+Pendant qu'il dort, le lot écrit toutes les dix minutes jusqu'à quelle heure il
+attend, combien de dossiers sont versés et combien il en reste. Ces lignes vont
+dans stderr ; la réponse `--json` ne les contient pas. Le début de chaque pause,
+avec les mêmes chiffres, et chaque étape de chaque versement (la requête, le code
+de réponse, l'attente demandée par la banque) sont conservés dans
+`data/derived/share/upload-steps.jsonl` : on y voit quelle requête a été
+refusée. Ce fichier ne sert qu'au dépannage, ses lignes les plus anciennes
+disparaissent.
+
 Pour des dizaines de dossiers, c'est plusieurs fois plus rapide que `pack` et
 `publish` un par un. Là, chaque étape relance Nyshporka, et les dossiers vont
 strictement l'un après l'autre.

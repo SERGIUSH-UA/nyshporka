@@ -854,6 +854,28 @@ def share_publish(a: SharePublishArgs) -> Envelope:
     return _z_litsenziieiu_akaunta(ne_ta if ne_ta is not None else _publish_paket(a), zmina)
 
 
+def _polia_vidmovy(exc: Any) -> dict[str, Any]:
+    """Машинні поля відмови заливки (`UploadError`) — однакові для пакета й сегмента.
+
+    🔴 Одне місце на обидва шляхи: сегмент свого `retry_after` не віддавав, і
+    `share push --wait` на такій справі зупиняв пачку, ніби пул часу не назвав.
+    `step` — крок, на якому впало (`upload.nazva_kroku`), `norma` — числа стелі.
+    """
+    out: dict[str, Any] = {"status": exc.status, "klas": exc.klas,
+                           "rate_limited": exc.status == 429}
+    if exc.krok:
+        out["step"] = exc.krok
+    if exc.norma:
+        out["norma"] = exc.norma
+    if exc.retry_after is not None:
+        import time
+
+        out["retry_after"] = round(exc.retry_after)
+        out["next_attempt_at"] = time.strftime(
+            "%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() + exc.retry_after))
+    return out
+
+
 def _publish_paket(a: SharePublishArgs) -> Envelope:
     import sys
     from pathlib import Path
@@ -896,19 +918,12 @@ def _publish_paket(a: SharePublishArgs) -> Envelope:
         # 🔴 Машинні поля відмови: стеля пулу (429) — «зачекати до», відмова
         # воріт (4xx) — «виправити пакет», обрив — «повторити». Сценарій черги
         # інакше розрізняв би їх за текстом або не розрізняв зовсім.
-        env.data = {"status": exc.status, "klas": exc.klas, "etapy": exc.etapy,
-                    "rate_limited": exc.status == 429}
+        env.data = {**_polia_vidmovy(exc), "etapy": exc.etapy}
         # Котре правило воріт і про яке поле маніфесту — кодом, а не текстом.
         if exc.details:
             env.data["refusals"] = exc.details
         if exc.policy:
             env.data["policy"] = exc.policy
-        if exc.retry_after is not None:
-            import time
-
-            env.data["retry_after"] = round(exc.retry_after)
-            env.data["next_attempt_at"] = time.strftime(
-                "%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() + exc.retry_after))
         # Підказка «далі» — лише там, де повтор справді допоможе. На сталому
         # збої будь-яка автоматична дія веде по колу.
         if exc.klas == TYMCHASOVYI:
@@ -975,8 +990,7 @@ def _publish_segments(teka: Any, a: SharePublishArgs, say: Any) -> Envelope:
             env = fail(f"сегмент {i}/{len(paky)} ({p.name}): {exc}. Віддано до "
                        f"нього: {len(done)}. Повторіть ту саму команду — віддане "
                        f"вдруге не поїде")
-            env.data = {"segments": done, "failed": p.name, "status": exc.status,
-                        "klas": exc.klas, "rate_limited": exc.status == 429}
+            env.data = {"segments": done, "failed": p.name, **_polia_vidmovy(exc)}
             return env
         done.append({"file": p.name, "outcome": got.get("outcome"),
                      "contribution": got.get("contribution"),
@@ -1142,6 +1156,7 @@ def _push_spravy(a: SharePushArgs, *, say: Any) -> Envelope:
 
     from nyshporka.core.envelope import ALERT
     from nyshporka.share import batch as B
+    from nyshporka.share import kroky
     from nyshporka.share import profile as P
     from nyshporka.share import suggest as S
     from nyshporka.share.upload import ENV_NAME, token
@@ -1251,6 +1266,9 @@ def _push_spravy(a: SharePushArgs, *, say: Any) -> Envelope:
                                       slots=a.slots)
     else:
         got = B.viddaty(cherha, jobs=a.jobs, notes=a.notes, say=say, slots=a.slots)
+    # Де на диску лежать кроки кожної заливки: з `--json` чи без stderr це єдине
+    # місце, де видно, що пачка робить просто зараз.
+    got["steps_log"] = str(kroky.path())
     env = _z_pryvatnymy(ok(got), pryvatni)
     if got.get("bez_znimka"):
         env.warn("bez_znimka", f"перелік прогонів простору не прочитано раз на пачку "
@@ -1277,7 +1295,8 @@ def _push_spravy(a: SharePushArgs, *, say: Any) -> Envelope:
         # З `--wait` сюди доходить лише стеля без часу (старий пул) або довша за добу.
         dali = ("" if a.wait or stop.get("retry_after") is None
                 else "; або з --wait — пачка дочекається сама")
-        env.warn("rate_limited", f"стеля пулу: {stop.get('error')}. Не почато "
+        env.warn("rate_limited", f"стеля пулу: {stop.get('error')}"
+                                 f"{B.norma_slovamy(stop.get('norma'))}. Не почато "
                                  f"{len(got['not_started'])} справ — повторити ту саму "
                                  f"команду після {koly}{dali}", ALERT)
         env.suggest("share.push", f"решту після {koly}: уже віддане пул упізнає й не "

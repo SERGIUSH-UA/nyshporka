@@ -315,11 +315,17 @@ def reason(exc: Exception) -> str:
     return head + "\n".join(parts)
 
 
+#: Денна норма внесків у відмові 429: що вичерпано, скільки взято, яка межа.
+NORMA_POLIA = ("exceeded", "contributions", "contributions_cap", "bytes", "bytes_cap")
+
+
 def refusal(exc: Exception) -> dict[str, Any]:
-    """Машинна частина відмови воріт: `{"details": [...], "policy": ...}`.
+    """Машинна частина відмови: `{"details": [...], "policy": ..., "norma": {...}}`.
 
     Поруч із текстом для людини (`reason`) пул кладе в `detail` перелік
     `details` — код правила, поле маніфесту, текст — і номер політики воріт.
+    На денній нормі — скільки взято й межу (`NORMA_POLIA`): «норму вичерпано»
+    без чисел не каже, чи то кількість справ, чи обсяг.
     Старий пул цих полів не має: тоді порожньо.
     """
     import json
@@ -336,6 +342,8 @@ def refusal(exc: Exception) -> dict[str, Any]:
         out["details"] = details
     if detail.get("policy"):
         out["policy"] = str(detail["policy"])
+    if detail.get("exceeded"):
+        out["norma"] = {k: detail[k] for k in NORMA_POLIA if detail.get(k) is not None}
     return out
 
 

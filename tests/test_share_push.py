@@ -210,7 +210,7 @@ def test_wait_dochikuietsia_steli_i_viddaie_reshtu(pul: Pul) -> None:
 
     items = [{"case": f"A/1/{i}"} for i in range(1, 4)]
     got = B.viddaty_dochekuiuchys(items, jobs=1, sleep=_son)
-    assert pauzy == [3600 + RETRY_AFTER_PAD_S]
+    assert sum(pauzy) == 3600 + RETRY_AFTER_PAD_S
     assert [r["case"] for r in got["rows"]] == [i["case"] for i in items]
     assert got["summary"]["viddano"] == 3
     assert not got["failed"] and not got["not_started"] and got["rate_limited"] is None
