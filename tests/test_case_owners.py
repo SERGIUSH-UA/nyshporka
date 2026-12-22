@@ -3354,6 +3354,39 @@ def test_kesh_kroku_b_ne_pererakhovuietsia(space: Path) -> None:
     _povtor_bez_pererakhunku(["f51", "p448", "anrm_134_2_448"])
 
 
+def test_kesh_kroku_b_z_inshym_prohonom_kliucha(space: Path) -> None:
+    """🔴 Під ключем справи є ще прогін — не читач запису й не на цій котушці.
+    Запис із `prefer: reader` бере його в залежності, а звірка кешу про нього не
+    знала: запис був «застарілий» завжди (80 таких на живому, 22.12.2026)."""
+    _krok_b(space)
+    inshyi = frames(space, "anrm_134/op2-spr-448_inshi", 4)
+    _run(space, "perepys_448", inshyi, _names(4), key=K448)
+    _fresh()
+    _povtor_bez_pererakhunku(["f51", "p448", "anrm_134_2_448"])
+
+
+def test_kesh_kroku_b_skleiena_sprava_bez_kotushky(space: Path) -> None:
+    """🔴 Частина запису `align` — справа, СКЛЕЄНА з плівки, без власного номера
+    котушки. Сховане рахується лише за роллю, а звірка кешу чекала ще й котушку
+    самої теки, якої запис не ніс: 23 такі прогони були «застарілі» завжди
+    (замір 22.12.2026)."""
+    film = _krok_b(space, part=False)
+    _side(film, dgs="005783051", shifra="ANRM 134-2-film005783051", split_into=[K448])
+    p = frames(space, "anrm_134/op2-spr-448", 0)
+    _side(p, shifra="ANRM 134-2-448",
+          join_from=[{"dir": "data/raw/anrm_134/film-005783051", "film": "005783051",
+                      "first": "0001.jpg", "last": "0004.jpg"}])
+    names = [f"{i:04d}_005783051_{i:04d}.jpg" for i in range(1, 5)]
+    for n in names:
+        (p / n).write_bytes(b"x")
+    _run(space, "p448", p, names, key=K448)
+    for n in names:
+        _txt(space, "p448", Path(n).stem, 10)
+    _fresh()
+    assert OW.hidden("anrm_134_2_448") == ALL_R      # роль діє: частина новіша
+    _povtor_bez_pererakhunku(["f51", "p448", "anrm_134_2_448"])
+
+
 def test_storinka_z_kropom_kanonu_ne_khovaietsia(space: Path, plivka: Path) -> None:
     """Сторінка, з якої вирізано кроп канону (`evidence add --from`, картка на
     нього посилається), не ховається: пошук позначає рядок «уже в каноні»."""
@@ -3374,6 +3407,33 @@ def test_storinka_z_kropom_kanonu_ne_khovaietsia(space: Path, plivka: Path) -> N
         ensure_ascii=False), encoding="utf-8")
     _fresh()
     assert OW.hidden("sektor-50") == {"0002"}
+
+
+def test_krop_inshoi_spravy_ne_pererakhovuie_obliku(space: Path, plivka: Path) -> None:
+    """🔴 Доказ, доданий у канон з іншої справи, запису цієї не старить: маніфест
+    один на простір, і залежність від його часу перераховувала третину обліку
+    (1351 запис із 3953 на живому, 22.12.2026). Кроп СВОЄЇ справи — старить."""
+    from nyshporka.core import workspace as W
+
+    _part(space, plivka, "50", "0001.jpg", "0003.jpg", read=["0001.jpg", "0002.jpg"])
+    _dosylka(space, "50", ["0002.jpg", "0003.jpg"])
+    _fresh()
+    names = ["film-005601612", "op3-spr-50", "sektor-50"]
+    OW.hidden_bulk(names)
+    man = W.workspace().citations / "MANIFEST_citations.json"
+    man.parent.mkdir(parents=True, exist_ok=True)
+
+    def krop(case: str) -> int:
+        man.write_text(json.dumps({f"{case}.jpg": {
+            "origin": {"case": case, "page": "0002.jpg", "line": 3},
+            "cited_by": ["persons/test-osoba.md"]}}, ensure_ascii=False), encoding="utf-8")
+        before = OW.STATS["compute_reel"]
+        OW.hidden_bulk(names)
+        return OW.STATS["compute_reel"] - before
+
+    assert krop("ANRM 211-3-77") == 0
+    assert krop("ANRM 211-3-50") > 0
+    assert OW.hidden("sektor-50") == frozenset()
 
 
 def test_pokhodzhennia_z_mikrofilma_ne_inshyi_rolyk(space: Path, plivka: Path) -> None:

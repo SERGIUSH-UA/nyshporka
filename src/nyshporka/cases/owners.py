@@ -1525,7 +1525,7 @@ def _compute_reel(reel: str, idx: Index, rs: Runs) -> _Reel:
         for c in idx.reels.get("coverage") or []:
             if f"DGS:{c.get('dgs')}" != reel:
                 continue
-            if c.get("align") and str(c.get("prefer") or "") != "reader":
+            if not _iak_deklaratsiia(c):
                 # Крок Б: запис із таблицею без `prefer` плівку не ховає — текст
                 # плівки йде під ключ справи частиною розкладки, а читача й частину
                 # розводить `_align_reel` посторінково. Частини ще немає — живуть
@@ -1574,6 +1574,18 @@ def _compute_reel(reel: str, idx: Index, rs: Runs) -> _Reel:
                     if cur is None or rank < cur:
                         out.film[(rf[1], v)] = rank
     return out
+
+
+def _iak_deklaratsiia(c: dict[str, Any]) -> bool:
+    """Чи запис `coverage` ховає плівку прогонами ключа (`_compute_reel`): без
+    таблиці — завжди, з таблицею `align` — лише з `prefer: reader`.
+
+    🔴 Одна умова на обчислення й на звірку кешу (`_deps_only`). Доти звірка
+    пропускала кожен запис із таблицею, а обчислення з `prefer: reader` — ні:
+    прогони ключа лягали в залежності запису, яких звірка не чекала, і 80
+    записів були «застарілі» завжди — 14 с марного перерахунку на кожну зміну
+    простору (замір 22.12.2026)."""
+    return not c.get("align") or str(c.get("prefer") or "") == "reader"
 
 
 def _contest_rank(run: str, idx: Index, rs: Runs) -> tuple[Any, ...]:
@@ -1669,7 +1681,7 @@ def _contest_keys(idx: Index, rs: Runs, claimants: set[str]) -> list[str]:
 def _protected_dep_names(key: str) -> list[str]:
     """Імена залежностей `_protected(key)` без читання файлів (для `_deps_only`)."""
     pf = _pagestore_file(key)
-    return [f"file:{pf}" if pf is not None else "file:-", _canon_pages()[1][0]]
+    return [f"file:{pf}" if pf is not None else "file:-", f"{_CANON_DEP}{key}"]
 
 
 def _contested(idx: Index, rs: Runs) -> set[str]:
@@ -1895,13 +1907,15 @@ def _pagestore_file(key: str) -> Path | None:
         return None
 
 
-#: Кропи канону з походженням: (файл маніфесту, підпис) → ключ справи → основи сторінок.
+#: Кропи канону з походженням: (файл маніфесту, підпис) → ключ справи → основи
 _CANON_MEMO: tuple[str, str, dict[str, set[str]]] | None = None
+#: Залежність запису кешу від кропів канону ОДНІЄЇ справи: `canon:<ключ>`.
+_CANON_DEP = "canon:"
 
 
-def _canon_pages() -> tuple[dict[str, set[str]], tuple[str, str]]:
+def _canon_pages() -> dict[str, set[str]]:
     """Сторінки, з яких вирізано кроп канону з походженням (`evidence add --from`,
-    картка на нього посилається): ключ справи → основи сторінок; залежність кешу."""
+    картка на нього посилається): ключ справи → основи сторінок."""
     global _CANON_MEMO
     try:
         from nyshporka.canon import evidence as E
@@ -1909,10 +1923,10 @@ def _canon_pages() -> tuple[dict[str, set[str]], tuple[str, str]]:
 
         man = W.workspace().citations / "MANIFEST_citations.json"
     except Exception:
-        return {}, ("file:-canon", "-")
+        return {}
     sig = _file_sig(man)
     if _CANON_MEMO is not None and _CANON_MEMO[0] == str(man) and _CANON_MEMO[1] == sig:
-        return _CANON_MEMO[2], (f"file:{man}", sig)
+        return _CANON_MEMO[2]
     got: dict[str, set[str]] = {}
     try:
         for (case, page, _line) in E.origins(man):
@@ -1920,7 +1934,20 @@ def _canon_pages() -> tuple[dict[str, set[str]], tuple[str, str]]:
     except Exception:
         got = {}
     _CANON_MEMO = (str(man), sig, got)
-    return got, (f"file:{man}", sig)
+    return got
+
+
+def _canon_stamp_of(key: str) -> str:
+    """Відбиток кропів канону цієї справи; «-» — жодного.
+
+    🔴 Саме справи, а не файла маніфесту. Він один на весь простір і міняється з
+    кожним доказом, доданим у канон, — а залежав від його часу 1351 запис із
+    3953: один кроп будь-якої справи перераховував третину обліку, хвилини
+    роботи (замір 22.12.2026)."""
+    pages = _canon_pages().get(_canon_key(key))
+    if not pages:
+        return "-"
+    return hashlib.blake2b("\n".join(sorted(pages)).encode("utf-8"), digest_size=6).hexdigest()
 
 
 def _protected(key: str) -> tuple[set[str], dict[str, str]]:
@@ -1931,11 +1958,11 @@ def _protected(key: str) -> tuple[set[str], dict[str, str]]:
     🔴 Сторінка з таким записом не ховається НІКОЛИ, з будь-якого боку: робота
     лишається на своїх координатах. Імена порівнюються основою без регістру —
     у пулі й у частині вони можуть збігтися (`0181.jpg`): тоді живуть обидві."""
-    canon, (cdep, csig) = _canon_pages()
-    cited = set(canon.get(_canon_key(key), set()))
+    cited = set(_canon_pages().get(_canon_key(key), set()))
+    canon = {f"{_CANON_DEP}{key}": _canon_stamp_of(key)}
     p = _pagestore_file(key)
     if p is None:
-        return cited, {"file:-": "-", cdep: csig}
+        return cited, {"file:-": "-", **canon}
     raw = _read_json(p)
     names: set[str] = set()
     for k in (raw.get("pages") or {}):
@@ -1946,7 +1973,7 @@ def _protected(key: str) -> tuple[set[str], dict[str, str]]:
     for n in raw.get("notes") or []:
         if isinstance(n, dict) and n.get("page"):
             names.add(stem_of(str(n["page"])).casefold())
-    return names | cited, {f"file:{p}": _file_sig(p), cdep: csig}
+    return names | cited, {f"file:{p}": _file_sig(p), **canon}
 
 
 def _tokens(run: str, stem: str) -> int:
@@ -2097,6 +2124,35 @@ def _hidden_full(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
     return frozenset(hidden), deps, used
 
 
+def _is_contested(info: RunInfo, idx: Index, rs: Runs) -> bool:
+    """Чи прогін — справи, що змагається за кадри з іншою текою того самого ключа."""
+    folder = info.folder or ""
+    return ((idx.folders.get(folder) or {}).get("kind") in (KIND_CASE, KIND_REELCASE)
+            and not is_joined_case(idx, folder)
+            and not info.superseded and folder in _contested(idx, rs))
+
+
+def _za_zaiavamy(info: RunInfo, idx: Index, rs: Runs) -> bool:
+    """Чи сховане прогону рахується за заявами (`_hidden_base`): плівка, зведена
+    справа або справа, що змагається за кадри."""
+    folder = info.folder or ""
+    return bool(folder) and ((idx.folders.get(folder) or {}).get("kind") == KIND_FILM
+                             or is_joined_case(idx, folder)
+                             or _is_contested(info, idx, rs))
+
+
+def _entry_reels(info: RunInfo, idx: Index, rs: Runs) -> set[str]:
+    """Котушки, від яких залежить запис кешу прогону, — ті самі, що їх бере
+    `_hidden_full`: за заявами — котушки теки, за кроком Б — котушки ролей.
+
+    🔴 Читач запису `align` з власної теки (не плівка, не склейка, не в спорі)
+    заяв не має: рахуються лише його ролі. Звірка ж чекала ще й котушку його
+    теки, якої запис ніколи не ніс, і 23 такі прогони були «застарілі» завжди
+    (замір 22.12.2026)."""
+    base = _run_reels(idx, info.folder or "") if _za_zaiavamy(info, idx, rs) else set()
+    return base | _align_roles(idx, rs).get(info.name, set())
+
+
 def _hidden_base(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
                  ) -> tuple[frozenset[str], dict[str, str], set[str]] | None:
     """Сховане прогону плівки чи зведеної справи за заявами (без кроку Б)."""
@@ -2105,9 +2161,8 @@ def _hidden_base(run: str, idx: Index, rs: Runs, cache: dict[str, _Reel]
         return None
     rec = idx.folders.get(info.folder) or {}
     joined = is_joined_case(idx, info.folder)
-    contested = (rec.get("kind") in (KIND_CASE, KIND_REELCASE) and not joined
-                 and not info.superseded and info.folder in _contested(idx, rs))
-    if rec.get("kind") != KIND_FILM and not joined and not contested:
+    contested = _is_contested(info, idx, rs)
+    if not _za_zaiavamy(info, idx, rs):
         return None
     reels = _run_reels(idx, info.folder)
     for reel in reels:
@@ -2291,7 +2346,10 @@ def _fp(hidden: Iterable[str]) -> str:
 
 
 def _dep_stamp(dep: str) -> str:
-    """Штамп залежності: мета прогону або файл (`file:<шлях>` — сховище сторінок)."""
+    """Штамп залежності: мета прогону, файл (`file:<шлях>` — сховище сторінок) або
+    кропи канону справи (`canon:<ключ>`)."""
+    if dep.startswith(_CANON_DEP):
+        return _canon_stamp_of(dep[len(_CANON_DEP):])
     if dep.startswith("file:"):
         return "-" if dep == "file:-" else _file_sig(Path(dep[5:]))
     return _meta_stamp(dep)
@@ -2372,7 +2430,7 @@ def _entry_fresh(ent: dict[str, Any], run: str, idx: Index, rs: Runs,
     if info is None or ent.get("folder") != info.folder:
         return False
     fps = ent.get("reels")
-    want = _run_reels(idx, info.folder or "") | _align_roles(idx, rs).get(run, set())
+    want = _entry_reels(info, idx, rs)
     if not isinstance(fps, dict) or not want <= set(fps):
         return False
     if any(_reel_fp(idx, r) != fp for r, fp in fps.items()):
@@ -2410,8 +2468,7 @@ def _deps_only(run: str, idx: Index, rs: Runs) -> dict[str, None] | None:
     info = rs.by_name.get(run)
     if info is None:
         return None
-    reels = (_run_reels(idx, info.folder) if info.folder else set()) \
-        | _align_roles(idx, rs).get(run, set())
+    reels = _entry_reels(info, idx, rs)
     if not reels:
         return None
     out: dict[str, None] = {run: None}
@@ -2436,7 +2493,7 @@ def _deps_only(run: str, idx: Index, rs: Runs) -> dict[str, None] | None:
                 out[dn] = None
         if reel.startswith("DGS:"):
             for c in idx.reels.get("coverage") or []:
-                if f"DGS:{c.get('dgs')}" == reel and not c.get("align"):
+                if f"DGS:{c.get('dgs')}" == reel and _iak_deklaratsiia(c):
                     for n in rs.by_key.get(str(c.get("key") or ""), []):
                         if not rs.by_name[n].superseded:
                             out[n] = None

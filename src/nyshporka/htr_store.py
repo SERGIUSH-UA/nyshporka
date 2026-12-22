@@ -857,9 +857,13 @@ def list_cases(*, all_runs: bool = False) -> list[dict[str, Any]]:
     як вони є: для питань «чи цю теку вже читали», а не для пошуку й віддачі.
     """
     from nyshporka.archives import pack as _PK
+    from nyshporka.core.scope import read_scope
 
-    # Один пак на весь перелік: див. `archives.pack.pinned`.
-    with _PK.pinned():
+    # Один пак на весь перелік: див. `archives.pack.pinned`. Рамка — один момент
+    # диска на весь прохід: без неї кожен рядок питав у файлової системи, чи не
+    # змінилась бібліотека (57 тис. рядків × 2 `stat`), а корінь прогонів
+    # обходився двічі.
+    with _PK.pinned(), read_scope():
         if all_runs:
             return _all_view()
         return _list_cases()
@@ -871,8 +875,9 @@ def raw_rows() -> list[dict[str, Any]]:
     Для `cases.owners`: йому треба знати, хто яку теку читав, і він не може
     питати перелік, який сам і фільтрує."""
     from nyshporka.archives import pack as _PK
+    from nyshporka.core.scope import read_scope
 
-    with _PK.pinned():
+    with _PK.pinned(), read_scope():
         return _raw_rows()
 
 
@@ -965,10 +970,20 @@ def _raw_rows() -> list[dict[str, Any]]:
     if not htr_root().is_dir():
         return out
     try:
-        from nyshporka.library import describe_case
+        from nyshporka.library import describe_case as _describe
     except Exception:  # бібліотека не критична для списку
-        def describe_case(_p: str) -> dict[str, Any] | None:  # type: ignore[misc]
+        def _describe(_p: str) -> dict[str, Any] | None:  # type: ignore[misc]
             return None
+    # ⚡ Опис — раз на теку, а не на прогін: голоси справи читають ту саму теку
+    # (57 тис. прогонів — 22 тис. тек), а розбір шляху коштує найбільше з усього
+    # проходу. Живе лише цей прохід: далі бібліотека може змінитись.
+    opysy: dict[str, dict[str, Any] | None] = {}
+
+    def describe_case(p: str) -> dict[str, Any] | None:
+        if p not in opysy:
+            opysy[p] = _describe(p)
+        return opysy[p]
+
     seen: set[str] = set()
     for name, ms in metas:
         seen.add(name)
@@ -1776,7 +1791,17 @@ def _canon_case_key(value: str) -> str:
     """
     if not value:
         return value
-    return _canon_cached(value, _canon_stamp())
+    stamp = _canon_stamp()
+    kesh = _CANON_KESH.get(stamp)
+    if kesh is None:
+        # Два покоління: сусідній потік може дочитувати під попереднім штампом.
+        while len(_CANON_KESH) > 1:
+            _CANON_KESH.pop(next(iter(_CANON_KESH)), None)
+        kesh = _CANON_KESH[stamp] = {}
+    got = kesh.get(value)
+    if got is None:
+        got = kesh[value] = _canon_now(value)
+    return got
 
 
 def _canon_stamp() -> tuple[str, str]:
@@ -1809,8 +1834,15 @@ def _canon_stamp_now() -> tuple[str, str]:
 _CANON_RULES = "3"
 
 
-@functools.lru_cache(maxsize=16384)
-def _canon_cached(value: str, stamp: tuple[str, str]) -> str:
+#: Канонічні ключі за штампом джерел. 🔴 Без стелі на число ключів: перелік
+#: прогонів щоразу проходить УСІ ключі по колу, і `lru_cache` на 16 384 при
+#: 22 436 різних ключах (22.12.2026) не давав жодного влучання — витісняв саме
+#: те, що спитають наступним. Росте лише до числа ключів простору: новий штамп
+#: заводить новий словник, а старі відпадають.
+_CANON_KESH: dict[tuple[str, str], dict[str, str]] = {}
+
+
+def _canon_now(value: str) -> str:
     try:
         from nyshporka.pagestore.store import resolve_case
 
@@ -1820,7 +1852,7 @@ def _canon_cached(value: str, stamp: tuple[str, str]) -> str:
 
 
 #: Тести й перебудови скидають кеш так само, як до штампа.
-_canon_case_key.cache_clear = _canon_cached.cache_clear  # type: ignore[attr-defined]
+_canon_case_key.cache_clear = _CANON_KESH.clear  # type: ignore[attr-defined]
 
 
 def _bound_runs() -> dict[str, str | None]:
