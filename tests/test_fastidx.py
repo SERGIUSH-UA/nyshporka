@@ -1484,3 +1484,43 @@ def test_a_failing_sweep_is_named_to_the_person(space: Path,
     env = text_index(TextIndexArgs())
     assert env.data["fast"]["sweep_error"] == "OSError: диск зайнятий"
     assert "fast_sweep_failed" in [w.code for w in env.warnings]
+
+
+def test_a_swap_clash_on_windows_is_retried_and_other_failures_are_not(
+        space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Підміна `.managed.json` чужим злиттям — повтор; інша відмова й незмінна
+    відмова в доступі доходять до людини."""
+    from nyshporka.search import fastidx as FX
+    from nyshporka.search import store as ST
+
+    names = _more_runs(space, 1)
+    conn = ST.connect()
+    rid = _ids(conn, names)[names[0]]
+    real, calls = FX._sync, [0]
+    denied = "Failed to open file for write: 'IoError { kind: PermissionDenied }'"
+
+    def failing(times: int, text: str):
+        def fake(*a, **k):
+            calls[0] += 1
+            if calls[0] <= times:
+                raise ValueError(text)
+            return real(*a, **k)
+        calls[0] = 0
+        return fake
+
+    monkeypatch.setattr(FX.time, "sleep", lambda s: None)
+    try:
+        monkeypatch.setattr(FX, "_sync", failing(2, denied))
+        got = FX.sync(conn, only={rid})
+        assert got["added"] == 1 and calls[0] == 3
+        assert FX.covered(conn, [rid]) == [rid]
+        monkeypatch.setattr(FX, "_sync", failing(99, denied))
+        with pytest.raises(ValueError, match="PermissionDenied"):
+            FX.sync(conn, only={rid})
+        assert calls[0] == FX.SWAP_TRIES
+        monkeypatch.setattr(FX, "_sync", failing(1, "schema mismatch"))
+        with pytest.raises(ValueError, match="schema"):
+            FX.sync(conn, only={rid})
+        assert calls[0] == 1
+    finally:
+        conn.close()

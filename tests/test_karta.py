@@ -4,6 +4,7 @@
 тест стереже пастку, на яку розбір уже раз наступив. Довідник — маленькі паки за
 схемою клієнта. Ті самі випадки ганяє сервер Супряги через `app.heo`.
 """
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -689,6 +690,31 @@ def test_selo_liudyny_odne_z_odnoimennykh(dov: heo.Dovidnyk) -> None:
     assert heo.znaity_selo("Михайлівка", repo="DAHMO")["qid"] == "Q3"
     with pytest.raises(heo.KartaError, match="немає в довіднику"):
         heo.znaity_selo("Неіснуйківка")
+
+
+def test_raion_moldovy_inshym_napysanniam(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Довідник пише «Сороцький район», люди — ще й «Сорокський», «Сорокский» (22.12.2026)."""
+    from nyshporka.catalog import store
+    from nyshporka.catalog.build import build_places
+
+    monkeypatch.setenv("NYSHPORKA_CATALOG", str(tmp_path))
+    store.invalidate()
+    riad = {"name_uk": "Слобідка", "lat": 48.0, "lng": 28.5}
+    dump = tmp_path / "p.json"
+    dump.write_text(json.dumps([
+        {**riad, "qid": "Q1", "country": "MD", "admin": "Сороцький район"},
+        {**riad, "qid": "Q2", "country": "MD", "admin": "Оргіївський район"},
+        {**riad, "qid": "Q3", "country": "UA", "admin": "Сорокський район", "lat": 50.0},
+        {**riad, "qid": "Q4", "country": "UA", "admin": "Сороцький район", "lat": 51.0},
+    ]), "utf-8")
+    build_places(dump, tmp_path / "p.sqlite", pack_id="p", taken="2026-12-22")
+    for tekst in ("Оргеєвський р-н", "Оргеевский район", "Оргіївський район"):
+        assert heo.znaity_selo(f"Слобідка, {tekst}")["qid"] == "Q2"
+    # Україні інших написань не додаємо: Q4 «Сорокським» не стає, Q3 лишається собою.
+    with pytest.raises(heo.KartaError, match="кілька однойменних") as e:
+        heo.znaity_selo("Слобідка, Сорокський р-н")
+    assert str(e.value).count("Слобідка (") == 2
+    store.invalidate()
 
 
 @pytest.mark.parametrize("pidkazka, qid", [

@@ -41,6 +41,7 @@ import os
 import re
 import shutil
 import sqlite3
+import time
 import zlib
 from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
@@ -504,8 +505,6 @@ def _open_writer(threads: int, wait: float) -> Any | None:
     дорогим злиттям віддавав `busy` і пропускав прогін, а з `LOCK_WAIT_SEC` ще й чекав
     до 20 с (CI 16.12.2026: Windows — 16 з 30 серій по 12 догонів, 0.55.0 — 0 з 30).
     """
-    import time
-
     deadline = time.monotonic() + wait
     reopened = 0
     while True:
@@ -546,12 +545,46 @@ def sync(conn: sqlite3.Connection, *,
             swept = _sweep()
         except Exception as exc:  # збій прибирання не зупиняє догону
             sweep_error = f"{type(exc).__name__}: {exc}"
-    out = _sync(conn, progress=progress, only=only, lock_wait=lock_wait)
+    out = _sync_past_swap(conn, progress=progress, only=only, lock_wait=lock_wait)
     if swept:
         out["swept"] = swept
     if sweep_error:
         out["sweep_error"] = sweep_error
     return out
+
+
+#: Скільки разів повторити догін, який Windows перебила на підміні `.managed.json`.
+SWAP_TRIES = 5
+
+
+def _is_swap_clash(exc: ValueError) -> bool:
+    """Відмова Windows у доступі до файла, а не вада індексу чи тексту."""
+    return "PermissionDenied" in str(exc)
+
+
+def _sync_past_swap(conn: sqlite3.Connection, *,
+                    progress: Callable[[int, int, str], None] | None,
+                    only: set[int] | None, lock_wait: float) -> dict[str, Any]:
+    """`_sync`, що переживає чужу підміну переліку файлів.
+
+    🔴 На кожен новий файл сегмента Tantivy підміняє `.managed.json` атомарно. Злиття
+    письменника, відпущеного без чекання (`del w`), робить те саме вже без замка, і
+    на Windows дві підміни водночас — «Access is denied»: догін падав, хоч з
+    індексом усе гаразд (CI 21–22.12.2026, чотири прогони; дослід 22.12.2026 —
+    59 з 59 під час підмін, і кожен вдався з першого повтору). Коміту тоді не
+    було, а стан пишеться лише після нього, тож повтор починає з чистого. Інша
+    відмова чи п'ята поспіль ідуть нагору як є.
+    """
+    for n in range(1, SWAP_TRIES + 1):
+        try:
+            return _sync(conn, progress=progress, only=only, lock_wait=lock_wait)
+        except ValueError as exc:
+            if n == SWAP_TRIES or not _is_swap_clash(exc):
+                raise
+        # Поза `except`: жива помилка тримає кадр `_sync` із письменником, а з ним і
+        # замок, — повтор тоді віддавав би `busy` замість догону.
+        time.sleep(0.05 * n)
+    raise AssertionError("недосяжно")
 
 
 def _sweep() -> dict[str, int] | None:
@@ -576,8 +609,6 @@ def _sweep() -> dict[str, int] | None:
     схемою — Tantivy кидає `ValueError`; його зносить і збирає `_sync`, тож тут
     він пропускається. Без стану (перша збірка ще не дійшла до коміту) — теж.
     """
-    import time
-
     d = path()
     if not (d / "meta.json").is_file() or _read_state().get("schema") != SCHEMA:
         return None
