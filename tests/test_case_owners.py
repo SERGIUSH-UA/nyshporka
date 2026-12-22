@@ -3423,10 +3423,16 @@ def test_krop_inshoi_spravy_ne_pererakhovuie_obliku(space: Path, plivka: Path) -
     man = W.workspace().citations / "MANIFEST_citations.json"
     man.parent.mkdir(parents=True, exist_ok=True)
 
+    chas = [1_700_000_000_000_000_000]
+
     def krop(case: str) -> int:
         man.write_text(json.dumps({f"{case}.jpg": {
             "origin": {"case": case, "page": "0002.jpg", "line": 3},
             "cited_by": ["persons/test-osoba.md"]}}, ensure_ascii=False), encoding="utf-8")
+        # Обидва записи однакової довжини, а зміну файла видно за часом і розміром:
+        # на швидкій Windows вони лягали в один відлік годинника (CI 22.12.2026).
+        chas[0] += 1_000_000_000
+        os.utime(man, ns=(chas[0], chas[0]))
         before = OW.STATS["compute_reel"]
         OW.hidden_bulk(names)
         return OW.STATS["compute_reel"] - before
