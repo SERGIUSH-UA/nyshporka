@@ -129,6 +129,8 @@ def _model_voice(model: str, engine: str) -> list[tuple[str, str]]:
             out.append(("diak", p))
         elif low.startswith("skryba"):
             out.append(("skryba", p))
+        elif low.startswith("melamed"):
+            continue                    # івритське письмо — жоден із трьох голосів
         elif engine == "parseq":
             out.append(("pysar", p))
         elif engine == "kraken":
@@ -1211,6 +1213,12 @@ def collect_rows(index: LibraryIndex | None = None, *,
             continue
         row = rows[link.key]
         row.htr_runs.append(name)
+        # 🔴 Меламед читає лише івритську половину книги. Його текст — не читання
+        # кирилицею чи латинкою: з ним справа виглядала б прочитаною Дяком (рушій
+        # той самий, kraken), і російську половину вже ніхто б не читав. Рішення —
+        # за іменем ваг: письма в підсумку мети (`_summarize`) немає.
+        if str(meta.get("model") or "").lower().startswith("melamed"):
+            continue
         row.htr_pages_all += pages
         row.htr_chars_all += chars
         # 🔴 Обсяг береться з ТОГО САМОГО прогону, що дав `htr_pages_max`, інакше
