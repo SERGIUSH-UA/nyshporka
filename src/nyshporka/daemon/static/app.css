@@ -37,7 +37,7 @@
 .vitannia p { margin: 0; color: var(--fg-2); }
 /* Картка «підключіть помічника»: перша на порожньому просторі. Посилання
    оформлене як кнопка, бо веде на дію, а не на довідку «колись почитати». */
-.agent-card { margin: 0 0 1.2rem; border-left: 3px solid var(--accent-fill); }
+.agent-card { margin: 0 0 1.2rem; border-inline-start: 3px solid var(--accent-fill); }
 .agent-card h3 { margin: 0 0 .4rem; }
 .agent-card p { margin: .3rem 0; }
 .dash-top { display: flex; align-items: flex-start; gap: 1rem; }
@@ -61,12 +61,12 @@
 #jobcount:not(:empty) {
   background: var(--accent-fill); color: var(--accent-ink); border-radius: var(--r-pill);
   padding: 0 .4rem; font-size: .7rem; font-weight: 700; line-height: 1.4;
-  margin-left: -.8rem; align-self: center;
+  margin-inline-start: -.8rem; align-self: center;
 }
 /* Мова й налаштування — праворуч, поряд із перемикачем теми. */
-.lang { margin-left: auto; background: none; border: 0; cursor: pointer;
+.lang { margin-inline-start: auto; background: none; border: 0; cursor: pointer;
   font-size: 1.1rem; color: var(--fg-3); }
-.lang + .lang { margin-left: 0; }
+.lang + .lang { margin-inline-start: 0; }
 .lang:hover { color: var(--fg); }
 
 main { padding: 1.2rem; max-width: 62rem; margin: 0 auto; width: 100%;
@@ -109,7 +109,7 @@ h2 { margin: 0 0 1rem; font-size: 1.45rem; }
 :is(.card, .tile:not(.flat), .pj-card, .tool, .ov-kpi):hover {
   border-color: var(--line-3); background: color-mix(in srgb, var(--honey) 7%, var(--s-2)); }
 .card {
-  display: flex; flex-direction: column; gap: .35rem; text-align: left;
+  display: flex; flex-direction: column; gap: .35rem; text-align: start;
   padding: 1rem; cursor: pointer; font: inherit;
 }
 .card-title { font-weight: 600; }
@@ -144,7 +144,7 @@ h2 { margin: 0 0 1rem; font-size: 1.45rem; }
    Своя, а не спільна: у консолі таблиці різні на кожній вкладці, і зведення їх
    до одного скіну означало б переписати там дюжину екранів заради косметики. */
 table { width: 100%; border-collapse: collapse; font-size: .92rem; }
-th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--line);
+th, td { text-align: start; padding: .4rem .5rem; border-bottom: 1px solid var(--line);
   vertical-align: top; }
 /* Шапка колонок — малими прописними, мовою архівного опису. */
 th { color: var(--fg-3); font-weight: 600; font-size: .75rem; letter-spacing: .06em;
@@ -152,7 +152,7 @@ th { color: var(--fg-3); font-weight: 600; font-size: .75rem; letter-spacing: .0
 tr:hover > td { background: var(--hover-soft); }
 /* Табличні цифри: у пропорційних шифра «315-1-8433» і числа в стовпці гуляють
    по горизонталі. */
-.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.num { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mono { font-family: var(--font-mono); font-size: .87em; font-variant-numeric: tabular-nums; }
 .muted { color: var(--fg-3); }
 
@@ -247,7 +247,7 @@ a.btn { display: inline-block; }
    тим самим рядком, і без окремого тону два прочитання зливаються в одне —
    рівно там, де важлива саме їхня розбіжність. */
 #sift-ctx pre.alt {
-  border-left: 3px solid var(--accent-2);
+  border-inline-start: 3px solid var(--accent-2);
   color: var(--fg-2);
 }
 
@@ -328,7 +328,7 @@ a.btn { display: inline-block; }
 
 /* Рядок — цілий блок, а не самий текст: наводити треба на всю смугу, інакше
    потрапляти доводиться в літери. */
-.vln { display: block; padding: 1px .3rem; border-radius: 4px; }
+.vln { display: block; padding: 1px .3rem; border-radius: 4px; unicode-bidi: plaintext; }
 
 /* 🔴 Номер ДЛЯ ЛЮДИНИ (з одиниці) стоїть у полі; індекс рамки (з нуля) живе
    в `data-i` і на екран не потрапляє. Показати індекс означало б дати два
@@ -336,8 +336,8 @@ a.btn { display: inline-block; }
 .vln .no {
   display: inline-block;
   min-width: 2.4em;
-  margin-right: .5rem;
-  text-align: right;
+  margin-inline-end: .5rem;
+  text-align: end;
   color: var(--fg-5);
   user-select: none;
 }
@@ -360,7 +360,7 @@ a.btn { display: inline-block; }
 
 /* Другий голос: розбіжні рядки видно одразу, бо саме розбіжність і є сигналом. */
 #view-alt pre.lines.alt { max-height: 40vh; }
-#view-alt .vln.differs { border-left: 3px solid var(--accent-2); }
+#view-alt .vln.differs { border-inline-start: 3px solid var(--accent-2); }
 
 .view-nav select { max-width: 22rem; }
 
@@ -378,13 +378,13 @@ a.btn { display: inline-block; }
 
 /* Колонка роботи щільна: у ній три шари, і кожен має лишитись розбірним. */
 td.work { white-space: nowrap; }
-td.work .engine { margin-right: .15rem; }
+td.work .engine { margin-inline-end: .15rem; }
 
 /* 🔴 Число нерозібраних кандидатів — акцентом. Це єдине число в таблиці, що
    каже про роботу ЛЮДИНИ, а не машини, і воно легко губиться серед значків. */
-td.work b.open { color: var(--accent); margin-left: .1rem; }
+td.work b.open { color: var(--accent); margin-inline-start: .1rem; }
 
-td.acts { white-space: nowrap; text-align: right; }
+td.acts { white-space: nowrap; text-align: end; }
 
 .pager { justify-content: center; margin: .6rem 0; }
 
@@ -419,12 +419,12 @@ td.acts { white-space: nowrap; text-align: right; }
   min-width: 0;
 }
 
-.run-group > h3 .frames { margin-left: auto; white-space: nowrap; }
+.run-group > h3 .frames { margin-inline-start: auto; white-space: nowrap; }
 
 /* Стан прогону — словом, а не самим значком: значок без підпису доводиться
    вгадувати, а таблиця читається згори вниз саме за цією колонкою. */
 .run-state { display: inline-flex; align-items: center; gap: .35rem; }
-.run-state .engine { margin-left: .1rem; }
+.run-state .engine { margin-inline-start: .1rem; }
 .run-group td { color: var(--fg-2); }
 .run-group td.mono { color: var(--fg-3); }
 .run-group th { font-size: .8rem; }
@@ -452,7 +452,7 @@ td.acts { white-space: nowrap; text-align: right; }
 .tiles { display: grid; gap: .6rem; margin-bottom: 1.4rem;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); }
 .tile {
-  display: flex; flex-direction: column; gap: .1rem; text-align: left;
+  display: flex; flex-direction: column; gap: .1rem; text-align: start;
   padding: .7rem .8rem; font: inherit; cursor: pointer; min-width: 0;
 }
 /* Плитка без входу: те саме число, але без обіцянки кліку. */
@@ -531,7 +531,7 @@ td.acts { white-space: nowrap; text-align: right; }
    `.row input` тягне `flex: 1 1 14rem`, і поле розпихало кнопку
    на протилежний край екрана. */
 .fond-head #fd-pick { flex: 0 1 26rem; }
-.fond-head button { margin-left: auto; }
+.fond-head button { margin-inline-start: auto; }
 #fd-sum { margin: 0 0 .6rem; }
 #fd-sum b { color: var(--fg); }
 
@@ -561,8 +561,8 @@ table.cov { max-width: 44rem; margin: .4rem 0; }
 .card-row > td { background: var(--s-2); }
 .case-card { padding: .6rem .2rem; }
 table.kv { width: auto; }
-table.kv th { text-align: left; font-weight: 600; color: var(--fg-3);
-  white-space: nowrap; padding-right: 1rem; vertical-align: top; }
+table.kv th { text-align: start; font-weight: 600; color: var(--fg-3);
+  white-space: nowrap; padding-inline-end: 1rem; vertical-align: top; }
 table.kv td { word-break: break-word; }
 
 /* ── Шапка ───────────────────────────────────────────────────────────────────
@@ -575,9 +575,9 @@ table.kv td { word-break: break-word; }
    відходить лише керування (мова, налаштування, тема). Правило живе в css
    МОРДИ, а не в спільному: у консолі дослідника шапка інша, і перефарбувати її
    заразом означало б зламати те, чого ніхто не просив. */
-header .tabs { margin-left: .8rem; }
-header .lang { margin-left: 0; }
-header select.lang { margin-left: auto; }
+header .tabs { margin-inline-start: .8rem; }
+header .lang { margin-inline-start: 0; }
+header select.lang { margin-inline-start: auto; }
 /* Перемикач мов — випадний список, а не кнопка: мов сім, а не дві. */
 select.lang { font-size: .9rem; color: var(--fg-3); background: none; border: 0; }
 select.lang option { background: var(--bg); color: var(--fg); }
@@ -621,7 +621,7 @@ select.lang option { background: var(--bg); color: var(--fg); }
 .lb-pick select, .lb-pick input { flex: 1 1 10rem; }
 .lb-head { display: flex; flex-wrap: wrap; gap: .3rem 1rem; font-size: .85rem;
   margin: .4rem 0; }
-.lb-head .lb-keys { margin-left: auto; font-size: .75rem; color: var(--fg-4); }
+.lb-head .lb-keys { margin-inline-start: auto; font-size: .75rem; color: var(--fg-4); }
 /* 🔴 Контейнер свайпу мусить бути коробкою: до `display: contents` немає куди
    застосувати жест, і свайп був би мертвий. */
 /* 🔴 Щипок на кропі вимкнено (pinch-zoom не в списку): він збільшував УСЮ сторінку, і вона
@@ -671,7 +671,7 @@ details.notes { margin: .4rem 0; color: var(--fg-3); font-size: .9rem; }
 details.notes > summary { cursor: pointer; opacity: .75; list-style: none; }
 details.notes > summary::-webkit-details-marker { display: none; }
 details.notes[open] > summary { opacity: 1; }
-details.notes > p { margin: .3rem 0 .3rem 1.2rem; }
+details.notes > p { margin-block: .3rem; margin-inline: 1.2rem 0; }
 
 /* ⏳ «Роботи»: завершене — рядками під одним розкриттям. */
 details.jobs-done { margin-top: 1rem; }
@@ -679,8 +679,8 @@ details.jobs-done > summary { cursor: pointer; color: var(--fg-3); }
 .job-row { padding: .35rem 0; border-bottom: 1px solid var(--line); }
 .job-row > b { font-weight: 600; margin: 0 .4rem; }
 .job-row.failed > b { color: var(--err-2, var(--warn-fg)); }
-.job-row .err-line { color: var(--err-2, var(--warn-fg)); font-size: .9rem; margin-left: 3.2rem; }
-.job-row > .muted.mono, .job-row > details.notes { margin-left: 3.2rem; }
+.job-row .err-line { color: var(--err-2, var(--warn-fg)); font-size: .9rem; margin-inline-start: 3.2rem; }
+.job-row > .muted.mono, .job-row > details.notes { margin-inline-start: 3.2rem; }
 
 /* Кнопки дій у рядку таблиці — тихі значки: рамка лише при наведенні.
    Шість обрамлених кнопок на кожному рядку бібліотеки важили більше за дані. */
@@ -724,14 +724,14 @@ details.more-filters[open] > summary { margin-bottom: .6rem; }
 .intake-aside { margin-top: 1.2rem; }
 
 /* ── Пошук: журнал «де й чим шукали» ───────────────────────────────────── */
-.search-ledger ul.search-channels { margin: .3rem 0 0; padding-left: 1.1rem; }
+.search-ledger ul.search-channels { margin: .3rem 0 0; padding-inline-start: 1.1rem; }
 .search-ledger ul.search-channels li { margin: .15rem 0; }
 
 /* «Де» на пошуку: кнопка вибору замість текстового поля, перелік — панеллю. */
 .scope-pick { display: flex; gap: .35rem; align-items: center; min-width: 0; }
 #view .scope-btn {
   flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between;
-  gap: .5rem; text-align: left; border-radius: var(--r-m); background: var(--s-2);
+  gap: .5rem; text-align: start; border-radius: var(--r-m); background: var(--s-2);
 }
 .scope-btn__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #view .scope-clear { padding: .3rem .65rem; }
@@ -745,7 +745,7 @@ details.more-filters[open] > summary { margin-bottom: .6rem; }
 .scope-cases { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; }
 #view .scope-cases button {
   width: 100%; display: grid; grid-template-columns: minmax(8rem, auto) 1fr; gap: .1rem .8rem;
-  text-align: left; border-radius: var(--r-m); background: var(--s-1, var(--s-3));
+  text-align: start; border-radius: var(--r-m); background: var(--s-1, var(--s-3));
 }
 .scope-cases button .muted { grid-column: 2; font-size: .85em; }
 @media (max-width: 640px) {
@@ -762,23 +762,23 @@ details.more-filters[open] > summary { margin-bottom: .6rem; }
 /* ── Шапка хвилі 7: проєкт, «Що зробити?», «Працює», профіль Супряги ───────
    Макет хвилі 6 (апрув дослідника 21.10.2026). У шапці лише те, що потрібне з
    будь-якого екрана; дія етапу стоїть у рядку його екранів (`.stage-act`). */
-header .ask { margin-left: auto; }
-header select.lang { margin-left: 0; }
+header .ask { margin-inline-start: auto; }
+header select.lang { margin-inline-start: 0; }
 .hmenu { position: relative; flex: none; }
 .ctx-btn { display: flex; align-items: center; gap: .5rem; background: var(--s-3);
   border: 1px solid var(--line-3); border-radius: var(--r-s); padding: 3px 10px;
-  cursor: pointer; color: var(--fg); margin-left: .6rem; max-width: 16rem; }
+  cursor: pointer; color: var(--fg); margin-inline-start: .6rem; max-width: 16rem; }
 .ctx-btn .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--proj-color, var(--accent-fill)); flex: none; }
 .hmenu.in-hub .ctx-btn .dot { background: var(--fg-4); }
-.ctx-t { display: grid; line-height: 1.15; text-align: left; min-width: 0; }
+.ctx-t { display: grid; line-height: 1.15; text-align: start; min-width: 0; }
 .ctx-t small { font-size: .68rem; color: var(--fg-3); text-transform: uppercase; letter-spacing: .05em; }
 .ctx-t b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .caret { color: var(--fg-5); }
-.hmenu-pop { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; min-width: 15rem;
+.hmenu-pop { position: absolute; top: calc(100% + 4px); inset-inline-start: 0; z-index: 30; min-width: 15rem;
   max-width: min(22rem, 90vw); background: var(--s-2); border: 1px solid var(--line-2);
   border-radius: var(--r-m); padding: 6px; box-shadow: 0 10px 28px rgb(0 0 0 / .35); }
-.hmenu-pop.right { left: auto; right: 0; }
-.hmenu-pop > button, .hmenu-pop .hm-link { display: flex; width: 100%; text-align: left; background: none;
+.hmenu-pop.right { inset-inline-start: auto; inset-inline-end: 0; }
+.hmenu-pop > button, .hmenu-pop .hm-link { display: flex; width: 100%; text-align: start; background: none;
   border: 0; padding: 7px 9px; border-radius: var(--r-s); cursor: pointer; color: var(--fg);
   text-decoration: none; }
 .hmenu-pop > button:hover, .hmenu-pop .hm-link:hover, .hmenu-pop > button[aria-current="true"] { background: var(--s-4); }
@@ -791,9 +791,9 @@ header select.lang { margin-left: 0; }
 .ask kbd { font-family: var(--font-mono); font-size: .7rem; border: 1px solid var(--line-3);
   border-radius: 4px; padding: 0 5px; color: var(--fg-5); }
 .chip { display: flex; align-items: center; gap: .45rem; background: none; border: 1px solid var(--line-2);
-  border-radius: var(--r-pill); padding: 3px 11px 3px 5px; cursor: pointer; color: var(--fg-2); white-space: nowrap; }
+  border-radius: var(--r-pill); padding-block: 3px; padding-inline: 5px 11px; cursor: pointer; color: var(--fg-2); white-space: nowrap; }
 .chip:hover { border-color: var(--line-3); color: var(--fg); }
-#jobs-chip { padding-left: 10px; }
+#jobs-chip { padding-inline-start: 10px; }
 .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--warn);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 25%, transparent); }
 .avatar { width: 26px; height: 26px; border-radius: 50%; background: var(--accent-fill); color: var(--accent-ink);
@@ -801,8 +801,8 @@ header select.lang { margin-left: 0; }
 .me-t { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 760px) {
   .me-t, .ask kbd, .ask span[data-i18n] { display: none; }
-  .chip { padding-right: 5px; }
-  .ctx-btn { margin-left: 0; }
+  .chip { padding-inline-end: 5px; }
+  .ctx-btn { margin-inline-start: 0; }
 }
 
 
@@ -888,7 +888,7 @@ details.raw pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--f
 /* Картки проєктів Майстерні: окремий, піднятий предмет зі смугою кольору. */
 .hub-projects h2 { margin: .2rem 0 .7rem; }
 .pj-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: 1rem; margin-bottom: 1.6rem; }
-#view .pj-card { display: grid; gap: .7rem; align-content: start; text-align: left;
+#view .pj-card { display: grid; gap: .7rem; align-content: start; text-align: start;
   padding: 1rem 1.1rem; border-top: 4px solid var(--pj); }
 #view .pj-card:hover { border-top-color: var(--pj); }
 #view .pj-new { border-style: dashed; border-top-width: 1px; box-shadow: none; background: transparent; }
@@ -933,7 +933,7 @@ details.raw pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--f
 .sc-pick input:checked + img { box-shadow: 0 0 0 3px var(--honey); }
 .sc-pick input:focus-visible + img { outline: 2px solid var(--accent); outline-offset: 3px; }
 .pj-stats { display: flex; gap: 1.2rem; color: var(--fg-3); font-size: .9rem; }
-.pj-stats b { color: var(--fg); font-size: 1.15rem; margin-right: .15rem; }
+.pj-stats b { color: var(--fg); font-size: 1.15rem; margin-inline-end: .15rem; }
 .pj-stats .pj-warn b { color: var(--warn-fg); }
 .pj-go { color: var(--accent); font-weight: 600; font-size: .9rem; }
 
@@ -941,13 +941,13 @@ details.raw pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--f
 .ov-title { display: flex; gap: .9rem; align-items: center; margin: .3rem 0 1rem; }
 .ov-title h2 { margin: 0; }
 .ov-title .pj-badge { width: 2.8rem; height: 2.8rem; font-size: 1.3rem; }
-.ov-title .ov-style { margin-left: auto; }
+.ov-title .ov-style { margin-inline-start: auto; }
 .ov-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .8rem; margin-bottom: 1rem; }
-#view .ov-kpi { display: grid; gap: .25rem; align-content: start; height: 100%; text-align: left; padding: .8rem 1rem; color: inherit;
-  border-left: 4px solid var(--line-3); }
-#view .ov-kpi.ov-ok { border-left-color: var(--ok); }
-#view .ov-kpi.ov-warn { border-left-color: var(--warn); }
-#view .ov-kpi.ov-info { border-left-color: var(--info-2); }
+#view .ov-kpi { display: grid; gap: .25rem; align-content: start; height: 100%; text-align: start; padding: .8rem 1rem; color: inherit;
+  border-inline-start: 4px solid var(--line-3); }
+#view .ov-kpi.ov-ok { border-inline-start-color: var(--ok); }
+#view .ov-kpi.ov-warn { border-inline-start-color: var(--warn); }
+#view .ov-kpi.ov-info { border-inline-start-color: var(--info-2); }
 .ov-kpi-l { font-size: .8rem; color: var(--fg-3); text-transform: uppercase; letter-spacing: .04em; }
 .ov-kpi-v { font-size: 1.5rem; line-height: 1.2; }
 .ov-kpi-v b { font-weight: 650; }
@@ -962,7 +962,7 @@ details.raw pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--f
 .bx-head { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .6rem;
   margin: 0 0 .75rem; padding-bottom: .55rem; border-bottom: 1px solid var(--line); }
 .bx-head > h3 { margin: 0; font-size: 1.15rem; }
-.bx-head > .aside { margin-left: auto; color: var(--fg-3); font-size: .85rem; }
+.bx-head > .aside { margin-inline-start: auto; color: var(--fg-3); font-size: .85rem; }
 .bx-foot { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .7rem; margin-top: .8rem; }
 .bx-foot > .muted { font-size: .85rem; }
 /* Знахідка перевірки: мітка виду — колонкою, щоб імена стояли рівно. */
@@ -974,7 +974,7 @@ details.raw pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--f
 .iss-who { font-weight: 600; overflow-wrap: anywhere; }
 .iss-what { color: var(--fg-3); font-size: .9rem; }
 /* Рядок рішення (`decRow`): клікається весь, «Відкрити →» лише підказує. */
-#view .dec { display: grid; gap: .2rem; width: 100%; text-align: left; font: inherit;
+#view .dec { display: grid; gap: .2rem; width: 100%; text-align: start; font: inherit;
   padding: .6rem .5rem; border: 0; border-bottom: 1px solid var(--line); border-radius: var(--r-s);
   background: none; color: var(--fg); }
 #view .dec:last-child { border-bottom: 0; }
@@ -983,14 +983,14 @@ details.raw pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--f
   color: var(--fg-3); }
 .dec-meta .tag { align-self: flex-start; font-family: var(--font-mono); font-size: .72rem; line-height: 1.35; }
 .dec-why { min-width: 0; }
-.dec-go { margin-left: auto; flex: none; color: var(--accent); font-weight: 600; }
+.dec-go { margin-inline-start: auto; flex: none; color: var(--accent); font-weight: 600; }
 .dec-claim { line-height: 1.45; font-weight: 500; }
 /* Дата — однією колонкою й без переносу, назва — поруч: рядки стоять рівно
    (дата «2026-10-21» ламалась на два рядки й зсувала назву). */
 .ov-feed { display: grid; grid-template-columns: 6.4rem minmax(0, 1fr); gap: .7rem; align-items: baseline;
   padding: .4rem 0; border-bottom: 1px solid var(--line); font-size: .92rem; }
 .ov-feed > span:first-child { white-space: nowrap; }
-#view .ov-link { width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line);
+#view .ov-link { width: 100%; text-align: start; border: 0; border-bottom: 1px solid var(--line);
   border-radius: 0; background: none; padding: .35rem 0; color: inherit; font-weight: 400; }
 @media (max-width: 760px) {
   .ov-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1005,32 +1005,32 @@ details.raw pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--f
 #view .stale-line button { padding: .15rem .7rem; font-size: .82rem; }
 .ov-kpis.k3 { grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); }
 .ov-kpis > div.ov-kpi { display: grid; gap: .25rem; padding: .8rem 1rem; border-radius: var(--r-m);
-  border: 1px solid var(--line-2); border-left: 4px solid var(--line-3); background: var(--s-3); box-shadow: var(--sh-1); }
-.ov-kpis > div.ov-kpi.ov-ok { border-left-color: var(--ok); }
-.ov-kpis > div.ov-kpi.ov-warn { border-left-color: var(--warn); }
-.ov-kpis > div.ov-kpi.ov-info { border-left-color: var(--info-2); }
+  border: 1px solid var(--line-2); border-inline-start: 4px solid var(--line-3); background: var(--s-3); box-shadow: var(--sh-1); }
+.ov-kpis > div.ov-kpi.ov-ok { border-inline-start-color: var(--ok); }
+.ov-kpis > div.ov-kpi.ov-warn { border-inline-start-color: var(--warn); }
+.ov-kpis > div.ov-kpi.ov-info { border-inline-start-color: var(--info-2); }
 .dash-box > .row > h3 { margin: 0; }
 .fld > input[type=color] { width: 100%; min-height: 2.4rem; padding: 2px; }
 
 /* Чип проєкту (7г): чий запис чи знахідка — кружок кольору зі знаком і назва. */
 .pj-chip { display: inline-flex; align-items: center; gap: .35rem; flex: none;
-  padding: .1rem .55rem .1rem .15rem; border-radius: 999px; border: 1px solid var(--line-2);
+  padding-block: .1rem; padding-inline: .15rem .55rem; border-radius: 999px; border: 1px solid var(--line-2);
   background: var(--s-2); color: var(--fg-2); font-size: .85rem; line-height: 1.6;
   vertical-align: middle; white-space: nowrap; width: max-content; max-width: 100%;
   align-self: flex-start; justify-self: start; }
 .pj-chip .pj-badge { width: 1.3rem; height: 1.3rem; font-size: .72rem; }
 button.pj-chip { cursor: pointer; font: inherit; font-size: .85rem; }
 button.pj-chip:hover { border-color: var(--accent); color: var(--fg); }
-.pj-chip.pj-hub { padding-left: .55rem; color: var(--fg-3); }
+.pj-chip.pj-hub { padding-inline-start: .55rem; color: var(--fg-3); }
 .pj-chips { display: inline-flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
 .in-canon { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin-top: .3rem;
   font-size: .88rem; color: var(--fg-2); }
-.pj-spent { display: inline-flex; gap: .3rem; align-items: center; margin-right: .6rem; }
+.pj-spent { display: inline-flex; gap: .3rem; align-items: center; margin-inline-end: .6rem; }
 .pj-compact { gap: .15rem; }
 .pj-mini { display: inline-flex; }
 .pj-mini .pj-badge { width: 1.4rem; height: 1.4rem; font-size: .75rem; }
-.pj-more { color: var(--fg-3); font-size: .82rem; margin-left: .15rem; }
-#proj-menu button .pj-badge { width: 1.5rem; height: 1.5rem; font-size: .78rem; margin-right: .55rem; }
+.pj-more { color: var(--fg-3); font-size: .82rem; margin-inline-start: .15rem; }
+#proj-menu button .pj-badge { width: 1.5rem; height: 1.5rem; font-size: .78rem; margin-inline-end: .55rem; }
 
 /* ══ Каркас: бічне меню, заголовок сторінки, контекст (правила інтерфейсу,
    22.10.2026). Меню ділиться за тим, де живуть дані: рід · Майстерня ·
@@ -1038,14 +1038,14 @@ button.pj-chip:hover { border-color: var(--accent); color: var(--fg); }
 #shell { flex: 1 1 auto; display: flex; min-height: 0; }
 #shell > main { flex: 1 1 auto; min-width: 0; overflow: auto; }
 .side { flex: 0 0 15.5rem; overflow-y: auto; background: var(--s-1);
-  border-right: 1px solid var(--line); padding: .9rem .55rem 2rem; box-sizing: border-box; }
+  border-inline-end: 1px solid var(--line); padding: .9rem .55rem 2rem; box-sizing: border-box; }
 .side .sb { margin-bottom: 1.1rem; }
 .side h4 { margin: .1rem .6rem .35rem; font: 600 .68rem/1.3 var(--font-text);
   text-transform: uppercase; letter-spacing: .07em; color: var(--fg-4); }
 /* Блок роду підписано його назвою — це головна відповідь на «де я». */
 .side .sb-own h4 { font-size: .9rem; text-transform: none; letter-spacing: 0; color: var(--fg);
-  border-left: 3px solid var(--proj-color, var(--accent-fill)); padding-left: .5rem; margin-left: .45rem; }
-.side button { display: flex; align-items: center; gap: .5rem; width: 100%; text-align: left;
+  border-inline-start: 3px solid var(--proj-color, var(--accent-fill)); padding-inline-start: .5rem; margin-inline-start: .45rem; }
+.side button { display: flex; align-items: center; gap: .5rem; width: 100%; text-align: start;
   background: none; border: 0; border-radius: var(--r-s); padding: 6px 10px; margin: 1px 0;
   color: var(--fg-2); cursor: pointer; font-size: 14px; }
 .side button:hover { background: var(--s-3); color: var(--fg); }
@@ -1056,8 +1056,8 @@ button.pj-chip:hover { border-color: var(--accent); color: var(--fg); }
 .side .sg-fold { width: auto; flex: none; color: var(--fg-4); padding: 6px 9px; }
 .side .sg-fold .caret { display: inline-block; transition: transform var(--dur-1) var(--ease); }
 .side .sg-fold[aria-expanded="false"] .caret { transform: rotate(-90deg); }
-.side .sg-i { padding-left: .55rem; }
-.side #jobcount { margin-left: auto; }
+.side .sg-i { padding-inline-start: .55rem; }
+.side #jobcount { margin-inline-start: auto; }
 .side-shade { display: none; }
 .side-btn { display: none; background: none; border: 0; font-size: 1.3rem; color: var(--fg-2);
   cursor: pointer; padding: 2px 6px; }
@@ -1071,7 +1071,7 @@ button.pj-chip:hover { border-color: var(--accent); color: var(--fg); }
 .crumbs i { font-style: normal; color: var(--fg-5); }
 .ph-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; margin-top: .2rem; }
 .ph-row h1 { font-family: var(--font-serif); font-size: 1.75rem; font-weight: 600; line-height: 1.2; margin: 0; }
-.ph-acts { margin-left: auto; }
+.ph-acts { margin-inline-start: auto; }
 /* Мітка шару — та сама `.tag`: чиї це дані, словами; рамка лише підтримує. */
 .tag[class*="layer-"] { cursor: help; }
 .tag.layer-own { border-color: var(--proj-color, var(--accent-fill)); color: var(--fg-2); }
@@ -1079,7 +1079,7 @@ button.pj-chip:hover { border-color: var(--accent); color: var(--fg); }
 .tag.layer-service { color: var(--fg-4); }
 
 /* Контекст у верхній панелі: кружок роду + вид + назва словами. */
-.ctx-btn { padding: 4px 12px 4px 6px; max-width: 20rem; }
+.ctx-btn { padding-block: 4px; padding-inline: 6px 12px; max-width: 20rem; }
 .ctx-t b { font-size: 15px; }
 .ctx-badge .pj-badge { width: 1.8rem; height: 1.8rem; font-size: .85rem; }
 .pj-hub { background: var(--s-4); color: var(--fg-3); }
@@ -1087,12 +1087,12 @@ button.pj-chip:hover { border-color: var(--accent); color: var(--fg); }
 .gear:hover { color: var(--fg); }
 .hmenu-pop .lang { margin: 0; font-size: .9rem; width: 100%; }
 .hm-line { display: flex; align-items: center; justify-content: space-between; }
-.hm-line .thm { margin-left: 0; }
+.hm-line .thm { margin-inline-start: 0; }
 
 /* Вузький екран: меню висувне (☰), контекст — окремим рядком на всю ширину. */
 @media (max-width: 960px) {
   .side-btn { display: inline-flex; }
-  .side { position: fixed; top: 0; bottom: 0; left: 0; z-index: 40; width: min(18rem, 86vw);
+  .side { position: fixed; top: 0; bottom: 0; inset-inline-start: 0; z-index: 40; width: min(18rem, 86vw);
     transform: translateX(-100%); transition: transform var(--dur-2) var(--ease); box-shadow: var(--sh-3); }
   body.side-open .side { transform: none; }
   body.side-open .side-shade { display: block; position: fixed; inset: 0; z-index: 35;
@@ -1106,20 +1106,20 @@ button.pj-chip:hover { border-color: var(--accent); color: var(--fg); }
 
 /* Огляд Майстерні: головні інструменти — підписані кнопки-картки (R2). */
 .tools { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .7rem; }
-.tools .tool { display: flex; align-items: flex-start; gap: .7rem; text-align: left; padding: .8rem .9rem;
+.tools .tool { display: flex; align-items: flex-start; gap: .7rem; text-align: start; padding: .8rem .9rem;
   color: var(--fg); cursor: pointer; }
 .tool .ic { flex: none; margin-top: .15rem; color: var(--accent); }
 /* 🎒 мініатюра речі на картці інструмента й показника (`view.mini`) */
-.tool .mini { flex: none; margin: -.25rem 0 -.25rem -.2rem; filter: drop-shadow(0 2px 3px rgb(0 0 0 / .18)); }
-#view .ov-kpi { position: relative; padding-right: 4.4rem; }
-.ov-kpi .mini { position: absolute; right: .6rem; top: 50%; transform: translateY(-50%);
+.tool .mini { flex: none; margin-block: -.25rem; margin-inline: -.2rem 0; filter: drop-shadow(0 2px 3px rgb(0 0 0 / .18)); }
+#view .ov-kpi { position: relative; padding-inline-end: 4.4rem; }
+.ov-kpi .mini { position: absolute; inset-inline-end: .6rem; top: 50%; transform: translateY(-50%);
   filter: drop-shadow(0 2px 3px rgb(0 0 0 / .18)); pointer-events: none; }
 .empty-mini { display: flex; align-items: center; gap: 1rem; padding: .6rem 0; }
 .empty-mini .mini { flex: none; filter: drop-shadow(0 2px 4px rgb(0 0 0 / .2)); }
-@media (max-width: 520px) { #view .ov-kpi { padding-right: 1rem; } .ov-kpi .mini { display: none; } }
+@media (max-width: 520px) { #view .ov-kpi { padding-inline-end: 1rem; } .ov-kpi .mini { display: none; } }
 .tool span { display: grid; gap: .15rem; }
 .tool small { color: var(--fg-3); font-size: .8rem; }
-.dash-sec h3 .aside { margin-left: auto; }
+.dash-sec h3 .aside { margin-inline-start: auto; }
 details.pj-arch { margin-top: .4rem; }
 details.pj-arch > summary { cursor: pointer; color: var(--fg-3); padding: .4rem 0; }
 
@@ -1127,8 +1127,8 @@ details.pj-arch > summary { cursor: pointer; color: var(--fg-3); padding: .4rem 
    на телефоні — картки замість таблиці, яка горталась вбік. */
 .lib-scope { margin: .2rem 0 .6rem; }
 
-.lib-tbl td.acts { white-space: nowrap; text-align: right; }
-.lib-tbl td.acts .ctl-sm { margin-left: .25rem; }
+.lib-tbl td.acts { white-space: nowrap; text-align: end; }
+.lib-tbl td.acts .ctl-sm { margin-inline-start: .25rem; }
 .lib-dots { font-weight: 700; letter-spacing: .05em; }
 /* Таблиці-картки на телефоні — одне правило для всіх (`.tbl-cards`, підписи
    полів з `<thead>` — `view.labelCells`). Бібліотека — те саме, плюс свої дрібниці. */
@@ -1139,7 +1139,7 @@ details.pj-arch > summary { cursor: pointer; color: var(--fg-3); padding: .4rem 
     display: block; width: 100%; box-sizing: border-box; }
   :is(.lib-tbl, .tbl-cards) tbody > tr { background: var(--s-2); border: 1px solid var(--line-2);
     border-radius: var(--r-m); padding: .6rem .75rem; margin: 0 0 .6rem; }
-  :is(.lib-tbl, .tbl-cards) td { border: 0; padding: .1rem 0; text-align: left; }
+  :is(.lib-tbl, .tbl-cards) td { border: 0; padding: .1rem 0; text-align: start; }
   :is(.lib-tbl, .tbl-cards) td[data-l]:empty { display: none; }
   :is(.lib-tbl, .tbl-cards) td[data-l]::before { content: attr(data-l) ": "; color: var(--fg-4); font-size: .78rem; }
   .lib-tbl tr.lib-more { background: none; border: 0; padding: 0 .3rem .6rem; }
@@ -1153,13 +1153,13 @@ details.pj-arch > summary { cursor: pointer; color: var(--fg-3); padding: .4rem 
 .rd-step { display: flex; align-items: center; gap: .55rem; margin: 1.3rem 0 .55rem; font-size: 1.05rem; }
 .rd-n { display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%;
   background: var(--s-4); color: var(--fg-2); font: 600 .85rem/1 var(--font-text); flex: none; }
-.consequence { margin: .2rem 0 .7rem; padding: .55rem .75rem; border-left: 3px solid var(--accent-fill);
+.consequence { margin: .2rem 0 .7rem; padding: .55rem .75rem; border-inline-start: 3px solid var(--accent-fill);
   background: var(--s-2); border-radius: var(--r-s); color: var(--fg-2); }
 
 /* Телефон: ширші за екран поля й таблиці не розсувають сторінку (прохід R3). */
 :where(#view, #dlg) :is(select, input:not([type=checkbox]):not([type=radio])) { max-width: 100%; }
 #dlg td :is(code, .mono, .muted) { overflow-wrap: anywhere; }
-#dlg .dlg-body { padding-right: .3rem; }
+#dlg .dlg-body { padding-inline-end: .3rem; }
 @media (max-width: 760px) {
   #dlg table.check-tbl, #dlg table.check-tbl :is(tbody, tr, td) { display: block; width: 100%; }
   #dlg table.check-tbl tr { padding: .4rem 0; border-bottom: 1px solid var(--line); }
@@ -1253,11 +1253,11 @@ details.np-folder > summary { padding: 0; background: none; font-size: .85rem; c
 /* Мої картки: підсумок із мініатюрою й пошук над переліком. */
 .cards-head { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: .8rem; }
 .cards-head > div { display: grid; gap: .1rem; }
-.cards-head input { margin-left: auto; flex: 0 1 18rem; }
+.cards-head input { margin-inline-start: auto; flex: 0 1 18rem; }
 
 /* Прогони: покриття смужкою поруч із відсотком — видно, що недочитане, без читання чисел. */
 .cov-cell { white-space: nowrap; }
-.cov-cell .ratio-bar { display: inline-block; width: 3.2rem; vertical-align: middle; margin: 0 .3rem 0 0; }
+.cov-cell .ratio-bar { display: inline-block; width: 3.2rem; vertical-align: middle; margin-block: 0; margin-inline: 0 .3rem; }
 
 /* 🎒 Вступ екрана з мініатюрою (`view.leadMini`) і «сайту ще немає» з хатою. */
 .lead-mini { display: flex; align-items: center; gap: .8rem; margin: 0 0 .6rem; }
@@ -1274,7 +1274,7 @@ details.np-folder > summary { padding: 0; background: none; font-size: .85rem; c
 .bell:hover, .bell.lit { color: var(--fg); }
 .bell .ic { width: 1.25rem; height: 1.25rem; transform-origin: 50% 12%; }
 .bell.lit .ic { animation: bell-ring 1.1s ease-in-out 1; }
-.bell-n { position: absolute; top: -3px; right: -2px; min-width: 1.05rem; height: 1.05rem; padding: 0 .25rem;
+.bell-n { position: absolute; top: -3px; inset-inline-end: -2px; min-width: 1.05rem; height: 1.05rem; padding: 0 .25rem;
   border-radius: var(--r-pill); background: var(--warn); color: var(--bg); font-size: .66rem; font-weight: 700;
   line-height: 1.05rem; text-align: center; box-shadow: 0 0 0 2px var(--bg); }
 @keyframes bell-ring { 0%, 100% { transform: rotate(0); } 15% { transform: rotate(14deg); } 30% { transform: rotate(-12deg); }
@@ -1290,12 +1290,12 @@ details.np-folder > summary { padding: 0; background: none; font-size: .85rem; c
 .hmenu-pop .bell-item.unread b { font-weight: 700; }
 .hmenu-pop .bell-item:not(.unread) b { font-weight: 400; color: var(--fg-2); }
 .hmenu-pop .bell-item.alert b { color: var(--err); }
-.hmenu-pop .bell-item.unread::before { content: ""; flex: none; width: 7px; height: 7px; margin: .45rem .5rem 0 0;
+.hmenu-pop .bell-item.unread::before { content: ""; flex: none; width: 7px; height: 7px; margin-block: .45rem 0; margin-inline: 0 .5rem;
   border-radius: 50%; background: var(--warn); }
 .bell-foot { justify-content: space-between; }
 .linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline;
   font: inherit; }
-#side .nav-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); margin-left: auto; align-self: center; }
+#side .nav-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); margin-inline-start: auto; align-self: center; }
 
 /* ⬆️ Екран «Оновлення»: маскот і версії, картки «що нового», моделі, мережа. */
 #view .up-hero { flex-direction: row; align-items: center; gap: 1.2rem; flex-wrap: wrap; }
@@ -1309,7 +1309,7 @@ details.np-folder > summary { padding: 0; background: none; font-size: .85rem; c
 .up-rel p { margin: 0; color: var(--fg-2); }
 .up-rel a { justify-self: start; }
 #view .up-models { flex-direction: row; align-items: flex-start; gap: 1rem; }
-.up-models ul { margin: 0 0 .6rem; padding-left: 1.1rem; }
+.up-models ul { margin: 0 0 .6rem; padding-inline-start: 1.1rem; }
 .net-box { display: grid; gap: .8rem; }
 .net-box .chk { display: flex; gap: .6rem; align-items: flex-start; }
 .net-box .chk span { display: grid; gap: .15rem; }
@@ -1317,13 +1317,13 @@ details.np-folder > summary { padding: 0; background: none; font-size: .85rem; c
 /* Перенос роду в проєкт (0.37): порада доручити помічникові — медова, плашка на Огляді. */
 #view .adopt-warn, #view .adopt-banner { display: flex; flex-direction: row; gap: 1.1rem; align-items: flex-start;
   flex-wrap: wrap; cursor: default;
-  border-left: 4px solid var(--honey); background: color-mix(in srgb, var(--honey) 9%, var(--s-2)); }
+  border-inline-start: 4px solid var(--honey); background: color-mix(in srgb, var(--honey) 9%, var(--s-2)); }
 /* Підсумок попередньої спроби (повернуто, упало) стоїть над порадою окремим
  * блоком: без відступу дві картки злипались в одну (дослідник, 23.10.2026). */
 #view * + .adopt-warn { margin-top: 1rem; }
 .adopt-warn > div { flex: 1 1 20rem; min-width: 0; }
 .adopt-warn h3 { margin: 0 0 .4rem; font-size: 1.25rem; }
-.adopt-warn ul { margin: .3rem 0 .6rem; padding-left: 1.2rem; display: grid; gap: .3rem; }
+.adopt-warn ul { margin: .3rem 0 .6rem; padding-inline-start: 1.2rem; display: grid; gap: .3rem; }
 .adopt-warn .chk { display: flex; gap: .6rem; align-items: flex-start; margin-top: .4rem; }
 .adopt-warn .chk span { display: grid; gap: .15rem; }
 .adopt-ask { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
@@ -1332,7 +1332,7 @@ details.np-folder > summary { padding: 0; background: none; font-size: .85rem; c
 .adopt-banner > div:not(.up-acts) { flex: 1 1 18rem; display: grid; gap: .2rem; }
 .adopt-p { display: grid; gap: .15rem; margin: .35rem 0; }
 .adopt-p button { justify-self: start; margin-top: .2rem; }
-.adopt-after { display: grid; gap: .45rem; padding-left: 1.3rem; }
+.adopt-after { display: grid; gap: .45rem; padding-inline-start: 1.3rem; }
 
 /* Майстер «Оновити зараз»: три кроки, поточний пульсує стримано. */
 .up-steps { list-style: none; padding: 0; margin: .4rem 0 .6rem; display: grid; gap: .45rem; }
@@ -1355,7 +1355,7 @@ details.np-folder > summary { padding: 0; background: none; font-size: .85rem; c
 .bell-pop :where(button):hover { border-color: var(--line-3); }
 .bell-pop button.primary { background: var(--accent-fill); color: var(--accent-ink); border-color: var(--accent-fill); font-weight: 600; }
 .bell-pop button.ghost { background: none; }
-.bell-pop button.bell-item { display: flex; align-items: flex-start; width: 100%; text-align: left; background: none;
+.bell-pop button.bell-item { display: flex; align-items: flex-start; width: 100%; text-align: start; background: none;
   border: 0; padding: 7px 9px; font-size: inherit; font-weight: 400; }
 .bell-pop button.bell-item:hover { background: var(--s-4); }
 .bell-pop button.bell-item > span { display: grid; gap: .1rem; min-width: 0; }
@@ -1390,13 +1390,13 @@ details.np-folder > summary { padding: 0; background: none; font-size: .85rem; c
 }
 
 /* ── Перемикач проєкту ── */
-#proj-box .ctx-btn { gap: .7rem; padding: 5px 14px 5px 6px; margin-left: .2rem; max-width: 22rem;
+#proj-box .ctx-btn { gap: .7rem; padding-block: 5px; padding-inline: 6px 14px; margin-inline-start: .2rem; max-width: 22rem;
   background: var(--s-2); border: 1px solid var(--rim, var(--line-2)); border-radius: var(--r-m); box-shadow: var(--sh-1); }
 #proj-box .ctx-btn:hover { border-color: var(--honey); }
 #proj-box .ctx-badge .pj-badge { width: 2.3rem; height: 2.3rem; font: 600 1.1rem/1 var(--font-serif); }
 #proj-box .ctx-t small { color: var(--honey); font-family: var(--font-serif); letter-spacing: .16em; }
 #proj-box .ctx-t b { font: 600 1.08rem/1.25 var(--font-serif); }
-.chev { flex: none; width: .5rem; height: .5rem; margin: 0 .15rem 0 .45rem;
+.chev { flex: none; width: .5rem; height: .5rem; margin-block: 0; margin-inline: .45rem .15rem;
   border-right: 2px solid var(--fg-3); border-bottom: 2px solid var(--fg-3);
   transform: translateY(-2px) rotate(45deg); transition: transform var(--dur-1) var(--ease); }
 #proj-box .ctx-btn[aria-expanded="true"] .chev { transform: translateY(2px) rotate(-135deg); }
@@ -1406,7 +1406,7 @@ details.np-folder > summary { padding: 0; background: none; font-size: .85rem; c
 .pj-badge.pj-hub img { width: 80%; height: auto; }
 #proj-menu { min-width: 20rem; padding: 8px; border-color: var(--rim, var(--line-2)); }
 #proj-menu .pm-row { align-items: center; gap: .8rem; padding: 9px 10px; }
-#proj-menu .pm-row .pj-badge { width: 2.6rem; height: 2.6rem; margin-right: 0; font: 600 1.15rem/1 var(--font-serif); }
+#proj-menu .pm-row .pj-badge { width: 2.6rem; height: 2.6rem; margin-inline-end: 0; font: 600 1.15rem/1 var(--font-serif); }
 #proj-menu .pm-t { flex: 1 1 auto; min-width: 0; font: 500 1.02rem/1.25 var(--font-serif); }
 #proj-menu .pm-t small { font-family: var(--font-serif); margin-top: .1rem; }
 #proj-menu .pm-row[aria-current="true"] { background: color-mix(in srgb, var(--accent-fill) 12%, var(--s-2)); }
@@ -1425,7 +1425,7 @@ details.np-folder > summary { padding: 0; background: none; font-size: .85rem; c
 
 /* ── Огляд роду: картки-показники ── */
 /* Показники інших екранів (гіпотези, хмара) — та сама облямівка, але компактні. */
-#view .ov-kpi { border: 1px solid var(--rim, var(--line-2)); border-left: 4px solid var(--honey);
+#view .ov-kpi { border: 1px solid var(--rim, var(--line-2)); border-inline-start: 4px solid var(--honey);
   border-radius: var(--r-l); box-shadow: var(--sh-1); }
 #view .ov-kpi .ov-kpi-l { font: 600 .74rem/1.25 var(--font-serif); letter-spacing: .12em; color: var(--fg-2); }
 #view .ov-kpi .ov-kpi-v { font-family: var(--font-serif); }
@@ -1433,11 +1433,11 @@ details.np-folder > summary { padding: 0; background: none; font-size: .85rem; c
 #ov-head .ov-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 #view #ov-head .ov-kpi { position: relative; overflow: hidden; display: flex; align-items: flex-start; gap: 1rem;
   min-height: 9.5rem; padding: 1.15rem 1.25rem; background: var(--s-2);
-  border: 1px solid var(--rim, var(--line-2)); border-left: 5px solid var(--honey); border-radius: var(--r-l);
+  border: 1px solid var(--rim, var(--line-2)); border-inline-start: 5px solid var(--honey); border-radius: var(--r-l);
   box-shadow: var(--sh-1); }
 #view .ov-kpi:hover { border-color: var(--honey); background: var(--s-2); }
 /* Тон — лише «увага» (гіпотези чекають вердикту): «гаразд» і «є що» лишаються медом, як у макеті. */
-#view .ov-kpi.ov-ok, #view .ov-kpi.ov-info { border-left-color: var(--honey); }
+#view .ov-kpi.ov-ok, #view .ov-kpi.ov-info { border-inline-start-color: var(--honey); }
 .ov-ic { flex: none; display: grid; place-items: center; width: 3.1rem; height: 3.1rem; border-radius: 50%;
   background: color-mix(in srgb, var(--honey) 16%, var(--s-2));
   border: 1px solid color-mix(in srgb, var(--honey) 40%, transparent);
@@ -1447,22 +1447,22 @@ details.np-folder > summary { padding: 0; background: none; font-size: .85rem; c
 #view #ov-head .ov-kpi-l { font: 600 1.02rem/1.2 var(--font-serif); letter-spacing: .14em; color: var(--fg); }
 #view #ov-head .ov-kpi-v { font-family: var(--font-serif); font-size: 1.8rem; line-height: 1.15; }
 /* Річ — у правому нижньому куті, висотою картки, і тане ліворуч, щоб текст лишався на папері. */
-.ov-art { position: absolute; right: -.2rem; bottom: -.2rem; height: 76%; width: auto; max-width: 44%;
+.ov-art { position: absolute; inset-inline-end: -.2rem; bottom: -.2rem; height: 76%; width: auto; max-width: 44%;
   object-fit: contain; object-position: right bottom; opacity: var(--art-op, .88); pointer-events: none;
   -webkit-mask-image: linear-gradient(to right, transparent 0, black 28%);
   mask-image: linear-gradient(to right, transparent 0, black 28%); }
-.ov-go { position: absolute; top: 1.2rem; right: 1.25rem; z-index: 1; width: .55rem; height: .55rem;
+.ov-go { position: absolute; top: 1.2rem; inset-inline-end: 1.25rem; z-index: 1; width: .55rem; height: .55rem;
   border-right: 2px solid var(--fg-3); border-top: 2px solid var(--fg-3); transform: rotate(45deg); }
 
 /* ── Огляд роду: розділи зі стрічкою-гравюрою ── */
 .ov-cols { grid-template-columns: 1fr; gap: 1rem; }
-#view .ov-sec { padding: 0; overflow: hidden; border: 1px solid var(--rim, var(--line-2)); border-left: 5px solid var(--honey);
+#view .ov-sec { padding: 0; overflow: hidden; border: 1px solid var(--rim, var(--line-2)); border-inline-start: 5px solid var(--honey);
   border-radius: var(--r-l); box-shadow: var(--sh-1); }
 .ov-sec-h { position: relative; display: flex; align-items: center; gap: 1rem; min-height: 5.4rem;
   padding: .9rem 1.25rem; border-bottom: 1px solid var(--line-2); overflow: hidden; }
 #view .ov-sec-h h3 { position: relative; z-index: 1; margin: 0; font: 600 1.1rem/1.2 var(--font-serif);
   letter-spacing: .14em; text-transform: uppercase; }
-.ov-sec-art { position: absolute; right: 0; bottom: 0; height: 100%; width: auto; max-width: 62%;
+.ov-sec-art { position: absolute; inset-inline-end: 0; bottom: 0; height: 100%; width: auto; max-width: 62%;
   object-fit: cover; object-position: right bottom; opacity: var(--art-op, .88); pointer-events: none;
   -webkit-mask-image: linear-gradient(to right, transparent 0, black 40%);
   mask-image: linear-gradient(to right, transparent 0, black 40%); }
@@ -1520,8 +1520,8 @@ details.np-folder > summary { padding: 0; background: none; font-size: .85rem; c
 
 /* ── заголовок сторінки з мальованою річчю ── */
 .phead { position: relative; }
-.phead.has-art { padding-right: 7.5rem; min-height: 5rem; }
-.ph-art { position: absolute; right: 0; top: -.6rem; height: 5.6rem; width: auto; max-width: 7.5rem;
+.phead.has-art { padding-inline-end: 7.5rem; min-height: 5rem; }
+.ph-art { position: absolute; inset-inline-end: 0; top: -.6rem; height: 5.6rem; width: auto; max-width: 7.5rem;
   object-fit: contain; object-position: right top; opacity: var(--art-op, .88); pointer-events: none;
   filter: drop-shadow(0 3px 6px rgb(0 0 0 / .14)); }
 .crumbs { font-family: var(--font-serif); letter-spacing: .02em; }
@@ -1539,8 +1539,8 @@ th { font-family: var(--font-serif); letter-spacing: .1em; }
 .pj-top b { font-family: var(--font-serif); }
 
 /* ── інструменти Майстерні: предмет ліворуч, назва засічкою ── */
-#view .tools .tool-art { align-items: center; gap: .9rem; padding: .7rem .9rem .7rem .6rem;
-  border: 1px solid var(--rim, var(--line-2)); border-left: 4px solid var(--honey); border-radius: var(--r-l);
+#view .tools .tool-art { align-items: center; gap: .9rem; padding-block: .7rem; padding-inline: .6rem .9rem;
+  border: 1px solid var(--rim, var(--line-2)); border-inline-start: 4px solid var(--honey); border-radius: var(--r-l);
   box-shadow: var(--sh-1); background: var(--s-2); }
 .tool-pic { flex: none; width: 4.6rem; height: 4.6rem; object-fit: contain; opacity: var(--art-op, .88);
   filter: drop-shadow(0 2px 4px rgb(0 0 0 / .16)); }
@@ -1550,7 +1550,7 @@ th { font-family: var(--font-serif); letter-spacing: .1em; }
 #view .tile b, #view .tile .num { font-family: var(--font-serif); }
 
 @media (max-width: 760px) {
-  .phead.has-art { padding-right: 4.5rem; min-height: 0; }
+  .phead.has-art { padding-inline-end: 4.5rem; min-height: 0; }
   .ph-art { height: 3.8rem; max-width: 4.5rem; top: -.2rem; }
   #view .ov-hero { min-height: 10rem; }
   #view .vitannia-hero { min-height: 12rem; }
@@ -1575,14 +1575,14 @@ th { font-family: var(--font-serif); letter-spacing: .1em; }
 * + .lv { margin-top: 1.25rem; }
 .lv-chips { display: flex; flex-wrap: wrap; gap: .5rem; }
 #view .lv-chip { display: grid; justify-items: start; gap: .05rem; min-width: 7.5rem; padding: .5rem .8rem;
-  border: 1px solid var(--rim, var(--line-2)); border-left: 4px solid var(--line-3); border-radius: var(--r-m);
-  background: var(--s-2); color: var(--fg-2); cursor: pointer; text-align: left; }
+  border: 1px solid var(--rim, var(--line-2)); border-inline-start: 4px solid var(--line-3); border-radius: var(--r-m);
+  background: var(--s-2); color: var(--fg-2); cursor: pointer; text-align: start; }
 #view .lv-chip b { font: 600 1.35rem/1.1 var(--font-serif); color: var(--fg); }
 #view .lv-chip span { font-size: .82rem; }
-#view .lv-chip.lv-ok { border-left-color: var(--ok); }
-#view .lv-chip.lv-warn { border-left-color: var(--warn); }
-#view .lv-chip.lv-info { border-left-color: var(--info-2); }
-#view .lv-chip.on { border-color: var(--honey); border-left-color: var(--honey);
+#view .lv-chip.lv-ok { border-inline-start-color: var(--ok); }
+#view .lv-chip.lv-warn { border-inline-start-color: var(--warn); }
+#view .lv-chip.lv-info { border-inline-start-color: var(--info-2); }
+#view .lv-chip.on { border-color: var(--honey); border-inline-start-color: var(--honey);
   background: color-mix(in srgb, var(--honey) 14%, var(--s-2)); color: var(--fg); }
 #view .lv-chip:disabled { opacity: .45; cursor: default; }
 .lv-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
@@ -1599,7 +1599,7 @@ th { font-family: var(--font-serif); letter-spacing: .1em; }
   border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform var(--dur-1) var(--ease); }
 .lv-fold[aria-expanded="true"] .chev-s { transform: rotate(45deg); }
 .lv-t { width: 100%; margin: 0; }
-.lv-t td.lv-ck, .lv-t th.lv-ck { width: 2rem; padding-right: 0; }
+.lv-t td.lv-ck, .lv-t th.lv-ck { width: 2rem; padding-inline-end: 0; }
 .lv-t tr.lv-on { background: color-mix(in srgb, var(--honey) 9%, transparent); }
 /* Вузькі стовпчики (шифра, дата, кнопка) — за вмістом, решта — назві: інакше
    кожна група, окрема таблиця, ставила стовпчики на свої місця. */
@@ -1614,11 +1614,11 @@ th { font-family: var(--font-serif); letter-spacing: .1em; }
 .lv-sel { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .lv-busy .lv-body, .lv-busy .lv-bar { opacity: .55; pointer-events: none; }
 /* Хід віддачі над переліком. */
-#view .give-run { gap: .5rem; margin: 0 0 .75rem; border-left: 4px solid var(--honey); cursor: default; }
+#view .give-run { gap: .5rem; margin: 0 0 .75rem; border-inline-start: 4px solid var(--honey); cursor: default; }
 #view .give-run p { margin: 0; }
-#view .give-run.give-run-ok { border-left-color: var(--ok); }
-#view .give-run.give-run-bad { border-left-color: var(--warn); }
-.give-fails ul { margin: .4rem 0 0; padding-left: 1.2rem; display: grid; gap: .25rem; }
+#view .give-run.give-run-ok { border-inline-start-color: var(--ok); }
+#view .give-run.give-run-bad { border-inline-start-color: var(--warn); }
+.give-fails ul { margin: .4rem 0 0; padding-inline-start: 1.2rem; display: grid; gap: .25rem; }
 /* 📮 Відгук: вид, текст, вкладення, перегляд перед відправкою. */
 .fb-form, .fb-preview { display: grid; gap: .8rem; }
 .fb-form > p, .fb-preview > p { margin: 0; }
@@ -1639,13 +1639,13 @@ th { font-family: var(--font-serif); letter-spacing: .1em; }
 .fb-files { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; }
 .fb-files li { display: flex; align-items: center; gap: .45rem; min-width: 0; }
 .fb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.fb-files .ghost.sm { margin-left: auto; padding: .15rem .3rem; }
+.fb-files .ghost.sm { margin-inline-start: auto; padding: .15rem .3rem; }
 .fb-body { margin: .3rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .fb-files li:has(.fb-excerpt) { flex-wrap: wrap; }
 .fb-excerpt { flex-basis: 100%; margin: .2rem 0 0; max-height: 9rem; overflow: auto; font-size: .78rem;
   white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-2); }
 .fb-diag { display: flex; gap: .5rem; align-items: center; }
-.fb-diag-list { margin: 0; padding-left: 1.2rem; color: var(--fg-2); font-size: .9rem; }
+.fb-diag-list { margin: 0; padding-inline-start: 1.2rem; color: var(--fg-2); font-size: .9rem; }
 .fb-done { display: grid; justify-items: center; text-align: center; gap: .5rem; padding: .5rem 0; }
 .fb-done h3 { margin: 0; }
 .fb-done .maskot { filter: drop-shadow(0 3px 5px rgb(0 0 0 / .18)); }
@@ -1664,7 +1664,7 @@ body.welcome-on main { max-width: none; }
   border: 1px solid var(--line-2); border-radius: var(--r-l); overflow: hidden; box-shadow: var(--sh-1);
   background: var(--s-1, var(--bg)); }
 .wc-page { padding: 1.8rem; min-width: 0; }
-.wc-left { background: var(--s-2); border-right: 1px solid var(--line-2); display: grid; align-content: start; gap: .35rem; }
+.wc-left { background: var(--s-2); border-inline-end: 1px solid var(--line-2); display: grid; align-content: start; gap: .35rem; }
 .wc-left .mini { justify-self: center; margin-bottom: .6rem; }
 .wc-left p { color: var(--fg-2); margin: 0; }
 .wc-count { color: var(--fg-3); font-size: .8rem; letter-spacing: .02em; }
@@ -1674,7 +1674,7 @@ body.welcome-on main { max-width: none; }
   text-decoration: underline; cursor: pointer; font-size: .85rem; }
 .wc-langs { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: .6rem; }
 .wc-lang, .wc-theme, .wc-door, .wc-kind { border: 1px solid var(--line-2); border-radius: var(--r-m);
-  background: var(--s-1, transparent); color: var(--fg); text-align: left; cursor: pointer; }
+  background: var(--s-1, transparent); color: var(--fg); text-align: start; cursor: pointer; }
 .wc-lang { padding: .9rem 1rem; font-size: 1.05rem; }
 .wc-lang.on, .wc-theme.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .wc-lang.on { background: var(--accent-fill); color: var(--accent-ink); font-weight: 600; }
@@ -1692,7 +1692,7 @@ body.welcome-on main { max-width: none; }
 .wc-sw-auto { background: linear-gradient(135deg, var(--sw-light-bg) 50%, var(--sw-dark-bg) 50%); }
 .wc-sw-auto i { background: linear-gradient(135deg, var(--sw-light-card) 50%, var(--sw-dark-card) 50%); }
 .wc-sw-auto i:last-child { background: linear-gradient(135deg, var(--sw-light-accent) 50%, var(--sw-dark-accent) 50%); }
-.wc-howto { margin: 0 0 .6rem; padding-left: 1.2rem; display: grid; gap: .35rem; }
+.wc-howto { margin: 0 0 .6rem; padding-inline-start: 1.2rem; display: grid; gap: .35rem; }
 .wc-form { display: grid; gap: .1rem; }
 .wc-kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .6rem; margin-bottom: .8rem; }
 .wc-kind { position: relative; display: grid; gap: .15rem; padding: .8rem 1rem; align-content: start; }
@@ -1714,7 +1714,7 @@ body.welcome-on main { max-width: none; }
 @media (max-width: 760px) {
   .wc { padding: .8rem .6rem 2rem; }
   .wc-spread { grid-template-columns: 1fr; }
-  .wc-left { border-right: 0; border-bottom: 1px solid var(--line-2); }
+  .wc-left { border-inline-end: 0; border-bottom: 1px solid var(--line-2); }
   .wc-left .mini { width: 96px; height: 96px; }
   .wc-page { padding: 1.1rem; }
   .wh-place, .wh-arch { grid-template-columns: 1fr; }
@@ -1729,7 +1729,7 @@ body.welcome-on main { max-width: none; }
 .wrap-any { overflow-wrap: anywhere; }
 /* ▶ Зараз читається (`screens/now.js`): одна панель на екранах Читання. */
 #view .rn { display: grid; gap: .4rem; margin: 0 0 1rem; padding: .7rem .9rem; border: 1px solid var(--rim, var(--line-2));
-  border-left: 4px solid var(--honey); border-radius: var(--r-m); background: var(--s-2); }
+  border-inline-start: 4px solid var(--honey); border-radius: var(--r-m); background: var(--s-2); }
 .rn h3 { margin: 0 0 .2rem; font: 600 1rem/1.2 var(--font-serif); }
 .rn-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: .4rem .9rem; align-items: center;
   padding: .35rem 0; border-top: 1px solid var(--line); }
@@ -1765,7 +1765,7 @@ body.welcome-on main { max-width: none; }
 
 /* ── ✍️ Розмітка (`screens/label.js`): сценарії, липкий рядок стану ── */
 .lb-scen { display: flex; flex-wrap: wrap; gap: .5rem; align-items: stretch; margin: .5rem 0; }
-#view .lb-sc { display: grid; gap: .15rem; justify-items: start; text-align: left; padding: .6rem .9rem;
+#view .lb-sc { display: grid; gap: .15rem; justify-items: start; text-align: start; padding: .6rem .9rem;
   min-width: 11rem; max-width: 18rem; flex: 1 1 11rem; }
 #view .lb-sc b { font-size: 1rem; color: var(--fg); }
 #view .lb-sc span { font-size: .8rem; white-space: normal; }
@@ -1777,6 +1777,26 @@ body.welcome-on main { max-width: none; }
   gap: .25rem 1rem; padding: .45rem .75rem; margin: .25rem 0 .5rem; font-size: .9rem;
   background: var(--s-2); border: 1px solid var(--rim, var(--line-2)); border-radius: var(--r-m); }
 .lbq-bar[hidden] { display: none; }
-.lbq-bar .ctl-sm { margin-left: auto; }
+.lbq-bar .ctl-sm { margin-inline-start: auto; }
 .lb-nomerge { color: var(--warn-fg, var(--warn)); font-size: .85rem; }
-.sets-acts button + button { margin-left: .35rem; }
+.sets-acts button + button { margin-inline-start: .35rem; }
+
+/* ── Письмо справа наліво: те, чого логічні властивості не беруть ──────────── */
+[dir="rtl"] .ov-go { transform: scaleX(-1) rotate(45deg); }
+[dir="rtl"] .chev-s { transform: scaleX(-1) rotate(-45deg); }
+[dir="rtl"] .lv-fold[aria-expanded="true"] .chev-s { transform: rotate(45deg); }
+/* Малюнок тане в бік тексту, тож розвертається разом із маскою. */
+[dir="rtl"] :is(.ov-art, .ov-sec-art) { transform: scaleX(-1); }
+[dir="rtl"] .side .sg-fold[aria-expanded="false"] .caret { transform: rotate(90deg); }
+[dir="rtl"] details.more-filters > summary::before { content: "◂"; }
+[dir="rtl"] details.more-filters[open] > summary::before { transform: rotate(-90deg); }
+[dir="rtl"] .dash-sec > h3::after { background: linear-gradient(to left, color-mix(in srgb, var(--honey) 55%, transparent), var(--line)); }
+[dir="rtl"] .vitannia-hero::after { transform: scaleX(-1); }
+@media (min-width: 761px) {
+  [dir="rtl"] header { background: linear-gradient(to left, var(--s-1) 15.5rem, var(--bg) 15.5rem); }
+  [dir="rtl"] body.welcome-on header { background: var(--bg); }
+}
+@media (max-width: 960px) {
+  [dir="rtl"] .side { transform: translateX(100%); }
+  [dir="rtl"] body.side-open .side { transform: none; }
+}

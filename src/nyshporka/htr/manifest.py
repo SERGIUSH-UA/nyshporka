@@ -98,7 +98,7 @@ class Engine:
     id: str
     label: str
     kind: str          # kraken | parseq
-    script: str        # latin | cyrillic
+    script: str        # latin | cyrillic | hebrew (лише явно названою моделлю)
     model_glob: str    # перший із `model_globs` — для контракту й старих читачів
     note: str = ""
     #: Усі шаблони імені. Рушій kraken має два формати ваг (`.mlmodel` і

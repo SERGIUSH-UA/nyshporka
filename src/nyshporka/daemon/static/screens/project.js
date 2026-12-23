@@ -1,7 +1,7 @@
 /** 📁 Проєкти Майстерні: новий проєкт (вікно), перехід у проєкт, картки на Огляді. */
 
 import { ic } from '/ui/icons.js';
-import { t, srv } from '../core/strings.js';
+import { t, srv, DALI } from '../core/strings.js';
 import { PROJECT, callOp } from '../core/net.js';
 import { esc, el, setView, boxError, busyForm, fld, humanError, mini, emptyMini } from '../core/view.js';
 import { SCREENS, ACTIONS } from '../core/registry.js';
@@ -158,13 +158,13 @@ export async function projectCards({ limit = 0, all = false } = {}) {
         <span><b class="num">${esc(p.persons ?? 0)}</b> ${esc(t('pj.persons'))}</span>
         <span${open ? ' class="pj-warn"' : ''}><b class="num">${esc(open)}</b> ${esc(t('pj.open'))}</span>
       </span>
-      <span class="pj-go">${t('project.open')} →</span>
+      <span class="pj-go">${t('project.open')} ${DALI}</span>
     </button>`;
   };
   const cards = shown.map(card).join('');
   // На Огляді — кілька проєктів і «Усі проєкти»; на екрані «Проєкти» — усі й архівні.
   const more = limit && live.length > limit
-    ? `<p><button class="ghost" data-act="nav" data-arg="projects">${t('home.allprojects')} (${live.length}) →</button></p>` : '';
+    ? `<p><button class="ghost" data-act="nav" data-arg="projects">${t('home.allprojects')} (${live.length}) ${DALI}</button></p>` : '';
   const archived = all ? every.filter((p) => p.archived) : [];
   const arch = archived.length ? `<details class="pj-arch"><summary>${t('projects.archived')} (${archived.length})</summary>
     <div class="pj-cards">${archived.map(card).join('')}</div></details>` : '';

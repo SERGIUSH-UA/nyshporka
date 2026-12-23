@@ -33,7 +33,7 @@ def test_lift_acts_only_in_the_pp_page_reader():
     """Якщо запас почне діяти ще десь, умова вимкнення вище мусить змінитись разом із ним."""
     uses = [ln.strip() for ln in TEXT.splitlines()
             if "PP_LINE_LIFT[0]" in ln and "_line_crops(" in ln]
-    assert uses == ["crops = _line_crops(im, seg, PP_LINE_LIFT[0])"]
+    assert uses == ["crops = _line_crops(src, seg, PP_LINE_LIFT[0], PP_SIDE_PAD[0])"]
 
 
 def test_resumed_run_keeps_the_lift_it_was_started_with():

@@ -1,7 +1,7 @@
 /** 📂 Мої справи й заведення нової. */
 
 import { toast } from '../core/bits.js';
-import { t, LANG, tn } from '../core/strings.js';
+import { t, LANG, tn, DALI } from '../core/strings.js';
 import { TOKEN, callOp, SEQ } from '../core/net.js';
 import { esc, el, setView, busy, failure, boxError, busyForm, fld,
   renderWarnings, renderCoverage, curGen, alive } from '../core/view.js';
@@ -79,7 +79,7 @@ function intakeCount(d, c) {
   if (c.waiting_frames) bits.push(`${esc(tn('unit.frames', Number(c.waiting_frames)))}`);
   const lib = Number(c.described || 0)
     ? ` · <button data-act="nav" data-arg="library">${esc(c.described)}
-        ${t('intake.described')} →</button>` : '';
+        ${t('intake.described')} ${DALI}</button>` : '';
   return `<p class="muted">${bits.join(' · ')}${lib}</p>`;
 }
 

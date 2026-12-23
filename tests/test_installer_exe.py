@@ -259,7 +259,7 @@ def test_iss_compiles() -> None:
 
 # ── 🌐 мови майстра й скрипта ───────────────────────────────────────────────
 #: Ті самі мови, що на порталі й у консолі (`core/strings.js`, `LANGS`).
-LANGS = ("uk", "en", "pl", "ro", "fr", "de", "it", "es", "ru")
+LANGS = ("uk", "en", "pl", "ro", "fr", "de", "it", "es", "he", "ru")
 
 
 def _iss_languages() -> list[str]:

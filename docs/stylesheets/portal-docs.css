@@ -75,7 +75,7 @@
 .md-header__inner { height: 3.6rem; gap: .25rem; }
 .md-header__button { color: var(--pt-fg-2); }
 .md-header__button:hover { color: var(--pt-primary); opacity: 1; }
-.portal-logo { display: flex; align-items: center; margin: 0 .6rem 0 .2rem; flex: none; }
+.portal-logo { display: flex; align-items: center; margin-block: 0; margin-inline: .2rem .6rem; flex: none; }
 .portal-logo img { height: 2.6rem; width: auto; display: block; }
 
 .portal-rozdily { display: none; align-items: center; gap: .1rem; flex: 1; }
@@ -93,6 +93,14 @@
 @media screen and (max-width: 59.9375em) {
   .md-header__title[hidden] { display: flex !important; flex: 1; visibility: hidden; }
 }
+/* Телефон: меню, логотип, мова, пошук і тема разом ширші за 390 px, і перемикач
+   теми випадав за край, а сторінка їздила вбік. */
+@media screen and (max-width: 29.9375em) {
+  .md-header__inner { gap: 0; }
+  .md-header__title[hidden] { margin-inline: 0; min-width: 0; }
+  .portal-logo { margin-inline: 0 .2rem; }
+  .portal-logo img { height: 2rem; }
+}
 
 /* Мова сторінки — `<details>`, як перемикач у шапці порталу: код мови в
    кнопці, назви мов у панелі. */
@@ -105,7 +113,7 @@
 .portal-mova > summary:hover { color: var(--pt-fg); background: color-mix(in srgb, var(--pt-primary) 7%, transparent); }
 .portal-mova__pan { display: none; }
 .portal-mova[open] > .portal-mova__pan {
-  display: grid; gap: .1rem; position: absolute; right: 0; top: calc(100% + .4rem); z-index: 10;
+  display: grid; gap: .1rem; position: absolute; inset-inline-end: 0; top: calc(100% + .4rem); z-index: 10;
   min-width: 9.5rem; padding: .3rem; background: var(--pt-s0);
   border: 1px solid var(--pt-line-2); border-radius: 10px; box-shadow: 0 8px 24px rgb(0 0 0 / .12);
 }
@@ -199,3 +207,13 @@
 .portal-pidval a:hover { color: var(--pt-primary); }
 
 :focus-visible { outline: 2px solid var(--pt-focus); outline-offset: 2px; }
+
+/* ── письмо справа наліво (іврит) ───────────────────────────────────────
+   Команди, шляхи й шифри читаються зліва направо й посеред івритського речення. */
+[dir="rtl"] .md-typeset :is(code, kbd, pre) { direction: ltr; unicode-bidi: isolate; }
+[dir="rtl"] .md-typeset :is(pre, .highlight) { text-align: left; }
+/* Неперекладена сторінка — українською, зліва направо; Material рахує відступи
+   списків від напряму всієї сторінки. */
+[dir="rtl"] .md-typeset .oryhinal :is(ul, ol) { margin-inline: .625em 0; }
+[dir="rtl"] .md-typeset .oryhinal li { margin-inline: 1.25em 0; }
+[dir="rtl"]:has(.oryhinal) .md-nav--secondary .md-ellipsis { unicode-bidi: plaintext; text-align: right; }

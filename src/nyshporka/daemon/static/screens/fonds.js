@@ -221,7 +221,7 @@ function coverageBlock(cov) {
       − ${esc(tot.absent ?? 0)} + ${esc(tot.letter_rows ?? 0)}
       = <b>${esc(tot.computed_units ?? 0)}</b></p>
     ${tot.guide_total ? `<p class="mono">${t('fonds.cov.guide')}
-      ${esc(tot.guide_total)} → <b class="warn-inline">Δ ${esc(delta)}</b>
+      <bdi dir="ltr">${esc(tot.guide_total)} → <b class="warn-inline">Δ ${esc(delta)}</b></bdi>
       ${t('fonds.cov.delta')}</p>` : ''}`;
 }
 

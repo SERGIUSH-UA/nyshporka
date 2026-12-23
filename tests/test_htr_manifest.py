@@ -25,13 +25,13 @@ def man() -> M.Manifest:
 
 
 # ── маніфест ─────────────────────────────────────────────────────────────────
-def test_three_engines_with_distinct_roles(man):
+def test_engines_with_distinct_roles(man):
     ids = {e.id for e in man.engines}
-    assert ids == {"skryba", "pysar", "diak"}
+    assert ids == {"skryba", "pysar", "diak", "melamed"}
     kinds = {e.id: e.kind for e in man.engines}
     scripts = {e.id: e.script for e in man.engines}
-    assert kinds == {"skryba": "kraken", "pysar": "parseq", "diak": "kraken"}
-    assert scripts == {"skryba": "latin", "pysar": "cyrillic", "diak": "cyrillic"}
+    assert kinds == {"skryba": "kraken", "pysar": "parseq", "diak": "kraken", "melamed": "kraken"}
+    assert scripts == {"skryba": "latin", "pysar": "cyrillic", "diak": "cyrillic", "melamed": "hebrew"}
 
 
 def test_same_suffix_can_mean_two_scripts(man):
@@ -53,6 +53,7 @@ def test_same_suffix_can_mean_two_scripts(man):
     ("diak_cyr_v6.safetensors", "diak"),
     ("logofet_ro_v2.safetensors", "diak"),
     ("regent_v1.safetensors", "diak"),
+    ("melamed_v1.safetensors", "melamed"),
 ])
 def test_model_name_resolves_to_engine(man, filename, engine_id):
     e = man.engine_for_model(filename)
@@ -266,7 +267,7 @@ def test_contract_roundtrip_and_schema_guard(tmp_path):
     env.write_contract(path, tmp_path / "venv")
     data = env.read_contract(path)
     assert data and data["schema"] == env.ENV_SCHEMA
-    assert [e["id"] for e in data["engines"]] == ["skryba", "pysar", "diak"]
+    assert [e["id"] for e in data["engines"]] == ["skryba", "pysar", "diak", "melamed"]
 
     import json
     stale = json.loads(path.read_text(encoding="utf-8"))

@@ -36,7 +36,9 @@ export const tone = (name) => TONES[name] || '';
 export function ic(name, cls = '') {
   const plain = cls.includes('ic-plain');
   const t = plain || !tone(name) ? '' : ' ic-t-' + tone(name);
-  const extra = cls ? ' ' + cls : '';
+  // Стрілка «назад/далі» в письмі справа наліво дивиться в інший бік (base.css).
+  const dir = name === 'arrow-left' || name === 'arrow-right' ? ' ic-dir' : '';
+  const extra = dir + (cls ? ' ' + cls : '');
   return `<svg class="ic${t}${extra}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 }
 
@@ -69,6 +71,10 @@ export const ENGINES = {
   skryba: {
     letter: 'С', letter_en: 'S', shape: 'notched', name: 'Скриба',
     role: 'латинка', role_en: 'Latin script',
+  },
+  melamed: {
+    letter: 'М', letter_en: 'M', shape: 'tablet', name: 'Меламед',
+    role: 'івритське письмо', role_en: 'Hebrew script',
   },
 };
 

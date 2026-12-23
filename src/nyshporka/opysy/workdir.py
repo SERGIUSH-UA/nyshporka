@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -110,9 +111,43 @@ def _vyd_adresy(url: str, orig: Path) -> None:
                            f"дай оригінал, опублікований за адресою (`--published <файл{vyd}>`)")
 
 
+#: Том, записаний людиною: «1», «т.1», «том 1», «ч. 2».
+_TOM = re.compile(r"^(?:(?P<vyd>том|tom|т|t|частина|часть|ч)\s*\.?\s*)?(?P<n>\d+[^\W\d_]?)$", re.I)
+#: Том, приписаний до номера опису: «7-1», «7_1», «7т1», «29 т. 1». Крапка сама («7.1») — не ознака.
+_OPYS_Z_TOMOM = re.compile(
+    r"^(\d+[^\W\d_]{0,3}?)\s*(?:[-_/\s]+(?:(?:том|tom|т|t)\.?\s*)?|(?:том|tom|т|t)\.?\s*)(\d+)$", re.I)
+#: Скільки знаків тому вміщає Супряга.
+MAX_TOM = 32
+
+
+def tom_zapys(tom: str) -> str:
+    """Том одним написанням: «1», «т.1», «том 1» → «т. 1», «ч 2» → «ч. 2»; інше — як написано.
+
+    Супряга розрізняє томи за текстом: «т.1» і «т. 1» були б у ній двома томами."""
+    t = " ".join(tom.split())
+    if m := _TOM.match(t):
+        t = f"{'ч' if (m['vyd'] or '').lower().startswith('ч') else 'т'}. {m['n']}"
+    if len(t) > MAX_TOM:
+        raise WorkdirError(f"том «{t[:40]}…» задовгий: до {MAX_TOM} знаків, напр. `--tom 1`")
+    return t
+
+
+def nomer_opysu(opys: str) -> str:
+    """Номер опису; том, дописаний до нього, — відмова з тим, як його назвати.
+
+    23.12.2026 автор віддавав три томи одного опису й перебирав «7-1», «7_1», «7т1»: програма
+    мовчки читала, а сервер відмовляв аж на заливці. Розбір шифр справ тут не кличеться навмисно:
+    він відкриває бібліотеку простору, а опис заводять і без неї."""
+    opys = str(opys).strip()
+    if m := _OPYS_Z_TOMOM.match(opys):
+        raise WorkdirError(f"«{opys}» — не номер опису: якщо це том {m[2]} опису {m[1]}, назвіть їх "
+                           f"окремо: `--opys {m[1]} --tom {m[2]}`")
+    return opys
+
+
 def init(d: Path, pdf: Path, *, repo: str, fond: str, opys: str, url: str = "", kind: str = "",
          page_link: str = "", form: str = "hand_ruled", title: str = "", years: str = "",
-         language: str = "", published: Path | None = None) -> dict[str, Any]:
+         language: str = "", published: Path | None = None, tom: str = "") -> dict[str, Any]:
     """Завести робочу теку: паспорт джерела з локального PDF (сторінки) і адреси, де опис
     опубліковано. Закритий для заливки фонд — відмова до будь-якого прогону.
 
@@ -132,6 +167,7 @@ def init(d: Path, pdf: Path, *, repo: str, fond: str, opys: str, url: str = "", 
     why = G.excluded(repo, fond)
     if why:
         raise WorkdirError(f"{repo} ф.{fond}: {why} (подробиці: nysh opys policy {repo} {fond})")
+    opys, tom = nomer_opysu(opys), tom_zapys(tom)
     pdf = Path(pdf).resolve()
     teka = pdf.is_dir()
     if teka:
@@ -172,8 +208,10 @@ def init(d: Path, pdf: Path, *, repo: str, fond: str, opys: str, url: str = "", 
         src = {"kind": "", "url": "", "page_link": "", "label": label or orig.name,
                "sha256": vidbytok}
     repo_c, fond_c = G.repo_fond(repo, fond)
-    pas = {"repo": repo_c, "fond": fond_c, "opys": str(opys).strip(), "form": form, "pdf": str(pdf),
+    pas = {"repo": repo_c, "fond": fond_c, "opys": opys, "form": form, "pdf": str(pdf),
            "pages": n, "source": src, "title": title, "years": years, "language": language}
+    if tom:
+        pas["tom"] = tom
     if published:
         pas["published"] = str(orig)
     d = Path(d)
@@ -281,6 +319,21 @@ def set_source(d: Path, *, url: str, kind: str = "", page_link: str = "",
     return {"source": src, "bulo": bulo}
 
 
+def set_nomer(d: Path, *, opys: str = "", tom: str = "") -> bool:
+    """Назвати том чи виправити номер опису у вже заведеній теці; прочитане не чіпається.
+    Повертає, чи паспорт змінився."""
+    pas = load(d)
+    nove = dict(pas)
+    if opys.strip():
+        nove["opys"] = nomer_opysu(opys)
+    if tom.strip():
+        nove["tom"] = tom_zapys(tom)
+    if nove == pas:
+        return False
+    _write_passport(Path(d), nove)
+    return True
+
+
 def build(d: Path, *, norm_model: str = "", tool: str = "nysh opys build",
           na_obmin: bool = False) -> dict[str, Any]:
     """Робоча тека пакета `<тека>/paket` з прочитаного, таблиці й нормалізації."""
@@ -288,6 +341,7 @@ def build(d: Path, *, norm_model: str = "", tool: str = "nysh opys build",
     from nyshporka.opysy import pack_dir as PD
 
     pas = load(d)
+    nomer_opysu(str(pas["opys"]))
     source = dict(pas["source"])
     if bez_adresy(pas):
         if skan_zghoda(d) is None:
@@ -318,7 +372,8 @@ def build(d: Path, *, norm_model: str = "", tool: str = "nysh opys build",
     if normalized and not norm_model:
         raise WorkdirError("назви нормалізовано — назви модель, що нормалізувала (`--norm-model`)")
     lang = pas.get("language") or PD.language(pages, "other")
-    m = PD.manifest(repo=pas["repo"], fond=pas["fond"], opys=pas["opys"], language=lang,
+    m = PD.manifest(repo=pas["repo"], fond=pas["fond"], opys=pas["opys"],
+                    volume=str(pas.get("tom") or ""), language=lang,
                     source=source, pages=total, spread=spread,
                     engines=[n for n, _ in voices],
                     # рукопис — `low`: нормалізація тоді обов'язкова воротами. Набраний PDF (текстовий шар) — теж

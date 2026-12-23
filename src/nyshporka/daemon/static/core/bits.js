@@ -7,7 +7,7 @@
  */
 import { ic } from '/ui/icons.js';
 import { esc } from './view.js';
-import { t, tOr, tn } from './strings.js';
+import { t, tOr, tn, DALI } from './strings.js';
 
 /**
  * Сторінка підтримки проєкту. Копія `identity.support_url` з
@@ -158,7 +158,7 @@ export function decRow(x, refs = {}) {
   return `<button class="dec" data-act="canon.hyp" data-arg="${esc(x.id)}">
     <span class="dec-meta"><span class="tag ${HYP_TONE[x.status] || ''}">${esc(x.id)}</span>
       <span class="dec-why">${named(x.decides || '', refs)}</span>
-      <span class="dec-go">${esc(t('canon.open'))} →</span></span>
+      <span class="dec-go">${esc(t('canon.open'))} ${DALI}</span></span>
     <span class="dec-claim">${named(x.claim || '', refs)}</span></button>`;
 }
 
@@ -170,12 +170,13 @@ export function decRow(x, refs = {}) {
  * невідомого рушія лишається іменем без розширення.
  *
  * Спеціалісти — теж іменами: Логофет (румунська кирилиця), Регент (XVI–XVII
- * ст.), Писар XVIII (`pysar_x18_*`, тому перевіряється раніше за Писаря).
+ * ст.), Меламед (івритське письмо), Писар XVIII (`pysar_x18_*`, тому перевіряється раніше за Писаря).
  * Рішення дослідника 23.10.2026: імена спеціалістів показувати в консолі.
  */
 export function modelName(file) {
   const names = { pysar: 'read.engine.pysar', diak: 'read.engine.diak', skryba: 'read.engine.skryba',
-    pysar_x18: 'read.engine.pysar18', logofet: 'read.engine.logofet', regent: 'read.engine.regent' };
+    pysar_x18: 'read.engine.pysar18', logofet: 'read.engine.logofet', regent: 'read.engine.regent',
+    melamed: 'read.engine.melamed' };
   return String(file || '').split('+').map((part) => {
     const base = part.trim().split(/[\\/]/).pop().replace(/\.(pt|mlmodel|safetensors|ckpt)$/i, '');
     const low = base.toLowerCase();

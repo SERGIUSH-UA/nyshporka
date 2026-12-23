@@ -421,7 +421,7 @@ async function showPlan() {
         <span class="muted">— ${t('read.extra.why')}</span></td></tr>` : ''}
     </tbody></table>
     <details class="raw"><summary>${t('read.details')}</summary>
-      <p class="mono">→ ${esc(p.out_dir)}</p></details>
+      <p class="mono" dir="ltr">→ ${esc(p.out_dir)}</p></details>
     ${stepHead(4, 'read.step.go')}
     <p class="consequence">${esc(landsLine())}</p>
     <div class="row">

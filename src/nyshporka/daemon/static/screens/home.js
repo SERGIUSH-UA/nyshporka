@@ -16,7 +16,7 @@
  * нулем там, де питання не ставили.
  */
 
-import { t, tOr, LANG, srv } from '../core/strings.js';
+import { t, tOr, LANG, srv, DALI } from '../core/strings.js';
 import { TOKEN, PROJECT, callOp, SEQ } from '../core/net.js';
 import { esc, el, setView, busy, failure, boxError, busyForm,
   renderWarnings, renderCoverage, curGen, alive, maskot, emptyMini, mini } from '../core/view.js';
@@ -91,7 +91,7 @@ function agentCard(d) {
     <h3>${ic('paw', 'ic-sm')} ${t('home.agent.title')}</h3>
     <p>${t('home.agent.why')}</p>
     <p><a class="btn primary" href="${agentDoc()}" target="_blank" rel="noopener">${
-      t('home.agent.go')} →</a></p>
+      t('home.agent.go')} ${DALI}</a></p>
   </div>`;
 }
 
@@ -311,9 +311,9 @@ function hubOverview(env, d) {
     <div class="dash-sec"><h3>${t('home.tools')}</h3><div class="tools">${tools}</div></div>
     ${tiles(d)}
     ${recent ? `<div class="dash-sec"><h3>${t('dash.reading.last')}
-      <button class="ctl-sm aside" data-act="nav" data-arg="runs">${t('home.allruns')} →</button></h3>
+      <button class="ctl-sm aside" data-act="nav" data-arg="runs">${t('home.allruns')} ${DALI}</button></h3>
       <div class="dash-box">${recent}</div></div>` : ''}
-    <p><button class="ghost" data-act="nav" data-arg="status">${t('home.status.link')} →</button></p>`;
+    <p><button class="ghost" data-act="nav" data-arg="status">${t('home.status.link')} ${DALI}</button></p>`;
 }
 
 /** Останні прогони таблицею — на Огляді Майстерні й у «Стані Майстерні». */

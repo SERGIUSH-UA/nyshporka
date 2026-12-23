@@ -1,6 +1,6 @@
 /** Розмітка екрана: підміна вмісту, застереження, покриття, покоління. */
 import { ic } from '/ui/icons.js';
-import { t, srv } from './strings.js';
+import { t, srv, DALI } from './strings.js';
 import { screenOfOp } from './registry.js';
 import { swapHtml, skelRows } from '/ui/dom.js';
 
@@ -160,7 +160,7 @@ function renderNext(env) {
       return '';
     }
     return `<div class="warn next"><button data-act="next" data-arg="${esc(n.op)}"${seedAttr(n)}>`
-      + `${esc(t(`nav.${scr}`))} →</button> <span>${esc(srv(n.why))}</span></div>`;
+      + `${esc(t(`nav.${scr}`))} ${DALI}</button> <span>${esc(srv(n.why))}</span></div>`;
   });
   return { rows: rows.join(''), notes };
 }

@@ -124,6 +124,7 @@ Name: "french"; MessagesFile: "compiler:Languages\French.isl"
 Name: "german"; MessagesFile: "compiler:Languages\German.isl"
 Name: "italian"; MessagesFile: "compiler:Languages\Italian.isl"
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
+Name: "hebrew"; MessagesFile: "compiler:Languages\Hebrew.isl"
 #ifdef WITH_RU
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 #endif
@@ -301,6 +302,31 @@ spanish.SpaceCloud=Carpeta sincronizada con la nube (OneDrive, Dropbox, etc.). A
 spanish.SpaceLow=Solo hay %1 GB disponibles. Se necesitan unos 10 GB. ¿Instalar de todas formas?
 spanish.AgentDoc=Abrir la guía para conectar un asistente (Claude o Codex)
 spanish.FinishAgent=Ahora conecta un asistente, Claude o Codex. El asistente investiga y Nyshporka muestra los resultados.
+
+hebrew.AppComment=קריאת תיקי ארכיון בכתב יד
+hebrew.SiteName=אתר משפחתי
+hebrew.SiteComment=אתר המשפחה שנבנה מהקנון של נישפורקה
+hebrew.PresetTitle=מה מתקינים
+hebrew.PresetSub=את נישפורקה מתקינים אנשים שונים מאוד.
+hebrew.PresetDesc=אפשר לשנות את הבחירה בכל עת בפקודה ״nysh sections״ — בלי להתקין שום דבר מחדש.
+hebrew.PresetCatalog=רק קטלוגים של ארכיונים — לברר היכן נמצאים ספרי המטריקה של הכפר.%nבלי קריאת כתבי יד ובלי חיפוש המשפחה בטקסט שנקרא.
+hebrew.PresetResearcher=הכול (מומלץ): קטלוגים, קריאת כתבי יד וחיפוש המשפחה בטקסט שנקרא.%nמנועי קריאה שמתאימים לכרטיס המסך שלכם: 2.5–4 GB וכמה דקות.
+hebrew.UnknownPreset=ערכה לא מוכרת: ״%1״.%nהאפשרויות: catalog | amateur | researcher | lab
+hebrew.Installing=מתקינים את נישפורקה — זה עשוי להימשך כמה דקות…
+hebrew.NoPowerShell=לא ניתן להפעיל את PowerShell. ההתקנה הופסקה.
+hebrew.NoErrorText=טקסט השגיאה לא נשמר. היומן: %1
+hebrew.AdminHint=אם הסיבה לא מצוינת למעלה, נסו להפעיל את תוכנת ההתקנה בלחיצה ימנית ← ״הפעל כמנהל מערכת״. במקרה כזה הכול יותקן בפרופיל של החשבון שממנו היא הופעלה.
+hebrew.InstallFailed=ההתקנה לא הושלמה (קוד %1).
+hebrew.NoCommand=נישפורקה הותקנה, אבל לא דיווחה היכן נמצאת הפקודה.%nכתבו לנו, בבקשה: %1
+hebrew.SpaceTitle=היכן תגור נישפורקה
+hebrew.SpaceSub=תיקייה אחת לכול: התוכנה, מנועי הקריאה והתיקים שלכם.
+hebrew.SpaceDesc=כאן יהיו התוכנה, מנועי הקריאה (עד 4 GB) וכל המחקר: הסריקות, הטקסטים שנקראו, ההערות. בחרו כונן עם די מקום פנוי, למשל D:. אפשר להעביר מאוחר יותר בפקודה ״nysh relocate״.
+hebrew.SpaceRoot=דרושה תיקייה נפרדת, לפחות שתי רמות מתחת לשורש הכונן, למשל D:\Genealogy\Nyshporka.
+hebrew.SpaceSystem=זו תיקיית מערכת או תיקייה כללית מדי. צרו בתוכה תיקייה נפרדת, למשל %1\Nyshporka.
+hebrew.SpaceCloud=התיקייה מסונכרנת עם הענן (OneDrive, Dropbox וכדומה). קריאה של אלפי עמודים מתיקייה כזאת נראית כאילו התוכנה נתקעה. בחרו תיקייה מחוץ לענן.
+hebrew.SpaceLow=בכונן הזה פנויים רק %1 GB, ודרושים כ-10 GB. להתקין כאן בכל זאת?
+hebrew.AgentDoc=פתיחת המדריך: איך מחברים עוזר (Claude או Codex)
+hebrew.FinishAgent=השלב הבא: חברו עוזר — Claude או Codex. הוא מנהל את המחקר, וחלון נישפורקה מראה מה כבר נעשה.
 
 german.AppComment=Lesen handschriftlicher Archivakten
 german.SiteName=Familienseite
@@ -684,6 +710,7 @@ begin
   if ActiveLanguage = 'french' then Result := 'fr';
   if ActiveLanguage = 'italian' then Result := 'it';
   if ActiveLanguage = 'spanish' then Result := 'es';
+  if ActiveLanguage = 'hebrew' then Result := 'he';
   if ActiveLanguage = 'german' then Result := 'de';
   if ActiveLanguage = 'russian' then Result := 'ru';
 end;

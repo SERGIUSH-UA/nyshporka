@@ -38,6 +38,8 @@ class PushArgs(BaseModel):
                                                       "приймається без неї, нормалізує будь-хто")
     bez_navchannia: bool = Field(default=False, description="не віддавати матеріал для навчання "
                                                             "(геометрія рядків, кропи колонки №)")
+    opys: str = Field(default="", description="виправити номер опису в теці перед заливкою")
+    tom: str = Field(default="", description="назвати том уже прочитаної теки: 1, «ч. 2»")
     base: str = Field(default="", description="адреса пулу; порожньо — типова")
 
 
@@ -198,7 +200,17 @@ def opysy_push(a: PushArgs) -> Envelope:
     slid: Path | None = None
     sha = ""
     bulo: dict[str, Any] = {}
+    if teka is None and (a.opys.strip() or a.tom.strip()):
+        return fail("`--opys` і `--tom` — для робочої теки опису: у готовому пакеті номер і том уже "
+                    "записано. Дайте теку: `nysh opys push <тека> --tom 1`")
     if teka is not None:
+        from nyshporka.opysy import workdir as W
+
+        try:
+            if a.opys.strip() or a.tom.strip():
+                W.set_nomer(teka, opys=a.opys, tom=a.tom)
+        except W.WorkdirError as exc:
+            return _workdir_fail(exc)
         bez = _adresa_z_commons(teka, a.base)
         if bez is not None:
             return bez
@@ -233,6 +245,12 @@ def opysy_push(a: PushArgs) -> Envelope:
     for w in got.get("warnings") or []:
         env.warn(str(w.get("code") or ""), str(w.get("text") or ""))
     if slid is not None and teka is not None:
+        if bulo.get("vnesok") and bulo.get("shyfra") and bulo["shyfra"] != got.get("shyfra"):
+            # Том чи номер названо вже після першої заливки: то інший опис, і старий внесок
+            # новим не заступається.
+            env.warn("stara_shyfra", f"раніше цю теку віддано як «{bulo['shyfra']}» (внесок "
+                                     f"{bulo['vnesok']}), і той внесок лишився в Засіках окремо — "
+                                     "попросіть прибрати його на nyshporka.online")
         zapys = {"sha256": sha, "vnesok": got.get("vnesok"), "shyfra": got.get("shyfra")}
         slid.write_text(json.dumps(zapys, ensure_ascii=False), encoding="utf-8")
         if got.get("vnesok"):
@@ -394,6 +412,8 @@ class InitArgs(BaseModel):
     repo: str = Field(description="архів: ЦДІАК, ДАОО…")
     fond: str = Field(description="фонд")
     opys: str = Field(description="номер опису")
+    tom: str = Field(default="", description="том, якщо архів видав опис кількома томами: 1, "
+                                             "«ч. 2»; кожен том — своя тека")
     url: str = Field(default="", description="де цей файл опубліковано: сайт архіву чи Commons; "
                                              "порожньо — назвати пізніше (`nysh opys dzherelo`), "
                                              "до `build`")
@@ -447,7 +467,8 @@ def opysy_init(a: InitArgs) -> Envelope:
     try:
         pas = W.init(Path(a.dir), Path(a.pdf), repo=a.repo, fond=a.fond, opys=a.opys, url=a.url,
                      kind=a.kind, page_link=a.page_link, title=a.title, years=a.years,
-                     language=a.language, published=Path(a.published) if a.published else None)
+                     language=a.language, published=Path(a.published) if a.published else None,
+                     tom=a.tom)
     except (W.WorkdirError, ValueError, OSError) as exc:
         return _workdir_fail(exc)
     env = ok({"dir": str(Path(a.dir).resolve()), "pages": pas["pages"], "source": pas["source"],
@@ -663,6 +684,8 @@ class ReadOpysArgs(BaseModel):
     repo: str = Field(default="", description="архів: ЦДІАК, ДАОО… (для нової теки)")
     fond: str = Field(default="", description="фонд (для нової теки)")
     opys: str = Field(default="", description="номер опису (для нової теки)")
+    tom: str = Field(default="", description="том, якщо архів видав опис кількома томами: 1, "
+                                             "«ч. 2»; кожен том — своя тека")
     url: str = Field(default="", description="де файл опубліковано: сайт архіву чи Commons; "
                                              "порожньо — назвати до push (`nysh opys dzherelo`)")
     published: str = Field(default="", description="оригінал за адресою (djvu сайту архіву), якщо "
@@ -1019,10 +1042,17 @@ def opysy_read(a: ReadOpysArgs) -> Envelope:
             return fail(f"{a.repo} ф.{a.fond}: {why}")
         env = opysy_init(InitArgs(dir=a.dir, pdf=a.pdf, repo=a.repo, fond=a.fond, opys=a.opys,
                                   url=a.url, title=a.title, years=a.years, language=a.language,
-                                  published=a.published))
+                                  published=a.published, tom=a.tom))
         if not env.ok:
             return env
         kroky.append("паспорт")
+    else:
+        if a.tom.strip():
+            try:
+                if W.set_nomer(d, tom=a.tom):
+                    kroky.append("том")
+            except W.WorkdirError as exc:
+                return _workdir_fail(exc)
     vsi, gotovi = _prochytano(d)
     if not vsi:
         env = opysy_pages(PagesArgs(dir=a.dir))

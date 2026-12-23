@@ -199,3 +199,26 @@ def test_stats_keeps_material_and_work_apart(space: Path) -> None:
     voices = {v["voice"]: v for v in s["voices"]}
     assert voices["pysar"]["cases"] == voices["diak"]["cases"] == 1
     assert voices["skryba"]["cases"] == 0
+
+
+def test_hebrew_reading_is_not_a_cyrillic_voice(space: Path) -> None:
+    """Івритську половину прочитав Меламед — російська лишається непрочитаною.
+
+    Рушій у меті той самий (`kraken`), тож без окремого правила справа ставала
+    «прочитаною Дяком», і кирилицею її вже ніхто б не читав.
+    """
+    _run(space, "spr-8433-melamed_v2", "melamed_v2.safetensors",
+         {"0001.jpg": (500, 40), "0002.jpg": (500, 40), "0003.jpg": (500, 40)})
+    meta = space / "reports" / "htr" / "spr-8433-melamed_v2" / "_htr_meta.json"
+    meta.write_text(json.dumps(json.loads(meta.read_text(encoding="utf-8"))
+                               | {"engine": "kraken", "script": "hebrew"}), encoding="utf-8")
+
+    row = _row(space)
+    assert row.htr_runs == ["spr-8433-melamed_v2"], "прогін видно у справі"
+    assert not row.htr_diak and not row.htr_pysar and row.htr_stage == "none"
+    assert row.htr_pages_max == 0
+
+    _run(space, "spr-8433", "pysar_cyr_v32.pt", {"0001.jpg": (100, 10)})
+    row = _row(space)
+    assert row.htr_pysar and not row.htr_diak
+    assert (row.htr_pages_max, row.htr_chars_max) == (1, 100)

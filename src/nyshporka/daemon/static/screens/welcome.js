@@ -15,7 +15,7 @@
  * його профіль. Крок у адресі (`?step=`), а не в хеші: навігація хеш переписує.
  */
 
-import { t, LANG, LANGS, DISABLED, setLang } from '../core/strings.js';
+import { t, LANG, LANGS, DISABLED, setLang, DALI, NAZAD } from '../core/strings.js';
 import { callOp, PROJECT } from '../core/net.js';
 import { esc, el, setView, mini, boxError, fld } from '../core/view.js';
 import { SCREENS, ACTIONS } from '../core/registry.js';
@@ -135,12 +135,12 @@ const BODY = { lang: langBody, theme: themeBody, agent: agentBody, project: proj
   family: familyBody, cases: casesBody };
 
 function acts(step) {
-  const back = step === 'lang' ? '' : `<button type="button" class="ghost" data-act="wc.back">← ${esc(t('wc.back'))}</button>`;
+  const back = step === 'lang' ? '' : `<button type="button" class="ghost" data-act="wc.back">${NAZAD} ${esc(t('wc.back'))}</button>`;
   const skip = ['agent', 'project', 'family'].includes(step)
     ? `<button type="button" class="ghost" data-act="wc.skip">${esc(t('wc.skip'))}</button>` : '';
   const next = step === 'cases'
     ? `<button type="button" class="primary" data-act="wc.door" data-arg="later">${esc(t('wc.finish'))}</button>`
-    : `<button type="button" class="primary" data-act="wc.next">${esc(t('wc.next'))} →</button>`;
+    : `<button type="button" class="primary" data-act="wc.next">${esc(t('wc.next'))} ${DALI}</button>`;
   return `<div class="wc-acts">${back}<span class="wc-sp"></span>${skip}${next}</div>`;
 }
 

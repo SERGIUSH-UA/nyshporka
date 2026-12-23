@@ -105,6 +105,9 @@ def push_cmd(
     bez_navchannia: bool = typer.Option(False, "--bez-navchannia",
                                         help="не віддавати матеріал для навчання (геометрія рядків, "
                                              "кропи колонки №)"),
+    tom: str = typer.Option("", "--tom", help="том уже прочитаної теки, якщо опис видано кількома "
+                                              "томами: 1, «ч. 2»"),
+    opys: str = typer.Option("", "--opys", help="виправити номер опису в теці перед заливкою"),
     base: str = typer.Option("", "--base", help="адреса пулу; порожньо — типова"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
@@ -114,6 +117,7 @@ def push_cmd(
 
     env = O.call("opysy.push", {"file": file, "norm_model": norm_model, "znovu": znovu,
                                 "na_obmin": na_obmin, "bez_navchannia": bez_navchannia,
+                                "tom": tom, "opys": opys,
                                 "base": base})
     if _answer(env, as_json):
         return
@@ -136,7 +140,7 @@ def push_cmd(
         console.print(f"  матеріал для навчання: сторінок {_e(nv.get('storinok'))} · кропів колонки № "
                       f"{_e(nv.get('kropiv'))} · {_e(round((nv.get('bytes') or 0) / 1048576, 1))} МБ")
     for w in env.warnings:
-        if getattr(w, "code", "") == "navchannia":
+        if getattr(w, "code", "") in ("navchannia", "stara_shyfra"):
             console.print(f"[yellow]•[/yellow] {_e(w.text)}")
 
 
@@ -365,6 +369,8 @@ def read_cmd(
     repo: str = typer.Option("", "--repo", help="архів: ЦДІАК, ДАОО…"),
     fond: str = typer.Option("", "--fond", help="фонд"),
     opys: str = typer.Option("", "--opys", help="номер опису"),
+    tom: str = typer.Option("", "--tom", help="том, якщо опис видано кількома томами: 1, «ч. 2»; "
+                                              "кожен том — своя тека"),
     url: str = typer.Option("", "--url", help="де файл опубліковано: сайт архіву чи Commons"),
     published: str = typer.Option("", "--published", help="оригінал за адресою (напр. djvu), "
                                                           "якщо PDF — перетворення"),
@@ -389,7 +395,7 @@ def read_cmd(
     from nyshporka import ops as O
 
     if len(folders) > 1:
-        zaivi = [k for k, v in (("--pdf", pdf), ("--repo", repo), ("--fond", fond), ("--opys", opys),
+        zaivi = [k for k, v in (("--pdf", pdf), ("--repo", repo), ("--fond", fond), ("--opys", opys), ("--tom", tom),
                                 ("--url", url), ("--published", published), ("--title", title),
                                 ("--years", years)) if v]
         if zaivi:
@@ -413,7 +419,7 @@ def read_cmd(
         return
     folder = folders[0]
     env = O.call("opysy.read", {"dir": folder, "pdf": pdf, "repo": repo, "fond": fond,
-                                "opys": opys, "url": url, "published": published, "title": title,
+                                "opys": opys, "tom": tom, "url": url, "published": published, "title": title,
                                 "years": years, "language": language, "script": script,
                                 "form": form, "de": de, "hmara_param": hmara_param, "confirm": confirm})
     if _answer(env, as_json):
@@ -488,6 +494,8 @@ def init_cmd(
     repo: str = typer.Option(..., "--repo", help="архів: ЦДІАК, ДАОО…"),
     fond: str = typer.Option(..., "--fond", help="фонд"),
     opys: str = typer.Option(..., "--opys", help="номер опису"),
+    tom: str = typer.Option("", "--tom", help="том, якщо опис видано кількома томами: 1, «ч. 2»; "
+                                              "кожен том — своя тека"),
     url: str = typer.Option("", "--url", help="де файл опубліковано: сайт архіву чи Commons; "
                                               "порожньо — назвати до push (`nysh opys dzherelo`)"),
     kind: str = typer.Option("", "--kind", help="commons / archive_site / public_other; "
@@ -504,7 +512,7 @@ def init_cmd(
     from nyshporka import ops as O
 
     env = O.call("opysy.init", {"dir": folder, "pdf": pdf, "repo": repo, "fond": fond,
-                                "opys": opys, "url": url, "kind": kind, "page_link": page_link,
+                                "opys": opys, "tom": tom, "url": url, "kind": kind, "page_link": page_link,
                                 "title": title, "years": years, "language": language,
                                 "published": published})
     if _answer(env, as_json):
