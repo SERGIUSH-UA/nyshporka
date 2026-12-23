@@ -6,10 +6,12 @@ téléchargement.
 
 !!! note "Pourquoi pas le chat sur le site"
 
-    Dans le chat de claude.ai ou de chatgpt.com, Nyshporka ne fonctionne pas : le
-    chat répond par du texte et n'a pas accès à votre disque. Il faut un
-    **programme-assistant**, qui converse comme le chat, mais exécute lui-même
-    les actions sur l'ordinateur et demande la permission avant chacune.
+    Vous pouvez chercher dans les livres déjà lus directement dans le chat de
+    claude.ai ou de chatgpt.com : [connectez-y Nyshporka](https://nyshporka.online/fr/connector).
+    Mais le chat ne peut pas lire vos propres numérisations : il n'a pas accès
+    à votre disque. Pour cela, il faut un **programme-assistant**, qui converse
+    comme le chat, mais exécute lui-même les actions sur l'ordinateur et
+    demande la permission avant chacune.
 
 !!! tip "La même chose en vidéo"
 

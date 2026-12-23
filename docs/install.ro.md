@@ -6,11 +6,12 @@ este descărcarea.
 
 !!! note "De ce nu chatul de pe site"
 
-    În chatul de pe claude.ai sau chatgpt.com Nyshporka nu funcționează:
-    chatul răspunde cu text și nu are acces la discul dumneavoastră. Este
-    nevoie de un **program-asistent**, care vorbește la fel ca un chat, dar
-    execută singur acțiuni pe calculator și cere permisiunea înaintea
-    fiecăreia.
+    În cărțile deja citite puteți căuta direct în chatul de pe claude.ai sau
+    chatgpt.com: [conectați Nyshporka la el](https://nyshporka.online/ro/connector).
+    Scanările dumneavoastră însă chatul nu le poate citi: nu are acces la
+    discul dumneavoastră. Pentru aceasta este nevoie de un
+    **program-asistent**, care vorbește la fel ca un chat, dar execută singur
+    acțiuni pe calculator și cere permisiunea înaintea fiecăreia.
 
 !!! tip "Același lucru pe video"
 
