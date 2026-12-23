@@ -157,9 +157,9 @@ AGPL написана під вихідний код, і на бінарних �
 
 [by-sa]: https://creativecommons.org/licenses/by-sa/4.0/deed.uk
 [by-nc-sa]: https://creativecommons.org/licenses/by-nc-sa/4.0/deed.uk
-[ppocr]: https://doi.org/10.5281/zenodo.21788410
-[pinkas]: https://doi.org/10.5281/zenodo.3569694
 [by]: https://creativecommons.org/licenses/by/4.0/deed.uk
+[pinkas]: https://doi.org/10.5281/zenodo.3569694
+[ppocr]: https://doi.org/10.5281/zenodo.21788410
 [hukyl]: https://huggingface.co/Hukyl/parseq-s-cyrillic-handwritten
 [parseq]: https://github.com/baudm/parseq
 [apache]: https://www.apache.org/licenses/LICENSE-2.0

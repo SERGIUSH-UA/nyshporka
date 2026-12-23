@@ -147,6 +147,23 @@
    "superseded": true
   },
   {
+   "id": "melamed-v2",
+   "kind": "model",
+   "label": "Меламед v2 — івритське письмо",
+   "filename": "melamed_v2.safetensors",
+   "sha256": "617613e558e9b9463507d117b9fb332d38137f030def2a4cadaaa43b8858b6c4",
+   "size": 63779644,
+   "release": "weights-v10",
+   "script": "hebrew",
+   "engine": "kraken",
+   "note": "PP-OCRv6: рукописний іврит метричних книг рабинатів",
+   "specialist": true,
+   "scope": "івритська половина метричних книг рабинатів XIX ст. — народження, шлюби, розлучення, смерті",
+   "avoid": "російська половина тих самих книг: її читають Писар і Дяк; листи й суцільна проза їдишем — читає гірше",
+   "launch": "nysh read <справа> --model melamed_v2.safetensors",
+   "license": "CC BY-NC-SA 4.0"
+  },
+  {
    "id": "logofet-ro-v12",
    "kind": "model",
    "label": "Логофет v12 — румунська кирилиця",
