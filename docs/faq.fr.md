@@ -112,8 +112,8 @@ Ensemble, ils trouvent plus que chacun séparément.
 Les modèles sont entraînés sur la cursive des XVIIIe–XIXe siècles d'archives
 ukrainiennes, moldaves et polonaises. L'écriture latine (notariat, registres
 catholiques) est lue par Skryba. Sur une écriture que le modèle n'a pas vue, les
-erreurs sont plus nombreuses — chez Skryba, sur des mains inconnues, une lettre
-sur cinq. Pour chercher un nom de famille, cela suffit le plus souvent ; pour
+erreurs sont plus nombreuses — chez Skryba, sur des mains inconnues, environ une lettre
+sur sept. Pour chercher un nom de famille, cela suffit le plus souvent ; pour
 une citation littérale, non : il vaut donc la peine de vérifier à l'œil le
 premier dossier d'un nouveau type de matériau. Affiner le modèle sur votre
 écriture — [c'est possible](train.md). Pour les écritures étroites, il existe des

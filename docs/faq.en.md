@@ -99,7 +99,7 @@ they find more than either one alone.
 
 The models are trained on 18th–19th-century cursive from Ukrainian, Moldovan and Polish
 archives. Latin script (notarial records, Catholic church books) is read by Skryba. On handwriting the
-model has never seen there are more mistakes — Skryba gets every fifth letter wrong in unfamiliar hands.
+model has never seen there are more mistakes — Skryba gets about every seventh letter wrong in unfamiliar hands.
 For finding a surname that is mostly enough, for a word-for-word quotation it is not, so
 it is worth checking your first file of new material by eye. You [can](train.md) fine-tune the model
 on your own handwriting. For narrow scripts there are
