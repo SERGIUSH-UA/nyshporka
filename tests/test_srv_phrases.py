@@ -188,6 +188,20 @@ def test_every_server_phrase_is_translated(group, tmp_path: Path) -> None:
     assert not left, "вікно покаже українською (додати чи поправити `srv.*`):\n" + "\n".join(left)
 
 
+def test_empty_screens_speak_the_language_of_the_window(tmp_path: Path) -> None:
+    """Перший день: читати, гортати й зводити ще нема чого — і це каже сервер."""
+    codes = {"nothing_read_yet", "no_library_yet", "no_registry_yet"}
+    phrases = [t for p in sorted(SRC.rglob("ops*.py")) for call in _calls(_tree(p), "warn")
+               if len(call.args) > 1 and isinstance(call.args[0], ast.Constant)
+               and call.args[0].value in codes for t in _texts(call.args[1], {})]
+    phrases += [t for call in _calls(_tree(SRC / "core" / "vcs.py"), "VcsError")
+                for t in _texts(call.args[0], {}) if "history setup" in t]
+    phrases = sorted(set(phrases))
+    assert len(phrases) >= 4
+    left = [s for s in _srv(tmp_path, "en", phrases) if CYR.search(s)]
+    assert not left, "\n".join(left)
+
+
 def test_parts_inside_a_phrase_are_translated_too(tmp_path: Path) -> None:
     """Роль, вік і роки — частини речення: жодна не лишається українською."""
     out = _srv(tmp_path, "en", _canon())

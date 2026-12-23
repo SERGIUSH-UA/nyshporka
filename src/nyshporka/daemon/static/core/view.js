@@ -250,7 +250,7 @@ const KNOWN_ERRORS = [
 function humanError(raw) {
   const text = String(raw || '?');
   const hit = KNOWN_ERRORS.find(([re]) => re.test(text));
-  if (!hit) return esc(text);
+  if (!hit) return esc(srv(text));
   return `${esc(t(hit[1]))}<details class="raw"><summary>${esc(t('err.details'))}</summary>`
     + `<pre>${esc(text)}</pre></details>`;
 }
