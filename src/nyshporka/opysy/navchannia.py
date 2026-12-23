@@ -119,7 +119,8 @@ def zibraty(d: Path, *, paket_sha256: str = "", tool: str = "") -> tuple[bytes, 
             chleny[name] = data
 
     dzherelo = {k: (pas.get("source") or {}).get(k, "") for k in _DZHERELO_POLIA}
-    _dodaty("opys.json", json.dumps({**{k: pas.get(k) for k in _PASPORT_POLIA},
+    tom = {"tom": pas["tom"]} if pas.get("tom") else {}
+    _dodaty("opys.json", json.dumps({**{k: pas.get(k) for k in _PASPORT_POLIA}, **tom,
                                      "source": dzherelo}, ensure_ascii=False, indent=1).encode())
     for name in ("opys_meta.json", "table.tsv"):
         if (d / name).is_file():

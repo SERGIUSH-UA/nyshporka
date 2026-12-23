@@ -162,7 +162,7 @@ def rows_from_table(tsv: Path, sizes: dict[str, tuple[int, int]], spread: bool,
 def manifest(*, repo: str, fond: str, opys: str, language: str, source: dict[str, Any], pages: int,
              spread: bool, engines: list[str], quality: dict[str, Any], tool: str,
              norm_model: str = "", normalized: bool = False,
-             na_obmin: bool = False) -> dict[str, Any]:
+             na_obmin: bool = False, volume: str = "") -> dict[str, Any]:
     """Маніфест пакета. `norm_model` — модель, що нормалізувала назви (її називає агент учасника);
     з нормалізованими рядками без моделі маніфест не складається."""
     from nyshporka.opysy.schema import SCHEMA
@@ -172,6 +172,8 @@ def manifest(*, repo: str, fond: str, opys: str, language: str, source: dict[str
         "sources": [{**source, "pages": pages, "spread": spread}],
         "engines": engines, "license": LICENSE, "quality": quality, "tool": tool,
     }
+    if volume:
+        m["volume"] = volume
     if normalized:
         if not norm_model:
             raise ValueError("назви нормалізовано, а модель нормалізації не названо")

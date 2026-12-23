@@ -369,6 +369,113 @@ def test_push_na_obmin_bez_normalizatsii(tmp_path: Path, server: dict[str, Any],
     assert any(code == "norm_exchange" for code, _ in verdict.warnings)
 
 
+def _vidpovisty_na_pachky(d: Path) -> None:
+    for b in W.norm_dir(d).glob("batch_*.json"):
+        titles = json.loads(b.read_text(encoding="utf-8"))["titles"]
+        b.with_name(b.stem + ".out.txt").write_text(json.dumps(titles, ensure_ascii=False),
+                                                    encoding="utf-8")
+
+
+def _manifest_paketa(shliakh: Path) -> dict[str, Any]:
+    from nyshporka.opysy import bundle as B
+
+    return B.decode(shliakh.read_bytes()).manifest
+
+
+@pytest.mark.parametrize(("napysano", "zapys"), [
+    ("1", "т. 1"), ("т.1", "т. 1"), ("том 1", "т. 1"), ("t1", "т. 1"), ("ч 2", "ч. 2"),
+    ("частина 2", "ч. 2"), ("  ", ""), ("Томи I–II", "Томи I–II")])
+def test_tom_odnym_napysanniam(napysano: str, zapys: str) -> None:
+    """Супряга розрізняє томи за текстом: «т.1» і «т. 1» були б двома томами."""
+    assert W.tom_zapys(napysano) == zapys
+
+
+def test_tom_zadovhyi_vidmova() -> None:
+    with pytest.raises(W.WorkdirError, match="задовгий"):
+        W.tom_zapys("том перший " * 5)
+
+
+@pytest.mark.parametrize(("opys", "porada"), [
+    ("7-1", "--opys 7 --tom 1"), ("7_3", "--opys 7 --tom 3"), ("7т2", "--opys 7 --tom 2"),
+    ("7 т. 1", "--opys 7 --tom 1"), ("29-1", "--opys 29 --tom 1"), ("абв", "--tom 1")])
+def test_tom_u_nomeri_opysu_vidmova_do_chytannia(
+        tmp_path: Path, server: dict[str, Any], opys: str, porada: str) -> None:
+    env = _read(tmp_path / "opys", pdf=str(_pdf(tmp_path)), repo="ЦДАВО", fond="4648", opys=opys)
+    assert not env.ok and porada in env.error
+    assert not (tmp_path / "opys" / W.PASSPORT).exists()
+
+
+@pytest.mark.parametrize("opys", ["7", "1а", "6сч", "7ос", "5дод"])
+def test_nomer_opysu_z_literoiu_yde_iak_ye(opys: str) -> None:
+    assert W.nomer_opysu("ЦДАВО", "4648", opys) == opys
+
+
+def test_tom_z_read_yde_v_paket(tmp_path: Path, server: dict[str, Any],
+                                chytannia: list[Path]) -> None:
+    d = tmp_path / "t1"
+    env = _read_z_meta(d, pdf=str(_pdf(tmp_path)), repo="ДАОО", fond="445", opys="9", url=URL,
+                       language="ru", tom="1")
+    assert env.ok, env
+    _vidpovisty_na_pachky(d)
+    got = OO.opysy_push(OO.PushArgs(file=str(d), norm_model="agent-model"))
+    assert got.ok, got
+    m = _manifest_paketa(server["pushed"][-1])
+    assert (m["opys"], m["volume"]) == ("9", "т. 1")
+
+
+def test_push_nazyvaie_tom_uzhe_prochytanoi_teky(tmp_path: Path, server: dict[str, Any],
+                                                 chytannia: list[Path]) -> None:
+    """Теку прочитано до цієї версії, з томом у номері: читати вдруге не треба."""
+    d = tmp_path / "opys"
+    assert _read_z_meta(d, pdf=str(_pdf(tmp_path)), repo="ДАОО", fond="445", opys="9", url=URL,
+                        language="ru").ok
+    _vidpovisty_na_pachky(d)
+    pas = W.load(d)
+    W._write_passport(d, {**pas, "opys": "9-1"})
+    bez = OO.opysy_push(OO.PushArgs(file=str(d), norm_model="agent-model"))
+    assert not bez.ok and "--opys 9 --tom 1" in bez.error and not server["pushed"]
+    got = OO.opysy_push(OO.PushArgs(file=str(d), opys="9", tom="1"))
+    assert got.ok, got
+    m = _manifest_paketa(server["pushed"][-1])
+    assert (m["opys"], m["volume"]) == ("9", "т. 1") and len(chytannia) == 1
+    # том пам'ятається: повтор без опцій — той самий пакет
+    znov = OO.opysy_push(OO.PushArgs(file=str(d)))
+    assert znov.ok and znov.data["duplicate"] and len(server["pushed"]) == 1
+
+
+def test_tom_nazvano_pislia_zalyvky_staryi_vnesok_nazvano(
+        tmp_path: Path, server: dict[str, Any], chytannia: list[Path],
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    d = tmp_path / "opys"
+    assert _read_z_meta(d, pdf=str(_pdf(tmp_path)), repo="ДАОО", fond="445", opys="9", url=URL,
+                        language="ru").ok
+    _vidpovisty_na_pachky(d)
+    assert OO.opysy_push(OO.PushArgs(file=str(d), norm_model="agent-model")).ok
+    monkeypatch.setattr(R, "push", lambda path, **kw: {
+        "vnesok": 8, "shyfra": "ДАОО 445-9 (т. 1)", "duplicate": False, "summary": {},
+        "warnings": []})
+    got = OO.opysy_push(OO.PushArgs(file=str(d), tom="1"))
+    assert got.ok
+    assert any(w.code == "stara_shyfra" and "внесок 7" in w.text for w in got.warnings)
+
+
+def test_tom_dlia_hotovoho_paketa_vidmova(tmp_path: Path, server: dict[str, Any]) -> None:
+    f = tmp_path / "opys.nyshopys"
+    f.write_bytes(b"x")
+    env = OO.opysy_push(OO.PushArgs(file=str(f), tom="1"))
+    assert not env.ok and "робочої теки" in env.error and not server["pushed"]
+
+
+def test_bez_tomu_manifest_yak_buv(tmp_path: Path, server: dict[str, Any],
+                                   chytannia: list[Path]) -> None:
+    d = tmp_path / "opys"
+    assert _read_z_meta(d, pdf=str(_pdf(tmp_path)), repo="ДАОО", fond="445", opys="9", url=URL,
+                        language="ru").ok
+    assert "tom" not in W.load(d)
+    W.build(d)
+    assert "volume" not in json.loads((W.paket_dir(d) / "manifest.json").read_text(encoding="utf-8"))
+
+
 def test_vorota_obmin_pryvatne_dzherelo_vidmova() -> None:
     from nyshporka.opysy import gates as G
 
