@@ -1,0 +1,9 @@
+<!-- ⚠ згенеровано з brand.yaml — руками не правити.
+     melamed: івритське письмо: метричні книги рабинатів -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img"
+     aria-label="melamed" style="color: #4d6827">
+  <path d="M4.4 28.6V14.6a11.6 11.6 0 0 1 23.2 0v14Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+  <text x="16" y="16" fill="currentColor" font-family="&quot;Inter&quot;, system-ui, &quot;Segoe UI&quot;, sans-serif"
+        font-size="15" font-weight="700" text-anchor="middle"
+        dominant-baseline="central">М</text>
+</svg>

@@ -226,9 +226,10 @@
      письма, їх і звіряють між собою), Скриба окремо — окреме письмо.
      ⚠ Колір тут прискорювач, а не носій: бейдж несе ще форму й літеру, бо
      вивід читають і в чорно-білому, і з дальтонізмом. */
-  --engine-pysar: #9db4e0;    /* чорнило */
-  --engine-diak: #79c7b9;     /* патина */
-  --engine-skryba: #c9a0d9;   /* слива */
+  --engine-pysar: #9db4e0;     /* чорнило */
+  --engine-diak: #79c7b9;      /* патина */
+  --engine-skryba: #c9a0d9;    /* слива */
+  --engine-melamed: #afcf81;   /* олива */
 
   /* ── аліаси: друге ім'я того самого токена ───────────────────────────────
      🔴 Не другі кольори, а другі імена: `--card` каже, що це («підкладка
@@ -478,9 +479,10 @@
      письма, їх і звіряють між собою), Скриба окремо — окреме письмо.
      ⚠ Колір тут прискорювач, а не носій: бейдж несе ще форму й літеру, бо
      вивід читають і в чорно-білому, і з дальтонізмом. */
-  --engine-pysar: #3a4a86;    /* чорнило */
-  --engine-diak: #2c645c;     /* патина */
-  --engine-skryba: #733f80;   /* слива */
+  --engine-pysar: #3a4a86;     /* чорнило */
+  --engine-diak: #2c645c;      /* патина */
+  --engine-skryba: #733f80;    /* слива */
+  --engine-melamed: #4d6827;   /* олива */
 
   /* ── контроли: значення, які кольором не є ─────────────────────────────── */
   --ctl-caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%238a7a5e' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");   /* стрілка випадного списку */
@@ -507,3 +509,4 @@
 .engine[data-engine="pysar"] { --engine: var(--engine-pysar); }
 .engine[data-engine="diak"] { --engine: var(--engine-diak); }
 .engine[data-engine="skryba"] { --engine: var(--engine-skryba); }
+.engine[data-engine="melamed"] { --engine: var(--engine-melamed); }

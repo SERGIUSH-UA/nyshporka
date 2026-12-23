@@ -72,6 +72,10 @@ export const ENGINES = {
     letter: 'С', letter_en: 'S', shape: 'notched', name: 'Скриба',
     role: 'латинка', role_en: 'Latin script',
   },
+  melamed: {
+    letter: 'М', letter_en: 'M', shape: 'tablet', name: 'Меламед',
+    role: 'івритське письмо', role_en: 'Hebrew script',
+  },
 };
 
 //   eng('pysar')                  → бейдж

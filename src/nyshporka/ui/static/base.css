@@ -81,6 +81,7 @@ html, body { margin: 0; height: 100%; font: var(--font-size)/var(--line-height) 
 .engine[data-shape="diamond"] > span { transform: rotate(-45deg); }
 .engine[data-shape="notched"] { border-radius: 3px;
   clip-path: polygon(0 0, 68% 0, 100% 32%, 100% 100%, 0 100%); }
+.engine[data-shape="tablet"]  { border-radius: 50% 50% 3px 3px; }
 .engine-row { display: inline-flex; align-items: center; gap: 6px; }
 /* 🔴 Значки бувають і БЕЗ рядка-обгортки: у колонці «рушій» їх склеюють
    `join('')` просто в потік, тобто `gap` там не діє й два рушії стоять

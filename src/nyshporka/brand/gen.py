@@ -256,6 +256,8 @@ SHAPES: dict[str, str] = {
                'stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
     "notched": '<path d="M4.4 3h15.2l8.4 8.4v17.2H4.4Z" fill="none" '
                'stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+    "tablet": '<path d="M4.4 28.6V14.6a11.6 11.6 0 0 1 23.2 0v14Z" fill="none" '
+              'stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
 }
 
 

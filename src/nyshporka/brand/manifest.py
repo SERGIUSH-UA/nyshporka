@@ -107,7 +107,7 @@ class EngineStyle:
     order: int
     letter_uk: str
     letter_en: str
-    shape: str          # circle | diamond | notched
+    shape: str          # circle | diamond | notched | tablet
     hue_uk: str
     light: str
     dark: str
