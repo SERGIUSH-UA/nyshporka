@@ -10,6 +10,6 @@ Para actualizar los datos locales usa `nysh share sync`. Evita compartir informa
 
 ## Kliuchi, búsqueda por apellido {#kliuchi}
 
-Kliuchi busca un apellido en los libros de Supriaha. Con `nysh share vyklyky` puedes comprobar si tienes acceso al servicio. Indica hasta 20 grafías del mismo apellido. El servidor solo busca las variantes indicadas. Para los textos de tu equipo usa `nysh text find`.
+Kliuchi busca un apellido en los libros de Supriaha. Con `nysh share vyklyky` puedes comprobar si tienes acceso al servicio. Indica hasta 20 grafías del mismo apellido. El servidor solo busca las variantes indicadas. Para los textos de tu computadora usa `nysh text find`.
 
 [Guía completa en ucraniano](https://nyshporka.online/docs/share/)

@@ -10,7 +10,7 @@ Sul portale puoi cercare nei libri che altri ricercatori hanno già letto e cond
 
 ## Prima di aggiungere un antenato all’albero
 
-Apri la scansione. Confronta il nome con la data, il luogo e i familiari citati. Una grafia simile può appartenere a un’altra persona. Conserva la segnatura e il numero dell’immagine per ritrovare la prova.
+Apri la scansione. Confronta il nome con la data, il luogo e i familiari citati. Una grafia simile può appartenere a un’altra persona. Conserva la segnatura e il numero della scansione per ritrovare la prova.
 
 [Installazione](install.md) · [Prima ricerca](start.md) · [Domande frequenti](faq.md)
 

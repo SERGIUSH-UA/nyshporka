@@ -1,10 +1,10 @@
 # Instalar Nyshporka
 
-Para [buscar en línea](https://nyshporka.online/es/zapyt) basta el navegador. Si quieres trabajar con tus imágenes en Windows, sigue estos pasos.
+Para [buscar en línea](https://nyshporka.online/es/zapyt) basta el navegador. Si quieres trabajar con tus escaneos en Windows, sigue estos pasos.
 
 1. Instala [Git para Windows](https://git-scm.com/downloads/win).
 2. Descarga el [instalador](https://github.com/SERGIUSH-UA/nyshporka/releases/latest/download/nyshporka-setup.exe) y elige el idioma. Para leer manuscritos, elige la instalación completa.
-3. Selecciona una carpeta con espacio para las imágenes y los modelos, fuera de OneDrive.
+3. Selecciona una carpeta con espacio para los escaneos y los modelos, fuera de OneDrive.
 4. Abre una ventana nueva de PowerShell. Comprueba la instalación con `nysh doctor` y abre la aplicación con `nysh serve`.
 
 ## Conectar un asistente { #pomichnyk }
