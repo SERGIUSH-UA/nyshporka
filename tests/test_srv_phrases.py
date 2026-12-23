@@ -15,6 +15,7 @@ import json
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -31,7 +32,7 @@ CYR = re.compile(r"[а-яіїєґ]{3,}", re.I)
 SAMPLE = {"lat": "50.1", "lon": "30.2", "b": "до 1850", "d": "після 1860", "m": "1870",
           "cb": "між 1850 і 1860", "said": "1850, після 1860", "late": "1900",
           "early": "1910", "wed": "щонайбільше 12", "aged": "щонайменше 60",
-          "lived": "щонайменше 121", "years[0]": "1860", "years[1]": "1870"}
+          "lived": "щонайменше 121", "min(nums)": "12", "max(nums)": "40", "years[0]": "1860", "years[1]": "1870"}
 
 
 def _tree(path: Path) -> ast.Module:
@@ -152,6 +153,72 @@ def _warnings() -> list[str]:
 
 def _refusals() -> list[str]:
     return [s for call, fn in _spoken("fail") if call.args for s in _texts(call.args[0], {}, fn)]
+
+
+def _far_texts() -> list[str]:
+    """Застереження, текст яких складають інші модулі, — зібрані справжніми викликами.
+
+    🔴 `_warnings` читає лише `ops*.py`: там на місці такого тексту стоїть змінна, і
+    фраза без перекладу проходила б повз перевірку мовчки.
+    """
+    from nyshporka import pdfcount
+    from nyshporka.cases import span, take
+    from nyshporka.htr import run as hrun
+    from nyshporka.htr.bokovi import Bokovi
+    from nyshporka.search import film_rest, narrow, povnota, textops
+    from nyshporka.share.align import LABEL_TEXT
+
+    named, looks = span.in_shifra("592-25-926-929"), span.in_name("dahmo_592_25_926_929")
+    assert named and looks
+    part = {f"DAKHMO 315-1-{i}": {"state": "part", "got": 5, "want": 10} for i in range(8)}
+    films = [{"pages": 15, "runs": [{"name": "film-1", "pages": 15}],
+              "why": "несе справи області: DAKHMO 315-1-1, DAKHMO 315-1-2"},
+             {"pages": 20, "runs": [{"name": "film-2", "pages": 20}, {"name": "film-3", "pages": 3}],
+              "why": "плівка того самого фонду, опис невідомий"}]
+    out = [f"{s.why}. Ключ справи — за першою з них, тож віддавати й читати таку теку як одну "
+           f"справу не можна. {span.fix('data/raw/x')}" for s in (named, looks)]
+    out += [hrun.cells_auto_warning("автоматично: акти цивільного стану (P-1-1-5)"),
+            textops.as_surname_note(["Motria", "Hapka"]),
+            textops.truncation_note([("прізвище", 60, 300), ("якорі", 20, 40)], 60, 500),
+            pdfcount.describe({f"data/raw/{n}/x.pdf": 10**9 for n in "abcde"}),
+            take.OPYS_ASSUMED.format(opys=1, fond=315, spr=5, repo="DAKHMO"),
+            povnota.note(part, "315-1"), film_rest.note(films * 4),
+            Bokovi(frames=["1"], planned=True).message(),
+            Bokovi(frames=["1"], runs=["a", "b"], pages_aside=4, planned=True).message()]
+    out += [text for _code, text in narrow.notes(
+        {"label": "1850", "cases_kept": 700, "cases_listed": 900, "one_pass": True,
+         "year_unknown": 2, "year_unknown_cases": ["315-1-5", "315-1-6"],
+         "no_case_kept": 3, "no_case_skipped": 4})]
+    return [*out, *LABEL_TEXT.values()]
+
+
+def _far_static() -> list[str]:
+    """Те саме для модулів, які без справжніх даних не викликати: тексти з їхнього коду."""
+    def fields(rel: str, *names: str) -> list[str]:
+        out: list[str] = []
+        for fn in (n for n in ast.walk(_tree(SRC / rel)) if isinstance(n, ast.FunctionDef)):
+            for n in ast.walk(fn):
+                pairs = [(k.arg, k.value) for k in n.keywords] if isinstance(n, ast.Call) else (
+                    [(getattr(k, "value", None), v) for k, v in zip(n.keys, n.values, strict=True)]
+                    if isinstance(n, ast.Dict) else [])
+                if isinstance(n, ast.Assign):
+                    pairs = [(ast.unparse(n.targets[0]).split(".")[-1], n.value)]
+                if isinstance(n, ast.Return) and fn.name in names:
+                    pairs = [("why", n.value)]
+                if isinstance(n, ast.Call) and getattr(n.func, "id", "") in names:
+                    pairs += [("why", a) for a in n.args[1:2]]
+                out += [s for key, v in pairs if key in ("why", "note") for s in _texts(v, {}, fn)]
+        return out
+
+    out = [f"5: {s}" for path in sorted((SRC / "fonds").rglob("*.py"))
+           for s in fields(path.relative_to(SRC).as_posix())]
+    out += [f"кадри ті самі (звірено хешем): {s}" for s in fields("share/align.py", "Alignment")]
+    out += fields("htr/pick.py", "ScriptGuess") + fields("search/selfcheck.py")
+    out += fields("share/umovy.py", "_zviryty_profil", "_de_pryiniaty")
+    out += fields("share/profile.py", "license_notice", "license_refusal")
+    out += fields("cases/register.py", "key_mismatch") + fields("picker/native.py")
+    out += fields("htr/view.py") + fields("picker/browse.py", "_say_denied")
+    return [s for s in dict.fromkeys(out) if CYR.search(s)]
 
 
 def _labels() -> list[str]:
@@ -300,3 +367,22 @@ def test_a_short_pattern_does_not_swallow_a_longer_phrase(tmp_path: Path) -> Non
     assert out[1] == phrases[1] and out[4] == phrases[4]
     assert out[2].endswith("1850, after 1860") and "death" in out[2]
     assert out[3] == "Pysar v32"
+
+
+@pytest.mark.parametrize(("source", "least"), [(_far_texts, 20), (_far_static, 90)])
+def test_a_warning_worded_in_another_module_is_translated_too(
+        tmp_path: Path, source: Callable[[], list[str]], least: int) -> None:
+    said = source()
+    assert len(said) >= least, "зразків замало — код переїхав, і тест не бачить фраз"
+    # «ДАЧО» і «Архів:<код>» — імена, що лишаються собою будь-якою мовою.
+    left = [s for s in _srv(tmp_path, "en", said)
+            if CYR.search(s.replace("ДАЧО", "").replace("Архів:<код>", ""))]
+    assert not left, "\n".join(left)
+
+
+def test_the_note_about_an_ambiguous_letter_is_translated(tmp_path: Path) -> None:
+    """Літери й прізвище в прикладі лишаються, а речення довкола — ні."""
+    from nyshporka.core.profile import prereform_hint
+
+    got = _srv(tmp_path, "en", [f"Увага: {prereform_hint('Лисенк')[1]}."])[0]
+    assert got.startswith("Note: check") and "документом" not in got

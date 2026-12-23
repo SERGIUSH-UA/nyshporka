@@ -167,7 +167,7 @@ def merge_fond(target: Target, *, dest: Path, out: Path,
             blind.append(Blind(
                 kind="lower_estimate", count=1,
                 why=(f"межа опису {opys} — з транскрипції, тобто нижня оцінка: "
-                     f"покриття по ньому завищене й зростатиме лише вниз")))
+                     f"покриття по ньому завищене й далі може лише меншати")))
     if not book.has_library:
         blind.append(Blind(
             kind="no_library", count=0,
@@ -183,7 +183,7 @@ def merge_fond(target: Target, *, dest: Path, out: Path,
     if truncated:
         blind.append(Blind(
             kind="truncated", count=truncated,
-            why="дзеркало віддає менше за найбільший файл — качати з нього недокачати"))
+            why="файл на дзеркалі помітно менший за найбільший на Commons — завантажене звідти буде неповним"))
 
     kept = 0
     notes: list[str] = []

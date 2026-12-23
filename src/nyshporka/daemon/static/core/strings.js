@@ -152,6 +152,11 @@ export function srv(text) {
     // Пробіли на краях — від сусіднього речення, до якого уривок приклеєно.
     return whole.replace(s, () => out);
   }
+  // «12: чого збирач не взяв», «Писар v32: чому рушій не підходить» — число чи
+  // назва стоїть перед фразою. Ділимо, лише коли саму фразу впізнано.
+  const lead = /^([^:]{1,80}): (.+)$/s.exec(s);
+  const rest = lead ? srv(lead[2]) : '';
+  if (lead && rest !== lead[2]) return whole.replace(s, () => `${srv(lead[1])}: ${rest}`);
   // Кілька застережень одним рядком сервер зводить через « · ».
   return s.includes(' · ') ? whole.split(' · ').map(srv).join(' · ') : whole;
 }

@@ -63,8 +63,8 @@ class Bokovi:
         if not self.frames and not self.kept:
             return ""
         if self.frames:
-            out = (f"{len(self.frames)} кадрів лежали боком (їх розгорнула версія "
-                   f"до 0.27) — розгорнуто наново")
+            out = (f"{len(self.frames)} кадрів лежали боком (їх дістала з PDF версія "
+                   f"до 0.27) — дістано наново")
             if self.runs:
                 out += (f". Прочитане з них ({self.pages_aside} стор.) у прогонах "
                         f"{_names(self.runs)} відкладено в `{ASIDE}/`: «Читати» "
@@ -72,7 +72,7 @@ class Bokovi:
             else:
                 out += ". Прочитаного з них на цій машині немає"
         else:
-            out = f"{len(self.kept)} кадрів лежать боком (їх розгорнула версія до 0.27)"
+            out = f"{len(self.kept)} кадрів лежать боком (їх дістала з PDF версія до 0.27)"
         if self.kept:
             out += (f". ⚠ {len(self.kept)} кадрів лишено боком: прочитане з них "
                     f"не вдалось відкласти — наступний запуск спробує знову")
@@ -83,8 +83,8 @@ class Bokovi:
     def _plan_message(self) -> str:
         if not self.frames:
             return ""
-        out = (f"{len(self.frames)} кадрів лежать боком (їх розгорнула версія до "
-               f"0.27) — запуск читання розгорне їх наново")
+        out = (f"{len(self.frames)} кадрів лежать боком (їх дістала з PDF версія до "
+               f"0.27) — запуск читання дістане їх наново")
         if self.runs:
             out += (f", а прочитане з них ({self.pages_aside} стор.) у прогонах "
                     f"{_names(self.runs)} відкладе в `{ASIDE}/` і дочитає ці сторінки")

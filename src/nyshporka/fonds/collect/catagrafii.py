@@ -119,7 +119,7 @@ class CatagrafiiCollector:
         if no_number:
             blind.append(Blind(
                 kind="void", count=no_number,
-                why="номер справи не читається як номер — у реєстр не пішли"))
+                why="справи, номер яких не читається як номер, — у реєстр не пішли"))
         if two_reels:
             blind.append(Blind(
                 kind="second_reel", count=two_reels,
