@@ -397,7 +397,7 @@ def test_tom_zadovhyi_vidmova() -> None:
 
 @pytest.mark.parametrize(("opys", "porada"), [
     ("7-1", "--opys 7 --tom 1"), ("7_3", "--opys 7 --tom 3"), ("7т2", "--opys 7 --tom 2"),
-    ("7 т. 1", "--opys 7 --tom 1"), ("29-1", "--opys 29 --tom 1"), ("абв", "--tom 1")])
+    ("7 т. 1", "--opys 7 --tom 1"), ("29-1", "--opys 29 --tom 1"), ("7/2", "--opys 7 --tom 2")])
 def test_tom_u_nomeri_opysu_vidmova_do_chytannia(
         tmp_path: Path, server: dict[str, Any], opys: str, porada: str) -> None:
     env = _read(tmp_path / "opys", pdf=str(_pdf(tmp_path)), repo="ЦДАВО", fond="4648", opys=opys)
@@ -405,9 +405,9 @@ def test_tom_u_nomeri_opysu_vidmova_do_chytannia(
     assert not (tmp_path / "opys" / W.PASSPORT).exists()
 
 
-@pytest.mark.parametrize("opys", ["7", "1а", "6сч", "7ос", "5дод"])
+@pytest.mark.parametrize("opys", ["7", "71", "1а", "6сч", "7ос", "5дод", "7т", "7.1"])
 def test_nomer_opysu_z_literoiu_yde_iak_ye(opys: str) -> None:
-    assert W.nomer_opysu("ЦДАВО", "4648", opys) == opys
+    assert W.nomer_opysu(opys) == opys
 
 
 def test_tom_z_read_yde_v_paket(tmp_path: Path, server: dict[str, Any],

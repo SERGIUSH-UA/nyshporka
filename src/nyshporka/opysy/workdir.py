@@ -113,9 +113,9 @@ def _vyd_adresy(url: str, orig: Path) -> None:
 
 #: Том, записаний людиною: «1», «т.1», «том 1», «ч. 2».
 _TOM = re.compile(r"^(?:(?P<vyd>том|tom|т|t|частина|часть|ч)\s*\.?\s*)?(?P<n>\d+[^\W\d_]?)$", re.I)
-#: Том, приписаний до номера опису: «7-1», «7_1», «7т1», «29 т. 1».
+#: Том, приписаний до номера опису: «7-1», «7_1», «7т1», «29 т. 1». Крапка сама («7.1») — не ознака.
 _OPYS_Z_TOMOM = re.compile(
-    r"^(\d+[^\W\d_]{0,3}?)[\s_./,-]*(?:том|tom|т|t)?[\s.]*(\d+)$", re.I)
+    r"^(\d+[^\W\d_]{0,3}?)\s*(?:[-_/\s]+(?:(?:том|tom|т|t)\.?\s*)?|(?:том|tom|т|t)\.?\s*)(\d+)$", re.I)
 #: Скільки знаків тому вміщає Супряга.
 MAX_TOM = 32
 
@@ -132,27 +132,16 @@ def tom_zapys(tom: str) -> str:
     return t
 
 
-def nomer_opysu(repo: str, fond: str, opys: str) -> str:
-    """Номер опису, який розбере й Супряга; том у номері — відмова з тим, як його назвати.
+def nomer_opysu(opys: str) -> str:
+    """Номер опису; том, дописаний до нього, — відмова з тим, як його назвати.
 
     23.12.2026 автор віддавав три томи одного опису й перебирав «7-1», «7_1», «7т1»: програма
-    мовчки читала, а сервер відмовляв аж на заливці. Архів чи фонд, яких довідник не знає, тут не
-    судяться — це справа політики фонду."""
-    from nyshporka.pagestore import resolve_case
-
+    мовчки читала, а сервер відмовляв аж на заливці. Розбір шифр справ тут не кличеться навмисно:
+    він відкриває бібліотеку простору, а опис заводять і без неї."""
     opys = str(opys).strip()
-    try:
-        resolve_case(f"{repo.strip()} {fond.strip()}-1-1")
-    except ValueError:
-        return opys
-    try:
-        resolve_case(f"{repo.strip()} {fond.strip()}-{opys}-1")
-    except ValueError:
-        m = _OPYS_Z_TOMOM.match(opys)
-        porada = (f"якщо це том {m[2]} опису {m[1]}, назвіть їх окремо: `--opys {m[1]} --tom {m[2]}`"
-                  if m else "номер — число з літерою, якщо вона є («7», «7а»): `--opys 7`; том — "
-                            "окремо, `--tom 1`")
-        raise WorkdirError(f"«{opys}» — не номер опису: {porada}") from None
+    if m := _OPYS_Z_TOMOM.match(opys):
+        raise WorkdirError(f"«{opys}» — не номер опису: якщо це том {m[2]} опису {m[1]}, назвіть їх "
+                           f"окремо: `--opys {m[1]} --tom {m[2]}`")
     return opys
 
 
@@ -178,7 +167,7 @@ def init(d: Path, pdf: Path, *, repo: str, fond: str, opys: str, url: str = "", 
     why = G.excluded(repo, fond)
     if why:
         raise WorkdirError(f"{repo} ф.{fond}: {why} (подробиці: nysh opys policy {repo} {fond})")
-    opys, tom = nomer_opysu(repo, fond, opys), tom_zapys(tom)
+    opys, tom = nomer_opysu(opys), tom_zapys(tom)
     pdf = Path(pdf).resolve()
     teka = pdf.is_dir()
     if teka:
@@ -336,7 +325,7 @@ def set_nomer(d: Path, *, opys: str = "", tom: str = "") -> bool:
     pas = load(d)
     nove = dict(pas)
     if opys.strip():
-        nove["opys"] = nomer_opysu(str(pas["repo"]), str(pas["fond"]), opys)
+        nove["opys"] = nomer_opysu(opys)
     if tom.strip():
         nove["tom"] = tom_zapys(tom)
     if nove == pas:
@@ -352,7 +341,7 @@ def build(d: Path, *, norm_model: str = "", tool: str = "nysh opys build",
     from nyshporka.opysy import pack_dir as PD
 
     pas = load(d)
-    nomer_opysu(str(pas["repo"]), str(pas["fond"]), str(pas["opys"]))
+    nomer_opysu(str(pas["opys"]))
     source = dict(pas["source"])
     if bez_adresy(pas):
         if skan_zghoda(d) is None:
