@@ -81,7 +81,7 @@ def test_runner_refuses_voices_that_would_read_foreign_crops():
 
 def test_pad_and_direction_are_in_run_meta_and_survive_shards_and_resume():
     assert '"pp_side_pad": PP_SIDE_PAD[0] or None' in TEXT
-    assert '"pp_side_pad", "pp_bidi", "pp_raw_crops",' in TEXT                      # білий список шапки шардів
+    assert '"pp_side_pad", "pp_bidi", "pp_raw_crops", "pp_min_width",' in TEXT                      # білий список шапки шардів
     i = TEXT.index("# 🔢 Дочитування прогону")
     near = TEXT[i:i + 3200]
     assert 'was_pad = float(resumed.get("pp_side_pad") or 0.0)' in near
@@ -157,3 +157,35 @@ def test_crops_are_raw_while_segmentation_is_enhanced(monkeypatch, tmp_path):
                        force_orient=0, enhance="clahesmooth")
         assert seen == {"seg": (9, "clahesmooth"), "crop": want}
     assert R.pp_raw_crops("melamed_v1.safetensors") and not R.pp_raw_crops("regent_v7.safetensors")
+
+
+def test_min_width_is_by_model_and_counts_in_the_memory_budget():
+    """Ширина входу — та, що в трені; пачка мусить рахувати пам'ять за нею, а не за рядком."""
+    from PIL import Image
+
+    assert R.pp_min_width("melamed_v1.safetensors") == 1600
+    assert R.pp_min_width("melamed_v1.safetensors", 0) == 0
+    assert R.pp_min_width("diak_cyr_v18.safetensors") == 0
+    crops = [Image.new("RGB", (200, 96)) for _ in range(12)]
+    order = list(range(12))
+    assert [len(g) for g in R._pp_groups(crops, order, 96, 16000)] == [12]
+    assert [len(g) for g in R._pp_groups(crops, order, 96, 16000, 1600)] == [10, 2]
+
+
+def test_min_width_pads_the_network_input_and_keeps_line_length():
+    torch = pytest.importorskip("torch")
+    from nyshporka.htr.patches import pp_bucket
+
+    seen = []
+
+    class Net(torch.nn.Module):
+        def forward(self, x, seq_lens=None):
+            seen.append((tuple(x.shape), seq_lens.tolist() if seq_lens is not None else None))
+            return x, seq_lens
+
+    net = pp_bucket.enable_min_width(Net(), 1600)
+    net(torch.zeros(2, 3, 96, 300), torch.tensor([300, 120]))
+    net(torch.zeros(1, 3, 96, 300))
+    net(torch.zeros(1, 3, 96, 2000), torch.tensor([2000]))
+    assert seen == [((2, 3, 96, 1600), [300, 120]), ((1, 3, 96, 1600), [300]),
+                    ((1, 3, 96, 2000), [2000])]

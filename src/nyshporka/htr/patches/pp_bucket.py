@@ -63,3 +63,26 @@ def enable_bucket(rec: nn.Module, step: int = 256) -> nn.Module:
     rec.forward = forward
     rec._nysh_bucket = True
     return rec
+
+
+def enable_min_width(rec: nn.Module, width: int) -> nn.Module:
+    """Доповнювати вхід мережі праворуч щонайменше до `width` px (`runner.PP_MIN_WIDTH_BY_PREFIX`).
+
+    На відміну від кошиків, це не швидкість, а якість: стільки доповнення модель бачила в трені.
+    Справжню ширину рядка мережа знає з `seq_lens`, тож доповнення в текст не потрапляє.
+    """
+    if getattr(rec, "_nysh_min_width", 0):
+        return rec
+    inner = rec.forward
+
+    def forward(x, seq_lens=None, *a, **k):  # type: ignore[no-untyped-def]
+        n, _c, _h, w = x.shape
+        if w < width:
+            if seq_lens is None:
+                seq_lens = torch.full((n,), w, dtype=torch.long, device=x.device)
+            x = F.pad(x, (0, width - w))
+        return inner(x, seq_lens, *a, **k)
+
+    rec.forward = forward
+    rec._nysh_min_width = width
+    return rec
