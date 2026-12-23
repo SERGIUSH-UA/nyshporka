@@ -58,7 +58,7 @@ SCREENS.newproject = async () => {
       <p class="muted fld-hint">${t('np.variants.hint')}</p>
       <details class="np-folder"><summary>${t('np.folder')}: <b class="mono" id="np-slug">—</b></summary>
         <div class="row">${fld(t('np.name'), `<input name="name" placeholder="bondar" pattern="[a-z0-9][a-z0-9\\-]*" required>`)}</div>
-        <p class="muted fld-hint">${t('np.name.hint')}</p></details>
+        <p class="muted fld-hint">${esc(t('np.name.hint'))}</p></details>
       ${step(3, 'np.step.look')}
       <div class="row np-look"><span class="pj-badge" id="np-prev">?</span>
         <label class="chk"><input type="checkbox" name="usecolor" value="1"> ${t('np.usecolor')}</label>
