@@ -1094,7 +1094,7 @@ def install_gpu_lock(lock_path: Path, device: str, keep_cache: bool = False) -> 
 
 # ── OCR ──────────────────────────────────────────────────────────────────────
 def load_recognizer(model: str, engine: str, device: str, half: bool = False,
-                    *, pp_vram_mb: int | None = None, pp_min_width: int | None = None):
+                    *, pp_vram_mb: int | None = None):
     """Розпізнавач для рушія. Для parseq — та сама завантажувалка, що в
     `pysar_lines_infer.load_pysar` (гіперпараметри беруться з чекпойнта, інакше
     `load_state_dict` тихо лишає половину ваг випадковими), імпортована, а не
@@ -1106,7 +1106,7 @@ def load_recognizer(model: str, engine: str, device: str, half: bool = False,
         from kraken.lib import models as kmodels
         return kmodels.load_any(model, device=device)
     if engine == "ppocr":
-        return load_pp(model, device, vram_mb=pp_vram_mb, min_width=pp_min_width)
+        return load_pp(model, device, vram_mb=pp_vram_mb)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from pysar_lines_infer import load_pysar
     net, hw = load_pysar(Path(model), device)
@@ -1264,24 +1264,12 @@ def pp_bidi(model: str) -> str:
     return "R" if Path(model).name.lower().startswith(PP_RTL_PREFIXES) else ""
 
 
-#: 📏 Найменша ширина входу мережі, px у масштабі моделі, — за префіксом імені ваг: вужча пачка
-#: доповнюється праворуч порожнім. Блоки SE основи усереднюють ознаки по всій ширині РАЗОМ із
-#: доповненням, а в трені пачка доповнена до найширшого з 32 випадкових рядків. Раннер складає
-#: пачки за шириною, тобто майже без доповнення, і мережа бачить не ті середні, що в трені.
-#: У корпусі Меламеда найширший із 32 випадкових рядків має медіану 1371 px (p90 — 1888), бо
-#: поруч із вузькими графами метрик ідуть довгі рядки прози.
-#: Меламед, 777 рядків 27 контрольних сторінок (медіана ширини рядка 271 px), похибка літер
-#: 23.12.2026: по одному рядку 34.4 % · пачки за шириною 28.4 % · 600 px 22.4 % · 1000 px 18.6 %
-#: · 1600 px 17.0 % · 2400 px 16.6 %.
-PP_MIN_WIDTH_BY_PREFIX = (("melamed_", 1600),)
-
-
-def pp_min_width(model: str, asked: int | None = None) -> int:
-    """Найменша ширина входу для моделі: сказане явно (`--pp-min-width`), інакше — за моделлю."""
-    if asked is not None:
-        return max(0, int(asked))
-    name = Path(model).name.lower()
-    return next((v for k, v in PP_MIN_WIDTH_BY_PREFIX if name.startswith(k)), 0)
+#: 📏 Поле трену, px у масштабі моделі: читання рахує стільки ж порожнього праворуч від рядка, скільки
+#: бачив трен (kraken доповнює кожен рядок до `max_width` = 2560). Як і чому — `patches/pp_pole.py`.
+#: Діє на всі PP-моделі прогону: основну, голоси, рятунок, клітинки. 0 — читати без поля, як до 23.12.2026.
+PP_TRAIN_WIDTH = [2560]
+#: Порожній хвіст, який поле додає до входу (`pp_pole.TAIL`): за ним рахується пам'ять пачки.
+PP_POLE_TAIL = 128
 
 
 def _pp_budget_px(device: str, total_mb: float, requested_mb: int | None) -> float:
@@ -1291,8 +1279,7 @@ def _pp_budget_px(device: str, total_mb: float, requested_mb: int | None) -> flo
     return mb / PP_MB_PER_KPX * 1000
 
 
-def load_pp(model: str, device: str, *, vram_mb: int | None = None,
-            min_width: int | None = None) -> tuple:
+def load_pp(model: str, device: str, *, vram_mb: int | None = None) -> tuple:
     """PP-OCRv6 (`.safetensors`, kraken ≥ 7.1) → `(модель, конфіг, бюджет px)`.
 
     🔴 `num_line_workers=0` обов'язковий. Дефолт kraken — 2 процеси-нарізувачі,
@@ -1350,15 +1337,12 @@ def load_pp(model: str, device: str, *, vram_mb: int | None = None,
         _pp_half(task.net.nn, why)
         if PP_BUCKET > 0:
             _pp_bucket(task.net.nn, PP_BUCKET)
-    floor = pp_min_width(model, min_width)
-    if floor:
-        # не прискорювач, а умова якості: збій тут мусить зупинити прогін, а не промовчати
-        if str(_PATCHES_DIR) not in sys.path:
-            sys.path.insert(0, str(_PATCHES_DIR))
-        import pp_bucket
+    # не прискорювач, а умова якості: збій тут мусить зупинити прогін, а не промовчати
+    if str(_PATCHES_DIR) not in sys.path:
+        sys.path.insert(0, str(_PATCHES_DIR))
+    import pp_pole
 
-        pp_bucket.enable_min_width(task.net.nn, floor)
-        task.net._nysh_min_width = floor
+    pp_pole.enable_train_width(task.net.nn, PP_BUCKET if half and PP_BUCKET > 0 else 32)
     return task.net, cfg, budget_px
 
 
@@ -1392,14 +1376,14 @@ def _pp_scaled_width(crop, height: int) -> float:
 
 
 def _pp_groups(crops: list, order: list[int], height: int,
-               budget_px: float, floor: int = 0) -> list[list[int]]:
+               budget_px: float, train_width: int = 0) -> list[list[int]]:
     """Кропи (у порядку `order`, за зростанням ширини) → пачки, по прогону мережі.
 
     Пачка закривається, коли б наступний рядок перевищив стелю рядків
     (`PP_BATCH`), бюджет пам'яті (рядків × найширший у масштабі моделі —
     доповнення йде до найширшого) або стелю полотна (найширший × сума висот).
     Рядок, що сам по собі за бюджетом, іде окремою пачкою, а не губиться.
-    `floor` — найменша ширина входу (`pp_min_width`): пам'ять рахується за нею.
+    `train_width` — поле трену (`PP_TRAIN_WIDTH`): пам'ять рахується разом із хвостом.
     """
     cap_px = PP_CANVAS_MPX * 1e6
     groups: list[list[int]] = []
@@ -1409,7 +1393,9 @@ def _pp_groups(crops: list, order: list[int], height: int,
     wraw = 0
     for i in order:
         w, h = crops[i].size
-        sw = max(float(floor), _pp_scaled_width(crops[i], height))
+        sw = _pp_scaled_width(crops[i], height)
+        if train_width and sw < train_width:
+            sw = min(float(train_width), sw + PP_POLE_TAIL)
         nw, nraw = max(wmax, sw), max(wraw, w)
         if cur and (len(cur) >= PP_BATCH or nw * (len(cur) + 1) > budget_px
                     or nraw * (sum_h + h) > cap_px):
@@ -1477,7 +1463,11 @@ def pp_read_crops(pp: tuple, crops: list) -> list[tuple[str, float]]:
         return res
 
     cuda = torch.cuda.is_available()
-    for grp in _pp_groups(crops, order, height, budget_px, getattr(net, "_nysh_min_width", 0)):
+    pole = getattr(getattr(net, "nn", None), "_nysh_pole", None)
+    width = int(PP_TRAIN_WIDTH[0] or 0) if pole is not None else 0
+    if pole is not None:
+        pole["width"] = width                 # одна модель у черзі читає справи з полем і без нього
+    for grp in _pp_groups(crops, order, height, budget_px, width):
         try:
             got = read(grp)
         except Exception as exc:
@@ -4863,10 +4853,9 @@ def main() -> int:
     ap.add_argument("--pp-side-pad", type=float, default=None,
                     help="боковий запас кропів PP-моделі, частка висоти рядка (0 = вимкнено; "
                          "типово — той, з яким модель училась, див. PP_SIDE_PAD_BY_PREFIX)")
-    ap.add_argument("--pp-min-width", type=int, default=None,
-                    help="найменша ширина входу основної PP-моделі, px у її масштабі: вужчі пачки "
-                         "доповнюються порожнім (0 = вимкнено; типово — за моделлю, див. "
-                         "PP_MIN_WIDTH_BY_PREFIX)")
+    ap.add_argument("--pp-train-width", type=int, default=PP_TRAIN_WIDTH[0],
+                    help="поле трену PP-моделей, px у масштабі моделі (0 = читати без нього; див. "
+                         "PP_TRAIN_WIDTH). Дочитування тримає те, з яким справу почато")
     ap.add_argument("--width-sort", action=argparse.BooleanOptionalAction,
                     default=WIDTH_SORT[0],
                     help="пачки PARSeq з рядків близької ширини (див. WIDTH_SORT); "
@@ -4973,6 +4962,7 @@ def main() -> int:
     PP_LINE_LIFT[0] = max(0.0, float(args.pp_line_lift))
     NARROW_WIDEN[0] = max(0.0, float(args.narrow_widen))
     WIDTH_SORT[0] = bool(args.width_sort)
+    PP_TRAIN_WIDTH[0] = max(0, int(args.pp_train_width))
     if PP_LINE_LIFT[0]:
         print(f"[htr-run] кропи PP-моделей із запасом угору {PP_LINE_LIFT[0]:.0%} висоти рядка", flush=True)
     why = side_pad_voices_refusal(args.model, [v.strip() for v in args.models.split(",") if v.strip()],
@@ -5223,6 +5213,10 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
     # не має казати, що діяло.
     if engine not in ("parseq", "ppocr") or getattr(args, "whole_line", False):
         NARROW_WIDEN[0] = 0.0
+    # 📏 Поле трену — так само на кожну справу. Діє на PP-основу й на PP-голоси Писаря.
+    PP_TRAIN_WIDTH[0] = max(0, int(getattr(args, "pp_train_width", PP_TRAIN_WIDTH[0]) or 0))
+    if engine not in ("parseq", "ppocr"):
+        PP_TRAIN_WIDTH[0] = 0
     # ⬆ Запас угору — так само на кожну справу: дочитування бере його зі своєї мети. Діє лише
     # в `ocr_page_pp` (PP-основа); з іншою основою мета не має казати, що діяв: за нею ріже
     # нарізка трену.
@@ -5348,8 +5342,8 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
                   "pp_side_pad": PP_SIDE_PAD[0] or None,
                   "pp_bidi": (pp_bidi(args.model) if engine == "ppocr" else "") or None,
                   "pp_raw_crops": PP_RAW_CROPS[0] or None,
-                  "pp_min_width": (pp_min_width(args.model, args.pp_min_width)
-                                   if engine == "ppocr" else 0) or None,
+                  # 📏 поле трену міняє текст PP-моделей прогону, основної й голосів
+                  "pp_train_width": PP_TRAIN_WIDTH[0] or None,
                   "started": datetime.now().isoformat(timespec="seconds"),
                   "done": False, "failed": [], "pages": {}}
     old_meta: dict = {}
@@ -5384,6 +5378,14 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
                   f"так і дочитую (запитано {NARROW_WIDEN[0] or 'вимкнено'})", flush=True)
             NARROW_WIDEN[0] = was
             meta["narrow_widen"] = was or None
+        # 📏 поле трену — так само; прогін до правила дочитується без поля, а початий зі справжнім
+        # полем (`pp_min_width`, Меламед до цього правила) — з полем тієї самої ширини: текст той самий
+        was_w = int(resumed.get("pp_train_width") or resumed.get("pp_min_width") or 0)
+        if was_w != PP_TRAIN_WIDTH[0]:
+            print(f"[htr-run] 📏 прогін почато з полем трену {was_w or 'вимкнено'} — "
+                  f"так і дочитую (запитано {PP_TRAIN_WIDTH[0] or 'вимкнено'})", flush=True)
+            PP_TRAIN_WIDTH[0] = was_w
+            meta["pp_train_width"] = was_w or None
         # ⬆ запас — так само; прогін без поля (до 17.12.2026) дочитується з тим, що запитано:
         # тоді запас вмикала лише маска моделі, тобто той самий, з яким його почато
         if "pp_line_lift" in resumed:
@@ -5412,7 +5414,7 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
                  if k in ("version", "case_dir", "case_key", "frames_total",
                           "model", "device", "engine", "script", "enhance",
                           "voice_batch", "merge_split_lines", "pp_fp16", "pp_bucket",
-                          "pp_side_pad", "pp_bidi", "pp_raw_crops", "pp_min_width",
+                          "pp_side_pad", "pp_bidi", "pp_raw_crops", "pp_train_width",
                           "narrow_widen", "pp_line_lift")}
     saves = 0
     # стан гарда переживає рестарт: без цього кожен запуск (×N шардів) починав
@@ -5569,10 +5571,9 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
         args.models, args.beam = "", 1
         rec_model = None
     else:
-        rec_model = _cached(cache, ("rec", args.model, device, half, args.pp_min_width),
+        rec_model = _cached(cache, ("rec", args.model, device, half),
                             lambda: load_recognizer(args.model, engine, device, half,
-                                                    pp_vram_mb=args.pp_vram_mb,
-                                                    pp_min_width=args.pp_min_width))
+                                                    pp_vram_mb=args.pp_vram_mb))
     globals()["VOICE_BATCH"] = max(1, int(args.voice_batch))
     globals()["PP_BATCH"] = max(1, int(args.pp_batch))
     globals()["PP_FUSE"] = bool(args.pp_fuse)
@@ -6347,6 +6348,7 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
             # голос читає ті самі кропи, тож і розширення вузьких — його властивість
             "narrow_widen": NARROW_WIDEN[0] or None,
             "pp_line_lift": PP_LINE_LIFT[0] or None,
+            "pp_train_width": PP_TRAIN_WIDTH[0] or None,
             "updated": datetime.now().isoformat(timespec="seconds"),
             "pages": pages_meta, "done": len(pages_meta), "failed": []},
             ensure_ascii=False, indent=1))
