@@ -1752,6 +1752,7 @@ export default {
     'read.engine.pysar18': 'פיסאר XVIII',
     'read.engine.logofet': 'לוגופט',
     'read.engine.regent': 'רגנט',
+    'read.engine.melamed': 'מלמד',
     'cloud.incident.unknown': 'אירוע ללא תיאור',
     'export.rows': 'שורות: {n}',
     'nav.update': 'עדכונים',

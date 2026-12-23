@@ -493,6 +493,11 @@ def make_set(run: str, name: str, *, pages: list[str] | None = None, pick: int =
             raise CutError("запас угору ріжеться лише кешем сегментації — без --no-engine")
     w = ws if ws is not None else workspace()
     meta = run_meta(run, w)
+    if float(meta.get("pp_side_pad") or 0.0) > 0:
+        # Кроп для мітки мусить бути тим, що бачив рушій, а боковий запас нарізка ще не вміє:
+        # мовчки вирізане без нього дало б мітку з літерами, яких на смужці немає.
+        raise CutError(f"прогін «{run}» читав кропи з боковим запасом {meta['pp_side_pad']:g} — нарізка "
+                       f"його не відтворює; ріжте з прогону без запасу")
     want = run_lift(meta) if lift is None else lift
     reg = S.registry(w)
     if pages is None or not pages:

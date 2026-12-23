@@ -1752,6 +1752,7 @@ export default {
     'read.engine.pysar18': 'Pysar XVIII',
     'read.engine.logofet': 'Logofet',
     'read.engine.regent': 'Regent',
+    'read.engine.melamed': 'Melamed',
     'cloud.incident.unknown': 'evento sin descripción',
     'export.rows': 'filas: {n}',
     'nav.update': 'Novedades',

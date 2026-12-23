@@ -289,7 +289,7 @@ _META_ENGINE = {"ppocr": "kraken"}
 #: «ppocr → латинка»: Логофет (румунська мова кирилицею) записувався `latin`, а з ним
 #: журнал знаменника звітував про латинський голос, якого не було, і пул позначав голос
 #: латинкою.
-_SCRIPT_BY_PREFIX = (("skryba", "latin"), ("pysar", "cyrillic"),
+_SCRIPT_BY_PREFIX = (("melamed", "hebrew"), ("skryba", "latin"), ("pysar", "cyrillic"),
                      ("mccatmus", "latin"), ("cyr", "cyrillic"),
                      ("logofet", "cyrillic"), ("regent", "cyrillic"), ("diak", "cyrillic"))
 
@@ -1252,6 +1252,26 @@ def _pp_half(rec, why: str = "") -> None:  # type: ignore[no-untyped-def]
 
 
 
+#: ⬅ Моделі письма справа наліво, за префіксом імені ваг. Мережа читає смужку зліва направо,
+#: тож текст іде з неї у порядку екрана; kraken перекладає його в порядок читання (BiDi), і
+#: основа рядка мусить бути та сама, що в трені (`base_dir="R"`). Типове вгадування за першою
+#: літерою ставить не на місце число чи крапку на краю рядка.
+PP_RTL_PREFIXES = ("melamed_",)
+
+
+def pp_bidi(model: str) -> str:
+    """Напрямок рядка для BiDi: `R` — модель письма справа наліво, `` — як вирішить kraken."""
+    return "R" if Path(model).name.lower().startswith(PP_RTL_PREFIXES) else ""
+
+
+#: 📏 Поле трену, px у масштабі моделі: читання рахує стільки ж порожнього праворуч від рядка, скільки
+#: бачив трен (kraken доповнює кожен рядок до `max_width` = 2560). Як і чому — `patches/pp_pole.py`.
+#: Діє на всі PP-моделі прогону: основну, голоси, рятунок, клітинки. 0 — читати без поля, як до 23.12.2026.
+PP_TRAIN_WIDTH = [2560]
+#: Порожній хвіст, який поле додає до входу (`pp_pole.TAIL`): за ним рахується пам'ять пачки.
+PP_POLE_TAIL = 128
+
+
 def _pp_budget_px(device: str, total_mb: float, requested_mb: int | None) -> float:
     if requested_mb is None:
         requested_mb = PP_ROCM_VRAM_MB if device_backend(device) == "rocm" else PP_VRAM_MB
@@ -1300,6 +1320,8 @@ def load_pp(model: str, device: str, *, vram_mb: int | None = None) -> tuple:
     else:
         cfg = RecognitionInferenceConfig(accelerator="cpu", batch_size=PP_BATCH,
                                          num_line_workers=0)
+    if pp_bidi(model):
+        cfg.bidi_reordering = pp_bidi(model)
     task.net.prepare_for_inference(cfg)
     if PP_FUSE:
         try:
@@ -1315,6 +1337,12 @@ def load_pp(model: str, device: str, *, vram_mb: int | None = None) -> tuple:
         _pp_half(task.net.nn, why)
         if PP_BUCKET > 0:
             _pp_bucket(task.net.nn, PP_BUCKET)
+    # не прискорювач, а умова якості: збій тут мусить зупинити прогін, а не промовчати
+    if str(_PATCHES_DIR) not in sys.path:
+        sys.path.insert(0, str(_PATCHES_DIR))
+    import pp_pole
+
+    pp_pole.enable_train_width(task.net.nn, PP_BUCKET if half and PP_BUCKET > 0 else 32)
     return task.net, cfg, budget_px
 
 
@@ -1348,13 +1376,14 @@ def _pp_scaled_width(crop, height: int) -> float:
 
 
 def _pp_groups(crops: list, order: list[int], height: int,
-               budget_px: float) -> list[list[int]]:
+               budget_px: float, train_width: int = 0) -> list[list[int]]:
     """Кропи (у порядку `order`, за зростанням ширини) → пачки, по прогону мережі.
 
     Пачка закривається, коли б наступний рядок перевищив стелю рядків
     (`PP_BATCH`), бюджет пам'яті (рядків × найширший у масштабі моделі —
     доповнення йде до найширшого) або стелю полотна (найширший × сума висот).
     Рядок, що сам по собі за бюджетом, іде окремою пачкою, а не губиться.
+    `train_width` — поле трену (`PP_TRAIN_WIDTH`): пам'ять рахується разом із хвостом.
     """
     cap_px = PP_CANVAS_MPX * 1e6
     groups: list[list[int]] = []
@@ -1365,6 +1394,8 @@ def _pp_groups(crops: list, order: list[int], height: int,
     for i in order:
         w, h = crops[i].size
         sw = _pp_scaled_width(crops[i], height)
+        if train_width and sw < train_width:
+            sw = min(float(train_width), sw + PP_POLE_TAIL)
         nw, nraw = max(wmax, sw), max(wraw, w)
         if cur and (len(cur) >= PP_BATCH or nw * (len(cur) + 1) > budget_px
                     or nraw * (sum_h + h) > cap_px):
@@ -1432,7 +1463,11 @@ def pp_read_crops(pp: tuple, crops: list) -> list[tuple[str, float]]:
         return res
 
     cuda = torch.cuda.is_available()
-    for grp in _pp_groups(crops, order, height, budget_px):
+    pole = getattr(getattr(net, "nn", None), "_nysh_pole", None)
+    width = int(PP_TRAIN_WIDTH[0] or 0) if pole is not None else 0
+    if pole is not None:
+        pole["width"] = width                 # одна модель у черзі читає справи з полем і без нього
+    for grp in _pp_groups(crops, order, height, budget_px, width):
         try:
             got = read(grp)
         except Exception as exc:
@@ -1578,6 +1613,56 @@ def kraken_decode_crops(voice: tuple, crops: list, batch: int = 1) -> list[str]:
 #: 0 — вимкнено, кроп тотожний попередньому.
 PP_LINE_LIFT = [0.0]
 
+#: ↔ Боковий запас кропів PP-моделі, частка медіанної висоти рядка (`--pp-side-pad`).
+#: 0 — вимкнено, кроп тотожний попередньому.
+#:
+#: Навіщо. Базова лінія `blla` на бланках рабинатських книг закінчується на 10–40 px раніше за
+#: край слова. В івриті рядок починається справа, тож у кропі бракує першої літери імені.
+PP_SIDE_PAD = [0.0]
+#: Запас, з яким модель училась, — за префіксом імені ваг. Вмикає модель, а не людина: на інших
+#: кропах вона читає не те, на чому натренована, і помітити це можна лише оком.
+PP_SIDE_PAD_BY_PREFIX = (("melamed_", 0.5),)
+
+
+def pp_side_pad(model: str, asked: float | None = None) -> float:
+    """Боковий запас для основної моделі: сказане явно (`--pp-side-pad`), інакше — за моделлю."""
+    if asked is not None:
+        return max(0.0, float(asked))
+    name = Path(model).name.lower()
+    return next((v for k, v in PP_SIDE_PAD_BY_PREFIX if name.startswith(k)), 0.0)
+
+
+#: 🔆 Кропи — із сирого кадру, навіть коли сторінку сегментовано на посиленому (`--enhance`).
+#: Меламед учився на сирих кропах, і контраст йому шкодить: дві бліді контрольні сторінки
+#: (44 рядки) — 33 % похибки літер на сирих проти 60 % на `clahesmooth` (23.12.2026). Рядки
+#: шукаються на посиленому, як і для трену: там їх знаходиться більше.
+PP_RAW_CROPS_PREFIXES = ("melamed_",)
+PP_RAW_CROPS = [False]
+
+
+def pp_raw_crops(model: str) -> bool:
+    """Чи модель читає сирі кропи незалежно від посилення сторінки."""
+    return Path(model).name.lower().startswith(PP_RAW_CROPS_PREFIXES)
+
+
+def side_pad_voices_refusal(model: str, voices: list[str], pad: float) -> str:
+    """Чому прогін із такими голосами не можна починати; "" — можна.
+
+    Голоси читають кропи основної моделі. Модель із боковим запасом поруч з іншою означає, що
+    одна з двох читає чужі кропи, а текст при цьому виглядає звичайно.
+    """
+    if not voices:
+        return ""
+    if pad > 0:
+        return (f"{Path(model).name} читає кропи з боковим запасом {pad:g}, голоси поруч читали б їх "
+                f"теж: окремий прогін без --models")
+    own = [Path(v).name for v in voices if pp_side_pad(v) > 0]
+    if own:
+        return (f"{', '.join(own)} читає лише кропи з боковим запасом, а тут їх ріже "
+                f"{Path(model).name}: окремий прогін `--model {own[0]}`")
+    return ""
+
+
 #: 🔢 Вузький рядок (рамка вища за ширину): ширина кропа, у висотах рамки (`--narrow-widen`).
 #: 0 — вимкнено. Рамка «вузька», коли ширина / висота < `NARROW_RATIO`.
 #:
@@ -1669,6 +1754,83 @@ def _lift_lines(seg, lift: float):
     return dataclasses.replace(seg, lines=out)
 
 
+def _pad_lines(seg, pad: float, size: tuple[int, int]):
+    """Сегментація, у якій обидва кінці кожного рядка продовжено вбік на `pad` медіанної висоти.
+
+    Продовжуються і базова лінія (за її ж нахилом), і межа (прямокутником заввишки з край
+    полігона), тож випрямлення рядка лишається тим самим. Продовження зупиняється біля
+    сусіднього рядка тієї самої висоти: у таблиці сусідня графа не заходить у кроп.
+    Вертикальні рядки (примітка на полі) лишаються як були.
+    🔴 Той самий алгоритм нарізав трен моделі: будь-яка зміна тут — це інші кропи, ніж ті, на
+    яких вона вчилась.
+    """
+    import dataclasses
+
+    from shapely.geometry import MultiPolygon, Polygon
+    from shapely.geometry import box as rect
+    from shapely.ops import unary_union
+
+    def bbox(pts):
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        return min(xs), min(ys), max(xs), max(ys)
+
+    W, H = size
+    bx = [bbox(ln.boundary) if getattr(ln, "boundary", None) else None for ln in seg.lines]
+    hs = [b[3] - b[1] for b in bx if b]
+    d = round(pad * float(np.median(hs))) if hs else 0
+    if d <= 0:
+        return seg
+
+    def clip(p):
+        return (int(min(max(round(p[0]), 0), W - 1)), int(min(max(round(p[1]), 0), H - 1)))
+
+    out = []
+    for i, ln in enumerate(seg.lines):
+        b = bx[i]
+        base = [(float(x), float(y)) for x, y in (getattr(ln, "baseline", None) or [])]
+        if not b or len(base) < 2 or abs(base[-1][0] - base[0][0]) < abs(base[-1][1] - base[0][1]):
+            out.append(ln)
+            continue
+        x0, y0, x1, y1 = b
+        left, right = max(0, x0 - d), min(W - 1, x1 + d)
+        for j, o in enumerate(bx):
+            if j == i or not o:
+                continue
+            ov = min(y1, o[3]) - max(y0, o[1])
+            if ov < 0.5 * min(y1 - y0, o[3] - o[1]):
+                continue
+            if o[0] >= x1 - 0.3 * (x1 - x0) and o[0] > x0:
+                right = min(right, max(x1, o[0]))
+            if o[2] <= x0 + 0.3 * (x1 - x0) and o[2] < x1:
+                left = max(left, min(x0, o[2]))
+        poly = Polygon(ln.boundary)
+        if not poly.is_valid:
+            poly = poly.buffer(0)
+        parts = [poly]
+        for a, c, near in ((left, x0, (x0, x0 + 12)), (x1, right, (x1 - 12, x1))):
+            if c - a < 1:
+                continue
+            cut = poly.intersection(rect(near[0], y0 - 1, near[1], y1 + 1))
+            if cut.is_empty:
+                continue
+            _, ya, _, yb = cut.bounds
+            parts.append(rect(a - 0.5, ya, c + 0.5, yb))
+        u = unary_union(parts)
+        if isinstance(u, MultiPolygon):
+            u = max(u.geoms, key=lambda g: g.area)
+        if base[0][0] > base[-1][0]:
+            base = base[::-1]
+        (ax, ay), (cx, cy) = base[0], base[-1]
+        k = (cy - ay) / (cx - ax) if cx != ax else 0.0
+        if left < ax:
+            base.insert(0, (left, ay - k * (ax - left)))
+        if right > cx:
+            base.append((right, cy + k * (right - cx)))
+        out.append(dataclasses.replace(ln, boundary=[clip(p) for p in u.exterior.coords[:-1]],
+                                       baseline=[clip(p) for p in base]))
+    return dataclasses.replace(seg, lines=out)
+
+
 #: Мітка сегментації «кадр — це рядок» (`WholeLineSegmenter`), за нею `_line_crops`
 #: віддає кадр як є.
 WHOLE_LINE_TAG = "nysh-whole-line"
@@ -1706,11 +1868,12 @@ class WholeLineSegmenter:
                             script_detection=False, lines=[BBoxLine(id="l0", bbox=(0, 0, w, h))])
 
 
-def _line_crops(im: Image.Image, seg, lift: float = 0.0) -> list:
+def _line_crops(im: Image.Image, seg, lift: float = 0.0, pad: float = 0.0) -> list:
     """Кропи рядків із сегментації.
 
-    `lift` > 0 — кропи вирізаються з межею, піднятою вгору (`_lift_lines`); рамки й полігони,
-    що лягають поруч із кропом, лишаються вихідними.
+    `lift` > 0 — кропи вирізаються з межею, піднятою вгору (`_lift_lines`), `pad` > 0 — з
+    кінцями рядка, продовженими вбік (`_pad_lines`); рамки й полігони, що лягають поруч із
+    кропом, лишаються вихідними.
 
     Спершу одним проходом по всій сегментації, і лише при збої — порядково.
     Чому саме так (заміряно на ф.196 спр.14536 кадр 0002, 72-74 рядки, кадр
@@ -1764,6 +1927,12 @@ def _line_crops(im: Image.Image, seg, lift: float = 0.0) -> list:
         b = _geom(cln)[0] if lift > 0 else None
         return b[1] if b else None
 
+    def _side(w, cln):
+        # вузька рамка — це й цифра, і коротке ім'я: запас додається до розширеного прямокутника
+        b = _geom(cln)[0]
+        x0, y0, x1, y1 = w[1]
+        return im.crop((min(x0, b[0]), y0, max(x1, b[2] + 1), y1)) if b else w[0]
+
     def _reset():
         _line_crops.boxes = []
         _line_crops.polys = []
@@ -1781,6 +1950,8 @@ def _line_crops(im: Image.Image, seg, lift: float = 0.0) -> list:
 
     _reset()
     cut = _lift_lines(seg, lift) if lift > 0 else seg     # ріжемо з `cut`, геометрію беремо з `seg`
+    if pad > 0:
+        cut = _pad_lines(cut, pad, im.size)
     # лічильник розширених — на цю нарізку (пробні повороти сторінки не накопичуються)
     PAGE_LINES["widened"] = 0
     try:
@@ -1800,7 +1971,7 @@ def _line_crops(im: Image.Image, seg, lift: float = 0.0) -> list:
             w = _widen_narrow(im, _geom(ln)[0], _top(cln), getattr(ln, "baseline", None))
             c = w[0] if w else c
             if c.width >= PARSEQ_MIN_CROP_W:
-                crops.append(c)
+                crops.append(_side(w, cln) if w and pad > 0 else c)
                 _add(ln, w[1] if w else None)
         return crops
     except Exception:
@@ -1817,7 +1988,7 @@ def _line_crops(im: Image.Image, seg, lift: float = 0.0) -> list:
         w = _widen_narrow(im, _geom(ln)[0], _top(cln), getattr(ln, "baseline", None))
         crop = w[0] if w else crop
         if crop.width >= PARSEQ_MIN_CROP_W:
-            crops.append(crop)
+            crops.append(_side(w, cln) if w and pad > 0 else crop)
             _add(ln, w[1] if w else None)
     return crops
 
@@ -3055,7 +3226,10 @@ def ocr_page_pp(im: Image.Image, segmenter, rec, seg_ctx: dict | None = None
     ctx = seg_ctx or {}
     seg = segmenter.segment(im, ctx.get("stem", ""), ctx.get("orient", 0),
                             ctx.get("enhanced", ""))
-    crops = _line_crops(im, seg, PP_LINE_LIFT[0])
+    # посилення міняє пікселі, а не геометрію, тож та сама сегментація лягає на сирий кадр
+    raw = ctx.get("raw")
+    src = rotated(raw, ctx.get("orient", 0)) if raw is not None else im
+    crops = _line_crops(src, seg, PP_LINE_LIFT[0], PP_SIDE_PAD[0])
     _note_line_extent(crops)
     boxes = list(getattr(_line_crops, "boxes", []) or [])
     polys = list(getattr(_line_crops, "polys", []) or [])
@@ -3187,6 +3361,7 @@ def process_page(src: Path, segmenter, rec_model, device: str,
         # означало б зіпсувати 5/6 її обсягу
         contrast = page_contrast(im0)
         applied = AUTO_ENHANCE_MODE if contrast < AUTO_CONTRAST_THRESHOLD else "none"
+    raw0 = im0
     im0 = enhance_image(im0, applied)
     # що саме застосовано до цієї сторінки — у кожен вихід: інакше в справі з
     # `auto` неможливо сказати, чи бліду сторінку підняли, чи вона просто така
@@ -3194,6 +3369,8 @@ def process_page(src: Path, segmenter, rec_model, device: str,
            "contrast": round(contrast, 1) if contrast is not None else None}
     # контекст кешу сегментації: кадр + що з ним зробили до нарізки
     sctx = {"stem": src.stem, "enhanced": enh["enhanced"]}
+    if PP_RAW_CROPS[0] and enh["enhanced"]:
+        sctx["raw"] = raw0
     if force_orient >= 0:
         # Око дослідника > будь-який детектор. Ні профіль, ні CNN, ні 180°-гард не
         # запускаються: одна дорога сегментація на сторінку, нуль шансів на фліп.
@@ -4492,7 +4669,7 @@ def main() -> int:
     ap.add_argument("--batch", type=int, default=32,
                     help="розмір батча рядків (лише parseq)")
     ap.add_argument("--script", default="auto",
-                    choices=("auto", "latin", "cyrillic", "mixed"),
+                    choices=("auto", "latin", "cyrillic", "mixed", "hebrew"),
                     help="письмо справи — лягає в мету прогону; auto = з імені моделі")
     ap.add_argument("--force", action="store_true",
                     help="дозволити прогін у теку, де вже є прогін іншим рушієм "
@@ -4673,6 +4850,12 @@ def main() -> int:
     ap.add_argument("--pp-line-lift", type=float, default=0.0,
                     help="запас угору для кропів PP-моделей, частка висоти рядка "
                          "(0.1 для Регента: виносні літери; 0 = вимкнено)")
+    ap.add_argument("--pp-side-pad", type=float, default=None,
+                    help="боковий запас кропів PP-моделі, частка висоти рядка (0 = вимкнено; "
+                         "типово — той, з яким модель училась, див. PP_SIDE_PAD_BY_PREFIX)")
+    ap.add_argument("--pp-train-width", type=int, default=PP_TRAIN_WIDTH[0],
+                    help="поле трену PP-моделей, px у масштабі моделі (0 = читати без нього; див. "
+                         "PP_TRAIN_WIDTH). Дочитування тримає те, з яким справу почато")
     ap.add_argument("--width-sort", action=argparse.BooleanOptionalAction,
                     default=WIDTH_SORT[0],
                     help="пачки PARSeq з рядків близької ширини (див. WIDTH_SORT); "
@@ -4779,8 +4962,13 @@ def main() -> int:
     PP_LINE_LIFT[0] = max(0.0, float(args.pp_line_lift))
     NARROW_WIDEN[0] = max(0.0, float(args.narrow_widen))
     WIDTH_SORT[0] = bool(args.width_sort)
+    PP_TRAIN_WIDTH[0] = max(0, int(args.pp_train_width))
     if PP_LINE_LIFT[0]:
         print(f"[htr-run] кропи PP-моделей із запасом угору {PP_LINE_LIFT[0]:.0%} висоти рядка", flush=True)
+    why = side_pad_voices_refusal(args.model, [v.strip() for v in args.models.split(",") if v.strip()],
+                                  pp_side_pad(args.model, args.pp_side_pad))
+    if why:
+        ap.error(why)
 
     # Дані, яких раннер не має знати сам: чиє прізвище рятуємо, яка шифра справи,
     # що робити після прогону. Усе приходить ззовні, тож модуль лишається
@@ -5025,12 +5213,23 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
     # не має казати, що діяло.
     if engine not in ("parseq", "ppocr") or getattr(args, "whole_line", False):
         NARROW_WIDEN[0] = 0.0
+    # 📏 Поле трену — так само на кожну справу. Діє на PP-основу й на PP-голоси Писаря.
+    PP_TRAIN_WIDTH[0] = max(0, int(getattr(args, "pp_train_width", PP_TRAIN_WIDTH[0]) or 0))
+    if engine not in ("parseq", "ppocr"):
+        PP_TRAIN_WIDTH[0] = 0
     # ⬆ Запас угору — так само на кожну справу: дочитування бере його зі своєї мети. Діє лише
     # в `ocr_page_pp` (PP-основа); з іншою основою мета не має казати, що діяв: за нею ріже
     # нарізка трену.
     PP_LINE_LIFT[0] = max(0.0, float(getattr(args, "pp_line_lift", PP_LINE_LIFT[0]) or 0.0))
     if engine != "ppocr":
         PP_LINE_LIFT[0] = 0.0
+    # ↔ Боковий запас — так само на кожну справу; за моделлю, якщо не сказано явно.
+    PP_SIDE_PAD[0] = pp_side_pad(args.model, getattr(args, "pp_side_pad", None))
+    if engine != "ppocr" or getattr(args, "whole_line", False):
+        PP_SIDE_PAD[0] = 0.0
+    PP_RAW_CROPS[0] = engine == "ppocr" and pp_raw_crops(args.model)
+    if PP_SIDE_PAD[0]:
+        print(f"[htr-run] ↔ кропи з боковим запасом {PP_SIDE_PAD[0]:g} висоти рядка", flush=True)
     script = args.script if args.script != "auto" else model_script(args.model, engine)
     if args.min_conf is None:
         args.min_conf = DEF_MIN_CONF_PARSEQ if engine == "parseq" else DEF_MIN_CONF
@@ -5139,6 +5338,12 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
                   # ⬆ запас угору — геометрія кропа; ключ є завжди (None — без запасу), бо
                   # нарізка трену (`train.cut.run_lift`) без нього бере 0 і попереджає про Регента
                   "pp_line_lift": PP_LINE_LIFT[0] or None,
+                  # ↔ боковий запас і напрямок — теж геометрія кропа й порядок літер тексту
+                  "pp_side_pad": PP_SIDE_PAD[0] or None,
+                  "pp_bidi": (pp_bidi(args.model) if engine == "ppocr" else "") or None,
+                  "pp_raw_crops": PP_RAW_CROPS[0] or None,
+                  # 📏 поле трену міняє текст PP-моделей прогону, основної й голосів
+                  "pp_train_width": PP_TRAIN_WIDTH[0] or None,
                   "started": datetime.now().isoformat(timespec="seconds"),
                   "done": False, "failed": [], "pages": {}}
     old_meta: dict = {}
@@ -5173,6 +5378,14 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
                   f"так і дочитую (запитано {NARROW_WIDEN[0] or 'вимкнено'})", flush=True)
             NARROW_WIDEN[0] = was
             meta["narrow_widen"] = was or None
+        # 📏 поле трену — так само; прогін до правила дочитується без поля, а початий зі справжнім
+        # полем (`pp_min_width`, Меламед до цього правила) — з полем тієї самої ширини: текст той самий
+        was_w = int(resumed.get("pp_train_width") or resumed.get("pp_min_width") or 0)
+        if was_w != PP_TRAIN_WIDTH[0]:
+            print(f"[htr-run] 📏 прогін почато з полем трену {was_w or 'вимкнено'} — "
+                  f"так і дочитую (запитано {PP_TRAIN_WIDTH[0] or 'вимкнено'})", flush=True)
+            PP_TRAIN_WIDTH[0] = was_w
+            meta["pp_train_width"] = was_w or None
         # ⬆ запас — так само; прогін без поля (до 17.12.2026) дочитується з тим, що запитано:
         # тоді запас вмикала лише маска моделі, тобто той самий, з яким його почато
         if "pp_line_lift" in resumed:
@@ -5182,6 +5395,13 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
                       f"так і дочитую (запитано {PP_LINE_LIFT[0] or 'без запасу'})", flush=True)
                 PP_LINE_LIFT[0] = was_lift
                 meta["pp_line_lift"] = was_lift or None
+        # ↔ боковий запас — так само; прогін без поля почато до правила, без запасу
+        was_pad = float(resumed.get("pp_side_pad") or 0.0)
+        if was_pad != float(PP_SIDE_PAD[0] or 0.0):
+            print(f"[htr-run] ↔ прогін почато з боковим запасом {was_pad or 'вимкнено'} — "
+                  f"так і дочитую (запитано {PP_SIDE_PAD[0] or 'вимкнено'})", flush=True)
+            PP_SIDE_PAD[0] = was_pad
+            meta["pp_side_pad"] = was_pad or None
     # resume дивиться ширше за власний парт: сторінку міг зробити прогін до
     # шардингу або воркер з іншою розкладкою k/n
     already = known_pages(out_dir) if shard_n > 1 else set(meta["pages"])
@@ -5194,6 +5414,7 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
                  if k in ("version", "case_dir", "case_key", "frames_total",
                           "model", "device", "engine", "script", "enhance",
                           "voice_batch", "merge_split_lines", "pp_fp16", "pp_bucket",
+                          "pp_side_pad", "pp_bidi", "pp_raw_crops", "pp_train_width",
                           "narrow_widen", "pp_line_lift")}
     saves = 0
     # стан гарда переживає рестарт: без цього кожен запуск (×N шардів) починав
@@ -5231,7 +5452,7 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
     meta["run_config"] = run_config(args, device, shard_n)
     n = len(pages_all)
     shard_note = f" · шард {shard_k + 1}/{shard_n}" if shard_n > 1 else ""
-    script_note = {"latin": "латинка", "cyrillic": "кирилиця",
+    script_note = {"latin": "латинка", "cyrillic": "кирилиця", "hebrew": "іврит",
                    "mixed": "мішане", "unknown": "письмо ?"}.get(script, script)
     print(f"[htr-run] {n} стор. · device={device} · рушій={engine} "
           f"({script_note}) · модель={Path(args.model).name}{shard_note}", flush=True)
@@ -6127,6 +6348,7 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
             # голос читає ті самі кропи, тож і розширення вузьких — його властивість
             "narrow_widen": NARROW_WIDEN[0] or None,
             "pp_line_lift": PP_LINE_LIFT[0] or None,
+            "pp_train_width": PP_TRAIN_WIDTH[0] or None,
             "updated": datetime.now().isoformat(timespec="seconds"),
             "pages": pages_meta, "done": len(pages_meta), "failed": []},
             ensure_ascii=False, indent=1))

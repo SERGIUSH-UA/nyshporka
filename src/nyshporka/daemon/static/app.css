@@ -328,7 +328,7 @@ a.btn { display: inline-block; }
 
 /* Рядок — цілий блок, а не самий текст: наводити треба на всю смугу, інакше
    потрапляти доводиться в літери. */
-.vln { display: block; padding: 1px .3rem; border-radius: 4px; }
+.vln { display: block; padding: 1px .3rem; border-radius: 4px; unicode-bidi: plaintext; }
 
 /* 🔴 Номер ДЛЯ ЛЮДИНИ (з одиниці) стоїть у полі; індекс рамки (з нуля) живе
    в `data-i` і на екран не потрапляє. Показати індекс означало б дати два

@@ -170,12 +170,13 @@ export function decRow(x, refs = {}) {
  * невідомого рушія лишається іменем без розширення.
  *
  * Спеціалісти — теж іменами: Логофет (румунська кирилиця), Регент (XVI–XVII
- * ст.), Писар XVIII (`pysar_x18_*`, тому перевіряється раніше за Писаря).
+ * ст.), Меламед (івритське письмо), Писар XVIII (`pysar_x18_*`, тому перевіряється раніше за Писаря).
  * Рішення дослідника 23.10.2026: імена спеціалістів показувати в консолі.
  */
 export function modelName(file) {
   const names = { pysar: 'read.engine.pysar', diak: 'read.engine.diak', skryba: 'read.engine.skryba',
-    pysar_x18: 'read.engine.pysar18', logofet: 'read.engine.logofet', regent: 'read.engine.regent' };
+    pysar_x18: 'read.engine.pysar18', logofet: 'read.engine.logofet', regent: 'read.engine.regent',
+    melamed: 'read.engine.melamed' };
   return String(file || '').split('+').map((part) => {
     const base = part.trim().split(/[\\/]/).pop().replace(/\.(pt|mlmodel|safetensors|ckpt)$/i, '');
     const low = base.toLowerCase();

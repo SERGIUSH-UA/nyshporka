@@ -42,6 +42,16 @@ def pp_line_lift(model: str | Path) -> float:
     return next((v for k, v in PP_LINE_LIFT.items() if name.startswith(k)), 0.0)
 
 
+#: Моделі, що читають лише власні кропи (раннер: `PP_SIDE_PAD_BY_PREFIX`): ні голосом поруч з
+#: іншою моделлю, ні основою для голосів. Відмова тут — до оренди машини, у раннері — друга.
+OWN_CROPS_PREFIXES = ("melamed_",)
+
+
+def own_crops(model: str | Path) -> bool:
+    """Чи модель ріже рядки інакше за решту, тож читає лише окремим прогоном."""
+    return Path(str(model)).name.lower().startswith(OWN_CROPS_PREFIXES)
+
+
 class ReadError(RuntimeError):
     """Прогін не можна почати — з поясненням, що саме заважає."""
 
@@ -565,6 +575,9 @@ def resolve_voices(specs: Sequence[str], *, main: Path,
         return "ppocr" if p.suffix.lower() == ".safetensors" else \
             man.kind_for_suffix(p.suffix)
 
+    if own_crops(main):
+        raise ReadError(f"{main.name} ріже рядки інакше за інші моделі, тож голосів поруч не тримає: "
+                        f"решту моделей — окремим прогоном")
     base = _kind(main)
     if base not in ("parseq", "ppocr"):
         raise ReadError(
@@ -580,6 +593,9 @@ def resolve_voices(specs: Sequence[str], *, main: Path,
             path, _ = resolve_model(spec)
         if path.resolve() in taken:
             continue
+        if own_crops(path):
+            raise ReadError(f"{path.name} ріже рядки інакше за {main.name}, тож голосом поруч не "
+                            f"читає: окремий прогін `--model {path.name}`")
         if base == "ppocr" and _kind(path) == "parseq":
             # PP-гілка раннера читає голоси PP-OCRv6 і kraken; PARSeq-голосу за
             # нею немає — раннер відмовив би вже на машині, після оренди
@@ -705,6 +721,11 @@ def plan(case_dir: str | Path, *, out_dir: str | Path = "", script: str = "",
         trust, why = "fixed", f"письмо моделі {weights.name}"
         default_out = ws.htr_reports / f"{stem}-{model_tag(weights)}"
     else:
+        if script.strip().lower() == "hebrew":
+            # 🔴 Без цього підказка, якої `pick` не знає, мовчки ставала здогадом, і книгу
+            # читала кирилична пара: правдоподібне сміття замість відмови.
+            raise ReadError("івритське письмо читає лише явно названа модель: `--model <ваги Меламеда>`; "
+                            "без неї сюди пішла б кирилична пара")
         guess = guess_script_full(case, script)
         scr = guess.script if guess.script in ("latin", "cyrillic") else "cyrillic"
         weights, voice = pick_model(scr, second_voice=second_voice)

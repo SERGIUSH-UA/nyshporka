@@ -1752,6 +1752,7 @@ export default {
     'read.engine.pysar18': 'Писар XVIII',
     'read.engine.logofet': 'Логофет',
     'read.engine.regent': 'Регент',
+    'read.engine.melamed': 'Меламед',
     'cloud.incident.unknown': 'событие без описания',
     'export.rows': 'строк: {n}',
     'nav.update': 'Обновления',
