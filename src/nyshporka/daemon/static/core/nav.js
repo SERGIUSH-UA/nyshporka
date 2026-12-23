@@ -1,5 +1,5 @@
 /** Секції, шапка, перехід між екранами й черга робіт. */
-import { t, tOr } from './strings.js';
+import { t, tOr, DALI } from './strings.js';
 import { callOp, FINAL_STATES, apiFetch } from './net.js';
 import { esc, el, setView, setViewTarget, curGen, bumpGen, alive, maskot, busy, paints,
   splitWarnings, notesBlock, seedAttr, emptyMini } from './view.js';
@@ -585,7 +585,7 @@ function jobNotes(j) {
     // Та сама дія, що в поради конверта (`next`), — щоб і тут кнопка несла
     // запит на екран, а не відкривала його порожнім.
     notes.push(`<div class="warn next"><button data-act="next" data-arg="${esc(n.op)}"${seedAttr(n)}>`
-      + `${esc(label)} →</button> <span>${esc(n.why || '')}</span></div>`);
+      + `${esc(label)} ${DALI}</button> <span>${esc(n.why || '')}</span></div>`);
   }
   return notes.join('') + notesBlock(extra);
 }

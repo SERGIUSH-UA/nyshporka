@@ -1,6 +1,6 @@
 /** 🔎 Пошук у прочитаному. */
 
-import { t, LANG } from '../core/strings.js';
+import { t, LANG, DALI } from '../core/strings.js';
 import { callOp, SEQ, FINAL_STATES, apiFetch, staleThenFresh } from '../core/net.js';
 import { esc, el, setView, boxError, busyForm, fld,
   renderWarnings, maskot } from '../core/view.js';
@@ -504,7 +504,7 @@ export function inCanon(h) {
     const btn = own
       ? `<button class="ctl-sm" data-act="canon.card" data-arg="${esc(c.card)}">${esc(c.card)}</button>`
       : `<button class="ctl-sm" data-act="project.card" data-arg="${esc(c.project)}"
-          data-card="${esc(c.card)}">${esc(c.card)} →</button>`;
+          data-card="${esc(c.card)}">${esc(c.card)} ${DALI}</button>`;
     return `<div class="in-canon">${projectChip(c.project)}<span>${esc(label)}</span>${btn}</div>`;
   }).join('');
 }

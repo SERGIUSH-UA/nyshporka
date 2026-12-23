@@ -5,7 +5,7 @@
  * дослідника 21.10.2026). Дія конкретного етапу — у рядку його екранів
  * (`nav.stageAction`), а не тут: «Завести справу» в шапці виявилась зайвою.
  */
-import { t } from './strings.js';
+import { t, DALI } from './strings.js';
 import { callOp, apiFetch } from './net.js';
 import { esc, el } from './view.js';
 import { ACTIONS, OP_SCREEN } from './registry.js';
@@ -216,7 +216,7 @@ async function askFind() {
     const scr = h.screen || OP_SCREEN[h.name] || '';
     // Дія з екраном — куди поведе кнопка; команда терміналу — лише для дії, яку
     // інакше як командою чи формою не зробити (людина не читає `nysh op …`).
-    const sub = scr ? `<small class="muted">→ ${esc(screenLabel(scr))}</small>`
+    const sub = scr ? `<small class="muted">${DALI} ${esc(screenLabel(scr))}</small>`
       : `<small class="mono">nysh ${esc(String(h.cli || '').replace(/^nysh\s+/, ''))}</small>`;
     return `<div class="ask-hit"><div><b>${esc(h.when || h.summary)}</b>
         ${sub}</div>

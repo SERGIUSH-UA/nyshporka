@@ -47,9 +47,9 @@ html, body { margin: 0; height: 100%; font: var(--font-size)/var(--line-height) 
    14-20px, і фіксована в SVG товщина візуально «худла» на дрібних розмірах.
    ─────────────────────────────────────────────────────────────────────── */
 .ic { width: 16px; height: 16px; flex: 0 0 auto; display: inline-block;
-  vertical-align: -.185em; margin-right: .4em;
+  vertical-align: -.185em; margin-inline-end: .4em;
   fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.ic-o { margin-right: 0; }             /* кнопка БЕЗ підпису — відступ зайвий */
+.ic-o { margin-inline-end: 0; }             /* кнопка БЕЗ підпису — відступ зайвий */
 /* Тон значка (мапа значок→тон — у `core/icons.js`, там же й пояснення).
    Задається `color`, а не `stroke`: так тон лишається ЗВИЧАЙНИМ успадкуванням
    і будь-яке правило нижче може його перебити одним рядком. */
@@ -87,7 +87,7 @@ html, body { margin: 0; height: 100%; font: var(--font-size)/var(--line-height) 
    впритул — «ПД» читається як одна склеєна пляма, а не як «прочитано двома».
    Сусідський селектор лікує саме цей випадок і не чіпає ряд, у якого проміжок
    уже є. */
-:not(.engine-row) > .engine + .engine { margin-left: 6px; }
+:not(.engine-row) > .engine + .engine { margin-inline-start: 6px; }
 /* 🔴 Два місця, де тон мусить відступити, інакше значок зникає у фоні:
    активний розділ (значок стоїть НА суцільному акценті) і будь-яка кнопка,
    що сама пофарбована в семантичний колір (зелене «зберегти», червоне
@@ -126,14 +126,14 @@ header { background: color-mix(in srgb, var(--s-0) 94%, transparent);
 /* Логотип порталу (маскот + назва, `/ui/img/logo.webp`): висота тримає шапку
    в один рядок із вкладками. */
 .logo-img { display: block; height: 38px; width: auto; }
-.tabs { margin-left: auto; display: flex; gap: 2px; }
+.tabs { margin-inline-start: auto; display: flex; gap: 2px; }
 .tabs button { position: relative; background: transparent; color: var(--fg-2); border: 0;
   border-radius: var(--r-s); padding: 6px 11px; font-size: 14px; font-weight: 500; cursor: pointer; }
 .tabs button:hover { color: var(--fg); background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .tabs button.on { color: var(--accent); font-weight: 600; }
 /* Підкреслення стоїть на нижній лінії шапки: `bottom` = внутрішній відступ
    шапки + її рамка. */
-.tabs button.on::after { content: ""; position: absolute; left: 11px; right: 11px;
+.tabs button.on::after { content: ""; position: absolute; inset-inline-start: 11px; inset-inline-end: 11px;
   bottom: -9px; height: 2px; border-radius: 2px; background: var(--honey); }
 .tabs button:disabled { opacity: .4; cursor: not-allowed; }
 /* Три стани завантаження картки — класами, а не присвоєнням кольору з JS:
@@ -142,7 +142,7 @@ header { background: color-mix(in srgb, var(--s-0) 94%, transparent);
    Значок показує ПОТОЧНИЙ режим, а не той, у який перемкне: інакше стан
    «за системою» нічим показати, і кнопка перестає бути індикатором. */
 .thm { flex: 0 0 auto; display: flex; align-items: center; justify-content: center;
-  width: 30px; height: 30px; margin-left: 10px; background: transparent;
+  width: 30px; height: 30px; margin-inline-start: 10px; background: transparent;
   color: var(--fg-3); border: 1px solid var(--line-2);
   border-radius: var(--r-pill); cursor: pointer; }
 .thm:hover { color: var(--accent); border-color: var(--line-4); }
@@ -222,20 +222,20 @@ main { flex: 1 1 auto; overflow: auto; }
   background-repeat: no-repeat;
   background-position: right 9px center;
   background-size: 12px 12px;
-  padding-right: 26px;
+  padding-inline-end: 26px;
   cursor: pointer;
 }
 /* 🔴 Селекти, чиї класи задають `padding` ШОРТКАТОМ, затирали б місце під
    стрілку — і шеврон ліг би на текст останньої опції. Повертаємо точково;
    правило мусить стояти НИЖЧЕ за всі шість оголошень у файлі. */
-select.inp-mini, select.ctl-sm { padding-right: 22px; }
+select.inp-mini, select.ctl-sm { padding-inline-end: 22px; }
 
 /* ── type=search: нативний хрестик малювався палітрою ОС ──
    Маска, а не background-image: маска бере лише АЛЬФУ фігури, а колір дає
    `currentColor` — тож хрестик іде за темою сам, без другого токена. */
 :where(input[type=search])::-webkit-search-cancel-button {
   -webkit-appearance: none; appearance: none;
-  width: 13px; height: 13px; margin-left: 4px; cursor: pointer;
+  width: 13px; height: 13px; margin-inline-start: 4px; cursor: pointer;
   background-color: currentColor; opacity: .45;
   -webkit-mask: var(--ctl-x) center / 13px no-repeat;
           mask: var(--ctl-x) center / 13px no-repeat; }
@@ -304,7 +304,7 @@ button.on-solid { color: var(--white); }
    абзац у рамці: око не бачить, де скінчилось одне твердження й почалось інше,
    а кожне з них — окреме рішення для того, хто вирішує, чи вірити числу. */
 .warn { background: var(--warn-bg); border: 1px solid var(--accent-2);
-  border-left-width: 3px; color: var(--warn-fg); border-radius: var(--r-m);
+  border-inline-start-width: 3px; color: var(--warn-fg); border-radius: var(--r-m);
   padding: 8px 11px; font-size: 12px; margin: 8px 0; }
 .warn.err { background: var(--err-bg); border-color: var(--err-line);
   color: var(--err-2); }
@@ -340,14 +340,14 @@ button.on-solid { color: var(--white); }
 .lbl-mini.lbl-11 { font-size: 11px; }   /* щільні тулбари редакторів */
 /* «вісь схожості» в редакторі додавання: фіолетовий = A/B-порівняння */
 .ctl-ax { color: var(--violet); border-color: var(--violet); }
-.lbl-mini > .inp-mini { margin-left: 4px; }
+.lbl-mini > .inp-mini { margin-inline-start: 4px; }
 /* сегментована група — спосіб згорнути ряд рівноправних кнопок у одну сутність
    (використовується в тулбарі Банку і в ряду дій картки рев'ю) */
 .seg { display: inline-flex; border: 1px solid var(--line-3); border-radius: var(--r-s); overflow: hidden; }
 .seg > button { background: var(--s-4); color: var(--fg-2); border: 0;
-  border-right: 1px solid var(--line-3); padding: 6px 12px; font-size: 12px;
+  border-inline-end: 1px solid var(--line-3); padding: 6px 12px; font-size: 12px;
   font-weight: 700; cursor: pointer; white-space: nowrap; }
-.seg > button:last-child { border-right: 0; }
+.seg > button:last-child { border-inline-end: 0; }
 .seg > button.on { background: var(--accent-fill); color: var(--accent-ink); }
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -412,7 +412,7 @@ details > :not(summary) { padding: .55rem .6rem; }
    інакше решта стрибає по ширині; вона схлопується переходом */
 .step { transition: flex-grow var(--dur-3) var(--ease), opacity var(--dur-2) var(--ease),
   border-color var(--dur-2) var(--ease), color var(--dur-2) var(--ease), padding var(--dur-3) var(--ease); }
-.step.off { flex-grow: 0; flex-basis: 0; padding-left: 0; padding-right: 0;
+.step.off { flex-grow: 0; flex-basis: 0; padding-inline-start: 0; padding-inline-end: 0;
   opacity: 0; overflow: hidden; border-width: 0; white-space: nowrap; }
 .pbar { transition: opacity var(--dur-2) var(--ease); }
 .pbar > i { transition: width var(--dur-3) var(--ease), background-color var(--dur-2) var(--ease); }
@@ -441,7 +441,7 @@ button:not(:disabled):active { transform: scale(.97); }
 :where(button, input, select, textarea, summary, a, [tabindex]):focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px; }
 /* ⚡ «Оновлюю…» біля заголовка, поки на екрані минула відповідь (`net.staleThenFresh`). */
-.stale-badge { margin-left: .6rem; align-self: center; font-weight: 500;
+.stale-badge { margin-inline-start: .6rem; align-self: center; font-weight: 500;
   animation: stale-pulse 1.2s var(--ease) infinite alternate; }
 @keyframes stale-pulse { from { opacity: .45; } to { opacity: 1; } }
 /* ⏳ Дія йде (`aria-busy` ставить диспетчер у app.js): курсор очікування одразу,
@@ -460,7 +460,7 @@ button:not(:disabled):active { transform: scale(.97); }
   padding: 10px 16px; border-radius: var(--r-m); font-size: 13px; box-shadow: var(--sh-2);
   opacity: 1; animation: toast-in var(--dur-2) var(--ease);
   transition: opacity var(--dur-3) var(--ease), transform var(--dur-2) var(--ease); }
-.toast .ic { margin-right: 0; }
+.toast .ic { margin-inline-end: 0; }
 .toast-ok .ic { color: var(--ic-green); }
 .toast-err { border-color: var(--err-line, var(--info-line)); }
 .toast-err .ic { color: var(--ic-red); }
@@ -483,12 +483,12 @@ button:not(:disabled):active { transform: scale(.97); }
   header { flex-wrap: wrap; gap: 8px 10px; padding: 8px 10px; }
   .logo { font-size: 14px; }
   .logo-img { height: 32px; }
-  .tabs { order: 3; flex-basis: 100%; margin-left: 0; width: 100%;
+  .tabs { order: 3; flex-basis: 100%; margin-inline-start: 0; width: 100%;
     overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch;
     scrollbar-width: none; }             /* тонка смуга-скрол без видимого скролбара */
   .tabs::-webkit-scrollbar { display: none; }
   .tabs button { padding: 9px 13px; font-size: 14px; white-space: nowrap; flex: 0 0 auto; }
-  .tabs button.on::after { left: 13px; right: 13px; bottom: 0; }   /* рядок вкладок власний */
+  .tabs button.on::after { inset-inline-start: 13px; inset-inline-end: 13px; bottom: 0; }   /* рядок вкладок власний */
   .subtabs { padding: 0 10px; -webkit-overflow-scrolling: touch; }
   .subtabs button { padding: 11px 1px 9px; }   /* тап-таргет */
 
@@ -582,13 +582,13 @@ button:not(:disabled):active { transform: scale(.97); }
 
 .lb-line:hover { background: var(--hover-soft); }
 .lb-line.on { background: var(--hover-soft); outline: 1px solid var(--accent-2); }
-.lb-line .no { color: var(--fg-5); text-align: right; user-select: none; }
+.lb-line .no { color: var(--fg-5); text-align: end; user-select: none; }
 
 /* 🔴 Другий голос стоїть ПІД своїм рядком, а не окремим стовпцем: збіг
    голосів означає надійне читання, розбіжність — що ознака в пікселях. */
 .lb-line .alt {
   grid-column: 2; color: var(--fg-4);
-  border-left: 3px solid var(--accent-2); padding-left: .4rem;
+  border-inline-start: 3px solid var(--accent-2); padding-inline-start: .4rem;
 }
 
 .lb-none { color: var(--fg-4); font-size: 13px; padding: .5rem; }
@@ -801,17 +801,17 @@ button:not(:disabled):active { transform: scale(.97); }
    каже. */
 /* Розділювач між крихтами й кнопкою: крихти прокручуються й обрізаються рівно
    під нею, і без цієї межі обрізання читається як налізання одного на одне. */
-.pp-native { flex: 0 0 auto; white-space: nowrap; margin-left: .4rem;
-  border-left: 1px solid var(--line-2); padding-left: .6rem; }
+.pp-native { flex: 0 0 auto; white-space: nowrap; margin-inline-start: .4rem;
+  border-inline-start: 1px solid var(--line-2); padding-inline-start: .6rem; }
 .pp-native.on { border-color: var(--accent); color: var(--accent); }
 .pp-native-off { font-size: 12px; }
 
 .pp-body { display: grid; grid-template-columns: 12rem 1fr; flex: 1 1 auto;
   min-height: 0; }
-.pp-side { border-right: 1px solid var(--line-2); overflow-y: auto; padding: .4rem; }
+.pp-side { border-inline-end: 1px solid var(--line-2); overflow-y: auto; padding: .4rem; }
 .pp-side-h { font-size: 11px; text-transform: uppercase; letter-spacing: .04em;
   color: var(--fg-5); padding: .5rem .4rem .2rem; }
-.pp-place { display: block; width: 100%; text-align: left; background: transparent;
+.pp-place { display: block; width: 100%; text-align: start; background: transparent;
   border: 0; cursor: pointer; color: var(--fg-2); font-size: 13px;
   padding: 5px 8px; border-radius: var(--r-s); overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
@@ -843,7 +843,7 @@ button:not(:disabled):active { transform: scale(.97); }
   text-overflow: ellipsis; white-space: nowrap; }
 .pp-badge { flex: 0 1 auto; font-size: 12px; color: var(--accent);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pp-meta { margin-left: auto; flex: 0 0 auto; font-size: 12px; color: var(--fg-4);
+.pp-meta { margin-inline-start: auto; flex: 0 0 auto; font-size: 12px; color: var(--fg-4);
   font-variant-numeric: tabular-nums; }
 .pp-empty, .pp-denied { padding: 1rem; color: var(--fg-4); font-size: 13px; }
 .pp-denied { color: var(--warn); }
@@ -878,9 +878,26 @@ button:not(:disabled):active { transform: scale(.97); }
   .pp { padding: 0; }
   .pp-box { width: 100%; height: 100%; border-radius: 0; border: 0; }
   .pp-body { grid-template-columns: 1fr; }
-  .pp-side { border-right: 0; border-bottom: 1px solid var(--line-2);
+  .pp-side { border-inline-end: 0; border-bottom: 1px solid var(--line-2);
     display: flex; gap: .3rem; overflow-x: auto; max-height: 3rem; }
   .pp-side-h { display: none; }
   .pp-place { width: auto; flex: 0 0 auto; }
   .pp-row { padding: 10px; }
 }
+
+/* ── Письмо справа наліво (іврит) ───────────────────────────────────────────
+   Розкладку розвертають логічні властивості вище. Тут лише те, що від напрямку
+   мови НЕ залежить (скан, графік, команда, шлях) або має дивитись у інший бік. */
+:where(code, kbd, pre, .mono) { direction: ltr; unicode-bidi: isolate; }
+:where([dir="rtl"]) :is(td, th, p, div).mono { text-align: right; }
+:where(svg, .lb, .lb-canvas, .stage, .view-nav) { direction: ltr; }
+[dir="rtl"] :is(.lb-tip, .lb-hint) { direction: rtl; }
+/* Рядок рукопису чи значення поля — напрямком власного письма. */
+[dir="rtl"] :is(input, textarea, option, .cb-opt, .lb-line, .vln) { unicode-bidi: plaintext; }
+[dir="rtl"] .ic-dir { transform: scaleX(-1); }
+/* «›» дзеркалить сам браузер, тож розкрите повертається в інший бік. */
+[dir="rtl"] details[open] > summary::before { transform: rotate(-90deg); }
+[dir="rtl"] .view-nav .ic-dir { transform: none; }
+[dir="rtl"] .cb-opt.on { box-shadow: inset -2px 0 0 var(--accent-fill); }
+[dir="rtl"] :where(select) { background-position: left 9px center; }
+[dir="rtl"] .view-nav select { background-position: right 9px center; }

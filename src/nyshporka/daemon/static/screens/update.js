@@ -10,7 +10,7 @@
  * дія людини. Фонову перевірку вмикають тут же або в Налаштуваннях.
  */
 
-import { t, LANG } from '../core/strings.js';
+import { t, LANG, DALI } from '../core/strings.js';
 import { callOp, staleThenFresh, apiFetch } from '../core/net.js';
 import { esc, el, setView, failure, curGen, alive, mini, emptyMini, maskot } from '../core/view.js';
 import { SCREENS, ACTIONS } from '../core/registry.js';
@@ -41,14 +41,14 @@ export function paintUpdate(env) {
   bellLoad(env);
   const head = d.newer
     ? `<h3>${esc(t('up.new').replace('{v}', d.latest))}</h3>
-       <p class="up-vers">${pill('neutral', d.installed)} <span aria-hidden="true">→</span> ${pill('ok', d.latest)}</p>`
+       <p class="up-vers" dir="ltr">${pill('neutral', d.installed)} <span aria-hidden="true">→</span> ${pill('ok', d.latest)}</p>`
     : `<h3>${esc(d.latest ? t('up.fresh') : t('up.unknown'))}</h3>
-       <p class="up-vers">${pill('neutral', d.installed)}</p>`;
+       <p class="up-vers" dir="ltr">${pill('neutral', d.installed)}</p>`;
   const checked = d.checked_at ? t('up.checked').replace('{d}', fmtDay(new Date(d.checked_at * 1000).toISOString().slice(0, 10))) : t('up.never');
   const rels = (d.releases || []).map((r) => `<article class="card up-rel">
       <small class="muted">${esc(fmtDay(r.date))} · ${esc(r.version)}</small>
       <b>${esc(r.title)}</b><p>${esc(r.summary)}</p>
-      ${/^https:\/\//.test(r.url || '') ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(t('up.more'))} →</a>` : ''}
+      ${/^https:\/\//.test(r.url || '') ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(t('up.more'))} ${DALI}</a>` : ''}
     </article>`).join('');
   const models = (d.models || []).map((m) => `<li><b>${esc(m.label)}</b> <small class="muted">${esc(mb(m.size))}${
     m.reason === 'update' ? ` · ${esc(t('up.model.newer'))}` : ''}</small></li>`).join('');

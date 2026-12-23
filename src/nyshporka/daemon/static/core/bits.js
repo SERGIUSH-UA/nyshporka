@@ -7,7 +7,7 @@
  */
 import { ic } from '/ui/icons.js';
 import { esc } from './view.js';
-import { t, tOr, tn } from './strings.js';
+import { t, tOr, tn, DALI } from './strings.js';
 
 /**
  * Сторінка підтримки проєкту. Копія `identity.support_url` з
@@ -158,7 +158,7 @@ export function decRow(x, refs = {}) {
   return `<button class="dec" data-act="canon.hyp" data-arg="${esc(x.id)}">
     <span class="dec-meta"><span class="tag ${HYP_TONE[x.status] || ''}">${esc(x.id)}</span>
       <span class="dec-why">${named(x.decides || '', refs)}</span>
-      <span class="dec-go">${esc(t('canon.open'))} →</span></span>
+      <span class="dec-go">${esc(t('canon.open'))} ${DALI}</span></span>
     <span class="dec-claim">${named(x.claim || '', refs)}</span></button>`;
 }
 

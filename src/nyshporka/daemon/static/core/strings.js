@@ -31,6 +31,7 @@ const LANGS = [
   ['de', 'Deutsch'],
   ['it', 'Italiano'],
   ['es', 'Español'],
+  ['he', 'עברית'],
   ['ru', 'Русский'],
 ];
 const DISABLED = ['ru'];
@@ -64,7 +65,19 @@ const t = (key) => (STRINGS[LANG] && STRINGS[LANG][key]) || STRINGS.uk[key] || k
  *  Для назв, які сервер віддає лише українською й англійською (секції). */
 const tOr = (key, fallback) => (STRINGS[LANG] && STRINGS[LANG][key]) || fallback;
 
-if (typeof document !== 'undefined') document.documentElement.lang = LANG;
+/** Мови з письмом справа наліво. Верстка залежить від напрямку лише через логічні
+ *  властивості CSS (`margin-inline-start`, `text-align: start`), окремих стилів
+ *  «для івриту» немає; що мусить лишитись зліва направо — блок `dir=rtl` у base.css. */
+const RTL = ['he'].includes(LANG);
+
+/** Стрілки «далі» й «назад» у написах, які складає код, а не словник. */
+const DALI = RTL ? '←' : '→';
+const NAZAD = RTL ? '→' : '←';
+
+if (typeof document !== 'undefined') {
+  document.documentElement.lang = LANG;
+  document.documentElement.dir = RTL ? 'rtl' : 'ltr';
+}
 
 /** Число з відмінком: «1 особа · 3 особи · 393 осіб» замість «393 осіб» на все.
  *  Ключ має форми `.one/.few/.many/.other` у кожній мові (приймач вимагає
@@ -75,7 +88,7 @@ const tn = (key, n) => {
   return (form.startsWith(key) ? t(`${key}.other`) : form).replace('{n}', n);
 };
 
-export { STRINGS, LANG, LANGS, DISABLED, ENABLED, t, tOr, tn };
+export { STRINGS, LANG, LANGS, DISABLED, ENABLED, RTL, DALI, NAZAD, t, tOr, tn };
 
 /** Перемкнути мову. Пише лише сховище: сама змінна не переживає
  *  перезавантаження, а воно тут і відбувається. */

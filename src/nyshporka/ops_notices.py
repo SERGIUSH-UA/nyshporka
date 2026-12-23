@@ -10,7 +10,7 @@ from nyshporka.core.envelope import Envelope, fail, ok
 from nyshporka.core.ops import op
 
 #: Мови консолі, якими портал віддає тексти (решта — основна).
-LANGS = ("uk", "en", "pl", "ro", "fr", "de", "it", "es", "ru")
+LANGS = ("uk", "en", "pl", "ro", "fr", "de", "it", "es", "he", "ru")
 
 
 def _lang(v: str) -> str:

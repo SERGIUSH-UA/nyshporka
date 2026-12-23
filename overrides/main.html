@@ -62,6 +62,12 @@
   {%- if not perekladeno and s.t.ne_perekladeno %}{{ s.t.ne_perekladeno }}{% endif -%}
 {% endblock %}
 
+{#- Непереклад лежить у цій гілці українським оригіналом: у розділі письмом справа
+    наліво він мусить лишитись зліва направо, інакше перекидаються дати й тире. -#}
+{% block content %}
+  {% if perekladeno %}{{ super() }}{% else %}<div class="oryhinal" lang="uk" dir="ltr">{{ super() }}</div>{% endif %}
+{% endblock %}
+
 {% block extrahead %}
 {#- Прев'ю для соцмереж: посиланнями на документацію діляться в групах
     генеалогів, і без картинки воно виглядало як голе посилання. -#}

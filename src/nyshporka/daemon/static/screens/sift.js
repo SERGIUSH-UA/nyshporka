@@ -123,7 +123,7 @@ function siftDraw() {
     if (e && lit.includes(e)) lit = lit.replace(e, `<mark>${e}</mark>`);
   }
   setView(`
-    <div class="row">
+    <div class="row view-nav">
       <button data-act="sift.step" data-arg="-1"${ST.sift.i ? '' : ' disabled'}>
         ${ic('arrow-left', 'ic-sm')} ${t('sift.prev')}</button>
       <span class="muted">${esc(pos)}</span>

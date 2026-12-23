@@ -30,7 +30,7 @@
 }
 .nysh-tree__svg:active, .nysh-graph__canvas:active { cursor: grabbing; }
 .nysh-tree__zoom {
-  position: absolute; right: 0.6rem; bottom: 0.6rem; display: flex; flex-direction: column; gap: 0.35rem; z-index: 1;
+  position: absolute; inset-inline-end: 0.6rem; bottom: 0.6rem; display: flex; flex-direction: column; gap: 0.35rem; z-index: 1;
 }
 .nysh-tree__zoom button { padding: 0; width: 2.6rem; font-size: 1.1rem; box-shadow: var(--nysh-shadow); }
 @media (max-width: 599px) {
@@ -87,8 +87,8 @@
 }
 .nysh-tree__legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
 .nysh-tree__legend .lg { width: 1.1rem; height: 0.7rem; border-radius: 3px; border: 1.5px solid var(--nysh-line-2); background: var(--nysh-surface); }
-.nysh-tree__legend .lg--m { border-left: 4px solid var(--nysh-m); }
-.nysh-tree__legend .lg--f { border-left: 4px solid var(--nysh-f); }
+.nysh-tree__legend .lg--m { border-inline-start: 4px solid var(--nysh-m); }
+.nysh-tree__legend .lg--f { border-inline-start: 4px solid var(--nysh-f); }
 .nysh-tree__legend .lg--hyp { border: 1.5px dashed var(--nysh-hyp); }
 .nysh-tree__legend .lg--rel { border: 1.5px dotted var(--nysh-ink-2); }
 .nysh-tree__legend .lg--ref { border: 1.5px dotted var(--nysh-line-2); background: var(--nysh-surface-2); }

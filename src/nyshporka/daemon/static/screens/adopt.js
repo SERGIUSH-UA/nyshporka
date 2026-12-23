@@ -13,7 +13,7 @@
  * (`project.adopt_restart`). Перешкоди плану видно ДО закриття.
  */
 
-import { t } from '../core/strings.js';
+import { t, DALI } from '../core/strings.js';
 import { callOp, pulse } from '../core/net.js';
 import { esc, el, setView, failure, fld, maskot, mini } from '../core/view.js';
 import { SCREENS, ACTIONS } from '../core/registry.js';
@@ -39,7 +39,7 @@ SCREENS.adopt = async () => {
 function guide(label) {
   const url = (STATE && STATE.guide) || '';
   return /^https:\/\//.test(url)
-    ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(label)} →</a>` : '';
+    ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(label)} ${DALI}</a>` : '';
 }
 
 function paint() {

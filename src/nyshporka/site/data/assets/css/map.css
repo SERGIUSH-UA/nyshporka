@@ -28,7 +28,7 @@
 .nysh-placelist button {
   display: flex; align-items: center; gap: 0.55rem; width: 100%; min-height: 2.6rem; padding: 0.3rem 0.5rem;
   border: 0; border-radius: 10px; background: none; color: var(--nysh-ink); font: 0.78rem var(--nysh-sans);
-  text-align: left; cursor: pointer;
+  text-align: start; cursor: pointer;
 }
 .nysh-placelist button:hover, .nysh-placelist button.is-active { background: var(--nysh-accent-soft); }
 .nysh-placelist__name { flex: 1; font-weight: 600; }
@@ -46,6 +46,6 @@
 }
 
 /* Порожня мапа (#51): помітно над підкладкою, а не дрібним рядком під нею. */
-.md-typeset .nysh-map__empty { margin: 0 0 1rem; padding: 0.8rem 1rem; border-left: 4px solid var(--nysh-hyp, #c77d00);
+.md-typeset .nysh-map__empty { margin: 0 0 1rem; padding: 0.8rem 1rem; border-inline-start: 4px solid var(--nysh-hyp, #c77d00);
   background: var(--nysh-surface-2, #f6f1e7); border-radius: 4px; }
 .md-typeset .nysh-map__empty p { margin: 0.2rem 0; }
