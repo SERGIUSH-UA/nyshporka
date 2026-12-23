@@ -5,10 +5,12 @@ jedno gotowe zapytanie. Zajmuje 30–40 minut, większość czasu to pobieranie.
 
 !!! note "Dlaczego nie czat na stronie"
 
-    Na czacie na claude.ai czy chatgpt.com Nyshporka nie działa: czat odpowiada
-    tekstem i nie ma dostępu do Twojego dysku. Potrzebny jest **program-asystent**,
-    który rozmawia tak samo jak czat, ale sam wykonuje działania na komputerze i
-    pyta o zgodę przed każdym z nich.
+    Szukać w już odczytanych księgach można prosto w czacie na claude.ai czy
+    chatgpt.com: [podłącz do niego Nyshporkę](https://nyshporka.online/pl/connector).
+    Twoich skanów czat jednak nie odczyta: nie ma dostępu do Twojego dysku. Do
+    tego potrzebny jest **program-asystent**, który rozmawia tak samo jak czat,
+    ale sam wykonuje działania na komputerze i pyta o zgodę przed każdym z
+    nich.
 
 !!! tip "To samo na wideo"
 

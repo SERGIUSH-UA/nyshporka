@@ -6,11 +6,12 @@ größten Teil davon der Download.
 
 !!! note "Warum nicht der Chat auf der Website"
 
-    Im Chat auf claude.ai oder chatgpt.com funktioniert Nyshporka nicht: Der
-    Chat antwortet mit Text und hat keinen Zugriff auf Ihre Festplatte. Nötig
-    ist ein **Assistenzprogramm**, das sich genauso unterhält wie der Chat,
-    aber selbst Aktionen auf dem Computer ausführt und vor jeder um Erlaubnis
-    bittet.
+    In den bereits gelesenen Büchern können Sie direkt im Chat auf claude.ai
+    oder chatgpt.com suchen: [Verbinden Sie Nyshporka damit](https://nyshporka.online/de/connector).
+    Ihre eigenen Scans kann der Chat aber nicht lesen: Er hat keinen Zugriff
+    auf Ihre Festplatte. Dafür ist ein **Assistenzprogramm** nötig, das sich
+    genauso unterhält wie der Chat, aber selbst Aktionen auf dem Computer
+    ausführt und vor jeder um Erlaubnis bittet.
 
 !!! tip "Dasselbe als Video"
 

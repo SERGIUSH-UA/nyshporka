@@ -5,10 +5,12 @@ one ready-made request. It takes 30–40 minutes, most of it downloading.
 
 !!! note "Why not a chat on a website"
 
-    Nyshporka does not work in the chat on claude.ai or chatgpt.com: the chat
-    answers with text and has no access to your disk. You need an **assistant
-    program** that talks just like the chat but carries out actions on the
-    computer itself and asks permission before each one.
+    You can search the books that have already been read right in the chat on
+    claude.ai or chatgpt.com: [connect Nyshporka to it](https://nyshporka.online/en/connector).
+    But the chat cannot read your own scans: it has no access to your disk. For
+    that you need an **assistant program** that talks just like the chat but
+    carries out actions on the computer itself and asks permission before each
+    one.
 
 !!! tip "The same on video"
 
