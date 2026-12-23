@@ -16,6 +16,7 @@ from nyshporka.htr.runner import model_script
 @pytest.mark.parametrize("model, engine, script", [
     ("logofet_ro_v10.safetensors", "ppocr", "cyrillic"),
     ("regent_v4.safetensors", "ppocr", "cyrillic"),
+    ("melamed_v1.safetensors", "ppocr", "hebrew"),
     ("diak_cyr_v10.safetensors", "ppocr", "cyrillic"),
     ("pysar_cyr_v28.pt", "parseq", "cyrillic"),
     ("pysar_x18_v1.pt", "parseq", "cyrillic"),

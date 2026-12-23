@@ -39,7 +39,7 @@ MANIFEST_NAME = "packs.json"
 
 #: Ваги вузького письма за іменем файла. Те саме правило для власних файлів у
 #: `data/spotter/models`, яких у `packs.json` немає: спеціаліста не обирає автомат.
-SPECIALIST_PREFIXES = ("logofet_", "regent_", "pysar_x18_")
+SPECIALIST_PREFIXES = ("logofet_", "regent_", "pysar_x18_", "melamed_")
 
 
 @dataclass(frozen=True)
