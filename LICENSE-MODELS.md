@@ -34,6 +34,7 @@ AGPL не підпадають**: це окремі файли, яких у па
 * **Дяк-Літописець** (`diak_cyr_*.safetensors`) — версії після v10;
 * **Скриба PP** (`skryba_pp_*.safetensors`) — версії після v3;
 * **Логофет** (`logofet_ro_*.safetensors`) — румунська (молдавська) кирилиця;
+* **Меламед** (`melamed_*.safetensors`) — івритське письмо метричних книг рабинатів;
 * **Фільтр Дзеркала** (`dzerkalo_filtr_*`, реліз `dzerkalo-filtr-v1`) — переранжувальник «прізвище тут чи ні»,
   донавчений від `hindsight-ai/hs-rerank-1` (MIT);
 * будь-які інші ваги, які проєкт випустить надалі, якщо в релізі не сказано інше.
@@ -122,7 +123,7 @@ CC BY-NC-SA 4.0 автор надає такий дозвіл:
 
 ## 5. Базова модель PP-OCRv6
 
-Дяк-Літописець, Скриба PP, Логофет і Регент дотреновані від базової моделі
+Дяк-Літописець, Скриба PP, Логофет, Регент і Меламед дотреновані від базової моделі
 [**PP-OCRv6 (medium)**][ppocr] для kraken (Benjamin Kiessling,
 doi:10.5281/zenodo.21788410), що поширюється за [Apache License 2.0][apache].
 Її атрибуція й текст ліцензії їдуть разом із цими вагами. Ліцензія Apache-2.0
@@ -149,9 +150,15 @@ AGPL написана під вихідний код, і на бінарних �
 архівних зібрань і власних зйомок; ваги — похідне від цієї роботи, а не копія
 жодного з документів.
 
+**Меламед** — виняток щодо розмітки: рядки метричних книг для нього розмітили моделі
+штучного інтелекту, і людина, що читає іврит, цієї розмітки не звіряла. У його трені є також
+набір [Pinkas][pinkas] (Zenodo 3569694), що поширюється за [CC BY 4.0][by].
+
 [by-sa]: https://creativecommons.org/licenses/by-sa/4.0/deed.uk
 [by-nc-sa]: https://creativecommons.org/licenses/by-nc-sa/4.0/deed.uk
 [ppocr]: https://doi.org/10.5281/zenodo.21788410
+[pinkas]: https://doi.org/10.5281/zenodo.3569694
+[by]: https://creativecommons.org/licenses/by/4.0/deed.uk
 [hukyl]: https://huggingface.co/Hukyl/parseq-s-cyrillic-handwritten
 [parseq]: https://github.com/baudm/parseq
 [apache]: https://www.apache.org/licenses/LICENSE-2.0
