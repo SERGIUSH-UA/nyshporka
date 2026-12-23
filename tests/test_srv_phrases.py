@@ -311,6 +311,24 @@ def test_no_server_phrase_comes_out_half_translated(tmp_path: Path) -> None:
     assert not left, "\n".join(left)
 
 
+def test_an_unknown_sentence_stays_whole(tmp_path: Path) -> None:
+    """Невідоме речення лишається українським цілком.
+
+    🪤 Короткі зразки уривків («у прогоні …», «зібрано …», «… змінено …») ловили й
+    чужі речення, що так починались: виходило «in run «X1» немає тексту…».
+    """
+    phrases = ["у прогоні «dahmo» немає тексту жодного кадру — це прогін іншої теки?",
+               "у справі ДАХмО 315-1-5 щось пішло не так, і зразка для цього немає",
+               "зібрано 40 рядків (39 різних), а сервер каже 41 — знімок не записано",
+               "після переносу dahmo змінено файлів: 3 (a, b, c). Відкат затре цю роботу",
+               "теки справи немає на диску: у прочитаному"]
+    assert _srv(tmp_path, "en", phrases) == phrases
+    known = ["у прогоні dahmo_315", "у справі ДАХмО 315-1-6959", "зібрано 40",
+             "каталог справ змінено 23.10 00:27", "ф. 5: зібрано 40"]
+    got = _srv(tmp_path, "en", known)
+    assert all(a != b for a, b in zip(known, got, strict=True)), got
+
+
 @pytest.mark.parametrize("lang", ["en", "pl", "ro", "fr", "de", "it", "es", "he", "ru"])
 def test_every_pattern_is_caught_by_its_own_key(lang: str, tmp_path: Path) -> None:
     """Чужий коротший шаблон міг би перехопити фразу й дати переклад не від неї.
@@ -323,7 +341,8 @@ def test_every_pattern_is_caught_by_its_own_key(lang: str, tmp_path: Path) -> No
     (tmp_path / "all.js").write_text(
         f"globalThis.localStorage = {{ getItem: () => '{lang}' }};\n"
         """const { srv, t, STRINGS } = await import('./core/strings.js');
-const MARK = { y: '1870', y1: '1871', y2: '1872', ver: 'v7', n1: '11', n2: '12' };
+const MARK = { y: '1870', y1: '1871', y2: '1872', ver: 'v7', n1: '11', n2: '12',
+               when: '23.10 00:27' };
 const bad = [];
 for (const [key, uk] of Object.entries(STRINGS.uk)) {
   if (!key.startsWith('srv.')) continue;
