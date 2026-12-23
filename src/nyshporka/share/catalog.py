@@ -587,18 +587,24 @@ def model_rank(row: Row) -> tuple[int, ...]:
     рівними, і серія могла взяти з пулу старіше (знайдено 2026-10-17 на релізі
     weights-v3). Не з `PRODUCTION.json` людини: там лише те, що вона вже
     завантажила. Модель поза переліком (власна, стороння) не важить нічого.
+    🔴 Відлік у кожного письма свій: перше місце — найновіші ваги кирилиці й найновіші
+    ваги латинки разом. Номер релізу спільний, і Скриба, випущена окремим релізом
+    (`weights-v11`), інакше важила б більше за бойову пару Писар + Дяк: серія взяла б
+    кириличну справу, прочитану самою латинкою.
     Кортеж однакової довжини для всіх рядків, тож порівнюється лексикографічно.
     """
     from nyshporka.setup import packs
 
-    gen: dict[str, int] = {}
+    gen: dict[str, tuple[str, int]] = {}
     for p in packs.catalog():
         if p.kind == "model" and not p.specialist:
-            gen[_model_stem(p.filename)] = _pack_generation(p.release, p.superseded)
-    levels = sorted(set(gen.values()), reverse=True)
+            gen[_model_stem(p.filename)] = (p.script, _pack_generation(p.release, p.superseded))
+    place = {(script, g): i
+             for script in {s for s, _g in gen.values()}
+             for i, g in enumerate(sorted({g for s, g in gen.values() if s == script}, reverse=True))}
     have = {_model_stem(m) for m in (row.models or "").split(",") if m.strip()}
-    marks = [gen.get(m, 0) for m in have]
-    return tuple(marks.count(g) for g in levels)
+    marks = [place[gen[m]] for m in have if m in gen]
+    return tuple(marks.count(i) for i in range(max(place.values(), default=-1) + 1))
 
 
 def case_of(r: Row) -> str:
