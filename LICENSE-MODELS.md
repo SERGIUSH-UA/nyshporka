@@ -149,6 +149,10 @@ AGPL написана під вихідний код, і на бінарних �
 польських архівів. Самі скани походять із архівних зібрань і власних зйомок;
 ваги — похідне від цієї роботи, а не копія жодного з документів.
 
+У навчанні **Скриби** (усі версії) є також набір [6000 ground truth of VOC and notarial deeds][keijser]
+(Liesbeth Keijser; Nationaal Archief, Noord-Hollands Archief; Zenodo 6414086), що поширюється за
+[CC BY 4.0][by]. Зміни: взято окремі рядки нотаріальних актів, частину відкинуто.
+
 У навчанні **Меламеда** є також набір [The Pinkas Dataset][pinkas] (Irina Rabaev, Berat
 Kurar Barakat, Jihad El-Sana; Zenodo 3569694), що поширюється за [CC BY 4.0][by]. Зміни: зі сторінок вирізано окремі рядки.
 
@@ -156,6 +160,7 @@ Kurar Barakat, Jihad El-Sana; Zenodo 3569694), що поширюється за 
 [by-nc-sa]: https://creativecommons.org/licenses/by-nc-sa/4.0/deed.uk
 [by]: https://creativecommons.org/licenses/by/4.0/deed.uk
 [pinkas]: https://doi.org/10.5281/zenodo.3569694
+[keijser]: https://doi.org/10.5281/zenodo.6414086
 [ppocr]: https://doi.org/10.5281/zenodo.21788410
 [hukyl]: https://huggingface.co/Hukyl/parseq-s-cyrillic-handwritten
 [parseq]: https://github.com/baudm/parseq
