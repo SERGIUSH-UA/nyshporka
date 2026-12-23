@@ -151,7 +151,7 @@ function renderNext(env) {
     // кнопка поруч із відмовою, а не команда терміналу в примітках.
     if (!scr && FIX_HERE.includes(n.op)) {
       return `<div class="warn next"><span><button data-act="check.fix" data-arg="${esc(n.op)}">`
-        + `${esc(t(`fix.${n.op}`))}</button></span> <span>${esc(n.why)}</span></div>`;
+        + `${esc(t(`fix.${n.op}`))}</button></span> <span>${esc(srv(n.why))}</span></div>`;
     }
     // Порада без екрана — команда терміналу: людині з консолі її нема куди
     // натиснути, тож вона йде в примітки, а не окремою смугою.

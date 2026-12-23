@@ -31,7 +31,8 @@ export function themeEffective() {
 }
 
 const ICO   = { auto: 'contrast', light: 'sun',  dark: 'moon' };
-const TITLE = { auto: 'тема: за системою', light: 'тема: світла', dark: 'тема: темна' };
+const TITLE = { auto: 'тема: за системою', light: 'тема: світла', dark: 'тема: темна',
+                next: 'клік — наступна' };
 
 function paintButton() {
   const b = document.getElementById('theme-btn');
@@ -40,7 +41,7 @@ function paintButton() {
   // Значок показує ПОТОЧНИЙ режим, а не наступний: інакше стан «авто»
   // нічим показати, і кнопка перестає бути індикатором.
   b.innerHTML = `<svg class="ic ic-o" aria-hidden="true"><use href="#i-${ICO[m]}"/></svg>`;
-  b.title = TITLE[m] + ' · клік — наступна';
+  b.title = `${TITLE[m]} · ${TITLE.next}`;
   b.setAttribute('aria-label', TITLE[m]);
 }
 
@@ -86,7 +87,9 @@ export function setThemeMode(mode) {
   apply();
 }
 
-export function initTheme() {
+/** `names` — підписи мовою вікна: словники знає застосунок, а не цей модуль. */
+export function initTheme(names = {}) {
+  Object.assign(TITLE, names);
   apply();
   // Зміна системної теми діє ЛИШЕ поки вибір «авто» — інакше явний вибір
   // користувача мовчки скасовувався б заходом сонця.

@@ -104,19 +104,25 @@ export function setLang(next) {
  * `{x}` у ньому — змінну частину; збіг дає переклад того самого ключа, а змінні
  * частини перекладаються так само (назва шару в «каталог справ змінено …»).
  * Незнайома фраза лишається як є: краще українською, ніж зникнути.
+ *
+ * 🪤 «після {y}» без межі ловить будь-яку пораду, що починається з «після», тож
+ * рік і версія моделі мають свій вигляд, а довший сталий текст пробується
+ * першим. `{list}` — перелік через кому, кожна частина перекладається окремо.
  */
 let SRV = null;
+const SRV_SHAPE = { y: '\\d{4}', y1: '\\d{4}', y2: '\\d{4}', ver: '(?:PP)?v\\d+' };
 function srvPatterns() {
   if (SRV) return SRV;
   SRV = Object.entries(STRINGS.uk).filter(([k]) => k.startsWith('srv.')).map(([k, v]) => {
     const names = [];
     const src = String(v).split(/(\{\w+\})/).map((bit) => {
       const m = /^\{(\w+)\}$/.exec(bit);
-      if (m) { names.push(m[1]); return '(.+?)'; }
+      if (m) { names.push(m[1]); return `(${SRV_SHAPE[m[1]] || '.+?'})`; }
       return bit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     }).join('');
-    return { key: k, re: new RegExp(`^${src}$`), names };
-  });
+    const len = String(v).replace(/\{\w+\}/g, '').length;
+    return { key: k, re: new RegExp(`^${src}$`), names, len };
+  }).sort((a, b) => b.len - a.len);
   return SRV;
 }
 
@@ -127,7 +133,10 @@ export function srv(text) {
     const m = p.re.exec(s);
     if (!m) continue;
     let out = t(p.key);
-    p.names.forEach((n, i) => { out = out.split(`{${n}}`).join(srv(m[i + 1])); });
+    p.names.forEach((n, i) => {
+      const part = n === 'list' ? m[i + 1].split(', ').map(srv).join(', ') : srv(m[i + 1]);
+      out = out.split(`{${n}}`).join(part);
+    });
     return out;
   }
   return s;

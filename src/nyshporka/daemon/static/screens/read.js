@@ -2,7 +2,7 @@
 
 import { skelCards } from '/ui/dom.js';
 import { toast, caseItem } from '../core/bits.js';
-import { t } from '../core/strings.js';
+import { t, srv } from '../core/strings.js';
 import { callOp, FINAL_STATES, TOKEN, apiFetch } from '../core/net.js';
 import { esc, el, setView, boxError, busyForm,
   renderWarnings, curGen, alive, mini } from '../core/view.js';
@@ -283,7 +283,7 @@ function coverCell(c) {
  */
 function addVoiceButtons(c) {
   const models = c.models || {};
-  const names = Object.fromEntries((c.engines || []).map((e) => [e.id, e.label]));
+  const names = Object.fromEntries((c.engines || []).map((e) => [e.id, srv(e.label)]));
   const missing = (c.gaps || []).filter((g) => g.kind === 'missing' && models[g.engine]);
   if (!missing.length) return '';
   return `<div class="row-actions">${missing.map((g) => `<button class="ctl-sm"
@@ -332,7 +332,7 @@ function forRow() {
 
 /** Форма запуску: просте зверху, важелі під розкриттям. */
 function readForm(c) {
-  const engines = (c.engines || []).map((e) => e.label).filter(Boolean);
+  const engines = (c.engines || []).map((e) => srv(e.label)).filter(Boolean);
   // «Змінити» живе читання: галочки — як у нього, а не за замовчуванням.
   const prev = RD.prev || null;
   const second = prev ? prev.second : true;
@@ -465,7 +465,7 @@ function expertOpen() {
 /** Модель людською мовою: «Писар · pysar_cyr_v19.pt». */
 function modelLabel(path) {
   const name = String(path || '').split(/[\\/]/).pop();
-  const names = Object.fromEntries(((RD.card || {}).engines || []).map((e) => [e.id, e.label]));
+  const names = Object.fromEntries(((RD.card || {}).engines || []).map((e) => [e.id, srv(e.label)]));
   const who = names[engineOf(name)] || t(`read.engine.${engineOf(name)}`);
   return `${who && !who.startsWith('read.') ? `${esc(who)} · ` : ''}<span class="mono">${esc(name)}</span>`;
 }

@@ -16,7 +16,7 @@ import { esc, el, setView, failure, curGen, alive, mini, emptyMini, maskot } fro
 import { SCREENS, ACTIONS } from '../core/registry.js';
 import { openModal, confirmAct } from '../core/modal.js';
 import { onJob, jobChip } from '../core/nav.js';
-import { toast, fmtDay, pill } from '../core/bits.js';
+import { toast, fmtDay, pill, modelLabel } from '../core/bits.js';
 import { bellLoad } from '../core/bell.js';
 import { skelCards } from '/ui/dom.js';
 
@@ -50,7 +50,7 @@ export function paintUpdate(env) {
       <b>${esc(r.title)}</b><p>${esc(r.summary)}</p>
       ${/^https:\/\//.test(r.url || '') ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(t('up.more'))} ${DALI}</a>` : ''}
     </article>`).join('');
-  const models = (d.models || []).map((m) => `<li><b>${esc(m.label)}</b> <small class="muted">${esc(mb(m.size))}${
+  const models = (d.models || []).map((m) => `<li><b>${esc(modelLabel(m.label))}</b> <small class="muted">${esc(mb(m.size))}${
     m.reason === 'update' ? ` · ${esc(t('up.model.newer'))}` : ''}</small></li>`).join('');
   const lu = d.last_update || {};
   const banner = !lu.to ? '' : lu.ok

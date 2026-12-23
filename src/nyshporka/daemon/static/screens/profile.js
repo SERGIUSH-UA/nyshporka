@@ -17,7 +17,7 @@
  */
 
 import { toast } from '../core/bits.js';
-import { t, tOr, LANG } from '../core/strings.js';
+import { t, tOr, LANG, srv } from '../core/strings.js';
 import { callOp } from '../core/net.js';
 import { esc, el, setView, busy, failure, boxError, busyForm,
   renderWarnings, curGen, alive, maskot } from '../core/view.js';
@@ -128,7 +128,7 @@ function stemGaps(d) {
 
 function paradigmLabel(d, id) {
   const p = (d.paradigms || []).find((x) => x.id === id);
-  return p ? p.label : (id || '');
+  return p ? srv(p.label) : (id || '');
 }
 
 
@@ -137,7 +137,7 @@ function form(d) {
   const s = d.stems || {};
   const v = (k) => esc(s[k] || '');
   const par = (d.paradigms || []).map((p) => `<option value="${esc(p.id)}"
-      ${p.id === (d.paradigm || 'adj_skyi') ? 'selected' : ''}>${esc(p.label)}${
+      ${p.id === (d.paradigm || 'adj_skyi') ? 'selected' : ''}>${esc(srv(p.label))}${
     p.verified ? '' : ' — ' + t('prof.unverified')}</option>`).join('');
   return `<h3>${d.present ? t('prof.edit') : t('prof.new')}</h3>
     <form data-act="prof.save">

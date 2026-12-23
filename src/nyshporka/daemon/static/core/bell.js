@@ -15,7 +15,7 @@ import { callOp } from './net.js';
 import { esc, el, mini, emptyMini } from './view.js';
 import { ACTIONS } from './registry.js';
 import { ST } from './state.js';
-import { toast, fmtDay } from './bits.js';
+import { toast, fmtDay, modelLabel } from './bits.js';
 
 /** Останній стан новин; `null` — ще не питали сервер. */
 let NEWS = null;
@@ -92,7 +92,7 @@ export function bellMenu() {
   if (models.length) {
     parts.push(`<div class="bell-news">${mini('kolba', 44)}<div>
         <b>${esc(t('bell.models').replace('{n}', models.length))}</b>
-        <small>${esc(models.map((m) => m.label).join(' · '))}</small>
+        <small>${esc(models.map((m) => modelLabel(m.label)).join(' · '))}</small>
         <button class="ctl-sm" data-act="nav" data-arg="update">${esc(t('bell.models.go'))}</button></div></div>`);
   }
   const sup = d.supriaha || {};

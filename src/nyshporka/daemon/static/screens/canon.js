@@ -9,7 +9,7 @@
  * «Повернути» на екрані «Історія» відновлює файл попередньою версією.
  */
 
-import { t, tOr, tn, LANG } from '../core/strings.js';
+import { t, tOr, tn, LANG, srv } from '../core/strings.js';
 import { callOp } from '../core/net.js';
 import { esc, el, setView, boxError, renderWarnings, curGen, alive, emptyMini } from '../core/view.js';
 import { SCREENS, ACTIONS } from '../core/registry.js';
@@ -85,7 +85,7 @@ function checkBox(env) {
   const issues = all.slice(0, SHOW_ISSUES).map((i) => `<li>
       <span class="tag${i.severity === 'ERROR' ? ' err' : ''}">${esc(t(`canon.iss.${issueKind(i.code)}`))}</span>
       <span class="iss-who">${named(i.who || i.where, refs)}</span>
-      <span class="iss-what">${named(i.say || i.text, refs)}</span></li>`).join('');
+      <span class="iss-what">${named(srv(i.say || i.text), refs)}</span></li>`).join('');
   const more = all.length - SHOW_ISSUES;
   const at = new Date().toLocaleTimeString(LANG, { hour: '2-digit', minute: '2-digit' });
   return `<div class="bx-head"><h3>${t('canon.check')}</h3>

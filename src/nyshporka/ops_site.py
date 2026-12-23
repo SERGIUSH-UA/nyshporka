@@ -16,7 +16,7 @@ from nyshporka.core.ops import op
 
 class SiteBuildArgs(BaseModel):
     public: bool = Field(default=False,
-                         description="відкрита версія: без живих і близьких до живих, зі сторожем витоків")
+                         description="відкрита версія: без живих, можливо живих і нещодавно померлих, зі сторожем витоків")
     out: str = Field(default="", description="тека збірки; порожньо — <простір>/site/private|public")
     force: bool = Field(default=False, description="перезаписати непорожню теку, яка не є збіркою сайту")
     html: bool = Field(default=True, description="false — лише сирці MkDocs, без HTML")

@@ -1,7 +1,7 @@
 /** 🏛 Реєстр опису фонду. */
 
 import { ratioBar } from '../core/bits.js';
-import { t } from '../core/strings.js';
+import { t, srv } from '../core/strings.js';
 import { callOp, SEQ } from '../core/net.js';
 import { esc, safeHref, el, setView, busy, failure, busyForm, renderWarnings, curGen, alive, mini } from '../core/view.js';
 import { SCREENS, ACTIONS, PAGERS } from '../core/registry.js';
@@ -73,7 +73,7 @@ SCREENS.fonds = async () => {
   // Довідка, а не вибір: збирання йде всіма готовими джерелами одразу, тож тут
   // лишається сказати, які вони, — щоб порожній результат можна було пояснити.
   box.textContent = items.length
-    ? `${t('fonds.collect.have')}: ${items.map((c) => c.label).join(' · ')}`
+    ? `${t('fonds.collect.have')}: ${items.map((c) => srv(c.label)).join(' · ')}`
     : t('fonds.collect.none');
 };
 

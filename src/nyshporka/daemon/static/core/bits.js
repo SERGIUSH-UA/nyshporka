@@ -7,7 +7,7 @@
  */
 import { ic } from '/ui/icons.js';
 import { esc } from './view.js';
-import { t, tOr, tn, DALI } from './strings.js';
+import { t, tOr, tn, srv, DALI } from './strings.js';
 
 /**
  * Сторінка підтримки проєкту. Копія `identity.support_url` з
@@ -189,6 +189,9 @@ export function modelName(file) {
     return ver ? `${who} v${ver}` : who;
   }).filter(Boolean).join(' + ');
 }
+
+/** Підпис моделі з переліку оновлень («Писар v32 — кирилиця») мовою вікна. */
+export const modelLabel = (label) => String(label || '').split(' — ').map(srv).join(' — ');
 
 /** Дата з рядка ISO («2026-07-23T00:00:00Z», «1993-08-28») → «23.07.2026»; інше — як є. */
 export function fmtDay(v) {
