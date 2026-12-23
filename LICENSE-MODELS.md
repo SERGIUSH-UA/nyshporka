@@ -152,7 +152,8 @@ AGPL написана під вихідний код, і на бінарних �
 
 **Меламед** — виняток щодо розмітки: рядки метричних книг для нього розмітили моделі
 штучного інтелекту, і людина, що читає іврит, цієї розмітки не звіряла. У його трені є також
-набір [Pinkas][pinkas] (Zenodo 3569694), що поширюється за [CC BY 4.0][by].
+набір [The Pinkas Dataset][pinkas] (Irina Rabaev, Berat Kurar Barakat, Jihad El-Sana; Zenodo
+3569694), що поширюється за [CC BY 4.0][by]. Зміни: зі сторінок вирізано окремі рядки.
 
 [by-sa]: https://creativecommons.org/licenses/by-sa/4.0/deed.uk
 [by-nc-sa]: https://creativecommons.org/licenses/by-nc-sa/4.0/deed.uk
