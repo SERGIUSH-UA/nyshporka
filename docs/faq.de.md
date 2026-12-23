@@ -114,7 +114,7 @@ Die Modelle sind an Kursivschrift des 18.–19. Jh. aus ukrainischen,
 moldauischen und polnischen Archiven trainiert. Lateinschrift (Notariat,
 katholische Kirchenbücher) liest Skryba. Bei einer Schrift, die das Modell
 nicht gesehen hat, gibt es mehr Fehler — bei Skryba auf fremden Handschriften
-jeder fünfte Buchstabe. Für die Nachnamensuche reicht das meist, für ein
+etwa jeder siebte Buchstabe. Für die Nachnamensuche reicht das meist, für ein
 wörtliches Zitat nicht, daher lohnt es sich, die erste Akte aus neuem
 Material mit eigenen Augen abzugleichen. Ein Modell auf der eigenen
 Handschrift nachtrainieren — [ist möglich](train.md). Für enge Schriften gibt

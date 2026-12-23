@@ -106,8 +106,8 @@ aproape de trăsăturile scrisului acolo unde Pysar pune un cuvânt plauzibil.
 Modelele sunt antrenate pe cursiva din secolele XVIII–XIX din arhive
 ucrainene, moldovenești și poloneze. Alfabetul latin (acte notariale, registre
 ale bisericilor catolice) îl citește Skryba. Pe un scris pe care modelul nu
-l-a văzut, greșelile sunt mai multe — la Skryba, pe mâini străine, fiecare a
-cincea literă. Pentru căutarea unui nume de familie de obicei este suficient,
+l-a văzut, greșelile sunt mai multe — la Skryba, pe mâini străine, cam fiecare a
+șaptea literă. Pentru căutarea unui nume de familie de obicei este suficient,
 pentru o citare cuvânt cu cuvânt — nu, așa că primul dosar dintr-un material
 nou merită verificat cu ochiul. Antrenarea suplimentară a modelului pe
 scrisul dumneavoastră — [este posibilă](train.md). Pentru scrierile înguste

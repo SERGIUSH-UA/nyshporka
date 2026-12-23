@@ -104,7 +104,7 @@ znajdują więcej niż każdy z osobna.
 Modele wytrenowano na kursywie z XVIII–XIX w. z archiwów ukraińskich,
 mołdawskich i polskich. Alfabet łaciński (akta notarialne, księgi
 rzymskokatolickie) czyta Skryba. W piśmie, którego model nie widział, błędów
-jest więcej — u Skryby przy obcych charakterach pisma co piąta litera. Do
+jest więcej — u Skryby przy obcych charakterach pisma mniej więcej co siódma litera. Do
 wyszukania nazwiska zwykle to wystarcza, do dosłownego cytatu — nie, więc
 pierwszą jednostkę z nowego materiału warto sprawdzić wzrokiem. Douczyć model
 na własnym piśmie — [można](train.md). Dla wąskich pism są
