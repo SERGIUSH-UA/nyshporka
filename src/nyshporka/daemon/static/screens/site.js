@@ -1,6 +1,6 @@
 /** 🌐 Сайт родини: зібрати з канону, перезібрати й відкрити — не виходячи з консолі. */
 
-import { t } from '../core/strings.js';
+import { t, srv } from '../core/strings.js';
 import { callOp } from '../core/net.js';
 import { esc, el, setView, boxError, renderWarnings, mini } from '../core/view.js';
 import { SCREENS, ACTIONS } from '../core/registry.js';
@@ -89,7 +89,7 @@ Object.assign(ACTIONS, {
       if (j.state === 'done') { show('site'); return; }
       if (j.state === 'error') {
         elm.disabled = false;
-        out.innerHTML = `<div class="warn err">${esc(j.error || t('job.failed'))}</div>
+        out.innerHTML = `<div class="warn err">${esc(srv(j.error) || t('job.failed'))}</div>
           ${renderWarnings({ warnings: j.warnings || [] })}`;
         return;
       }

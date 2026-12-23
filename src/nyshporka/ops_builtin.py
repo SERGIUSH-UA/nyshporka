@@ -1536,7 +1536,7 @@ def catalog_crawl(a: CrawlArgs) -> Envelope:
     except _CrawlStopped:
         env = ok({"source": src.id, "stopped": True})
         env.warn("crawl_stopped",
-                 "обхід спинено — каталог зібрано не до кінця; «Зібрати» ще раз "
+                 "обхід спинено — каталог зібрано не до кінця; «Оновити каталог» "
                  "докінчить його", level=ALERT)
         return env
     except SourceError as exc:
@@ -1549,7 +1549,7 @@ def catalog_crawl(a: CrawlArgs) -> Envelope:
         # би повним, і нуль пошуку по ньому читався б як «справи немає».
         env.warn("crawl_short",
                  f"описів, що віддали менше справ, ніж обіцяє сам сайт: "
-                 f"{stats['short']}; наступне «Зібрати» перечитає лише їх",
+                 f"{stats['short']}; наступне «Оновити каталог» перечитає лише їх",
                  level=ALERT)
     return env
 
@@ -1920,7 +1920,7 @@ def cases_list(a: CasesArgs) -> Envelope:
               "counts": counts, "registry": True})
     if a.page and a.page >= pages:
         env.warn("page_past_end",
-                 f"сторінки {a.page + 1} немає: усього {pages} під цим фільтром")
+                 f"сторінки {a.page + 1} немає: сторінок під цим фільтром — {pages}")
     try:
         st = db.staleness()
     except Exception:
@@ -3388,8 +3388,8 @@ def case_register(a: CaseRegisterArgs) -> Envelope:
             env.data["reachable"] = False
             env.warn("outside_workspace",
                      "тека лежить поза простором, тож у переліках справа не "
-                     "з'явиться. Поставте позначку «взяти теку під облік» — "
-                     "і вона буде видима там, де лежить, без перенесення "
+                     "з'явиться. Поставте позначку «Показувати цю теку в переліках "
+                     "там, де вона лежить» — і вона буде видима там, де лежить, без перенесення "
                      "файлів.")
     if not out.get("title"):
         env.warn("no_title",
@@ -3560,8 +3560,8 @@ def sample_install(a: SampleArgs) -> Envelope:
                  "аркуш, а пошуку в тексті не буде")
     if not got.get("registry_built"):
         env.warn("registry_stale",
-                 "реєстр справ не перезібрався — «Мої справи» покажуть нуль "
-                 "при розгорнутій справі; полагодити: `nysh cases build`")
+                 "реєстр справ не перезібрався — «Бібліотека справ» покаже "
+                 "нуль при розгорнутій справі; полагодити: `nysh cases build`")
     return env
 
 
@@ -5356,7 +5356,7 @@ def _warn_stems(env: Envelope, p: Any) -> Envelope:
         how = (f" Основа тут схожа на «{hint}» — задати: "
                f"`nysh profile init {p.display or p.name} --orth ru_prereform "
                f"--paradigm {p.paradigm_id}`."
-               + (f" ⚠ {doubt}." if doubt else "") if hint else
+               + (f" Увага: {doubt}." if doubt else "") if hint else
                " Основу треба взяти з самого документа: перенести її правилом "
                "не можна (ѣ, и/і, ъ ставились не за сучасним написанням).")
         env.warn("stem_prereform",

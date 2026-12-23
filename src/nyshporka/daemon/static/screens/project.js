@@ -281,7 +281,7 @@ export async function fillProject(stillHere = () => true) {
     callOp('canon.next', { limit: 3 }).then((nx) => {
       const box = el('ov-decide');
       if (!stillHere() || !box) return;
-      if (!nx.ok) { box.innerHTML = `<p class="muted">${humanError(nx.error)}</p>`; return; }
+      if (!nx.ok) { box.innerHTML = `<p class="muted">${humanError(nx.error, nx.raw)}</p>`; return; }
       const d = nx.data || {};
       const more = (d.open || 0) + (d.awaiting || 0) - (d.next || []).length;
       box.innerHTML = (d.next || []).length ? (d.next || []).map((x) => decRow(x, d.refs || {})).join('')
@@ -426,7 +426,7 @@ Object.assign(ACTIONS, {
     const box = el('ov-mat');
     if (!env.ok) {
       elm.disabled = false;     // відмова — кнопка знову натискається, а не мертва
-      if (box) box.innerHTML = `<div class="warn err">${humanError(env.error)}</div>`;
+      if (box) box.innerHTML = `<div class="warn err">${humanError(env.error, env.raw)}</div>`;
       return;
     }
     const job = await jobDone((env.data || {}).job_id, (j) => { const b = el('ov-mat-note'); if (b) b.innerHTML = jobChip(j); });

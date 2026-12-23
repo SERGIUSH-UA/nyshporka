@@ -2461,7 +2461,7 @@ def frames_match_meta(run: str, sample: int = 3) -> tuple[bool, str]:
     """
     meta = load_meta(run)
     if meta is None:
-        return False, "меты прогону немає"
+        return False, "даних прогону немає"
     pages = list((meta.get("pages") or {}).keys())
     if not pages:
         return False, "мета не називає жодної сторінки"

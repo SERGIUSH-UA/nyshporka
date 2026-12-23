@@ -106,11 +106,19 @@ export function setLang(next) {
  * Незнайома фраза лишається як є: краще українською, ніж зникнути.
  *
  * 🪤 «після {y}» без межі ловить будь-яку пораду, що починається з «після», тож
- * рік і версія моделі мають свій вигляд, а довший сталий текст пробується
- * першим. `{list}` — перелік через кому, кожна частина перекладається окремо.
+ * рік, версія моделі й числа `{n1}`, `{n2}` мають свій вигляд, а довший сталий
+ * текст пробується першим. `{list}` — перелік через кому, `{slist}` — через
+ * крапку з комою: кожна частина перекладається окремо. `{tail}` і `{nar}` —
+ * уривки, яких у фразі може й не бути.
  */
 let SRV = null;
-const SRV_SHAPE = { y: '\\d{4}', y1: '\\d{4}', y2: '\\d{4}', ver: '(?:PP)?v\\d+' };
+const SRV_NUM = '[\\d.,]*\\d';
+const SRV_SHAPE = { y: '\\d{4}', y1: '\\d{4}', y2: '\\d{4}', ver: '(?:PP)?v\\d+',
+  n1: SRV_NUM, n2: SRV_NUM, tail: '.*?', nar: '(?:, (?:роль|тип запису|фільтр) «.+?»)*' };
+/** Чим ділити перелік і чим складати переклад назад. */
+const SRV_SPLIT = { list: [', ', ', '], slist: ['; ', '; '],
+  nar: [/(?=, (?:роль|тип запису|фільтр) «)/, ''] };
+const CYRILLIC = /[а-яіїєґ]/i;
 function srvPatterns() {
   if (SRV) return SRV;
   SRV = Object.entries(STRINGS.uk).filter(([k]) => k.startsWith('srv.')).map(([k, v]) => {
@@ -120,24 +128,30 @@ function srvPatterns() {
       if (m) { names.push(m[1]); return `(${SRV_SHAPE[m[1]] || '.+?'})`; }
       return bit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     }).join('');
-    const len = String(v).replace(/\{\w+\}/g, '').length;
-    return { key: k, re: new RegExp(`^${src}$`), names, len };
+    const firm = String(v).split(/\{\w+\}/);
+    // Найдовший сталий шматок: немає його — регулярний вираз не ганяємо.
+    const hint = firm.reduce((a, b) => (b.length > a.length ? b : a), '');
+    return { key: k, re: new RegExp(`^${src}$`, 's'), names, hint, len: firm.join('').length };
   }).sort((a, b) => b.len - a.len);
   return SRV;
 }
 
 export function srv(text) {
-  const s = String(text ?? '');
-  if (LANG === 'uk' || !s) return s;
+  const whole = String(text ?? '');
+  if (LANG === 'uk' || !CYRILLIC.test(whole)) return whole;
+  const s = whole.trim();
   for (const p of srvPatterns()) {
-    const m = p.re.exec(s);
+    const m = s.includes(p.hint) ? p.re.exec(s) : null;
     if (!m) continue;
     let out = t(p.key);
     p.names.forEach((n, i) => {
-      const part = n === 'list' ? m[i + 1].split(', ').map(srv).join(', ') : srv(m[i + 1]);
+      const by = SRV_SPLIT[n];
+      const part = by ? m[i + 1].split(by[0]).map(srv).join(by[1]) : srv(m[i + 1]);
       out = out.split(`{${n}}`).join(part);
     });
-    return out;
+    // Пробіли на краях — від сусіднього речення, до якого уривок приклеєно.
+    return whole.replace(s, () => out);
   }
-  return s;
+  // Кілька застережень одним рядком сервер зводить через « · ».
+  return s.includes(' · ') ? whole.split(' · ').map(srv).join(' · ') : whole;
 }

@@ -193,7 +193,7 @@ function nowItem(j) {
   const what = String(j.title || '').split(': ').slice(1).join(': ') || j.title || '';
   return `<b>${esc(what)}</b>
     ${jobProgress(j)}
-    ${j.error ? `<div class="warn err">${esc(j.error)}</div>` : ''}
+    ${j.error ? `<div class="warn err">${esc(srv(j.error))}</div>` : ''}
     <button data-act="jobs.cancel" data-job="${esc(j.id)}">${t('jobs.cancel')}</button>
     <button data-act="read.change" data-job="${esc(j.id)}">${t('read.change')}</button>`;
 }

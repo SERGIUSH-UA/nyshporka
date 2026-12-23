@@ -106,7 +106,7 @@ async function openDiff(i, file = '') {
   const pick = files.length > 1 ? `<label class="fld"><span class="fld-l">${t('hist.file')}</span>
       <select data-act="hist.pick" data-arg="${i}">${files.map((f) => `<option${f === path ? ' selected' : ''}>${
   esc(f)}</option>`).join('')}</select></label>` : `<p class="mono">${esc(path)}</p>`;
-  const body = env.ok ? diffBody(env.data || {}) : `<p class="warn">${esc(srv(env.error || ''))}</p>`;
+  const body = env.ok ? diffBody(env.data || {}) : `<p class="warn">${esc(env.error || '')}</p>`;
   el('dlg-body').innerHTML = `<p>${esc(srv(r.subject))}</p>${pick}${body}
     <div class="row dlg-acts">
       <button class="danger" data-act="hist.restore" data-arg="${i}" data-file="${esc(path)}">${
@@ -145,7 +145,7 @@ Object.assign(ACTIONS, {
     if (env.ok) { box.innerHTML = autoBox(env.data || {}); toast(env.data.auto ? t('hist.auto.on') : t('hist.auto.off')); return; }
     // Відмова не забирає перемикач: людина бачить причину й може спробувати ще.
     elm.checked = !elm.checked;
-    box.insertAdjacentHTML('beforeend', `<div class="warn err">${esc(srv(env.error || ''))}</div>`);
+    box.insertAdjacentHTML('beforeend', `<div class="warn err">${esc(env.error || '')}</div>`);
   },
   'hist.diff': (_ev, elm) => openDiff(Number(elm.dataset.arg)),
   'hist.pick': (_ev, elm) => openDiff(Number(elm.dataset.arg), elm.value),

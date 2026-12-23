@@ -154,7 +154,7 @@ async function pollFind(id) {
       <button data-act="jobs.cancel" data-job="${esc(id)}">${t('jobs.cancel')}</button>
       <span>${esc(what)}</span></div>`;
     if (FINAL_STATES.includes(job.state)) {
-      if (job.state === 'error') return { ok: false, error: job.error || t('job.failed') };
+      if (job.state === 'error') return { ok: false, error: srv(job.error) || t('job.failed'), raw: job.error };
       // Спинений пошук теж має відповідь: ті джерела, що встигли, і чесне
       // «решту не опитано» в попередженнях. ⚠ Стан «спинено» стає одразу, а
       // відповідь доходить, коли пошук перестане чекати (до пів секунди), —
@@ -300,7 +300,7 @@ function watchCrawl(id, source) {
       // Каталог змінився — перелік джерел показує вже його обсяг і дату.
       if (j.state === 'done') { refreshSources(); return; }
       box.innerHTML = `${jobChip(j)}${(j.warnings || []).map((w) => `
-        <span class="warn-inline">${esc(w.text || '')}</span>`).join('')}`;
+        <span class="warn-inline">${esc(srv(w.text || ''))}</span>`).join('')}`;
       return;
     }
     box.innerHTML = `<span class="muted mono">${esc(p.n

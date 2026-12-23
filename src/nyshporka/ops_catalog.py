@@ -1821,12 +1821,18 @@ def church_find(a: ChurchFindArgs) -> Envelope:
     env.covered_by(_coverage_of(ans) + geog_cov)
     for n in notes:
         env.warn("geog_unavailable", n)
-    for dim, value in (("voivodeship", a.voivodeship), ("confession", a.confession)):
-        outside = _outside("churches", dim, value)
-        if outside is not None:
-            env.warn("outside_pack_scope",
-                     f"{dim} «{value}» у паку церков немає — є: {', '.join(outside)}; "
-                     f"нуль тут про фільтр, а не про село")
+    # Два речення, а не одне з іменем виміру: інакше людина читала б посеред
+    # фрази англійське `voivodeship`.
+    outside = _outside("churches", "voivodeship", a.voivodeship)
+    if outside is not None:
+        env.warn("outside_pack_scope",
+                 f"воєводства «{a.voivodeship}» у паку церков немає — є: "
+                 f"{', '.join(outside)}; нуль тут про фільтр, а не про село")
+    outside = _outside("churches", "confession", a.confession)
+    if outside is not None:
+        env.warn("outside_pack_scope",
+                 f"конфесії «{a.confession}» у паку церков немає — є: "
+                 f"{', '.join(outside)}; нуль тут про фільтр, а не про село")
     if not rows:
         from nyshporka.catalog.store import scope_values
 

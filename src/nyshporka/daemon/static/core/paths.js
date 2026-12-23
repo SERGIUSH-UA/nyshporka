@@ -6,7 +6,7 @@
  * системного вікна, як виглядає поле шляху й якими словами воно підписане.
  */
 
-import { t } from './strings.js';
+import { t, srv } from './strings.js';
 import { callOp, FINAL_STATES, apiFetch } from './net.js';
 import { el, esc } from './view.js';
 import { ACTIONS } from './registry.js';
@@ -60,7 +60,7 @@ async function waitDialog(args) {
     const job = (data.jobs || []).find((x) => x.id === id);
     if (!job) return { state: 'error', error: t('pick.lost') };
     if (FINAL_STATES.includes(job.state)) {
-      if (job.state !== 'done') return { state: 'error', error: job.error || job.state };
+      if (job.state !== 'done') return { state: 'error', error: srv(job.error) || job.state };
       return job.result || {};
     }
     await new Promise((r) => setTimeout(r, 700));
@@ -86,7 +86,7 @@ setPathBridge({
       PROBED = can.ok ? can.data : { can: false, why: '' };
     }
     d.native = !!PROBED.can;
-    d.nativeWhy = PROBED.why || '';
+    d.nativeWhy = srv(PROBED.why || '');
     return d;
   },
 
@@ -96,7 +96,7 @@ setPathBridge({
       start: req.start || '', name: req.name || '', patterns: req.patterns || [],
     });
     return { state: got.state || 'error', paths: got.paths || [],
-             why: got.why || got.error || '' };
+             why: srv(got.why || got.error || '') };
   },
 
   async mkdir(req) {
