@@ -1787,7 +1787,6 @@ body.welcome-on main { max-width: none; }
 [dir="rtl"] .lv-fold[aria-expanded="true"] .chev-s { transform: rotate(45deg); }
 /* Малюнок тане в бік тексту, тож розвертається разом із маскою. */
 [dir="rtl"] :is(.ov-art, .ov-sec-art) { transform: scaleX(-1); }
-[dir="rtl"] .chip { padding-block: 3px; padding-inline: 11px 5px; }
 [dir="rtl"] .side .sg-fold[aria-expanded="false"] .caret { transform: rotate(90deg); }
 [dir="rtl"] details.more-filters > summary::before { content: "◂"; }
 [dir="rtl"] details.more-filters[open] > summary::before { transform: rotate(-90deg); }
