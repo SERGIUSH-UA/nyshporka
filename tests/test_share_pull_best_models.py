@@ -49,6 +49,18 @@ def test_rang_za_pokolinniam_z_pakiv_vag() -> None:
     assert C.model_rank(_row("RGIA 1-1-1", "u", r"C:\m\PYSAR_CYR_V19.pt")) == (0, 0, 0, 0, 0, 1, 0)
 
 
+def test_vidlik_u_kozhnoho_pysma_svii() -> None:
+    """Скриба вийшла окремим релізом, новішим за пару кирилиці: сама вона важить менше за
+    пару, а третім голосом до пари — додає."""
+    def r(m: str) -> tuple[int, ...]:
+        return C.model_rank(_row("RGIA 1-1-1", "u", m))
+
+    skryba = "skryba_pp_v7.safetensors"
+    assert r(skryba)[0] == 1
+    assert r(f"{NEWEST8}, {skryba}") > r(NEWEST8) > r(skryba)
+    assert r(skryba) > r("skryba_pp_v3.safetensors") > r("skryba_f792_v6.mlmodel")
+
+
 def test_dva_zaminenykh_pokolinnia_ne_rivni() -> None:
     """10-17: з двома заміненими поколіннями (v17 → v19 → v28) прочитання v19 і v17
     рахувались рівними — серія могла взяти з пулу старіше."""

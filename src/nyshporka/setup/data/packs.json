@@ -225,6 +225,19 @@
    "superseded": true
   },
   {
+   "id": "skryba-pp-v7",
+   "kind": "model",
+   "label": "Скриба PPv7 — латинка",
+   "filename": "skryba_pp_v7.safetensors",
+   "sha256": "3e3c96fdbdfe91c692acacf414c858b03cfceffeadf36bb0ce5a65353ebb14c3",
+   "size": 63779644,
+   "release": "weights-v11",
+   "script": "latin",
+   "engine": "kraken",
+   "note": "PP-OCRv6: нотаріальні, гродські й костельні книги, метрики Галичини, польські метрики 1920–1930-х, румунська латинка",
+   "license": "CC BY-NC-SA 4.0"
+  },
+  {
    "id": "skryba-pp-v3",
    "kind": "model",
    "label": "Скриба PPv3 — латинка",
@@ -234,7 +247,8 @@
    "release": "weights-v2",
    "script": "latin",
    "engine": "kraken",
-   "note": "PP-OCRv6: нотаріальні, гродські й костельні книги"
+   "note": "PP-OCRv6: нотаріальні, гродські й костельні книги",
+   "superseded": true
   },
   {
    "id": "pysar-cyr-v17",
