@@ -4411,7 +4411,10 @@ def release_orphan_claims(out_dir: Path) -> int:
 
 
 def held_by_live_stranger(out_dir: Path) -> set[str]:
-    """Стеми без тексту, які зараз тримає ЖИВИЙ чужий процес."""
+    """Стеми без тексту, які зараз тримає ЖИВИЙ чужий процес.
+
+    📋 Клейм `<стор>.cells` — сусід дочитує клітинки цієї сторінки: вона теж зайнята,
+    а не пропущена (`cells_page` знімає його, щойно дочитав)."""
     d = out_dir / CLAIMS_DIR
     if not d.is_dir():
         return set()
@@ -4423,7 +4426,7 @@ def held_by_live_stranger(out_dir: Path) -> set[str]:
             continue
         owner = _claim_owner(c)
         if owner != me and _claim_held(c):
-            out.add(stem)
+            out.add(stem.removesuffix(".cells"))
     return out
 
 
