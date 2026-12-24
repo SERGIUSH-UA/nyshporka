@@ -151,7 +151,7 @@ function renderNext(env) {
     // кнопка поруч із відмовою, а не команда терміналу в примітках.
     if (!scr && FIX_HERE.includes(n.op)) {
       return `<div class="warn next"><span><button data-act="check.fix" data-arg="${esc(n.op)}">`
-        + `${esc(t(`fix.${n.op}`))}</button></span> <span>${esc(n.why)}</span></div>`;
+        + `${esc(t(`fix.${n.op}`))}</button></span> <span>${esc(srv(n.why))}</span></div>`;
     }
     // Порада без екрана — команда терміналу: людині з консолі її нема куди
     // натиснути, тож вона йде в примітки, а не окремою смугою.
@@ -228,7 +228,7 @@ function failure(env) {
   // ⚠ Саме `renderWarnings`, і без окремого `renderNext`: перший уже
   // завершується другим (див. його кінець). Дві виклики поспіль малювали б
   // кнопку «→ далі» ДВІЧІ на кожній відмові, що несе пораду.
-  setView(`<div class="warn err">${t('common.error')}: ${humanError(env.error)}</div>`
+  setView(`<div class="warn err">${t('common.error')}: ${humanError(env.error, env.raw)}</div>`
     + renderWarnings(env));
 }
 
@@ -247,10 +247,10 @@ const KNOWN_ERRORS = [
   [/^refused:|вкажіть письмо/i, 'err.cloud_refused'],
 ];
 
-function humanError(raw) {
-  const text = String(raw || '?');
-  const hit = KNOWN_ERRORS.find(([re]) => re.test(text));
-  if (!hit) return esc(text);
+function humanError(said, raw = said) {
+  const text = String(said || '?');
+  const hit = KNOWN_ERRORS.find(([re]) => re.test(String(raw || '')));
+  if (!hit) return esc(srv(text));
   return `${esc(t(hit[1]))}<details class="raw"><summary>${esc(t('err.details'))}</summary>`
     + `<pre>${esc(text)}</pre></details>`;
 }
@@ -273,7 +273,7 @@ function boxError(id, env) {
   // далі» не показувалась ЖОДНОГО разу: `next` малюється лише в успішній
   // гілці. Тобто система знала наступний крок і мовчала саме там, де людина
   // стоїть перед стіною.
-  box.innerHTML = `<div class="warn err">${humanError(env.error)}</div>`
+  box.innerHTML = `<div class="warn err">${humanError(env.error, env.raw)}</div>`
     + renderWarnings(env);
   return undefined;
 }

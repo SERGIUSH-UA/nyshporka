@@ -157,7 +157,7 @@ class SiteCollector:
         if no_number:
             blind.append(Blind(
                 kind="no_shifra", count=no_number,
-                why="номер справи на сайті не читається як номер — у реєстр не пішли; "
+                why="справи, номер яких на сайті не читається як номер, — у реєстр не пішли; "
                     f"їх видно в `nysh browse {src.id} {target.fond}`"))
         if dup:
             blind.append(Blind(

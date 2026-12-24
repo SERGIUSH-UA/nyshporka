@@ -818,8 +818,8 @@ def text_crop(a: TextCropArgs) -> Envelope:
         # перенумеровує сторінки. Кроп — приймач ока, і мовчазна підміна аркуша
         # тут коштує вердикту.
         env.warn("frame_by_registry",
-                 f"кадр узято не з меты прогону, а з теки справи за реєстром "
-                 f"({res.get('frame')}): звірити рядок «скан:» перед вердиктом")
+                 f"кадр узято не з даних прогону, а з теки справи за реєстром "
+                 f"({res.get('frame')}): перед вердиктом звірте його зі сканом у джерелі")
         env.suggest("text.ctx", "звірити текст рядка з тим, що видно на кропі")
     if str(res.get("frame_source") or "").startswith("online:"):
         # Локального кадру немає; аркуш узято з онлайн-оригіналу після доказу
@@ -1157,7 +1157,7 @@ def text_find(a: TextFindArgs) -> Envelope:
         elif ser.get("unread"):
             miss = ser["unread"]
             env.warn("series_unread",
-                     f"в описі {head} за реєстром справ {ser['listed']}, не прочитано тут "
+                     f"в описі {head} за реєстром опису справ {ser['listed']}, не прочитано тут "
                      f"{len(miss)} — у пошук і знаменник не входять: "
                      + ", ".join(miss[:10]) + (" …" if len(miss) > 10 else ""))
     partial_store_alert(env, int(led.get("unindexed") or 0), int(led.get("runs") or 0), a.case,
@@ -1474,9 +1474,9 @@ def text_sheet(a: TextSheetArgs) -> Envelope:
         # коштує тут дорожче, ніж будь-де: людина закриє кандидата, дивлячись
         # на чужу сторінку, і сліду не лишиться.
         env.warn("frame_by_registry",
-                 f"кадри {len(by_reg)} прогонів узято не з меты, а з теки справи "
-                 f"за реєстром ({', '.join(by_reg[:3])}): у цих картках звіряти "
-                 f"рядок «скан:» перед вердиктом")
+                 f"кадри {len(by_reg)} прогонів узято не з їхніх даних, а з теки справи "
+                 f"за реєстром ({', '.join(by_reg[:3])}): у цих картках перед "
+                 f"вердиктом звірте кадр зі сканом у джерелі")
     online = res.get("frames_online") or []
     if online:
         env.warn("frame_online",

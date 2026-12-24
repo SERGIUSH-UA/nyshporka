@@ -189,7 +189,7 @@ def build(root: Path, *, public: bool = False, out: Path | None = None,
                         + " (або --no-html, щоб лише згенерувати сирці)")
     checked = C.check(root)
     if not checked.ok:
-        raise SiteError(f"у каноні {checked.count('ERROR')} помилок — сайт брехав би. "
+        raise SiteError(f"помилок у каноні: {checked.count('ERROR')} — сайт брехав би. "
                         f"Спершу nysh canon check")
     reindex(root)
 

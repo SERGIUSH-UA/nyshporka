@@ -415,7 +415,7 @@ def test_a_download_without_a_denominator_is_not_called_complete(
     res = CliRunner().invoke(C.app, ["get", "проба", "адреса",
                                      "--out", str(tmp_path / "куди")])
     assert res.exit_code == 0, res.stdout
-    assert "повноту я не міряю" in res.stdout, res.stdout
+    assert "повноту не звірено" in res.stdout, res.stdout
 
 
 # ── 🦆 зведений покажчик як джерело пошуку ───────────────────────────────────
@@ -596,7 +596,7 @@ def test_the_fond_card_puts_the_index_and_our_own_state_side_by_side(
     monkeypatch.setattr(OB, "_our_fond",
                         lambda repo, fond: {"has_registry": False, "rows": 0,
                                             "on_disk": 0})
-    op = next(o for o in __import__("nyshporka").ops.all_ops()
+    op = next(o for o in __import__("nyshporka.ops", fromlist=["all_ops"]).all_ops()
               if o.name == "catalog.fond")
     env = op.fn(op.args(repo="DAHMO", fond="230"))
     assert env.ok
@@ -625,7 +625,7 @@ def test_the_fond_card_says_why_it_is_empty(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(OB, "_our_fond",
                         lambda repo, fond: {"has_registry": True, "rows": 7779,
                                             "on_disk": 39})
-    op = next(o for o in __import__("nyshporka").ops.all_ops()
+    op = next(o for o in __import__("nyshporka.ops", fromlist=["all_ops"]).all_ops()
               if o.name == "catalog.fond")
     env = op.fn(op.args(repo="DAHMO", fond="230"))
     assert env.ok and not env.data["card"]

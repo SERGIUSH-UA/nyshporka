@@ -818,7 +818,7 @@ def apply(hub: Path, pid: str, *, archive: Path | None = None, title: str = "",
             if dst.is_dir() and not any(dst.iterdir()):
                 dst.rmdir()          # порожня тека з шаблону — місце для своєї
             if dst.exists():
-                raise AdoptError(f"projects/{pid}/{rel} уже є — не затираю")
+                raise AdoptError(f"projects/{pid}/{rel} уже є — перезаписувати не можна")
             dst.parent.mkdir(parents=True, exist_ok=True)
             os.replace(hub / rel, dst)
             journal["moved"].append(rel)

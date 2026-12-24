@@ -1,6 +1,6 @@
 /** 🔎 Пошук у прочитаному. */
 
-import { t, LANG, DALI } from '../core/strings.js';
+import { t, LANG, DALI, srv } from '../core/strings.js';
 import { callOp, SEQ, FINAL_STATES, apiFetch, staleThenFresh } from '../core/net.js';
 import { esc, el, setView, boxError, busyForm, fld,
   renderWarnings, maskot } from '../core/view.js';
@@ -405,7 +405,7 @@ async function pollSweep(id) {
       <button data-act="jobs.cancel" data-job="${esc(id)}">${t('jobs.cancel')}</button>
       <span>${esc(what)}</span></div>`;
     if (FINAL_STATES.includes(job.state)) {
-      if (job.state === 'error') return { ok: false, error: job.error || t('job.failed') };
+      if (job.state === 'error') return { ok: false, error: srv(job.error) || t('job.failed'), raw: job.error };
       if (job.result) {
         return { ok: true, data: job.result, warnings: job.warnings || [],
           next: job.next || [] };

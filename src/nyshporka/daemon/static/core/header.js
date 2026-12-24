@@ -5,7 +5,7 @@
  * дослідника 21.10.2026). Дія конкретного етапу — у рядку його екранів
  * (`nav.stageAction`), а не тут: «Завести справу» в шапці виявилась зайвою.
  */
-import { t, DALI } from './strings.js';
+import { t, DALI, srv } from './strings.js';
 import { callOp, apiFetch } from './net.js';
 import { esc, el } from './view.js';
 import { ACTIONS, OP_SCREEN } from './registry.js';
@@ -291,7 +291,7 @@ async function runForm(ev) {
   if (env.ok && op.long && (env.data || {}).job_id) {
     const job = await jobDone(env.data.job_id, (j) => { if (out()) out().innerHTML = jobChip(j); });
     env = job.state === 'done' ? { ok: true, data: job.result, warnings: job.warnings || [] }
-      : { ok: false, error: job.error || t('job.failed') };
+      : { ok: false, error: srv(job.error) || t('job.failed') };
   }
   if (!out()) return;
   out().innerHTML = env.ok

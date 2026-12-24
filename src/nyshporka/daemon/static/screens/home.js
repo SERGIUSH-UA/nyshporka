@@ -966,7 +966,7 @@ Object.assign(ACTIONS, {
       const job = await jobDone(id, (j) => say(jobChip(j)));
       say(job.state === 'done'
         ? `${ic('check-circle', 'ic-sm')} ${esc(t('check.fixed'))}`
-        : `<span class="warn-inline">${esc(job.error || t('job.failed'))}</span>`);
+        : `<span class="warn-inline">${esc(srv(job.error) || t('job.failed'))}</span>`);
       return undefined;
     }
     const scr = screenOfOp(name);

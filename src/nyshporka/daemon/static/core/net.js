@@ -1,5 +1,5 @@
 /** Транспорт: один шлях до операцій і одна форма відмови. */
-import { t } from './strings.js';
+import { t, srv } from './strings.js';
 
 // ── транспорт ────────────────────────────────────────────────────────────────
 const TOKEN = document.body.dataset.token || '';
@@ -63,13 +63,22 @@ function normErr(env, status) {
   // 401 дають лише ворота мережевого режиму: допуск пристрою протух (ротація
   // ключа, строк cookie). Підказка «демон перезапустився» тут збрехала б.
   if (status === 401) return { ok: false, error: t('err.access') };
-  if (env && env.ok !== undefined) return env;
+  if (env && env.ok !== undefined) return said(env);
   const detail = (env && (env.detail || env.error)) || '';
   // Токен вшитий у сторінку при завантаженні, а демон генерує новий на кожному
   // старті. Після перезапуску читання ще працює (воно без токена), а кожна
   // мутація віддає 403 — без цієї підказки людина не здогадається перезавантажити.
   if (status === 403) return { ok: false, error: t('err.token') };
-  return { ok: false, error: detail || `HTTP ${status}` };
+  return said({ ok: false, error: detail || `HTTP ${status}` });
+}
+
+/**
+ * Відмова мовою вікна — тут, а не в кожному з десятків місць, що її друкують.
+ * Сирий текст лишається в `raw`: за ним `humanError` упізнає відомі поломки.
+ */
+function said(env) {
+  if (env.ok || typeof env.error !== 'string') return env;
+  return { ...env, error: srv(env.error), raw: env.error };
 }
 
 /**

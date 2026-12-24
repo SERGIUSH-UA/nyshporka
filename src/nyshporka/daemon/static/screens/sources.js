@@ -1,7 +1,7 @@
 /** 🔎 Каталоги: де взагалі є документи — поза цим комп'ютером. */
 
 import { fmtDay } from '../core/bits.js';
-import { t, tn } from '../core/strings.js';
+import { t, tn, srv } from '../core/strings.js';
 import { callOp, FINAL_STATES, apiFetch } from '../core/net.js';
 import { esc, safeHref, el, setView, busy, failure, boxError, busyForm,
   renderWarnings, renderCoverage, curGen, alive, leadMini } from '../core/view.js';
@@ -154,7 +154,7 @@ async function pollFind(id) {
       <button data-act="jobs.cancel" data-job="${esc(id)}">${t('jobs.cancel')}</button>
       <span>${esc(what)}</span></div>`;
     if (FINAL_STATES.includes(job.state)) {
-      if (job.state === 'error') return { ok: false, error: job.error || t('job.failed') };
+      if (job.state === 'error') return { ok: false, error: srv(job.error) || t('job.failed'), raw: job.error };
       // Спинений пошук теж має відповідь: ті джерела, що встигли, і чесне
       // «решту не опитано» в попередженнях. ⚠ Стан «спинено» стає одразу, а
       // відповідь доходить, коли пошук перестане чекати (до пів секунди), —
@@ -201,13 +201,13 @@ const SRC_LABEL = {};
 const srcName = (id) => SRC_LABEL[id] || id;
 
 function srcTable(rows) {
-  rows.forEach((s) => { if (s.id) SRC_LABEL[s.id] = s.label || s.id; });
+  rows.forEach((s) => { if (s.id) SRC_LABEL[s.id] = srv(s.label) || s.id; });
   // Службовий id джерела (`archium`, `fsfilm`) людині нічого не каже — лише в
   // підказці, для того, хто пише агентові чи в командний рядок.
   return `<table class="tbl-cards"><tbody>${rows.map((s) => {
     const c = s.catalog || {};
     return `<tr>
-      <td><b title="${esc(s.id)}">${esc(s.label)}</b></td>
+      <td><b title="${esc(s.id)}">${esc(srv(s.label))}</b></td>
       <td>${srcCaps(s.caps || [])}</td>
       <td>${srcBasis(c)}</td>
       <td class="acts">${(s.caps || []).includes('browse')
@@ -263,10 +263,11 @@ function srcBasis(c) {
   // Охоплення буває переліком із десятків ідентифікаторів регіонів — тоді
   // кількість, а сам перелік під згорткою.
   if (c.scope) {
-    const parts = String(c.scope).split(/,\s*/);
+    const scope = srv(c.scope);
+    const parts = scope.split(/,\s*/);
     bits.push(parts.length > 6
-      ? `<details class="hist-files"><summary>${esc(t('sources.scope.n').replace('{n}', parts.length))}</summary>${esc(c.scope)}</details>`
-      : esc(c.scope));
+      ? `<details class="hist-files"><summary>${esc(t('sources.scope.n').replace('{n}', parts.length))}</summary>${esc(scope)}</details>`
+      : esc(scope));
   }
   return `<span class="muted">${bits.join(' · ')}</span>`;
 }
@@ -299,7 +300,7 @@ function watchCrawl(id, source) {
       // Каталог змінився — перелік джерел показує вже його обсяг і дату.
       if (j.state === 'done') { refreshSources(); return; }
       box.innerHTML = `${jobChip(j)}${(j.warnings || []).map((w) => `
-        <span class="warn-inline">${esc(w.text || '')}</span>`).join('')}`;
+        <span class="warn-inline">${esc(srv(w.text || ''))}</span>`).join('')}`;
       return;
     }
     box.innerHTML = `<span class="muted mono">${esc(p.n

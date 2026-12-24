@@ -237,7 +237,7 @@ class BabynYarCollector:
             # фонд, і «справи 900-1491 не існує» пішло б у реєстр як факт.
             promised = src.cases_count(did)
             if promised is not None and promised != seen:
-                short.append(f"оп.{opys}: розібрано {seen} з {promised}")
+                short.append(f"оп.{opys}: розібрано {seen}, обіцяно {promised}")
             if on_progress is not None:
                 on_progress(done=i, total=len(picked), unit="опис",
                             note=f"справ зібрано {len(rows)}")
@@ -257,15 +257,16 @@ class BabynYarCollector:
         if short:
             blind.append(Blind(
                 kind="capped", count=len(short),
-                why=("опис віддав менше справ, ніж сам обіцяє "
-                     f"({'; '.join(short)}) — перелік неповний, тож «такої "
+                # Розходження буває в обидва боки, тож текст не каже «менше».
+                why=("число справ не збігається з тим, яке обіцяє сам опис "
+                     f"({'; '.join(short)}) — повноту не доведено, тож «такої "
                      f"справи у фонді немає» по ньому казати не можна")))
         if outside and bounds is not None:
             shown = "; ".join(outside[:8]) + (" …" if len(outside) > 8 else "")
             blind.append(Blind(
                 kind="year_out_of_fond", count=len(outside),
-                why=(f"роки поза межами фонду {bounds[0]}-{bounds[1]}, які "
-                     f"декларує сам архів ({shown}): у діапазон справи їх не "
+                why=(f"роки поза межами {bounds[0]}-{bounds[1]}, які для фонду "
+                     f"декларує сам архів: {shown}. У діапазон справи їх не "
                      f"взято, у заголовку вони лишились як є. Схоже на описки "
                      f"опису, але виправляти їх на інше століття означало б "
                      f"вигадати дату — це рішення за людиною, що гляне на "

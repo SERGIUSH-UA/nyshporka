@@ -684,7 +684,7 @@ def share_setup(a: ShareSetupArgs) -> Envelope:
               "consent_text": P.CONSENT_TEXT.get(got.consent, "")})
     if got.consent == P.ZAVZHDY and not got.handle:
         env.warn("no_handle",
-                 "режим «завжди» без імені: внески підпишуться «без імені». "
+                 "режим «віддавати завжди» без імені: внески підпишуться «без імені». "
                  "Це законно, але змінити потім уже роздане не вийде")
     if got.contact:
         env.warn("public_contact",
@@ -903,7 +903,7 @@ def _publish_paket(a: SharePublishArgs) -> Envelope:
         if a.replaces is not None and a.replace_own:
             return fail("або --replaces <номер>, або --replace-own — не разом")
         if (a.replaces is not None or a.replace_own) and not a.why.strip():
-            return fail("заміна без причини не приймається: додайте --why «чому»")
+            return fail("заміна без причини не приймається: додайте --why \"чому\"")
         if len(a.why.strip()) > MAX_WHY_ZAMINY:
             # Причина заміни їде в адресі запиту, а довгу адресу проксі ріже (414).
             return fail(f"причина заміни — до {MAX_WHY_ZAMINY} знаків; скоротіть --why")
@@ -1162,7 +1162,7 @@ def _push_spravy(a: SharePushArgs, *, say: Any) -> Envelope:
     from nyshporka.share.upload import ENV_NAME, token
 
     if a.replace_own and not a.why.strip():
-        return fail("заміна без причини не приймається: додайте --why «чому»")
+        return fail("заміна без причини не приймається: додайте --why \"чому\"")
     if len(a.why.strip()) > MAX_WHY_ZAMINY:
         return fail(f"причина заміни — до {MAX_WHY_ZAMINY} знаків; скоротіть --why")
     try:
@@ -1291,7 +1291,7 @@ def _push_spravy(a: SharePushArgs, *, say: Any) -> Envelope:
                                 f"машині")
     stop = got.get("rate_limited")
     if stop:
-        koly = stop.get("next_attempt_at") or "пізніше"
+        koly = stop.get("next_attempt_at") or "деякого часу"
         # З `--wait` сюди доходить лише стеля без часу (старий пул) або довша за добу.
         dali = ("" if a.wait or stop.get("retry_after") is None
                 else "; або з --wait — пачка дочекається сама")
@@ -1381,7 +1381,7 @@ def share_withdraw(a: ShareWithdrawArgs) -> Envelope:
     from nyshporka.share.upload import UploadError, withdraw
 
     if not a.why.strip():
-        return fail("назвіть причину: --why «чому»")
+        return fail("назвіть причину: --why \"чому\"")
     try:
         got = withdraw(a.contribution, a.why.strip(), base=a.base)
     except UploadError as exc:
@@ -1758,7 +1758,7 @@ def _share_list_mine() -> Envelope:
         env.warn("duplicates",
                  f"{dubli} старих внесків стоять у пулі поруч із новішими на ту саму "
                  f"справу (позначка «дубль»). Прибрати: nysh share withdraw <номер> "
-                 f"--why «перечитано, новий внесок N»")
+                 f"--why \"перечитано, новий внесок N\"")
     return env
 
 

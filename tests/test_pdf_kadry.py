@@ -311,7 +311,7 @@ def test_plan_lyshe_kazhe_i_nichoho_ne_minaie(tmp_path: Path, monkeypatch) -> No
 
     assert (case / "0001.jpg").read_bytes() == syryi, "план переписав кадр"
     assert (run / "0001.txt").exists() and not (run / "_bokom").exists()
-    assert rep.pages_aside == 1 and "запуск читання розгорне" in rep.message()
+    assert rep.pages_aside == 1 and "запуск читання дістане" in rep.message()
 
 
 def test_ne_vidklaly_prochytane_kadr_lyshaietsia_bokom(tmp_path: Path, monkeypatch) -> None:

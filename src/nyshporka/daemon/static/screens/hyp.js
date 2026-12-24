@@ -115,7 +115,7 @@ async function hitCrops(seq) {
     const crop = await callOp('text.crop', { case: h.case, page: h.scan, line: h.line });
     if (seq !== modalSeq()) return;
     const box = el(`hyp-crop-${i}`);
-    if (!crop.ok) { if (box) box.innerHTML = `<small class="muted">${humanError(crop.error)}</small>`; continue; }
+    if (!crop.ok) { if (box) box.innerHTML = `<small class="muted">${humanError(crop.error, crop.raw)}</small>`; continue; }
     h.run = (crop.data || {}).run;
     h.page = (crop.data || {}).page;
     const view = await callOp('page.view', { run: h.run, page: h.page, line: h.line - 1, region: 'line' });

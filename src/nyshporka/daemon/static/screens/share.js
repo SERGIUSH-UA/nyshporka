@@ -8,7 +8,7 @@
  * консоль показує її причину, а не ховає справу з переліку мовчки.
  */
 
-import { t, tOr, tn } from '../core/strings.js';
+import { t, tOr, tn, srv } from '../core/strings.js';
 import { callOp, staleThenFresh, staleBadge, apiFetch, TOKEN } from '../core/net.js';
 import { listView } from '../core/listview.js';
 import { onJob } from '../core/nav.js';
@@ -200,7 +200,7 @@ function giveRunBox(j) {
         <span class="muted">${esc(t('give.run.stop.why'))}</span></p></div>`;
   }
   if (j.state === 'error') {
-    return `<div class="warn"><b>${esc(t('give.run.error'))}</b> ${esc(j.error || '')}</div>`;
+    return `<div class="warn"><b>${esc(t('give.run.error'))}</b> ${esc(srv(j.error || ''))}</div>`;
   }
   const d = j.result || {};
   const rows = d.rows || [];
@@ -208,7 +208,7 @@ function giveRunBox(j) {
   const bad = rows.filter((r) => !r.ok);
   const ns = (d.not_started || []).length;
   const fails = bad.length ? `<details class="give-fails"><summary>${esc(t('give.run.failed').replace('{n}', bad.length))}</summary>
-      <ul>${bad.map((r) => `<li><b class="mono">${esc(r.shifra || r.case)}</b> — ${esc(String(r.error || '').split('\n')[0])}</li>`).join('')}</ul></details>` : '';
+      <ul>${bad.map((r) => `<li><b class="mono">${esc(r.shifra || r.case)}</b> — ${esc(srv(String(r.error || '').split('\n')[0]))}</li>`).join('')}</ul></details>` : '';
   const again = bad.length || ns ? `<button type="button" data-act="give.retry"
       data-cases="${esc(JSON.stringify([...bad.map((r) => r.case), ...(d.not_started || [])]))}">${
   esc(t('give.run.retry').replace('{n}', bad.length + ns))}</button>` : '';

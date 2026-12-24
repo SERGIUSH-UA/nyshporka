@@ -1,5 +1,5 @@
 /** Секції, шапка, перехід між екранами й черга робіт. */
-import { t, tOr, DALI } from './strings.js';
+import { t, tOr, DALI, srv } from './strings.js';
 import { callOp, FINAL_STATES, apiFetch } from './net.js';
 import { esc, el, setView, setViewTarget, curGen, bumpGen, alive, maskot, busy, paints,
   splitWarnings, notesBlock, seedAttr, emptyMini } from './view.js';
@@ -526,7 +526,7 @@ export function jobChip(j) {
   const pct = p.n ? ` ${Math.round((p.i / p.n) * 100)}%` : '';
   const num = p.n ? ` ${p.i}/${p.n}` : '';
   if (j.state === 'error') {
-    return `<span class="warn-inline" title="${esc(j.error || '')}">${t('job.failed')}</span>`;
+    return `<span class="warn-inline" title="${esc(srv(j.error || ''))}">${t('job.failed')}</span>`;
   }
   if (j.state === 'done') return `<span class="ok-line">${t('job.done')}</span>`;
   if (j.state === 'cancelled') return `<span class="muted">${t('job.cancelled')}</span>`;
@@ -659,7 +659,7 @@ async function refreshJobs() {
     <div class="job">
       <b>${esc(j.title || j.kind)}</b>${whose(j)} <span class="muted">${esc(jobState(j.state))}</span>
       ${jobProgress(j)}
-      ${j.error ? `<div class="warn err">${esc(j.error)}</div>` : ''}
+      ${j.error ? `<div class="warn err">${esc(srv(j.error))}</div>` : ''}
       ${jobNotes(j)}
       <button data-act="jobs.cancel" data-job="${esc(j.id)}">${t('jobs.cancel')}</button>
       ${caseLink(j)}
@@ -727,7 +727,7 @@ function doneBlock(done) {
       <span class="mono dim">${esc(hhmm(j.updated))}</span>
       <b>${esc(j.title || j.kind)}</b>
       <span class="muted">${esc(jobState(j.state))}</span>
-      ${j.error ? `<div class="err-line">${esc(j.error)}</div>` : ''}
+      ${j.error ? `<div class="err-line">${esc(srv(j.error))}</div>` : ''}
       ${jobResult(j)}
       ${caseLink(j)}
       ${showResult(j)}

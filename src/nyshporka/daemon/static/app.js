@@ -283,7 +283,9 @@ async function boot() {
   // Тема — перед мережею: вона малює кнопку в шапці й вішає слухач системної
   // налаштованості, і затримка тут дала б видимий стрибок вигляду вже після
   // того, як сторінка намальована.
-  initTheme();
+  const theme = (mode) => `${t('set.theme')}: ${t(`wc.theme.${mode}`)}`;
+  initTheme({ auto: theme('auto'), light: theme('light'), dark: theme('dark'),
+              next: t('set.theme.next') });
   fillLangs();
   // Шапка: проєкт, «Що зробити?», «Працює N», профіль Супряги (`core/header.js`).
   fillHeader();

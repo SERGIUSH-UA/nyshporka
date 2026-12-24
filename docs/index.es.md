@@ -6,11 +6,11 @@
 
 [Pregúntale a Nyshporka](https://nyshporka.online/es/zapyt){ .md-button .md-button--primary }
 
-En el portal puedes buscar en los libros que otros investigadores ya leyeron y compartieron en Supriaha. La aplicación para computadora también permite trabajar con tus propias imágenes. Un asistente puede organizar los documentos, leer los manuscritos y señalar los renglones que conviene revisar.
+En el portal puedes buscar en los libros que otros investigadores ya leyeron y compartieron en Supriaha. La aplicación para computadora también permite trabajar con tus propios escaneos. Un asistente puede organizar los documentos, leer los manuscritos y señalar las líneas que conviene revisar.
 
 ## Antes de añadir un antepasado al árbol
 
-Abre la imagen original. Compara el nombre, la fecha, el lugar y los familiares mencionados. Un apellido parecido puede ser de otra persona. Guarda la signatura y el número de imagen para volver a la fuente.
+Abre el escaneo original. Compara el nombre, la fecha, el lugar y los familiares mencionados. Un apellido parecido puede ser de otra persona. Guarda la signatura y el número de escaneo para volver a la fuente.
 
 [Instalación](install.md) · [Primera búsqueda](start.md) · [Preguntas frecuentes](faq.md)
 

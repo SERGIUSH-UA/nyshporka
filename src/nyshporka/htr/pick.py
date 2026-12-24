@@ -97,7 +97,7 @@ def guess_script(info: dict[str, Any] | None) -> ScriptGuess:
         return ScriptGuess("latin", f"до 1830 ({y1}) діловодство Правобережжя "
                                     f"велося польською латинкою", "epoch")
     if y0 is not None and y0 >= 1840:
-        return ScriptGuess("cyrillic", f"після 1840 ({y0}) — російська кирилиця",
+        return ScriptGuess("cyrillic", f"з 1840 ({y0}) — російська кирилиця",
                            "epoch")
     return ScriptGuess("unknown",
                        "жанр і роки не дають відповіді — подивіться скан оком "

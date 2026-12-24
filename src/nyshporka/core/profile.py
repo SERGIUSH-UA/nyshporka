@@ -918,7 +918,7 @@ def save_where(name: str = "", *, places: list[dict[str, Any]] | None = None,
         if a is None or b is None:
             raise ProfileError("роки пошуку — обидва: від і до")
         if not (YEAR_MIN <= a <= YEAR_MAX and YEAR_MIN <= b <= YEAR_MAX) or a > b:
-            raise ProfileError(f"роки пошуку — від {YEAR_MIN} до {YEAR_MAX}, «від» не пізніше «до»")
+            raise ProfileError(f"роки пошуку мають бути між {YEAR_MIN} і {YEAR_MAX}, «від» не пізніше «до»")
         body["years"] = {"from": int(a), "to": int(b)}
     if not body:
         return {"name": name, "path": str(path), "mode": "unchanged"}
@@ -996,7 +996,7 @@ def _patch(text: str, name: str, indent: int, body: dict[str, Any]) -> str:
     if _has_comment(inner, sub):
         raise ProfileError(
             "у цьому профілі коментарі стоять там, де форма пише поля. "
-            "Дамп їх не переносить, а в них тут і лежать заміри — "
+            "Форма їх зітре, а саме в них записано заміри — "
             "правте текстом: розділ «весь файл»")
     sl = inner.splitlines(keepends=True)
     return "".join([*lines[:start + 1], *sl[:sub[0]], rendered,

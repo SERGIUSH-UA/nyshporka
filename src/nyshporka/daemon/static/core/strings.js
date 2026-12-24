@@ -104,31 +104,65 @@ export function setLang(next) {
  * `{x}` у ньому — змінну частину; збіг дає переклад того самого ключа, а змінні
  * частини перекладаються так само (назва шару в «каталог справ змінено …»).
  * Незнайома фраза лишається як є: краще українською, ніж зникнути.
+ *
+ * 🪤 «після {y}» без межі ловить будь-яку пораду, що починається з «після», тож
+ * рік, версія моделі, дата `{when}`, числа `{n1}`, `{n2}`, імена `{run}` і
+ * `{shyfra}` мають свій вигляд, а довший сталий текст пробується першим. Без цього
+ * «у прогоні {a}» перекладав два перші слова чужого речення й лишав решту.
+ * `{list}` — перелік через кому, `{slist}` — через крапку з комою: кожна частина
+ * перекладається окремо. `{tail}` і `{nar}` — уривки, яких у фразі може й не бути.
  */
 let SRV = null;
+const SRV_NUM = '-?[\\d.,]*\\d';
+const SRV_SHAPE = { y: '\\d{4}', y1: '\\d{4}', y2: '\\d{4}', ver: '(?:PP)?v\\d+',
+  n1: SRV_NUM, n2: SRV_NUM, when: '\\d[\\d.:, ]*', run: '\\S+', shyfra: '\\S+(?: [^\\s,:]*\\d\\S*)*',
+  tail: '.*?', nar: '(?:, (?:роль|тип запису|фільтр) «.+?»)*' };
+/** Чим ділити перелік і чим складати переклад назад. */
+const SRV_SPLIT = { list: [', ', ', '], slist: ['; ', '; '],
+  nar: [/(?=, (?:роль|тип запису|фільтр) «)/, ''] };
+const CYRILLIC = /[а-яіїєґ]/i;
+/** Українське речення, а не назва («ДАХмО», «оп.5», «Писар»). */
+const SRV_WORDS = /(?:^|\s)[а-яіїєґ’']{3,}/;
 function srvPatterns() {
   if (SRV) return SRV;
   SRV = Object.entries(STRINGS.uk).filter(([k]) => k.startsWith('srv.')).map(([k, v]) => {
     const names = [];
     const src = String(v).split(/(\{\w+\})/).map((bit) => {
       const m = /^\{(\w+)\}$/.exec(bit);
-      if (m) { names.push(m[1]); return '(.+?)'; }
+      if (m) { names.push(m[1]); return `(${SRV_SHAPE[m[1]] || '.+?'})`; }
       return bit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     }).join('');
-    return { key: k, re: new RegExp(`^${src}$`), names };
-  });
+    const firm = String(v).split(/\{\w+\}/);
+    // Найдовший сталий шматок: немає його — регулярний вираз не ганяємо.
+    const hint = firm.reduce((a, b) => (b.length > a.length ? b : a), '');
+    return { key: k, re: new RegExp(`^${src}$`, 's'), names, hint, len: firm.join('').length };
+  }).sort((a, b) => b.len - a.len);
   return SRV;
 }
 
 export function srv(text) {
-  const s = String(text ?? '');
-  if (LANG === 'uk' || !s) return s;
+  const whole = String(text ?? '');
+  if (LANG === 'uk' || !CYRILLIC.test(whole)) return whole;
+  const s = whole.trim();
   for (const p of srvPatterns()) {
-    const m = p.re.exec(s);
+    const m = s.includes(p.hint) ? p.re.exec(s) : null;
     if (!m) continue;
     let out = t(p.key);
-    p.names.forEach((n, i) => { out = out.split(`{${n}}`).join(srv(m[i + 1])); });
-    return out;
+    p.names.forEach((n, i) => {
+      const by = SRV_SPLIT[n];
+      const part = by ? m[i + 1].split(by[0]).map(srv).join(by[1]) : srv(m[i + 1]);
+      out = out.split(`{${n}}`).join(part);
+    });
+    // Пробіли на краях — від сусіднього речення, до якого уривок приклеєно.
+    return whole.replace(s, () => out);
   }
-  return s;
+  // «12: чого збирач не взяв», «Писар v32: чому рушій не підходить» — число чи
+  // назва стоїть перед фразою. Ділимо, лише коли саму фразу впізнано, а перед
+  // нею не лишилось українських слів: наполовину перекладене читається гірше.
+  const lead = /^([^:]{1,80}): (.+)$/s.exec(s);
+  const head = lead ? srv(lead[1]) : '';
+  const rest = lead && !SRV_WORDS.test(head.replace(/[«“„].*?[»”“]/g, '')) ? srv(lead[2]) : '';
+  if (rest && rest !== lead[2]) return whole.replace(s, () => `${head}: ${rest}`);
+  // Кілька застережень одним рядком сервер зводить через « · ».
+  return s.includes(' · ') ? whole.split(' · ').map(srv).join(' · ') : whole;
 }
