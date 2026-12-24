@@ -170,6 +170,16 @@ def test_table_rows_reads_all_four_columns() -> None:
     assert rows[0][1][3] == "529"
 
 
+def test_frame_urls_read_new_markup_with_href() -> None:
+    """Грудень 2026: кадр став посиланням, `data-full` зі сторінки зник."""
+    html = f"""
+    <div class="photo-items uk-grid" uk-lightbox="counter: true"><a href="/archive/">Архів</a>
+    <a class="photo-item" href="{FRAME_1}" aria-label="Переглянути"><img src="thumb1.jpg"></a>
+    <a class="photo-item" href="{FRAME_2}" aria-label="Переглянути"><img src="thumb2.jpg"></a>
+    </div>"""
+    assert frame_urls(html) == [FRAME_1, FRAME_2]
+
+
 def test_frame_urls_take_data_full_not_thumbnails() -> None:
     """🔴 Мініатюра підписана окремо: «підняти» її правкою `size:` не можна."""
     got = frame_urls(CASE_HTML)

@@ -118,7 +118,10 @@ def _okholodyty() -> None:
 _TR = re.compile(r"(?s)<tr[^>]*>(.*?)</tr>")
 _TD = re.compile(r"(?s)<td[^>]*>(.*?)</td>")
 _TAG = re.compile(r"<[^>]+>")
-_FULL = re.compile(r'data-full="([^"]+)"')
+#: Кадр на сторінці справи — елемент із класом `photo-item`.
+_PHOTO = re.compile(r'<[a-z]+\b[^>]*\bclass="[^"]*\bphoto-item\b[^"]*"[^>]*>')
+#: Повний розмір: `data-full` (розмітка до грудня 2026) або `href` (нова).
+_FULL = re.compile(r'\b(?:data-full|href)="([^"]+)"')
 _HREF_ID = {
     "fond": re.compile(r"/archive/fund/(\d+)"),
     "desc": re.compile(r"/archive/desc/(\d+)"),
@@ -246,11 +249,11 @@ def known_funds() -> tuple[dict[str, Any], ...]:
 def frame_urls(html: str) -> list[str]:
     """Адреси кадрів справи, в порядку сторінок.
 
-    🔴 Береться `data-full`, а не `src` мініатюри. Обидві адреси підписані
+    🔴 Береться `data-full` чи `href` самого кадру, а не `src` мініатюри. Обидві адреси підписані
     окремо, тож «підняти» мініатюру до повного розміру, поправивши `size:` у
     посиланні, не вийде — підпис перестане сходитись, і сервер віддасть 403.
     """
-    return _FULL.findall(html)
+    return [m.group(1) for tag in _PHOTO.findall(html) if (m := _FULL.search(tag))]
 
 
 def s3_name(url: str) -> str:
