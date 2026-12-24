@@ -217,7 +217,7 @@ def parse_shifra(text: str, *, repo_hint: str = "") -> Shifra:
     m = _SHIFRA_RE.search(raw)
     if not m:
         raise RegisterError(
-            f"не розібрав шифру «{raw}». Приймаю: «ДАХмО 315-1-8433», "
+            f"шифру «{raw}» не розібрано. Підходить: «ДАХмО 315-1-8433», "
             f"«315-1-8433», «ф.315 оп.1 спр.8433», «Ф. 211 Оп. 3 Д. 140»; "
             f"опис невідомий — «ДАЧкО 931-_-40».")
     if casekey.glued_word(m.group("spr")):
@@ -504,7 +504,7 @@ def describe(case_dir: str | Path, *, shifra: str = "", title: str = "",
     dgs = " ".join((dgs or "").split())
     if dgs and not dgs.isdigit() and not _erase(dgs):
         raise RegisterError(
-            f"«{dgs}» не номер групи зображень FamilySearch: чекаю лише цифри "
+            f"«{dgs}» не номер групи зображень FamilySearch: потрібні лише цифри "
             f"(DGS, з адреси …/film/<номер>). Номер мікрофільму — це `--film`.")
     if sh is None and not (film or old.get("film")):
         raise RegisterError(
@@ -572,7 +572,7 @@ def describe(case_dir: str | Path, *, shifra: str = "", title: str = "",
                 out[key] = int(str(year).strip())
             except ValueError:
                 raise RegisterError(
-                    f"«{year}» не рік. Чекаю число (1858) або тире, щоб "
+                    f"«{year}» не рік. Потрібне число (1858) або тире, щоб "
                     f"стерти.") from None
     # 🔴 Слід ручної правки лишається назавжди. Опис, узятий із каталогу архіву,
     # і опис, набраний людиною, мають різну вагу — і не розрізнити їх пізніше

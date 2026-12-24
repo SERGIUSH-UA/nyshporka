@@ -212,7 +212,7 @@ def _far_static() -> list[str]:
 
     out = [f"5: {s}" for path in sorted((SRC / "fonds").rglob("*.py"))
            for s in fields(path.relative_to(SRC).as_posix())]
-    out += [f"кадри ті самі (звірено хешем): {s}" for s in fields("share/align.py", "Alignment")]
+    out += [f"кадри ті самі: {s}" for s in fields("share/align.py", "Alignment")]
     out += fields("htr/pick.py", "ScriptGuess") + fields("search/selfcheck.py")
     out += fields("share/umovy.py", "_zviryty_profil", "_de_pryiniaty")
     out += fields("share/profile.py", "license_notice", "license_refusal")
@@ -308,6 +308,61 @@ def test_no_server_phrase_comes_out_half_translated(tmp_path: Path) -> None:
     """
     phrases = sorted({s for s in _warnings() + _refusals() if CYR.search(s)})
     left = [got for got in _srv(tmp_path, "en", phrases) if CYR.search(got)]
+    assert not left, "\n".join(left)
+
+
+def _code_texts() -> str:
+    """Усі тексти пакета одним полотном: сусідні шматки зшито, на місці змінної — «⟦⟧»."""
+    out: list[str] = []
+    for path in sorted(SRC.rglob("*.py")):
+        for n in ast.walk(_tree(path)):
+            if isinstance(n, ast.JoinedStr):
+                out.append("".join(v.value if isinstance(v, ast.Constant) else "⟦⟧"
+                                   for v in n.values))
+            elif isinstance(n, ast.Constant) and isinstance(n.value, str):
+                out.append(n.value)
+    return "\n".join(s for s in out if CYR.search(s))
+
+
+def test_every_translated_error_is_still_said_by_the_code(tmp_path: Path) -> None:
+    """`srv.x.*` — тексти винятків. Змінений у коді текст лишив би переклад без діла мовчки."""
+    (tmp_path / "package.json").write_text('{"type": "module"}', encoding="utf-8")
+    _srv(tmp_path, "en", [])
+    (tmp_path / "x.js").write_text(
+        "const uk = (await import('./core/strings/uk.js')).default;\n"
+        "process.stdout.write(JSON.stringify(Object.entries(uk).filter(([k]) => "
+        "k.startsWith('srv.x.'))));\n", encoding="utf-8")
+    res = subprocess.run(["node", str(tmp_path / "x.js")], capture_output=True, timeout=60)
+    assert res.returncode == 0, res.stderr.decode("utf-8", "replace")[:800]
+    pairs = json.loads(res.stdout.decode("utf-8"))
+    assert len(pairs) >= 100
+    code = _code_texts()
+    gone = [(key, bit) for key, text in pairs for firm in re.split(r"\{\w+\}", text)
+            for bit in re.split(r"(?<=[.:;]) ", firm) if len(bit) > 9 and bit.strip().rstrip(".") not in code]
+    assert not gone, "цього тексту в коді вже немає:\n" + "\n".join(map(str, gone[:20]))
+
+
+def test_the_errors_people_meet_are_translated(tmp_path: Path) -> None:
+    """Справжні відмови: сайт архіву, неповне завантаження, шифра, тека поза простором."""
+    from nyshporka.cases import register
+    from nyshporka.sources.base import FetchResult, completeness
+    from nyshporka.sources.http import HttpError, RedirectLoop, explain
+
+    url = "https://archive.example/5"
+    said = [explain(HttpError(f"{url}: HTTP {c}", status=c)) for c in (403, 404, 429, 502)]
+    said.append(explain(RedirectLoop(url)))
+    said += [completeness(FetchResult(dest=tmp_path, frames=n), want).message(
+        FetchResult(dest=tmp_path, frames=n)) for n, want in ((0, 5), (3, 5), (3, None))]
+    for raw in ("", "щось не те", "ДАХмО 315-1-8Справа"):
+        with pytest.raises(register.RegisterError) as exc:
+            register.parse_shifra(raw)
+        said.append(f"RegisterError: {exc.value}")
+    said += ["w1: код 1; w2: код 3; сторінок без тексту: 5",
+             "w1: код 1 — але всі сторінки мають текст"]
+    out = _srv(tmp_path, "en", said)
+    # Зразки шифр у поясненні лишаються кирилицею навмисно: так їх і пишуть.
+    left = [b for a, b in zip(said, out, strict=True)
+            if a == b or re.search(r"[а-яіїєґ]{5,}", re.sub(r"“[^”]*”|«[^»]*»", "", b))]
     assert not left, "\n".join(left)
 
 

@@ -350,10 +350,10 @@ class Completeness:
             return "джерело не віддало жодного кадру — тека порожня"
         if self.state == "partial":
             return (f"маніфест обіцяв {self.want}, узято {self.got} "
-                    f"({res.frames} завантажено, {res.skipped} пропущено) — "
+                    f"({res.frames} завантажено, {res.skipped} уже були на диску) — "
                     f"тека неповна")
         if self.state == "unknown":
-            return ("джерело не назвало числа кадрів, тож повноту я не міряю — "
+            return ("джерело не назвало числа кадрів, тож повноту не звірено — "
                     "звірте з описом справи вручну")
         return ""
 

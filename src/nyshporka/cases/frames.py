@@ -129,8 +129,8 @@ def listing(case: str) -> dict[str, Any]:
     except Exception as exc:
         raise FrameError(
             f"PDF справи не відкривається ({type(exc).__name__}: {exc}). "
-            f"Малювати сторінки PDF нема чим — це окрема частина застосунку; "
-            f"увімкніть її в «Налаштування → Частини застосунку»") from None
+            f"Файл може бути пошкоджений, або бракує частини застосунку, яка малює "
+            f"сторінки PDF: «Налаштування → Частини застосунку»") from None
 
     frames: list[dict[str, Any]] = []
     no = 0

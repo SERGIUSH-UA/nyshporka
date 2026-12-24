@@ -197,7 +197,7 @@ async def _start_generic(bus: JobBus, op_name: str,
                 return j
             run = _GENERIC_RUNS.get(j.id)
             if run is not None and not run.done():
-                raise ValueError(f"попереднє «{op.summary}» ще йде: {CANT_INTERRUPT}")
+                raise ValueError(f"попереднє «{op.summary}» ще йде; {CANT_INTERRUPT}")
         job, _ = await bus.enqueue(op_name, title=op.summary, cfg=cfg)
         stop_ev = threading.Event()
         # Задача заводиться під гейтом: між постановкою й реєстрацією задачі
@@ -793,13 +793,13 @@ async def _run_read_locked(bus: JobBus, job: JobRecord, plan: Any, case_key: str
     ok = not bad and missing == 0
     why = ""
     if bad and missing:
-        why = f"{'; '.join(bad)}; без тексту лишилось {missing} сторінок"
+        why = f"{'; '.join(bad)}; сторінок без тексту: {missing}"
     elif bad:
         # 🔴 Окреме формулювання: процес упав, але на диску все. Спільний текст
         # послав би шукати загублені сторінки там, де їх немає.
         why = f"{'; '.join(bad)} — але всі сторінки мають текст"
     elif missing:
-        why = f"без тексту лишилось {missing} сторінок при успішному коді"
+        why = f"сторінок без тексту: {missing}, хоча читання завершилось без помилки"
     result: dict[str, Any] = {
         "out_dir": str(plan.out_dir), "pages": pages,
         "missing": missing, "frames": comp["frames"],

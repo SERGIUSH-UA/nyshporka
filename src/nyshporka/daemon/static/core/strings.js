@@ -113,7 +113,7 @@ export function setLang(next) {
  * перекладається окремо. `{tail}` і `{nar}` — уривки, яких у фразі може й не бути.
  */
 let SRV = null;
-const SRV_NUM = '[\\d.,]*\\d';
+const SRV_NUM = '-?[\\d.,]*\\d';
 const SRV_SHAPE = { y: '\\d{4}', y1: '\\d{4}', y2: '\\d{4}', ver: '(?:PP)?v\\d+',
   n1: SRV_NUM, n2: SRV_NUM, when: '\\d[\\d.:, ]*', run: '\\S+', shyfra: '\\S+(?: [^\\s,:]*\\d\\S*)*',
   tail: '.*?', nar: '(?:, (?:роль|тип запису|фільтр) «.+?»)*' };

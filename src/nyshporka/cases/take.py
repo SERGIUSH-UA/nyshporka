@@ -55,7 +55,7 @@ def _row(key: str) -> tuple[str, str, str, str, str, dict[str, Any], Path]:
                 f"nysh registry pull --repo {repo} --fond {fond}")
         raise TakeError(
             f"у реєстрі опису немає {repo} {fond}-{opys}-{spr}{letter} "
-            f"({path}) — цей опис у нас не зібраний")
+            f"({path}) — такої справи в описі немає або цей опис ще не зібрано")
     return repo, fond, opys, spr, letter, row, path
 
 
