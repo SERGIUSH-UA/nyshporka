@@ -1403,6 +1403,19 @@ def _kray(case: dict[str, Any]) -> list[dict[str, str]]:
         return []
 
 
+def _cells_missing(case: dict[str, Any], run_dirs: list[Path]) -> str:
+    """Бланки актів, прочитані без клітинок (`htr.form_text`) — збій її не валить пакет."""
+    from nyshporka.htr.form_text import missed_cells
+    from nyshporka.htr.run import _passport
+    from nyshporka.share import align
+
+    try:
+        home = align.case_dir_for(str(case.get("key_local") or ""))
+        return missed_cells(run_dirs, _passport(home) if home is not None else None)
+    except Exception:       # попередження, не умова пакування
+        return ""
+
+
 def pack(scope: str, dest: Path | None = None, *, geometry: bool = True,
          hash_frames: bool = False, partial_why: str = "",
          dry_run: bool = False, stub_title_ok: str = "", **meta: Any) -> dict[str, Any]:
@@ -1428,6 +1441,8 @@ def pack(scope: str, dest: Path | None = None, *, geometry: bool = True,
     if partial_why.strip():
         m.extra["partial"] = partial_why.strip()
     verdict = gates.check(m, partial_why=partial_why)
+    if cells := _cells_missing(m.case, run_dirs):
+        verdict.warn("cells_missing", cells)
     sketch = bundle.plan(run_dirs)
     geom_dirs = [d for d in run_dirs if bundle.has_geometry(d)]
     geom_sketch = bundle.plan(geom_dirs, patterns=bundle.PACKED_GEOM) if geom_dirs else None

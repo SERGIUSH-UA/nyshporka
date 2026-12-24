@@ -369,6 +369,13 @@ def text_index(a: TextIndexArgs) -> Envelope:
                      f"новіше читання плівки лишилось схованим під старшим читанням справи: "
                      f"{rf['refused']} пар ({'; '.join(rf.get('refused_examples') or [])}) — "
                      f"рішення людини: nysh cases refresh", level=ALERT)
+    if a.case:
+        from nyshporka.htr.form_text import missed_by_case
+
+        missed = missed_by_case((str(r.get("case_dir") or ""), S.htr_root() / r["name"])
+                                for r in got_rows)
+        for note in missed[:5]:
+            env.warn("cells_missing", note)
     if pruned.get("refused"):
         env.warn("prune_refused",
                  f"рядків зниклих прогонів НЕ прибрано: {pruned['refused']}; якщо так і "

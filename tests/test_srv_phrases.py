@@ -163,6 +163,7 @@ def _far_texts() -> list[str]:
     """
     from nyshporka import pdfcount
     from nyshporka.cases import span, take
+    from nyshporka.htr import form_text
     from nyshporka.htr import run as hrun
     from nyshporka.htr.bokovi import Bokovi
     from nyshporka.search import film_rest, narrow, povnota, textops
@@ -178,6 +179,7 @@ def _far_texts() -> list[str]:
     out = [f"{s.why}. Ключ справи — за першою з них, тож віддавати й читати таку теку як одну "
            f"справу не можна. {span.fix('data/raw/x')}" for s in (named, looks)]
     out += [hrun.cells_auto_warning("автоматично: акти цивільного стану (P-1-1-5)"),
+            hrun.cells_hint_text("1921"), form_text.missed_message("op1-spr-5", 9, 24),
             textops.as_surname_note(["Motria", "Hapka"]),
             textops.truncation_note([("прізвище", 60, 300), ("якорі", 20, 40)], 60, 500),
             pdfcount.describe({f"data/raw/{n}/x.pdf": 10**9 for n in "abcde"}),

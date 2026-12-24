@@ -16,7 +16,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from nyshporka.core.proctree import contain
@@ -223,9 +223,43 @@ def read_case(plan: Any, *, case_key: str = "", workers: int = 1, device: str = 
     # прочитав менше навмисно, і рахувати різницю як утрату означало б лякати
     # червоним там, де все гаразд.
     partial = bool(limit or pages or shard)
+    if rc == 0 and not partial and not stopped and getattr(plan, "form_open", False):
+        # 📋 Про бланк ніхто не сказав, а прочитане його видало: дочитати клітинки
+        # одразу, поки кадри й карта тут. Раннер читає лише їх, сторінок не повторює.
+        got = _cells_after(plan)
+        if got is not None:
+            if on_event is not None:
+                on_event(None, got.form_why)
+            again = read_case(got, case_key=case_key, workers=workers, device=device,
+                              gpu_lock=gpu_lock, gpu_sato=gpu_sato, seg_height=seg_height,
+                              on_event=on_event, should_stop=should_stop, project=project)
+            extra: tuple[str, ...] = () if on_event is not None else (got.form_why,)
+            if again.rc and not again.stopped:
+                # Сторінки прочитано; недочитаний додатковий голос не робить прогін збоєм
+                extra += (f"⚠ клітинки дочитано не всі (код раннера {again.rc}) — повторити: "
+                          f"nysh read <тека справи> --form-cells",)
+                again = replace(again, rc=0)
+            return replace(again, notes=(*notes, *extra, *again.notes), pace=pace)
     missing = 0 if partial else max(0, count_frames(plan.case_dir) - done)
     return ReadResult(rc=rc, done=done, frames=int(plan.frames), missing=missing,
                       partial=partial, stopped=stopped, notes=tuple(notes), pace=pace)
+
+
+def _cells_after(plan: Any) -> Any | None:
+    """План із клітинками, якщо щойно прочитане — бланки актів (`htr.form_text`)."""
+    from nyshporka.htr.form_text import is_blank
+    from nyshporka.htr.run import _passport
+
+    try:
+        got = is_blank(plan.out_dir, _passport(plan.case_dir))
+    except Exception:       # підказка: прочитане вже на диску, і валити його нема за що
+        return None
+    if got is None:
+        return None
+    return replace(plan, form_cells=True, form_open=False, form_why=(
+        f"📋 у прочитаному видно друковані бланки актів ({got[0]} з {got[1]} переглянутих "
+        f"сторінок) — дочитую клітинки, голос {plan.out_dir.name}-cells. Не потрібні — "
+        f"`--no-form-cells`"))
 
 
 def _pump(k: int, proc: Any, lines: queue.Queue[tuple[int, str | None]]) -> None:
