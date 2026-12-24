@@ -1620,6 +1620,8 @@ def read(
         # Правило судить за описом справи, а той, хто запускає, бачить кадри:
         # рішення за ним, і він мусить знати, що воно є (див. `cells_auto_warning`)
         console.print(f"  ⚠ {warn}", style="warn", markup=False)
+    if hint := getattr(p, "form_hint", ""):
+        console.print(f"  ⚠ {hint}", style="warn", markup=False)
     if bokom := getattr(p, "bokovi", ""):
         console.print(f"  ⚠ {bokom}", style="warn", markup=False)
     # 🔴 Вже прочитане цією моделлю не перечитується мовчки: прогін коштує

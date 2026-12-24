@@ -1515,7 +1515,12 @@ def _go(res: GoResult, cases: tuple[str, ...], say: EventFn,
 
         # Ручки оренди наглядач читає з `-p`; людське `-p …` того самого ключа
         # перемагає (наші йдуть лише туди, де людина нічого не задала).
-        from nyshporka.htr.run import AUTO_PREFIX, _form_choice, cells_auto_warning
+        from nyshporka.htr.run import (
+            AUTO_PREFIX,
+            _form_choice,
+            cells_auto_warning,
+            cells_hint,
+        )
 
         # 📋 бланк поклітинно: слово людини (`--form-cells` / `--no-form-cells`),
         # інакше `form` у паспорті або опис справи (акти цивільного стану — сам,
@@ -1531,6 +1536,10 @@ def _go(res: GoResult, cases: tuple[str, ...], say: EventFn,
         for leg, on, why in chosen:
             if on and why.startswith(AUTO_PREFIX):
                 w = f"{leg.name}: {cells_auto_warning(why)}"
+                res.notes.append(w)
+                say("warning", f"⚠ {w}")
+            elif not on and (hint := cells_hint(Path(leg.source), form_cells)):
+                w = f"{leg.name}: {hint}"
                 res.notes.append(w)
                 say("warning", f"⚠ {w}")
         with_cells = [leg.name for leg, on, _why in chosen if on]

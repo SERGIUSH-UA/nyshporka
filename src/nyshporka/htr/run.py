@@ -117,6 +117,10 @@ class Plan:
     #: рішення — `form_why` (прапорець людини чи паспорт справи).
     form_cells: bool = False
     form_why: str = ""
+    #: Про клітинки ніхто не сказав ні «так», ні «ні»: якщо прочитане виявиться бланками,
+    #: читання дочитує їх саме (`session.read_case`). `form_hint` — підказка до старту.
+    form_open: bool = False
+    form_hint: str = ""
     #: 🧩 «Готові рядки» (`--whole-line` раннера): кожен кадр — уже рядок, без сегментації. Для
     #: кропів, нарізаних пакетом: номери справ у колонці описів (`opysy.dochyt`), клітинки. Один
     #: голос — основна модель: другий на коротких кропах лише подвоїв би час.
@@ -205,7 +209,8 @@ class Plan:
                 "script_trust": self.script_trust, "script_why": self.script_why,
                 "bokovi": self.bokovi, "form_cells": self.form_cells,
                 "form_why": self.form_why, "form_auto": self.form_auto,
-                "form_warning": self.form_warning, "whole_line": self.whole_line}
+                "form_warning": self.form_warning, "form_hint": self.form_hint,
+                "whole_line": self.whole_line}
 
     # ── шарди ────────────────────────────────────────────────────────────────
     def shards(self, workers: int = 1, *, device: str = "", dynamic: bool = True,
@@ -778,7 +783,11 @@ def plan(case_dir: str | Path, *, out_dir: str | Path = "", script: str = "",
                 extra_voices=extra, seg_cache=seg, gpu_lock=lock_dir / "gpu.lock",
                 script_trust=trust, script_why=why, seg_why=seg_why,
                 seg_ready=seg_ready, bokovi=bokom,
-                form_cells=form_on, form_why=form_why, whole_line=whole_line)
+                form_cells=form_on, form_why=form_why,
+                form_open=(form_cells is None and not form_on and not whole_line
+                           and form_of_case(case) != "false"),
+                form_hint="" if whole_line else cells_hint(case, form_cells),
+                whole_line=whole_line)
 
 
 def _passport(case_dir: Path) -> dict[str, Any]:
@@ -810,6 +819,26 @@ _CIVIL_ACTS = re.compile(
     r"\bзапис\w*\s+акт", re.IGNORECASE)
 #: Радянський фонд: шифра з «Р-»/«R-» (українські архіви так позначають фонди після 1917).
 _SOVIET_FOND = re.compile(r"(^|[\s/.-])[RР]-?\d", re.IGNORECASE)
+#: «Книга реєстрації актів про народження» — так радянські РАЦС звуться в описах без слів
+#: «цивільного стану». Доказ лише разом із радянським фондом і роком: так само названо
+#: й церковні метрики (ДАЧвО ф.1245, 1894).
+_REGISTERED_ACTS = re.compile(r"(реєстрац|регистрац)\w*\s+акт", re.IGNORECASE)
+#: Книга подій людей — народжень, шлюбів, смертей (`cells_hint`).
+_EVENTS = re.compile(r"народж|рожд|смерт|шлюб|\bбрак|розлуч|развод", re.IGNORECASE)
+_EVENT_BOOK = re.compile(r"книг|реєстрац|регистрац|запис|\bакт|метрич", re.IGNORECASE)
+_TITLE_KEYS = ("title", "title_uk", "title_ru")
+CIVIL_ERA = 1919
+
+
+def _joined(src: dict[str, Any], *keys: str) -> str:
+    return " ".join(str(src.get(k) or "") for k in keys)
+
+
+def _year_from(src: dict[str, Any]) -> int:
+    try:
+        return int(src.get("year_from") or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def civil_acts_why(src: dict[str, Any]) -> str:
@@ -829,20 +858,20 @@ def civil_acts_why(src: dict[str, Any]) -> str:
     висота клітинки, число граф у рядку, довжина прочитаних рядків — актів від
     метрик не відділяє: на 1 700 сторінках актів і метрик хвости перекривались.
     """
-    text = " ".join(str(src.get(k) or "") for k in ("title", "doc_type", "title_uk", "title_ru"))
-    if not _CIVIL_ACTS.search(text):
+    text = _joined(src, *_TITLE_KEYS, "doc_type")
+    soviet = bool(_SOVIET_FOND.search(_joined(src, "fond", "shifra", "case_key")))
+    year = _year_from(src)
+    if not _CIVIL_ACTS.search(text) and not (
+            soviet and year >= CIVIL_ERA and _REGISTERED_ACTS.search(text)):
         return ""
-    where = " ".join(str(src.get(k) or "") for k in ("fond", "shifra", "case_key"))
-    soviet = bool(_SOVIET_FOND.search(where))
-    try:
-        year = int(src.get("year_from") or 0)
-    except (TypeError, ValueError):
-        year = 0
-    if not soviet and year < 1919:
+    if not soviet and year < CIVIL_ERA:
         return ""
     # «Метрическая книга записи актов гражданского состояния» 1919–1920 — ще книга
-    # церкви з графами, а не бланк акта
-    if "метрич" in text.lower() and not soviet:
+    # церкви з графами, а не бланк акта.
+    # 🔴 Лише в НАЗВІ. Тип справи ставить той, хто її заводить, і «метрична» там —
+    # звичне слово про будь-які народження: воно мовчки вимикало клітинки книзі
+    # актів 1921 року з дорадянського фонду (25.12.2026).
+    if "метрич" in _joined(src, *_TITLE_KEYS).lower() and not soviet:
         return ""
     label = str(src.get("shifra") or src.get("fond") or year)
     return f"акти цивільного стану ({label})"
@@ -881,6 +910,29 @@ def _form_choice(case: Path, asked: bool | None) -> tuple[bool, str]:
         return True, f"паспорт справи: form={form}"
     why = civil_acts_why(_passport(case))
     return (True, f"{AUTO_PREFIX}{why}") if why else (False, "")
+
+
+def cells_hint(case: Path, asked: bool | None) -> str:
+    """Підказка до старту: книга народжень, шлюбів чи смертей після 1919 року, а
+    клітинок ніхто не вмикав — ні людина, ні паспорт, ні опис справи.
+
+    За описом бланк від книги з графами тут не відрізнити, а той, хто запускає,
+    бачить кадр: рядок лише просить глянути. Порожньо — питання немає."""
+    src = _passport(case)
+    if asked is not None or form_of_case(case) or civil_acts_why(src):
+        return ""
+    year, text = _year_from(src), _joined(src, *_TITLE_KEYS, "doc_type")
+    if year < CIVIL_ERA or not _EVENTS.search(text) or not _EVENT_BOOK.search(text):
+        return ""
+    return cells_hint_text(str(year))
+
+
+def cells_hint_text(year: str) -> str:
+    return (f"книга народжень, шлюбів чи смертей {year} року читається без голосу клітинок. "
+            f"Гляньте на кадр: якщо кожен запис — окремий друкований бланк із полями, "
+            f"додайте `--form-cells`, інакше частину рукопису буде пропущено. Якщо це "
+            f"книга з графами, нічого не міняйте; `\"form\": false` у _source.json прибере "
+            f"цю підказку")
 
 
 def cells_wanted(case: Path) -> bool:
