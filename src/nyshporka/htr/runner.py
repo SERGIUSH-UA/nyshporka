@@ -3820,6 +3820,38 @@ def cells_page_done(cells_dir: Path, stem: str) -> bool:
     return any((cells_dir / f"{stem}{suf}").exists() for suf in CELLS_DONE)
 
 
+#: 📋 Прохання ввімкнути клітинки ЖИВОМУ прогону: файл у теці виходу. Шард дивиться на
+#: нього після кожної сторінки (як на злив, `DRAIN_DIR`) і перед виходом зі справи.
+CELLS_ON = "_cells.on"
+#: Прогін упізнав друкований бланк, а клітинок не читає: {"hits", "looked"}.
+FORM_HINT = "_form_hint.json"
+#: Скільки сторінок прочитати, перш ніж судити посеред справи.
+FORM_HINT_PAGES = 12
+
+
+def form_hint(out_dir: Path, *, final: bool = False) -> dict | None:
+    """Чи прочитане — бланки актів (`form_text`); знахідку кладе у `FORM_HINT`.
+
+    Посеред справи судить від `FORM_HINT_PAGES` сторінок, наприкінці (`final`) — від
+    мінімуму самого `form_text`. Збій тут читання не зупиняє: це лише підказка."""
+    path = out_dir / FORM_HINT
+    if path.is_file():
+        return None
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import form_text
+        hits, looked = form_text.blank_share(out_dir)
+        if looked < (form_text.MIN_PAGES if final else FORM_HINT_PAGES) \
+                or hits / looked < form_text.MIN_SHARE:
+            return None
+        got = {"hits": hits, "looked": looked}
+        atomic_write(path, json.dumps(got))
+    except Exception as exc:
+        print(f"[htr-run] ⚠ перевірка бланка не вдалась: {exc!r}", flush=True)
+        return None
+    return got
+
+
 def page_orients(out_dir: Path) -> dict[str, int]:
     """Кут кожної прочитаної сторінки з мети прогону й мет шардів."""
     out: dict[str, int] = {}
@@ -4705,6 +4737,10 @@ def main() -> int:
                          "кожна клітинка (чи рядок руки у високій клітинці) читається "
                          "основною моделлю; голос <out>-cells. Уже прочитані сторінки "
                          "дістають лише клітинки")
+    ap.add_argument("--form-watch", choices=("", "hint", "auto"), default="",
+                    help="📋 про бланк ніхто не сказав: упізнати його за прочитаним. hint — "
+                         "лише повідомити (`_form_hint.json`), auto — і ввімкнути клітинки. "
+                         "Увімкнути живому прогону рукою — файл `_cells.on` у теці виходу")
     ap.add_argument("--whole-line", action="store_true",
                     help="🧩 кадр — це вже рядок: без сегментації, без пошуку орієнтації "
                          "й без посилення; модель читає кадр цілим (кропи номерів і "
@@ -5055,6 +5091,8 @@ def run_queue(args: argparse.Namespace) -> int:
             # 📋 Бланк поклітинно — рішення справи, не процесу: у мішаній черзі акти
             # цивільного стану читаються з клітинками, метрики — без.
             a.form_cells = bool(entry["form_cells"])
+        if "form_watch" in entry:
+            a.form_watch = str(entry["form_watch"] or "")
         _EMIT_EXTRA.clear()
         _EMIT_EXTRA["qi"] = int(entry.get("index") or pos)
         rc = _main_case(a, cache)
@@ -5663,18 +5701,33 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
     cells_dir: Path | None = None
     cells_decode = None
     CR = None
-    if args.form_cells:
+    cells_ahead = None
+    cells_pending: dict[str, tuple[int, Any]] = {}
+
+    def cells_open() -> None:
+        """Увімкнути голос клітинок — на старті справи або посеред неї (`CELLS_ON`)."""
+        nonlocal cells_dir, cells_decode, CR, cells_ahead
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import cells_read
         CR = cells_read
         cells_dir = out_dir.parent / f"{out_dir.name}-{CR.VOICE_TAG}"
         cells_dir.mkdir(parents=True, exist_ok=True)
+        # ⏩ Сітку, чорнило й кропи рахує фоновий потік, поки карта читає сторінку:
+        # послідовно після сторінки це коштувало 4–5 с процесора на розворот, і карта
+        # стояла (ДАВО Р-6129-24-5, 06.11.2026). Після сторінки лишається прочитати
+        # записані клітинки. Кут береться припущенням (`--force-orient` або 0); якщо
+        # сторінку повернуто інакше, підготовка переробляється вже з її кутом.
+        from concurrent.futures import ThreadPoolExecutor
+        cells_ahead = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cells")
         base_rec = (rec_model[0] if isinstance(rec_model, tuple) and len(rec_model) == 3
                     and isinstance(rec_model[1], list) else rec_model)
         this = sys.modules[__name__]
-        def cells_decode(crops, _r=base_rec):
-            return CR._decode(_r, engine, crops, device, args.batch, this)
+        cells_decode = lambda crops, _r=base_rec: CR._decode(  # noqa: E731
+            _r, engine, crops, device, args.batch, this)
         print(f"[htr-run] 📋 бланк поклітинно → {cells_dir.name}", flush=True)
+
+    if args.form_cells:
+        cells_open()
 
     def cells_prepare(src: Path, orient: int):
         """Процесорна половина клітинок: кадр → сітка → записані кропи (або `None`)."""
@@ -5682,16 +5735,28 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
             im = rotated(raw.convert("RGB"), orient)
         return CR.prepare_page(im)
 
-    # ⏩ Сітку, чорнило й кропи рахує фоновий потік, поки карта читає сторінку:
-    # послідовно після сторінки це коштувало 4–5 с процесора на розворот, і карта
-    # стояла (ДАВО Р-6129-24-5, 06.11.2026). Після сторінки лишається прочитати
-    # записані клітинки. Кут береться припущенням (`--force-orient` або 0); якщо
-    # сторінку повернуто інакше, підготовка переробляється вже з її кутом.
-    cells_ahead = None
-    cells_pending: dict[str, tuple[int, Any]] = {}
-    if cells_dir is not None:
-        from concurrent.futures import ThreadPoolExecutor
-        cells_ahead = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cells")
+    #: Кадри, яких на диску вже немає (порожня заглушка прочитаної частини справи):
+    #: клітинки їм не прочитати, і вдавати збій сторінки не можна.
+    cells_no_frame: set[str] = set()
+
+    def cells_wanted_now() -> bool:
+        """Увімкнути клітинки, якщо про це щойно попросили (`CELLS_ON`)."""
+        if cells_dir is None and not args.whole_line and (out_dir / CELLS_ON).is_file():
+            print("[htr-run] 📋 клітинки ввімкнено на ходу", flush=True)
+            cells_open()
+        return cells_dir is not None
+
+    def form_check(final: bool = False) -> None:
+        """Упізнати бланк за прочитаним; у режимі `auto` — одразу ввімкнути клітинки."""
+        if cells_dir is not None or not args.form_watch or args.whole_line:
+            return
+        got = form_hint(out_dir, final=final)
+        if got is None:
+            return
+        print(f"[htr-run] 📋 друковані бланки актів на {got['hits']} з {got['looked']} "
+              f"сторінок, а клітинки не читаються", flush=True)
+        if args.form_watch == "auto":
+            (out_dir / CELLS_ON).touch()
 
     def cells_start(src: Path) -> None:
         if cells_ahead is None:
@@ -5704,6 +5769,9 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
     def cells_pass(src: Path, orient: int) -> int:
         """Клітинки сторінки в голос `-cells`. Збій клітинок сторінки не валить:
         він лягає позначкою `.cellsfail` і в мету голосу."""
+        if not src.stat().st_size:
+            cells_no_frame.add(src.name)
+            return 0
         guess, fut = cells_pending.pop(src.stem, (None, None))
         try:
             prep = fut.result() if fut is not None and guess == orient else \
@@ -5715,6 +5783,20 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
             print(f"[htr-run] ⚠ {src.name}: клітинки не прочитались ({type(exc).__name__}: "
                   f"{exc})", flush=True)
             return 0
+
+    def cells_page(src: Path, orient: int) -> int | None:
+        """`cells_pass` під клеймом сторінки; `None` — її вже взяв сусід або прочитано.
+
+        🔴 Клейм знімається одразу: процес шарда живе всю чергу, а бокс вважає справу
+        зайнятою, доки в ній є клейм живого процесу без готової сторінки."""
+        stem = src.stem
+        if claim_mode and not claim_page(out_dir, f"{stem}.cells", args.shard):
+            return None
+        try:
+            return None if cells_page_done(cells_dir, stem) else cells_pass(src, orient)
+        finally:
+            if claim_mode:
+                (out_dir / CLAIMS_DIR / f"{stem}.cells.claim").unlink(missing_ok=True)
 
     # ── сегментер: спільний для обох рушіїв, з кешем і ледачою моделлю ───────
     seg_cache = None
@@ -5865,6 +5947,8 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
         # нарізка під нижчою стелею без спрацювання фільтра — теж готова (`_lower`)
         return bool(segmenter.ready(stem, max(0, args.force_orient)))
 
+    own_since_check = 0
+    cells_wanted_now()
     orients: dict[str, int] | None = None
     for i, src in page_feed(pages_all, deferred):
         stem = src.stem
@@ -5872,12 +5956,12 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
         if txt_path.exists() and src.name in already:
             # прочитану сторінку бланка дочитуємо клітинками (і перечитаний
             # раніше прогін, і догін після обриву) — сам текст не чіпаємо
-            if (cells_dir is not None and not cells_page_done(cells_dir, stem)
-                    and (not claim_mode or claim_page(out_dir, f"{stem}.cells", args.shard))):
+            if cells_dir is not None and not cells_page_done(cells_dir, stem):
                 if orients is None:
                     orients = page_orients(out_dir)
-                k = cells_pass(src, orients.get(src.name, 0))
-                print(f"[htr-run] 📋 {src.name}: клітинок {k}", flush=True)
+                k = cells_page(src, orients.get(src.name, 0))
+                if k is not None:
+                    print(f"[htr-run] 📋 {src.name}: клітинок {k}", flush=True)
             skipped += 1
             emit(prog, "htr", i=i, n=n, page=src.name, skipped=True)
             continue
@@ -6108,8 +6192,15 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
             atomic_write(d / f"{stem}.txt", "\n".join(body) + ("\n" if body else ""))
         for tag, k in _side_lost.items():
             side_lost[tag] = side_lost.get(tag, 0) + k
-        if cells_dir is not None:
-            cells_pass(src, int(res["orient"] or 0))
+        own_since_check += 1
+        if own_since_check >= 4:
+            own_since_check = 0
+            form_check()
+        if cells_wanted_now():
+            # сторінку, перечитану наново, клітинки читають теж: стара позначка чужа
+            for suf in CELLS_DONE:
+                (cells_dir / f"{stem}{suf}").unlink(missing_ok=True)
+            cells_page(src, int(res["orient"] or 0))
         meta["pages"][src.name] = {
             "orient": res["orient"], "detector": res["detector"],
             "retried": res["retried"], "guarded": res.get("guarded", False),
@@ -6353,6 +6444,21 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
             "pages": pages_meta, "done": len(pages_meta), "failed": []},
             ensure_ascii=False, indent=1))
         print(f"[htr-run] побічний вихід {d.name}: {len(pages_meta)} стор.", flush=True)
+    # 📋 Клітинки попросили посеред справи: сторінки, прочитані до того, ще без них.
+    # Доки шард тут, справу за ним не закрито, тож кадри на місці.
+    if not drained:
+        form_check(final=True)
+        if cells_wanted_now():
+            angles = page_orients(out_dir)
+            for src in pages_all:
+                if src.name not in angles or cells_page_done(cells_dir, src.stem):
+                    continue
+                k = cells_page(src, angles[src.name])
+                if k is not None:
+                    print(f"[htr-run] 📋 {src.name}: клітинок {k}", flush=True)
+            if cells_no_frame:
+                print(f"[htr-run] ⚠ клітинки: {len(cells_no_frame)} кадрів уже немає на диску "
+                      f"— їхніх клітинок не прочитано", flush=True)
     if cells_ahead is not None:
         # підготовка сторінок, що впали чи пішли в карантин, уже нікому не потрібна
         cells_ahead.shutdown(wait=True, cancel_futures=True)
@@ -6379,7 +6485,7 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
     finder = claimable_missing if claim_mode else missing_pages
     gone = [p for p in finder(pages_all, out_dir,
                               (*side_dirs.values(), *([cells_dir] if cells_dir else [])))
-            if p not in quar]
+            if p not in quar and p not in cells_no_frame]
     if drained:
         # 🚰 Злитий шард не бачить кінця справи: `claimable_missing` рахує
         # пропусками всі сторінки, яких ще ніхто не взяв, і шард виходив із

@@ -19,7 +19,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -912,6 +912,17 @@ def _form_choice(case: Path, asked: bool | None) -> tuple[bool, str]:
     return (True, f"{AUTO_PREFIX}{why}") if why else (False, "")
 
 
+def form_watch(case: Path, asked: bool | None) -> bool:
+    """Чи впізнавати бланк за прочитаним, поки справа читається (раннер, `--form-watch`).
+
+    Лише коли про клітинки ніхто не вирішував: слово людини, `form` у паспорті й справа,
+    що скінчилась до бланків актів, питання знімають."""
+    from nyshporka.htr.form_text import before_forms
+
+    return not (asked is not None or form_of_case(case) or before_forms(_passport(case))
+                or _form_choice(case, None)[0])
+
+
 def cells_hint(case: Path, asked: bool | None) -> str:
     """Підказка до старту: книга народжень, шлюбів чи смертей після 1919 року, а
     клітинок ніхто не вмикав — ні людина, ні паспорт, ні опис справи.
@@ -933,6 +944,25 @@ def cells_hint_text(year: str) -> str:
             f"додайте `--form-cells`, інакше частину рукопису буде пропущено. Якщо це "
             f"книга з графами, нічого не міняйте; `\"form\": false` у _source.json прибере "
             f"цю підказку")
+
+
+def missed_cells_by_case(rows: Iterable[tuple[str, Path]], *, limit: int = 40) -> list[str]:
+    """`form_text.missed_cells` для багатьох прогонів: (тека справи, тека прогону).
+
+    Справи без теки кадрів тут мовчать: текст узято з пулу, і дочитувати нема з чого."""
+    from nyshporka.htr.form_text import missed_cells
+
+    cases: dict[str, list[Path]] = {}
+    for case_dir, run_dir in rows:
+        if case_dir:
+            cases.setdefault(case_dir, []).append(run_dir)
+    out: list[str] = []
+    for case_dir, dirs in list(cases.items())[:limit]:
+        if not Path(case_dir).is_dir():
+            continue
+        if w := missed_cells(dirs, _passport(Path(case_dir))):
+            out.append(w)
+    return out
 
 
 def cells_wanted(case: Path) -> bool:

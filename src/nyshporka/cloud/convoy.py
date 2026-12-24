@@ -63,6 +63,9 @@ class Leg:
     #: `htr.run._form_choice`), None — не вирішувалось. Наглядач, що вміє, везе його
     #: на бокс по справі; інакше діє один перемикач на захід.
     cells: bool | None = None
+    #: 📋 Про бланк ніхто не вирішував: хай бокс упізнає його за прочитаним і скаже в
+    #: стані заходу (`nysh cloud state`), а клітинки додасть `nysh cloud cells`.
+    watch: bool = False
 
     @property
     def name(self) -> str:

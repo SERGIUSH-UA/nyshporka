@@ -488,6 +488,27 @@ def test_runner_completeness_counts_a_page_without_grid_as_done(tmp_path: Path) 
     assert not (cells / "0002.nogrid").exists()
 
 
+def test_the_runner_recognises_a_blank_by_what_it_has_read(tmp_path: Path) -> None:
+    from nyshporka.htr import runner as RN
+
+    out = tmp_path / "out"
+    out.mkdir()
+
+    def pages(a: int, b: int, text: str) -> None:
+        for i in range(a, b):
+            (out / f"{i:04d}.txt").write_text(text, encoding="utf-8")
+
+    pages(0, 8, "№ записи\nЗапись о рождении\n")
+    assert RN.form_hint(out) is None, "посеред справи восьми сторінок замало"
+    assert not (out / RN.FORM_HINT).exists()
+    assert RN.form_hint(out, final=True) == {"hits": 8, "looked": 8}
+    assert json.loads((out / RN.FORM_HINT).read_text(encoding="utf-8"))["hits"] == 8
+    assert RN.form_hint(out, final=True) is None, "сказано один раз"
+    (out / RN.FORM_HINT).unlink()
+    pages(0, 20, "кто именно родились\n")
+    assert RN.form_hint(out, final=True) is None, "книга з графами"
+
+
 def test_parse_ranges() -> None:
     from nyshporka.htr import cells_read as CR
 

@@ -1520,6 +1520,7 @@ def _go(res: GoResult, cases: tuple[str, ...], say: EventFn,
             _form_choice,
             cells_auto_warning,
             cells_hint,
+            form_watch,
         )
 
         # 📋 бланк поклітинно: слово людини (`--form-cells` / `--no-form-cells`),
@@ -1531,7 +1532,9 @@ def _go(res: GoResult, cases: tuple[str, ...], say: EventFn,
         # нижче — «хоч одна справа»: на ньому стоїть старий наглядач.
         chosen = [(leg, *(_form_choice(Path(leg.source), None) if form_cells is None
                           else (form_cells, "слово людини"))) for leg in convoy.legs]
-        convoy = replace(convoy, legs=tuple(replace(leg, cells=on) for leg, on, _ in chosen))
+        convoy = replace(convoy, legs=tuple(
+            replace(leg, cells=on, watch=not on and form_watch(Path(leg.source), form_cells))
+            for leg, on, _ in chosen))
         cells_on = any(on for _leg, on, _why in chosen)
         for leg, on, why in chosen:
             if on and why.startswith(AUTO_PREFIX):

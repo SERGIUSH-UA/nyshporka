@@ -99,6 +99,8 @@ if args[:2] == ["htr", "plan"]:
         **({"print_engine": 1} if "engine=paddle_vl" in params else {}),
         # як наглядач, що везе рішення справи про клітинки (`form_cells` у її params)
         **({} if cfg.get("old_cells") else {"form_cells_case": 1}),
+        # як наглядач, що везе на бокс `form_watch` справи й уміє `htr cells`
+        **({} if cfg.get("old_cells") or cfg.get("old_watch") else {"form_watch_case": 1}),
         # як наглядач, що виконує `on_exit` плану на виході
         **({} if cfg.get("old_exit") else {"on_exit_hooks": 1}),
     }, ensure_ascii=False), encoding="utf-8")
@@ -120,6 +122,10 @@ if args[:2] == ["htr", "state"]:
         sys.exit(1)
     print(json.dumps(state, ensure_ascii=False, indent=1))
     sys.exit(0)
+
+if args[:2] == ["htr", "cells"]:
+    print(cfg.get("cells_say") or "клітинки попросили")
+    sys.exit(cfg.get("cells_rc", 0))
 
 if args[:2] in (["htr", "stop"], ["htr", "wrap-up"]):
     print(cfg.get("stop_say") or "зупиняю")
@@ -2106,6 +2112,73 @@ def test_no_form_cells_turns_the_whole_queue_off(
     _go([akty, metryka], dry_run=True, form_cells=False)
     assert _case_cells(fake_gpurunner) == {"sprava": "0", "metryka": "0"}
     assert not any(p.startswith("form_cells=") for p in _plan_of(fake_gpurunner)["params"])
+
+
+# ── бланк упізнано посеред заходу: стан каже, команда вмикає клітинки ────────
+def _case_watch(fake: Any) -> dict[str, str]:
+    call = fake.called("htr", "plan")[-1]
+    plan = json.loads(Path(call[call.index("--out") + 1]).read_text("utf-8"))
+    return {Path(c["case_dir"]).name: str((c.get("params") or {}).get("form_watch", ""))
+            for c in plan["cases"]}
+
+
+def test_only_an_undecided_case_is_watched(space: Path, monkeypatch, fake_gpurunner) -> None:
+    akty, metryka = _two_cases(space, monkeypatch)
+    _go([akty, metryka], dry_run=True)
+    assert _case_watch(fake_gpurunner) == {"sprava": "", "metryka": ""}, \
+        "акти вже з клітинками, а бланків 1864 року не було"
+    (metryka / "_source.json").write_text(json.dumps(
+        {"title": "Книга народжень", "year_from": 1921}, ensure_ascii=False), encoding="utf-8")
+    _go([akty, metryka], dry_run=True)
+    assert _case_watch(fake_gpurunner) == {"sprava": "", "metryka": "hint"}
+    _go([akty, metryka], dry_run=True, form_cells=False)
+    assert _case_watch(fake_gpurunner) == {"sprava": "", "metryka": ""}, "людина сказала «ні»"
+    fake_gpurunner.set(estimate=ESTIMATE, old_watch=True)
+    _go([akty, metryka], dry_run=True)
+    assert _case_watch(fake_gpurunner) == {"sprava": "", "metryka": ""}, "старий наглядач"
+
+
+def _state_text(fake: Any, run_id: str, cells: dict[str, Any], **more: Any) -> str:
+    from typer.testing import CliRunner
+
+    from nyshporka.cloud import cli as C
+
+    fake.set(estimate=ESTIMATE, state={"session": "s", "phase": "running", "cells": {
+        "can": 1, "cases": {"akty": cells}}, **more})
+    return " ".join(CliRunner().invoke(C.app, ["state", run_id]).output.split())
+
+
+def test_state_offers_the_command_while_the_case_is_open(
+        space: Path, monkeypatch, fake_gpurunner) -> None:
+    case, _ = _wire(space, monkeypatch)
+    rid = _go(case).run_id
+    live = _state_text(fake_gpurunner, rid, {"hint": [7, 12], "closed": False})
+    assert "7 з 12" in live and f"nysh cloud cells {rid}" in live
+    late = _state_text(fake_gpurunner, rid, {"hint": [7, 12], "closed": True})
+    assert "--form-cells --rerun" in late and "nysh cloud cells" not in late
+    on = _state_text(fake_gpurunner, rid, {"state": "on", "read": 4, "pages": 9})
+    assert "4 з 9" in on and "nysh cloud cells" not in on
+    part = _state_text(fake_gpurunner, rid, {"state": "partial", "read": 4, "pages": 9})
+    assert "лише на 4 з 9" in part and "--rerun" in part
+
+
+def test_cells_command_passes_the_ask_and_the_refusal(
+        space: Path, monkeypatch, fake_gpurunner) -> None:
+    from typer.testing import CliRunner
+
+    from nyshporka.cloud import cli as C
+
+    case, _ = _wire(space, monkeypatch)
+    rid = _go(case).run_id
+    st = ST.load(rid)
+    assert st is not None
+    got = CliRunner().invoke(C.app, ["cells", rid, "--case", "akty"])
+    assert got.exit_code == 0 and "попросили" in got.output
+    call = fake_gpurunner.called("htr", "cells")[0]
+    assert call[2:] == ["--session", st.supervisor, "--case", "akty"]
+    fake_gpurunner.set(estimate=ESTIMATE, cells_rc=2, cells_say="No such command 'cells'")
+    got = CliRunner().invoke(C.app, ["cells", rid])
+    assert got.exit_code == 2 and "nysh update" in got.output
 
 
 def test_drop_frames_takes_only_our_own_copy(space: Path) -> None:
