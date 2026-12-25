@@ -3872,6 +3872,103 @@ def page_orients(out_dir: Path) -> dict[str, int]:
     return out
 
 
+# ── ↕ письмо боком: голос `<out>-vert` ─────────────────────────────────────
+#: Суфікс теки голосу й мітка в `model` мети (`<ваги>+vert`), як `+cells`.
+VERT_TAG = "vert"
+#: Сторінка, на якій другий прохід упав: текст порожній, причина — у цьому файлі.
+VERT_FAILED = ".vertfail"
+#: Рядок голосу — справжній рядок руки, а не уламок горизонтального письма, повернутого
+#: разом зі сторінкою. Замір 25.12.2026 на шести сторінках румунських актів: зі 111 слів,
+#: писаних боком, з фільтром і без нього знайдено ті самі 93 (звичайним читанням — 13), а
+#: на сторінках без такого письма лишаються поодинокі рядки.
+VERT_MIN_LETTERS = 4
+VERT_MIN_ASPECT = 2.5
+
+
+def vertical_orient(orient: int) -> int:
+    """Кут, за якого письмо, що йде знизу вгору, стає звичайним рядком."""
+    return (int(orient) + 270) % 360
+
+
+def vertical_lines(res: dict) -> dict:
+    """Рядки повернутої сторінки без уламків; рамки й полігони — тими самими індексами.
+
+    🔴 Рамок немає або їх не стільки, скільки рядків, — збій, а не «все підходить»: без
+    рамки уламок від рядка не відрізнити, і кроп показував би не те місце."""
+    lines = list(res.get("lines") or [])
+    boxes = list(res.get("boxes") or [])
+    polys = list(res.get("polys") or [])
+    if len(boxes) != len(lines):
+        raise RuntimeError(f"рядків {len(lines)}, а рамок {len(boxes)}")
+    keep = [i for i, (text, b) in enumerate(zip(lines, boxes, strict=True))
+            if b and sum(ch.isalpha() for ch in text) >= VERT_MIN_LETTERS
+            and (b[2] - b[0]) >= VERT_MIN_ASPECT * max(1, b[3] - b[1])]
+    out = {**res, "lines": [lines[i] for i in keep], "boxes": [boxes[i] for i in keep]}
+    out["polys"] = [polys[i] for i in keep] if len(polys) == len(lines) else []
+    return out
+
+
+def vert_page_done(vert_dir: Path, stem: str) -> bool:
+    """Голос сторінку прочитав. Збій готовим не вважається — наступний запуск повторить."""
+    return ((vert_dir / f"{stem}.txt").exists()
+            and not (vert_dir / f"{stem}{VERT_FAILED}").exists())
+
+
+def drop_vert_page(vert_dir: Path, stem: str) -> None:
+    for suf in (".txt", VERT_FAILED, GEOMETRY_GZ_SUFFIX, GEOMETRY_PLAIN_SUFFIX):
+        (vert_dir / f"{stem}{suf}").unlink(missing_ok=True)
+
+
+def write_vert_page(vert_dir: Path, stem: str, res: dict) -> int:
+    """Сторінка голосу: рамки, потім текст. Письма боком немає — текст порожній."""
+    drop_vert_page(vert_dir, stem)
+    lines = res["lines"]
+    if lines:
+        payload = {"size": res.get("size") or None, "boxes": res["boxes"],
+                   "orient": int(res["orient"])}
+        if res.get("polys"):
+            payload["polys"] = res["polys"]
+        write_geometry(vert_dir, stem, payload)
+    atomic_write(vert_dir / f"{stem}.txt", "\n".join(lines) + ("\n" if lines else ""))
+    return len(lines)
+
+
+def write_vert_failed(vert_dir: Path, stem: str, reason: str) -> None:
+    """Збій другого проходу сторінки не валить: порожній текст, а причина — поруч і в меті."""
+    drop_vert_page(vert_dir, stem)
+    atomic_write(vert_dir / f"{stem}{VERT_FAILED}", reason + "\n")
+    atomic_write(vert_dir / f"{stem}.txt", "")
+
+
+def finish_vert(vert_dir: Path, out_dir: Path, *, names: dict[str, str],
+                base: dict) -> dict:
+    """Мета голосу — з диска; кут сторінки — від кута основного читання.
+
+    🔴 Кут справжній, а не 0, як у голосів `--with`: ті читають ті самі кропи, а тут
+    рамки лежать на повернутій сторінці, і кроп за нульовим кутом різав би інше місце."""
+    orients = page_orients(out_dir)
+    pages: dict[str, dict] = {}
+    failed: list[str] = []
+    for f in sorted(vert_dir.glob("*.txt")):
+        name = names.get(f.stem, f"{f.stem}.jpg")
+        body = f.read_text(encoding="utf-8").splitlines()
+        if (vert_dir / f"{f.stem}{VERT_FAILED}").exists():
+            failed.append(name)
+        pages[name] = {"orient": vertical_orient(orients.get(name, 0)),
+                       "detector": "vertical", "retried": False, "guarded": False,
+                       "lines": len(body), "chars": sum(len(x) for x in body),
+                       "conf": None, "sec": None}
+    meta = {**{k: v for k, v in base.items()
+               if k not in ("pages", "failed", "done", "model", "shared", "stages_total",
+                            "stages_pages", "geom_lost_pages")},
+            "model": f"{base['model']}+{VERT_TAG}", "voice": VERT_TAG,
+            "vertical_of": out_dir.name,
+            "updated": datetime.now().isoformat(timespec="seconds"),
+            "pages": pages, "done": len(pages), "failed": failed}
+    atomic_write(vert_dir / "_htr_meta.json", json.dumps(meta, ensure_ascii=False, indent=1))
+    return meta
+
+
 def known_pages(out_dir: Path) -> set[str]:
     """Усі вже розпізнані сторінки (свій парт + чужі + доshard-ова мета)."""
     seen: set[str] = set()
@@ -4420,7 +4517,7 @@ def held_by_live_stranger(out_dir: Path) -> set[str]:
     """Стеми без тексту, які зараз тримає ЖИВИЙ чужий процес.
 
     📋 Клейм `<стор>.cells` — сусід дочитує клітинки цієї сторінки: вона теж зайнята,
-    а не пропущена (`cells_page` знімає його, щойно дочитав)."""
+    а не пропущена (`cells_page` знімає його, щойно дочитав). Так само `<стор>.vert`."""
     d = out_dir / CLAIMS_DIR
     if not d.is_dir():
         return set()
@@ -4432,7 +4529,7 @@ def held_by_live_stranger(out_dir: Path) -> set[str]:
             continue
         owner = _claim_owner(c)
         if owner != me and _claim_held(c):
-            out.add(stem.removesuffix(".cells"))
+            out.add(stem.removesuffix(".cells").removesuffix(f".{VERT_TAG}"))
     return out
 
 
@@ -4750,6 +4847,11 @@ def main() -> int:
                     help="📋 про бланк ніхто не сказав: упізнати його за прочитаним. hint — "
                          "лише повідомити (`_form_hint.json`), auto — і ввімкнути клітинки. "
                          "Увімкнути живому прогону рукою — файл `_cells.on` у теці виходу")
+    ap.add_argument("--vertical", action="store_true",
+                    help="↕ письмо боком: після сторінки — ще прохід по ній, повернутій на "
+                         "90°, основною моделлю; голос <out>-vert. Для бланків, де частину "
+                         "граф заповнено знизу вгору. Уже прочитані сторінки дістають лише "
+                         "його")
     ap.add_argument("--whole-line", action="store_true",
                     help="🧩 кадр — це вже рядок: без сегментації, без пошуку орієнтації "
                          "й без посилення; модель читає кадр цілим (кропи номерів і "
@@ -5806,6 +5908,49 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
             if claim_mode:
                 (out_dir / CLAIMS_DIR / f"{stem}.cells.claim").unlink(missing_ok=True)
 
+    # ── ↕ письмо боком: голос <out>-vert тією самою основною моделлю ─────────
+    # Сегментація рівної сторінки таких рядків не дає зовсім, тож потрібен власний
+    # прохід по повернутій: інша нарізка, інші рамки, рядки з основними не вирівняні.
+    vert_dir: Path | None = None
+    if args.vertical and (args.whole_line or SEGMENT_ONLY[0]):
+        if args.whole_line:
+            print("[htr-run] ⚠ --vertical проігноровано: кадр — уже рядок (--whole-line)",
+                  flush=True)
+    elif args.vertical:
+        vert_dir = out_dir.parent / f"{out_dir.name}-{VERT_TAG}"
+        vert_dir.mkdir(parents=True, exist_ok=True)
+        print(f"[htr-run] ↕ письмо боком → {vert_dir.name}", flush=True)
+
+    def vert_pass(src: Path, orient: int) -> int:
+        base_rec = (rec_model[0] if isinstance(rec_model, tuple) and len(rec_model) == 3
+                    and isinstance(rec_model[1], list) else rec_model)
+        try:
+            res = call_with_oom_retry(
+                lambda: process_page(src, segmenter, base_rec, device, args.min_conf,
+                                     args.min_chars, args.sure_conf, None, None, 0, engine,
+                                     args.batch, vertical_orient(orient), args.enhance),
+                device)
+            return write_vert_page(vert_dir, src.stem, vertical_lines(res))
+        except Exception as exc:
+            write_vert_failed(vert_dir, src.stem, f"{type(exc).__name__}: {exc}")
+            print(f"[htr-run] ⚠ {src.name}: письмо боком не прочиталось "
+                  f"({type(exc).__name__}: {exc})", flush=True)
+            return 0
+
+    def vert_page(src: Path, orient: int) -> int | None:
+        """`vert_pass` під клеймом сторінки; `None` — читає сусід, прочитано або кадру немає."""
+        stem = src.stem
+        if not src.stat().st_size:
+            cells_no_frame.add(src.name)
+            return None
+        if claim_mode and not claim_page(out_dir, f"{stem}.{VERT_TAG}", args.shard):
+            return None
+        try:
+            return None if vert_page_done(vert_dir, stem) else vert_pass(src, orient)
+        finally:
+            if claim_mode:
+                (out_dir / CLAIMS_DIR / f"{stem}.{VERT_TAG}.claim").unlink(missing_ok=True)
+
     # ── сегментер: спільний для обох рушіїв, з кешем і ледачою моделлю ───────
     seg_cache = None
     if args.seg_cache:
@@ -5970,6 +6115,12 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
                 k = cells_page(src, orients.get(src.name, 0))
                 if k is not None:
                     print(f"[htr-run] 📋 {src.name}: клітинок {k}", flush=True)
+            if vert_dir is not None and not vert_page_done(vert_dir, stem):
+                if orients is None:
+                    orients = page_orients(out_dir)
+                k = vert_page(src, orients.get(src.name, 0))
+                if k is not None:
+                    print(f"[htr-run] ↕ {src.name}: рядків боком {k}", flush=True)
             skipped += 1
             emit(prog, "htr", i=i, n=n, page=src.name, skipped=True)
             continue
@@ -6265,6 +6416,12 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
              # сторінок регулятор вирішує, чи бракує сегментаторів
              **({"seg_hit": segmenter.hits > seg_hits0} if segmenter.dir else {}),
              **vram_rest(device), **mem)
+        if vert_dir is not None:
+            # 🔴 Останнім на сторінці: другий прохід перезаписує атрибути `ocr_page_*`
+            # (рамки, голоси, кропи) і лічильники сегментатора, а мета й подія сторінки
+            # вже на місці. Сторінку перечитано наново — старий голос їй чужий.
+            drop_vert_page(vert_dir, stem)
+            vert_page(src, int(res["orient"] or 0))
 
     meta["done"] = True
     # Сторінки, де kraken викинув рядки, — до ока (поле `needs_review` у мети
@@ -6480,6 +6637,12 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
         print(f"[htr-run] 📋 {cells_dir.name}: із сіткою {fc['pages_with_grid']}, без сітки "
               f"{fc['pages_without_grid']}"
               + (f", збій {len(fc['failed'])}" if fc.get("failed") else ""), flush=True)
+    if vert_dir is not None:
+        vm = finish_vert(vert_dir, out_dir, names={p.stem: p.name for p in pages_all},
+                         base=meta)
+        some = sum(1 for p in vm["pages"].values() if p["lines"])
+        print(f"[htr-run] ↕ {vert_dir.name}: письмо боком на {some} з {vm['done']} сторінок"
+              + (f", збій {len(vm['failed'])}" if vm["failed"] else ""), flush=True)
     if cache is not None:
         cache["seg_model"] = segmenter._model
         if drained:
@@ -6492,7 +6655,8 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
     quar = load_quarantine(out_dir)
     finder = claimable_missing if claim_mode else missing_pages
     gone = [p for p in finder(pages_all, out_dir,
-                              (*side_dirs.values(), *([cells_dir] if cells_dir else [])))
+                              (*side_dirs.values(),
+                               *(d for d in (cells_dir, vert_dir) if d is not None)))
             if p not in quar and p not in cells_no_frame]
     if drained:
         # 🚰 Злитий шард не бачить кінця справи: `claimable_missing` рахує

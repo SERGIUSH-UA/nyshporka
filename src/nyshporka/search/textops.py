@@ -127,13 +127,34 @@ def find_page(conn: Any, run: str, page: str) -> str | None:
     return None
 
 
+#: Голоси з ВЛАСНОЮ нарізкою сторінки: клітинки бланка й письмо боком. Читає їх та сама
+#: модель, що й сторінку, тож мітка — ще й із суфіксом, а рядок N у них — інший рядок.
+OWN_CUT = ("cells", "vert")
+
+
+def _own_cut(run: str) -> str:
+    tag = run.rsplit("-", 1)[-1]
+    return tag if tag in OWN_CUT and tag != run else ""
+
+
 def _voices_of(rows: list[dict[str, Any]]) -> list[tuple[str, str]]:
     """(прогін, мітка голосу) для всіх прогонів області, по одному на модель."""
     out: list[tuple[str, str]] = []
     for r in rows:
         ids = r.get("engine_ids") or [r.get("engine_id") or r.get("engine") or "?"]
-        out.append((str(r["name"]), "+".join(str(x) for x in ids)))
+        run = str(r["name"])
+        label = "+".join(str(x) for x in ids)
+        out.append((run, f"{label}·{cut}" if (cut := _own_cut(run)) else label))
     return out
+
+
+def _same_cut(voices: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Голоси, які можна ставити рядок до рядка: перший і ті, що не мають власної нарізки.
+
+    Перший — той, чиї рядки показують; назвали голос клітинок прямо — він і буде першим."""
+    if _own_cut(str(voices[0]["run"])):
+        return voices[:1]
+    return [v for v in voices if not _own_cut(str(v["run"]))]
 
 
 # ── контекст ─────────────────────────────────────────────────────────────────
@@ -183,13 +204,14 @@ def ctx(scope: str, page: str, line: int | None = None, *, window: int = 4,
         lo, hi = 1, n
     else:
         lo, hi = max(1, line - window), min(n, line + window)
-    aligned = all(len(v["lines"]) == n for v in voices)
+    paired = _same_cut(voices)
+    aligned = all(len(v["lines"]) == n for v in paired)
     out_lines: list[dict[str, Any]] = []
     for no in range(lo, hi + 1):
         item: dict[str, Any] = {"no": no, "text": base[no - 1] if no <= n else ""}
-        if len(voices) > 1:
+        if len(paired) > 1:
             item["voices"] = {v["voice"]: (v["lines"][no - 1] if no <= len(v["lines"]) else "")
-                              for v in voices[1:]}
+                              for v in paired[1:]}
         if no == line:
             item["mark"] = "»"
         if succ.get(no):
@@ -639,6 +661,7 @@ def voices(scope: str, page: str, *, lines: tuple[int, int] | None = None
         conn.close()
     if not got:
         return {"error": f"сторінки «{page}» немає в області «{scope}»"}
+    got = _same_cut(got)
     if len(got) < 2:
         return {"error": f"у області «{scope}» лише один голос ({got[0]['voice']}): "
                          f"порівнювати нема з чим", "voices": [got[0]["voice"]]}

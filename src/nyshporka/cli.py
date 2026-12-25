@@ -1574,6 +1574,12 @@ def read(
              "клітинки. Без прапорця — як каже паспорт справи (поле `form`), а акти "
              "цивільного стану (ЗАГС, РАГС, РАЦС) — самі, за описом справи; "
              "`--no-form-cells` знімає й автоматичне"),
+    vertical: bool | None = typer.Option(
+        None, "--vertical/--no-vertical",
+        help="письмо боком: ще голос `<прогін>-vert` — прохід по сторінці, повернутій на 90°. "
+             "Для бланків, де частину граф заповнено знизу вгору (румунські акти 1930-х): "
+             "звичайне читання таких рядків не бачить. Подвоює час. Уже прочитані сторінки "
+             "дістають лише його. Без прапорця — поле `vertical` у паспорті справи"),
     whole_line: bool = typer.Option(
         False, "--whole-line",
         help="готові рядки: кожен кадр теки — уже рядок (кропи номерів справ опису, клітинки), "
@@ -1604,7 +1610,7 @@ def read(
                       second_voice=not one_voice and not whole_line, model=model,
                       seg_cache=seg_cache, whole_line=whole_line,
                       also=with_, fix_sideways=not dry,
-                      form_cells=form_cells)
+                      form_cells=form_cells, vertical=vertical)
     except ReadError as exc:
         console.print(f"[err]{exc}[/err]")
         raise typer.Exit(code=1) from None
@@ -1616,6 +1622,9 @@ def read(
     if getattr(p, "form_cells", False):
         console.print(f"  📋 бланк поклітинно → {p.out_dir.name}-cells "
                       f"[muted]({p.form_why})[/muted]")
+    if getattr(p, "vertical", False):
+        console.print(f"  ↕ письмо боком → {p.out_dir.name}-vert "
+                      f"[muted](ще прохід по повернутій сторінці)[/muted]")
     if warn := getattr(p, "form_warning", ""):
         # Правило судить за описом справи, а той, хто запускає, бачить кадри:
         # рішення за ним, і він мусить знати, що воно є (див. `cells_auto_warning`)
@@ -1633,7 +1642,9 @@ def read(
     # вимагати для них `--rerun` означало б вимагати дозволу на те, чого
     # перевірка не стосується (знайдено рев'ю 21.09.2026).
     # Бланкова справа, уже прочитана, дістає лише клітинки — це не перечитування.
-    if not rerun and not dry and not pages and not limit and not getattr(p, "form_cells", False):
+    # Так само голос письма боком.
+    if (not rerun and not dry and not pages and not limit
+            and not getattr(p, "form_cells", False) and not getattr(p, "vertical", False)):
         from nyshporka.cloud.go import already_read
 
         if why := already_read(p.out_dir, model=p.model.name, frames=p.frames):
