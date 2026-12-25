@@ -13,7 +13,7 @@ from __future__ import annotations
 import pytest
 from _share import manifest_for
 
-from nyshporka.share import gates
+from nyshporka.share import bundle, gates
 
 VOICE = {"run": "spr-8433", "model": "pysar_cyr_v17.pt", "engine": "parseq",
          "pages": 3, "lines": 6, "chars": 120}
@@ -68,6 +68,44 @@ def test_shredded_lines_are_refused() -> None:
     v = gates.check(m)
     assert not v.passed
     assert any("сміття сегментації" in r for r in v.refusals)
+
+
+def _tablytsia(imena: list[str], chysel: int) -> dict[str, int]:
+    storinka = "\n".join(r for imia in imena for r in [imia, *["27"] * chysel])
+    return bundle.tally({"r": {"0001.txt": storinka}}, {"r": "pysar"})
+
+
+def test_table_of_names_and_numbers_passes() -> None:
+    """Список козаків: ім'я, а далі вік, коні, рушниці — кожне число окремим рядком."""
+    m = good()
+    m.decode.update(_tablytsia(["Ѳедоръ Ярошенка", "Кирилъ Щербина", "Іванъ Тикаченко"], 6))
+    m.decode["pages"] = 100
+    assert m.decode["chars"] / m.decode["lines"] < gates.MIN_LINE_CHARS
+    assert gates.check(m).passed
+
+
+def test_shredded_words_with_numbers_are_still_refused() -> None:
+    """Уривки слів не стають текстом від того, що поруч стоять числа."""
+    m = good()
+    m.decode.update(_tablytsia(["на", "ромъ", "по", "ной", "ій", "отъ"], 2))
+    m.decode["pages"] = 100
+    v = gates.check(m)
+    assert [d["rule"] for d in v.refusal_details] == ["short_lines"]
+    assert "без рядків із самих чисел" in v.refusals[0]
+
+
+def test_numbers_alone_are_refused() -> None:
+    m = good()
+    m.decode.update(_tablytsia(["12"], 9))
+    m.decode["pages"] = 100
+    assert [d["rule"] for d in gates.check(m).refusal_details] == ["short_lines"]
+
+
+def test_long_average_is_enough_without_the_letters_count() -> None:
+    """Правило лише послаблене: що проходило за середнім по всіх, проходить і далі."""
+    m = good()
+    m.decode.update(lines=100, chars=700, text_lines=20, text_chars=40)
+    assert gates.check(m).passed
 
 
 def test_mostly_blank_case_is_refused() -> None:
