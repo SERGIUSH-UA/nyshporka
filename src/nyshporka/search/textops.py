@@ -137,8 +137,13 @@ def _own_cut(run: str) -> str:
     return tag if tag in OWN_CUT and tag != run else ""
 
 
-def _voices_of(rows: list[dict[str, Any]]) -> list[tuple[str, str]]:
-    """(прогін, мітка голосу) для всіх прогонів області, по одному на модель."""
+def _voices_of(rows: list[dict[str, Any]], named: bool = False) -> list[tuple[str, str]]:
+    """(прогін, мітка голосу) для всіх прогонів області, по одному на модель.
+
+    Голоси з власною нарізкою — після решти, хоч би як їх віддав реєстр: перший голос стає
+    основою сторінки. `named` — прогін назвали прямо, тоді він лишається першим."""
+    head, tail = (rows[:1], rows[1:]) if named else ([], rows)
+    rows = [*head, *sorted(tail, key=lambda r: bool(_own_cut(str(r["name"]))))]
     out: list[tuple[str, str]] = []
     for r in rows:
         ids = r.get("engine_ids") or [r.get("engine_id") or r.get("engine") or "?"]
@@ -180,7 +185,7 @@ def ctx(scope: str, page: str, line: int | None = None, *, window: int = 4,
         voices: list[dict[str, Any]] = []
         pid_main: int | None = None
         page_name = ""
-        for run, label in _voices_of(rows):
+        for run, label in _voices_of(rows, sc.get("kind") == "run"):
             pg = find_page(conn, run, page)
             if pg is None:
                 continue
@@ -651,7 +656,7 @@ def voices(scope: str, page: str, *, lines: tuple[int, int] | None = None
         return {"error": str(exc)}
     try:
         got: list[dict[str, Any]] = []
-        for run, label in _voices_of(rows):
+        for run, label in _voices_of(rows, sc.get("kind") == "run"):
             pg = find_page(conn, run, page)
             if pg is None:
                 continue

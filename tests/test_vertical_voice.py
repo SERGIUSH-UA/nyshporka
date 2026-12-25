@@ -135,10 +135,10 @@ def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             if src.stem in broken:
                 raise RuntimeError("тест")
             return {**_res(("Vasile Popescu", LINE), ("m", [0, 0, 5, 5])), "conf": 0.9,
-                    "chars": 15, "detector": "forced270", "retried": False, "guarded": False}
+                    "side": {"other": ["чуже"]}, "chars": 15, "detector": "forced270", "retried": False, "guarded": False}
         return {**_res(("рядок сторінки", LINE), orient=0), "conf": 0.9, "chars": 14,
-                "detector": "forced0", "retried": False, "guarded": False, "side": {},
-                "side_lost": {}}
+                "detector": "forced0", "retried": False, "guarded": False,
+                "side": {"other": ["другий голос"]}, "side_lost": {}}
 
     # патчі рушія не ставляться: кеш каже, що вони вже стоять (як на другій справі черги)
     whole = R._main_case
@@ -151,7 +151,7 @@ def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(R, "install_vram_stages", lambda *a, **k: None)
     monkeypatch.setattr(R, "Segmenter", _Seg)
     monkeypatch.setattr(R, "detect_engine", lambda p: "ppocr")
-    monkeypatch.setattr(R, "load_pp", lambda *a, **k: "модель")
+    monkeypatch.setattr(R, "load_pp", lambda p, *a, **k: (Path(p).stem, None, 1000))
     monkeypatch.setattr(R, "process_page", fake_page)
 
     def go(*flags: str) -> tuple[int, list, Path]:
@@ -161,6 +161,7 @@ def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
                                          "--device", "cpu", "--no-seg-cache", "--allow-any-kraken", *flags])
         return R.main(), [(s, o) for s, o, _ in calls], out
 
+    go.recs = lambda: {o: r for _, o, r in calls}   # type: ignore[attr-defined]
     go.broken = broken          # type: ignore[attr-defined]
     return go
 
@@ -209,6 +210,19 @@ def test_a_failed_page_does_not_stop_the_case_and_is_retried(run) -> None:
     assert json.loads((v / "_htr_meta.json").read_text(encoding="utf-8"))["failed"] == []
 
 
+def test_other_voices_of_the_page_are_untouched(run, tmp_path: Path) -> None:
+    """Боком читає лише основна модель: решта голосів сторінки лишається, якою була."""
+    other = tmp_path / "other.safetensors"
+    other.write_bytes(b"0")
+    rc, calls, out = run("--vertical", "--models", str(other))
+    assert rc == 0 and len(calls) == 4
+    assert [t for t, _, _ in run.recs()[0][1]] == ["other"]
+    assert run.recs()[270] == run.recs()[0][0] == ("skryba_x", None, 1000)
+    side = out.with_name("out-other")
+    assert (side / "0001.txt").read_text(encoding="utf-8") == "другий голос\n"
+    assert not out.with_name("out-vert-other").exists()
+
+
 def test_ready_lines_have_no_vertical_pass(run) -> None:
     _, calls, out = run("--vertical", "--whole-line")
     assert calls and not any(o == 270 for _, o in calls) and not out.with_name("out-vert").exists()
@@ -223,9 +237,13 @@ def test_context_does_not_pair_lines_of_another_cut() -> None:
     labels = dict(T._voices_of(rows))
     assert labels == {"спр-1": "skryba", "спр-1-vert": "skryba·vert",
                       "спр-1-cells": "skryba·cells", "спр-1-diak_v16": "diak"}
+    # реєстр віддав голос першим — основою сторінки він однаково не стає, поки не названий
+    back = [rows[1], rows[0]]
+    assert [r for r, _ in T._voices_of(back)] == ["спр-1", "спр-1-vert"]
+    assert [r for r, _ in T._voices_of(back, named=True)] == ["спр-1-vert", "спр-1"]
     voices = [{"run": r} for r in labels]
     assert [v["run"] for v in T._same_cut(voices)] == ["спр-1", "спр-1-diak_v16"]
-    assert [v["run"] for v in T._same_cut(voices[1:])] == ["спр-1-vert"]
+    assert [v["run"] for v in T._same_cut(voices[2:])] == ["спр-1-vert"]
 
 
 # ── план і команда ───────────────────────────────────────────────────────────
