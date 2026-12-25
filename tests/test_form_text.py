@@ -82,6 +82,9 @@ def test_many_cases_speak_only_where_frames_are_here(tmp_path: Path) -> None:
     ({"title": "Книга реєстрації народжень", "year_from": 1920, "form": False}, None, False),
     ({"title": "Список військовоповинних народження 1897 року", "year_from": 1923}, None, False),
     ({"title": "Метрична книга, народження", "year_from": 1890}, None, False),
+    # книзі латинкою клітинки не допомагають — ні з графами, ні на румунському бланку
+    ({"title": "Книга реєстрації шлюбів", "year_from": 1932, "script": "latin"}, None, False),
+    ({"title": "Книга реєстрації шлюбів", "year_from": 1932, "script": "cyrillic"}, None, True),
     # тут клітинки вмикаються самі, і підказувати нема чого
     ({"title": "Книга актів цивільного стану про шлюб", "year_from": 1932}, None, False),
     ({}, None, False),
@@ -151,3 +154,11 @@ def test_failed_cells_do_not_fail_the_read_pages(place) -> None:
     got = S.read_case(_Plan(d, out, BLANK, cells_rc=3))
     assert got.ok and got.done == 8
     assert any("код раннера 3" in n for n in got.notes)
+
+
+def test_a_romanian_form_does_not_ask_for_cells() -> None:
+    """Румунський бланк упізнати легко, але клітинки на ньому нічого не додають (замір у
+    докстрингу `form_text`): його слова у вираз не вносити без нового заміру."""
+    for t in ("Ofițer al stării civile", "Eventuale îndreptări înainte de semnare",
+              "Sexul și confesiunea noului născut", "Din registrul mitrical pentru născuți"):
+        assert not F.PRINTED.search(t), t

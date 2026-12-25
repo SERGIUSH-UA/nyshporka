@@ -841,6 +841,15 @@ def _year_from(src: dict[str, Any]) -> int:
         return 0
 
 
+def _latin_book(src: dict[str, Any], *, soviet: bool) -> bool:
+    """Книга латинкою з нерадянського фонду — клітинок не вмикати й не радити.
+
+    «Акти гражданского состояния» 1920–1930-х у польських і румунських фондах — або
+    книги з графами, де клітинки дають уламки слів, або румунський бланк, де вони не
+    додають нічого до звичайного читання (заміри 25.12.2026 — `form_text`)."""
+    return not soviet and str(src.get("script") or "").strip().lower() == "latin"
+
+
 def civil_acts_why(src: dict[str, Any]) -> str:
     """Чому справа — книга радянських актів цивільного стану (порожньо — ні).
 
@@ -865,6 +874,8 @@ def civil_acts_why(src: dict[str, Any]) -> str:
             soviet and year >= CIVIL_ERA and _REGISTERED_ACTS.search(text)):
         return ""
     if not soviet and year < CIVIL_ERA:
+        return ""
+    if _latin_book(src, soviet=soviet):
         return ""
     # «Метрическая книга записи актов гражданского состояния» 1919–1920 — ще книга
     # церкви з графами, а не бланк акта.
@@ -945,6 +956,9 @@ def cells_hint(case: Path, asked: bool | None) -> str:
     бачить кадр: рядок лише просить глянути. Порожньо — питання немає."""
     src = _passport(case)
     if asked is not None or form_of_case(case) or civil_acts_why(src):
+        return ""
+    if _latin_book(src, soviet=bool(_SOVIET_FOND.search(
+            _joined(src, "fond", "shifra", "case_key")))):
         return ""
     year, text = _year_from(src), _joined(src, *_TITLE_KEYS, "doc_type")
     if year < CIVIL_ERA or not _EVENTS.search(text) or not _EVENT_BOOK.search(text):
