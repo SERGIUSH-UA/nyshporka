@@ -2160,6 +2160,9 @@ def test_state_offers_the_command_while_the_case_is_open(
     assert "4 з 9" in on and "nysh cloud cells" not in on
     part = _state_text(fake_gpurunner, rid, {"state": "partial", "read": 4, "pages": 9})
     assert "лише на 4 з 9" in part and "--rerun" in part
+    over = _state_text(fake_gpurunner, rid, {"state": "on", "read": 0, "pages": 9},
+                       verdict="failed")
+    assert "лише на 0 з 9" in over, "захід скінчено, а клітинок немає — не «увімкнено»"
 
 
 def test_cells_command_passes_the_ask_and_the_refusal(

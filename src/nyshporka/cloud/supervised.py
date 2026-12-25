@@ -1618,6 +1618,9 @@ def cells_lines(data: dict[str, Any], run_id: str) -> list[str]:
     out: list[str] = []
     for name, row in (rows or {}).items():
         state, hint = row.get("state"), row.get("hint") or []
+        read, pages = int(row.get("read") or 0), int(row.get("pages") or 0)
+        if state == "on" and data.get("verdict") and read < pages:
+            state = "partial"       # захід скінчено, дочитувати вже нікому
         if state == "on":
             out.append(f"📋 {name}: клітинки бланка — {row.get('read') or 0} з "
                        f"{row.get('pages') or '?'} сторінок")
