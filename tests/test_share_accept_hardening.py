@@ -431,7 +431,7 @@ def test_teksty_chytaiutsia_odnym_prokhodom_u_poriadku_arkhivu(
 def test_tally_z_linyvoho_perehliadu(tmp_path: Path) -> None:
     raw = {"r": {"0001.txt": "a\nб\n".encode(), "0002.txt": b"  \n"}}
     assert bundle.tally(bundle.decoded(raw), {"r": "m"}) == {
-        "pages": 2, "lines": 2, "chars": 2, "blank_pages": 1}
+        "pages": 2, "lines": 2, "chars": 2, "text_lines": 2, "text_chars": 2, "blank_pages": 1}
 
 
 # ── B13: обрив приймання не лишає чужого тексту без позначки ────────────────
