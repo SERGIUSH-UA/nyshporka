@@ -1140,6 +1140,11 @@ def cmd_go(
              "без прапорця — як каже паспорт справи (поле `form`), а акти цивільного стану "
              "(ЗАГС, РАГС, РАЦС) — самі, за описом справи; `--no-form-cells` знімає й "
              "автоматичне для всієї черги"),
+    vertical: bool | None = typer.Option(
+        None, "--vertical/--no-vertical",
+        help="письмо боком: ще прохід по повернутій сторінці, голос `<прогін>-vert` (див. "
+             "`nysh read --vertical`); час подвоюється. Без прапорця — як каже паспорт "
+             "справи (поле `vertical`)"),
     auto_cells: bool | None = typer.Option(
         None, "--cells-auto/--no-cells-auto",
         help="упізнала хмара друкований бланк, поки читає, — додати клітинки самій (типово); "
@@ -1310,7 +1315,7 @@ def cmd_go(
                 min_pph=min_pph, machine=machine,
                 accept_slow_delivery=accept_slow_delivery, on_event=on_event,
                 seg_height=seg_height, book=book, form_cells=form_cells,
-                auto_cells=auto_cells,
+                auto_cells=auto_cells, vertical=vertical,
                 not_an_edition=not_an_edition, out_root=out_root,
                 tick_sec=max(1.0, tick))
     if as_json:

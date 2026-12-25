@@ -223,6 +223,20 @@ def test_other_voices_of_the_page_are_untouched(run, tmp_path: Path) -> None:
     assert not out.with_name("out-vert-other").exists()
 
 
+def test_the_queue_row_decides_for_its_case(run, tmp_path: Path) -> None:
+    """Черга бокса — один процес на всі справи: рішення справи їде її рядком."""
+    q = tmp_path / "q" / "queue.jsonl"
+    q.parent.mkdir()
+    row = {"case_dir": str(tmp_path / "case"), "index": 1}
+    q.write_text("\n".join(json.dumps(r) for r in (
+        {**row, "out_dir": str(tmp_path / "a"), "vertical": True},
+        {**row, "out_dir": str(tmp_path / "b"), "index": 2}, {"end": True})) + "\n",
+        encoding="utf-8")
+    run("--queue", str(q))
+    assert (tmp_path / "a-vert" / "0001.txt").exists()
+    assert (tmp_path / "b" / "0001.txt").exists() and not (tmp_path / "b-vert").exists()
+
+
 def test_ready_lines_have_no_vertical_pass(run) -> None:
     _, calls, out = run("--vertical", "--whole-line")
     assert calls and not any(o == 270 for _, o in calls) and not out.with_name("out-vert").exists()
