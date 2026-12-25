@@ -121,6 +121,9 @@ class Plan:
     #: читання дочитує їх саме (`session.read_case`). `form_hint` — підказка до старту.
     form_open: bool = False
     form_hint: str = ""
+    #: ↕ Письмо боком (`--vertical` раннера): голос `<out>-vert`, ще прохід по сторінці,
+    #: повернутій на 90°. Вмикає людина або поле `vertical` паспорта справи.
+    vertical: bool = False
     #: 🧩 «Готові рядки» (`--whole-line` раннера): кожен кадр — уже рядок, без сегментації. Для
     #: кропів, нарізаних пакетом: номери справ у колонці описів (`opysy.dochyt`), клітинки. Один
     #: голос — основна модель: другий на коротких кропах лише подвоїв би час.
@@ -195,6 +198,8 @@ class Plan:
             cmd += ["--voice-batch", str(voice_batch)]
         if self.form_cells:
             cmd.append("--form-cells")
+        if self.vertical:
+            cmd.append("--vertical")
         if self.whole_line:
             cmd.append("--whole-line")
         if progress_json:
@@ -210,7 +215,7 @@ class Plan:
                 "bokovi": self.bokovi, "form_cells": self.form_cells,
                 "form_why": self.form_why, "form_auto": self.form_auto,
                 "form_warning": self.form_warning, "form_hint": self.form_hint,
-                "whole_line": self.whole_line}
+                "vertical": self.vertical, "whole_line": self.whole_line}
 
     # ── шарди ────────────────────────────────────────────────────────────────
     def shards(self, workers: int = 1, *, device: str = "", dynamic: bool = True,
@@ -634,7 +639,8 @@ def plan(case_dir: str | Path, *, out_dir: str | Path = "", script: str = "",
          second_voice: bool = True, model: str = "",
          seg_cache: str | Path = "", also: Sequence[str] = (),
          zone: bool = False, fix_sideways: bool = False,
-         form_cells: bool | None = None, whole_line: bool = False) -> Plan:
+         form_cells: bool | None = None, whole_line: bool = False,
+         vertical: bool | None = None) -> Plan:
     """Зібрати план прогону або пояснити, чого бракує.
 
     `model` — перечитати справу ЯВНО названою моделлю (напр. Скрибою, коли
@@ -657,6 +663,8 @@ def plan(case_dir: str | Path, *, out_dir: str | Path = "", script: str = "",
 
     `form_cells` — бланк поклітинно. `None` — як каже паспорт справи (поле
     `form` у `_source.json`); `True`/`False` — явне слово людини.
+
+    `vertical` — ще голос письма боком; `None` — як каже поле `vertical` паспорта.
 
     `fix_sideways` — розгорнути бокові кадри PDF і відкласти прочитане з них
     (`htr.bokovi`). Лише для запуску: без нього план тільки каже, скільки
@@ -787,6 +795,8 @@ def plan(case_dir: str | Path, *, out_dir: str | Path = "", script: str = "",
                 form_open=(form_cells is None and not form_on and not whole_line
                            and form_of_case(case) != "false"),
                 form_hint="" if whole_line else cells_hint(case, form_cells),
+                vertical=not whole_line and (_passport(case).get("vertical") is True
+                                             if vertical is None else vertical),
                 whole_line=whole_line)
 
 
