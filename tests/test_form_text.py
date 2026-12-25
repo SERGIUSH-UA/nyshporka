@@ -42,6 +42,20 @@ def test_everything_else_is_silent(tmp_path: Path, texts: list[str], passport: d
     assert F.missed_cells([_run(tmp_path, "sprava", texts)], passport) == ""
 
 
+@pytest.mark.parametrize(("line", "blank"), [
+    ("Итого въ теченіи мая записано актовъ крещенія", False),   # підсумок місяця в метриці
+    ("того въ м. Мартѣ записала актовъ Крещенія", False),
+    ("Порядковий № запису", False),                             # судова картка
+    ("Подотдел записей актов", True),
+    ("ЗАПИС АКТУ ПРО ШЛЮБ", True),
+    ("Запис про народження № 118", True),
+    ("Запись о рождении", True),
+    ("№ записи", True),
+])
+def test_the_word_record_is_a_form_and_the_verb_is_not(line: str, blank: bool) -> None:
+    assert bool(F.PRINTED.search(line)) is blank
+
+
 def test_cells_on_disk_or_a_side_voice_are_silent(tmp_path: Path) -> None:
     side = _run(tmp_path, "akty-diak", [BLANK] * 10, model="m.pt+diak")
     assert F.missed_cells([side], {}) == ""

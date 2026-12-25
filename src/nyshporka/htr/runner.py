@@ -3845,7 +3845,8 @@ def form_hint(out_dir: Path, *, final: bool = False, auto: bool = False) -> dict
         import form_text
         hits, looked = form_text.blank_share(out_dir)
         if looked < (form_text.MIN_PAGES if final else FORM_HINT_PAGES) \
-                or hits / looked < form_text.MIN_SHARE:
+                or hits / looked < (form_text.MIN_SHARE if final
+                                    else form_text.MIN_SHARE_EARLY):
             return None
         got = {"hits": hits, "looked": looked}
         if auto:
