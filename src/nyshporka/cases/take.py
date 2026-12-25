@@ -100,7 +100,7 @@ def case_dir_for(repo: str, fond: str, spr: str, letter: str, opys: str = "") ->
     # `op4a-spr-2355`, і `op4а-spr-5323`, і `spr-7029a` поруч зі `spr-5а`.
     # Нова тека — в одному показовому письмі (`op2д-spr-355а`): `355a` і
     # `355а` — одна справа, отже й одна тека.
-    from nyshporka.core.casekey import norm_letter, norm_part, show_letter, show_part
+    from nyshporka.core.casekey import norm_letter, norm_opys, show_letter, show_opys
 
     letters = list(dict.fromkeys([show_letter(letter), norm_letter(letter),
                                   str(letter or "").strip().lower()]))
@@ -108,7 +108,7 @@ def case_dir_for(repo: str, fond: str, spr: str, letter: str, opys: str = "") ->
     plain = next((d for d in plains if d.is_dir()), plains[0])
     if not opys:
         return plain
-    opyses = list(dict.fromkeys([show_part(opys), norm_part(opys) or "",
+    opyses = list(dict.fromkeys([show_opys(opys), norm_opys(opys) or "",
                                  str(opys).strip().lower()]))
     owns = [base / f"op{o}-spr-{spr}{lt}" for o in opyses for lt in letters]
     own = next((d for d in owns if d.is_dir()), owns[0])

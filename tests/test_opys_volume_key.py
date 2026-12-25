@@ -1,0 +1,180 @@
+"""Том опису в ключі справи (#85).
+
+У томі 2 опису справи бувають знову від 1, і справа 5 тому 2 — інша книга, ніж
+справа 5 тому 1. Доти обидві діставали ключ `…/18/5`, а запис тому в шифрі або
+відмовляв, або губив том, або давав справу «т». Тут доводиться, що:
+
+* том опису — суфікс номера опису (`18t2`), а наявні ключі не змінились;
+* шифра з томом без позначки нумерації — відмова, а не вгадування;
+* позначка `restart` / `continue` вирішує, чи йде том у ключ;
+* шифра з паспорта ніколи не відмовляє: ключ у справи вже є.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from nyshporka import library as L
+from nyshporka.cases import opys_numbering as ON
+from nyshporka.cases.register import RegisterError, parse_shifra
+from nyshporka.core import casekey as CK
+
+
+@pytest.fixture
+def marks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    f = tmp_path / "config" / ON.FILE
+    monkeypatch.setattr(ON, "path", lambda: f)
+    return f
+
+
+# ── ключ ─────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("raw", ["18т2", "18 т. 2", "18, т.2", "18ч2", "18 ч. 2", "18t2",
+                                 "18т02", "18 том 2"])
+def test_volume_forms_give_one_opys(raw: str) -> None:
+    assert CK.norm_opys(raw) == "18t2"
+    assert CK.show_opys(CK.norm_opys(raw)) == "18т2"
+
+
+def test_volume_one_is_the_plain_opys() -> None:
+    """Справи тому 1 уже лежать під `…/18/…`: явне «т. 1» веде туди ж."""
+    assert CK.norm_opys("18т1") == "18"
+    assert CK.with_opys_vol("18", "1") == "18"
+
+
+def test_letter_opys_with_volume() -> None:
+    assert CK.norm_opys("5доп т. 2") == "5dopt2"
+    assert CK.show_opys("5dopt2") == "5допт2"
+    assert CK.split_opys_vol("5dopt2") == ("5dop", "2")
+
+
+@pytest.mark.parametrize("opys,want", [("1", "1"), ("1д", "1d"), ("5доп", "5dop"),
+                                       ("30.4", "30.4"), ("_", "_")])
+def test_existing_opys_forms_are_unchanged(opys: str, want: str) -> None:
+    assert CK.norm_opys(opys) == CK.norm_part(opys) == want
+
+
+def test_key_and_show() -> None:
+    assert CK.make("DASO", "Р-7720", "18т2", "5") == "DASO/R-7720/18t2/5"
+    assert CK.make("DASO", "Р-7720", "18", "5") == "DASO/R-7720/18/5"
+    assert CK.parse("DASO/R-7720/18t2/5").opys == "18t2"
+    assert CK.show_shifra("ДАСО", "R-7720", "18t2", "5") == "ДАСО Р-7720-18т2-5"
+
+
+def test_case_number_is_not_touched() -> None:
+    """Суфікс стосується опису: номер справи `18ч2` лишається, як був."""
+    assert CK.norm_part("18ч2") == "18ч2"
+
+
+# ── тека й адреса ────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("name,opys", [("op18т2-spr-5", "18t2"), ("op18t2-spr-5", "18t2"),
+                                       ("op5допт2-spr-1", "5dopt2"), ("op18-spr-5", "18"),
+                                       ("op2д-spr-355а", "2d"), ("op1дspr-406", "1d")])
+def test_folder_name_carries_the_volume(name: str, opys: str) -> None:
+    m = L._OP_PREFIX_RE.search(name)
+    assert m and CK.norm_opys(m.group(1)) == opys
+
+
+def test_address_carries_the_volume() -> None:
+    a = L.parse_address("ДАСО Р-7720-18т2-5")
+    assert a is not None and (a.opys, a.spr) == ("18t2", "5")
+
+
+# ── розбір шифри й позначка ──────────────────────────────────────────────────
+WITH_VOL = ["ДАСО Р-7720-18т2-5", "ДАСО ф.Р-7720 оп.18 т.2 спр.5",
+            "ДАСО ф. Р-7720 оп. 18, т. 2, спр. 5", "ДАСО ф.Р-7720 оп.18 ч.2 спр.5"]
+
+
+@pytest.mark.parametrize("text", WITH_VOL)
+def test_volume_without_a_mark_is_refused(marks: Path, text: str) -> None:
+    with pytest.raises(RegisterError, match="nysh opys numbering"):
+        parse_shifra(text)
+
+
+@pytest.mark.parametrize("text", WITH_VOL)
+def test_restart_keeps_the_volume(marks: Path, text: str) -> None:
+    ON.set_mode("DASO", "Р-7720", "18", "restart")
+    sh = parse_shifra(text)
+    assert CK.make(sh.repo, sh.fond, sh.opys, sh.spr) == "DASO/R-7720/18t2/5"
+
+
+@pytest.mark.parametrize("text", WITH_VOL)
+def test_continue_drops_the_volume(marks: Path, text: str) -> None:
+    ON.set_mode("DASO", "R-7720", "18", "continue")
+    sh = parse_shifra(text)
+    assert CK.make(sh.repo, sh.fond, sh.opys, sh.spr) == "DASO/R-7720/18/5"
+
+
+def test_restart_refuses_a_shifra_without_volume(marks: Path) -> None:
+    ON.set_mode("DASO", "R-7720", "18", "restart")
+    with pytest.raises(RegisterError, match="Вкажіть том"):
+        parse_shifra("ДАСО Р-7720-18-5")
+    sh = parse_shifra("ДАСО ф.Р-7720 оп.18 т.1 спр.5")
+    assert CK.make(sh.repo, sh.fond, sh.opys, sh.spr) == "DASO/R-7720/18/5"
+
+
+def test_stored_shifra_never_refuses(marks: Path) -> None:
+    """Справа тому 1, заведена до позначки, лишається своєю справою."""
+    ON.set_mode("DASO", "R-7720", "18", "restart")
+    sh = parse_shifra("ДАСО Р-7720-18-5", stored=True)
+    assert CK.make(sh.repo, sh.fond, sh.opys, sh.spr) == "DASO/R-7720/18/5"
+    ON.set_mode("DASO", "R-7720", "18", "continue")
+    sh = parse_shifra("ДАСО Р-7720-18т2-5", stored=True)
+    assert CK.make(sh.repo, sh.fond, sh.opys, sh.spr) == "DASO/R-7720/18t2/5"
+
+
+def test_unmarked_opys_without_volume_is_as_before(marks: Path) -> None:
+    sh = parse_shifra("ДАХмО 227-5dop-291")
+    assert (sh.opys, sh.spr) == ("5dop", "291")
+
+
+def test_case_volume_after_the_case_is_unchanged(marks: Path) -> None:
+    from nyshporka.cases.register import volume_of_shifra
+
+    sh = parse_shifra("ДАСО Р-7720-18-5 т. 2")
+    assert (sh.opys, sh.spr, volume_of_shifra("ДАСО Р-7720-18-5 т. 2")) == ("18", "5", 2)
+
+
+@pytest.mark.parametrize("text", ["ДАСО ф.Р-7720 оп.1 спр.18 ч.2",
+                                  "ДАСО ф.Р-7720 оп.1 спр.18, ч. 2"])
+def test_part_after_the_case_is_refused_not_dropped(marks: Path, text: str) -> None:
+    with pytest.raises(RegisterError, match=r"стоїть «ч\.»"):
+        parse_shifra(text)
+
+
+def test_marks_file_round_trip(marks: Path) -> None:
+    ON.set_mode("DASO", "Р-7720", "18т2", "restart", note="у т. 2 справи з 1")
+    ON.set_mode("DASO", "R-7720", "18", "continue")
+    assert ON.mode("DASO", "R-7720", "18") == "continue"
+    assert len(ON.load()) == 1
+    with pytest.raises(ON.OpysNumberingError):
+        ON.set_mode("DASO", "R-7720", "18", "maybe")
+
+
+def test_broken_marks_file_names_itself(marks: Path) -> None:
+    marks.parent.mkdir(parents=True)
+    marks.write_text("opysy:\n  - {repo: DASO, fond: R-7720, opys: '18', numbering: so}\n",
+                     encoding="utf-8")
+    with pytest.raises(ON.OpysNumberingError, match=ON.FILE):
+        ON.load()
+
+
+# ── cases build ──────────────────────────────────────────────────────────────
+def test_build_report(marks: Path) -> None:
+    lines = ON.build_report(["DASO/R-7720/18t2/5", "DAHMO/315/1/8433"])
+    assert len(lines) == 1 and "не позначено" in lines[0]
+    ON.set_mode("DASO", "R-7720", "18", "restart")
+    assert ON.build_report(["DASO/R-7720/18t2/5", "DASO/R-7720/18/5"]) == []
+
+
+# ── пакет опису ──────────────────────────────────────────────────────────────
+def test_manifest_reserves_numbering_but_does_not_send_it() -> None:
+    from nyshporka.opysy import pack_dir as P
+    from nyshporka.opysy.schema import Manifest
+
+    assert Manifest.model_fields["numbering"].default == ""
+    m = P.manifest(repo="DASO", fond="R-7720", opys="18", language="uk",
+                   source={"kind": "archive_site", "url": "https://example.org"}, pages=1,
+                   spread=False, engines=[], quality={}, tool="t", volume="т. 2",
+                   numbering="restart")
+    assert "numbering" not in m and m["volume"] == "т. 2"

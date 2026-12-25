@@ -340,7 +340,7 @@ def parse_address(value: str) -> Address | None:
     if not m:
         return None
     fond = _norm_fond(m.group("fond"))
-    opys = _norm_spr(m.group("opys"))
+    opys = _ck.norm_opys(m.group("opys"))
     spr = _norm_spr(m.group("spr"))
     if m.group("zv") and spr and not _ck.split_zv(spr)[1]:
         spr = _norm_spr(f"{spr}св{m.group('zv')}")
@@ -385,8 +385,11 @@ _SPR_DIR_RE = re.compile(r"spr[-_]?0*(\w+?)$", re.IGNORECASE)    # spr-8433 / sp
 # Суфікс - будь-який з таблиці `casekey` (`1а`, `5доп`, `3дод`), але не слово
 # `spr` у БУДЬ-ЯКІЙ його позиції: в `op2spr-148` і `op1дspr-406` воно
 # роздільник, а опис - `2` і `1д` (не `1dspr`).
+# 🔴 Том опису (#85): `op18т2-spr-5` — опис 18, том 2, а не опис 18. Без нього
+# тека тому 2 читалась як справа тому 1 тієї самої шифри.
 _OP_PREFIX_RE = re.compile(
-    rf"(?:^|[-_])op(\d+(?:(?:(?!spr)[{_ck.LETTERS}])+(?=spr|[^{_ck.LETTERS}0-9]|$))?)",
+    rf"(?:^|[-_])op(\d+(?:(?!spr)[{_ck.LETTERS}])*?[тчt]\d+(?=spr|[^{_ck.LETTERS}0-9]|$)"
+    rf"|\d+(?:(?:(?!spr)[{_ck.LETTERS}])+(?=spr|[^{_ck.LETTERS}0-9]|$))?)",
     re.IGNORECASE)
 # davo-стиль тек: 010904-24-00114  → fond 904, опис 24, справа 114
 # ⚠️ Літерний суфікс обов'язковий у групі справи: ДАВіО має пари 84 і 84а (ф.474 —
@@ -419,7 +422,7 @@ def _sidecar_opys(m: dict[str, Any]) -> str | None:
     поруч із «1462-1-11357» з того самого фонду. Читати опис паспорта — тільки
     звідси.
     """
-    return _norm_spr(m.get("inv") or m.get("opys") or m.get("opis") or "")
+    return _ck.norm_opys(m.get("inv") or m.get("opys") or m.get("opis") or "")
 
 
 _norm_fond = _ck.norm_fond
@@ -579,7 +582,7 @@ def parse_case_path(rel: str) -> tuple[str, str, str | None, str] | None:
     # опис у самій назві теки (`op2-spr-148`) — має пріоритет над дефолтом фонду
     mop = _OP_PREFIX_RE.search(stem)
     if mop:
-        opys = opys or _norm_spr(mop.group(1))
+        opys = opys or _ck.norm_opys(mop.group(1))
     # номер справи
     spr = None
     ms = _SPR_DIR_RE.search(stem)

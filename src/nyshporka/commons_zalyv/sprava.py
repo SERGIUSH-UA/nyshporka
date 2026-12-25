@@ -213,7 +213,7 @@ def pereviryty(teka: Path, *, sohodni: datetime | None = None) -> Sprava:
     if not shyfra:
         raise Vidmova("у паспорті немає шифри — `nysh case <тека> --shifra …`")
     try:
-        sh = parse_shifra(shyfra)
+        sh = parse_shifra(shyfra, stored=True)
     except RegisterError as exc:
         raise Vidmova(f"шифра «{shyfra}»: {exc}") from None
     if not sh.opys or sh.opys == "_":

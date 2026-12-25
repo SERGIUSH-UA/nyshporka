@@ -367,7 +367,7 @@ def _case_block(scope_info: dict[str, Any], case_dir: Path | None) -> dict[str, 
     out: dict[str, Any] = {"shifra": shifra, "key_local": key}
     if shifra:
         try:
-            s = parse_shifra(shifra)
+            s = parse_shifra(shifra, stored=True)
             out.update(repo=s.repo, fond=s.fond, opys=s.opys, spr=s.spr)
         except Exception:
             pass
@@ -1616,7 +1616,7 @@ def _dosar(shifra: str) -> str:
     from nyshporka.cases.register import parse_shifra
 
     try:
-        s = parse_shifra(shifra)
+        s = parse_shifra(shifra, stored=True)
     except Exception:
         return ""
     if (s.repo or "").upper() != "ANRM" or str(s.fond) != "134" or str(s.opys) not in ("2", ""):

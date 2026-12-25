@@ -159,10 +159,17 @@ def rows_from_table(tsv: Path, sizes: dict[str, tuple[int, int]], spread: bool,
     return rows
 
 
+#: 🔴 Увімкнути, коли сервер Супряги прийме поле `numbering` маніфесту (#85).
+#: Доти позначка нумерації томів живе лише в просторі: строгий маніфест сервера
+#: відкинув би пакет із невідомим полем.
+SEND_NUMBERING = False
+
+
 def manifest(*, repo: str, fond: str, opys: str, language: str, source: dict[str, Any], pages: int,
              spread: bool, engines: list[str], quality: dict[str, Any], tool: str,
              norm_model: str = "", normalized: bool = False,
-             na_obmin: bool = False, volume: str = "") -> dict[str, Any]:
+             na_obmin: bool = False, volume: str = "",
+             numbering: str = "") -> dict[str, Any]:
     """Маніфест пакета. `norm_model` — модель, що нормалізувала назви (її називає агент учасника);
     з нормалізованими рядками без моделі маніфест не складається."""
     from nyshporka.opysy.schema import SCHEMA
@@ -174,6 +181,8 @@ def manifest(*, repo: str, fond: str, opys: str, language: str, source: dict[str
     }
     if volume:
         m["volume"] = volume
+    if numbering and SEND_NUMBERING:
+        m["numbering"] = numbering
     if normalized:
         if not norm_model:
             raise ValueError("назви нормалізовано, а модель нормалізації не названо")

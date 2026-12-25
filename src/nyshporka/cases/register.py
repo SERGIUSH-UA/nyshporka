@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from nyshporka import library as L
+from nyshporka.cases import opys_numbering as ON
 from nyshporka.core import casekey
 from nyshporka.utils import text as T
 
@@ -60,7 +61,11 @@ _SHIFRA_RE = re.compile(
     rf"(?:(?!{L.FIELD_LABEL_WORD}\.?\s)"
     rf"(?P<repo>{_REPO_LITERY}+(?:-{_REPO_LITERY}+)*)\.?\s+)?"
     rf"(?:{L.FOND_LABEL})?(?P<fond>{L.FOND_TOKEN})\s*[-–/\s]\s*"
-    rf"(?:{L.OPYS_LABEL})?(?P<opys>{L.OPYS_TOKEN}|_)\s*[-–/\s]\s*"
+    # Том опису з пробілами («оп. 18, т. 2, спр. 5», #85) — лише після позначки
+    # «оп.» і перед позначкою справи: інакше «…-18 т. 2» після справи (том
+    # СПРАВИ) читалось би як том опису.
+    rf"(?:(?:{L.OPYS_LABEL})(?P<opys_vol>{casekey.OPYS_VOL_LOOSE})\s*,?\s*(?=(?:{L.SPR_LABEL}))"
+    rf"|(?:{L.OPYS_LABEL})?(?P<opys>{L.OPYS_TOKEN}|_)\s*[-–/\s]\s*)"
     # Зв'язка з пробілами («687-1а-8 св. 38») — частина номера справи: без неї
     # пошук брав «8» і мовчки зливав різні книги зв'язок (відгук порталу №37).
     # Лише коли за нею кінець чи розділовий знак: «…-12 св. 40 мучеників» — назва.
@@ -183,6 +188,10 @@ def _no_repo_why(raw: str, word: str) -> str:
 #: Том після шифри: «… 2719 т. 3», «…, том 3», «… vol. 3» (відгук порталу №43).
 _VOLUME_TAIL_RE = re.compile(r"^\s*[,;]?\s*(?:т\.|том|vol\.?|tom)\s*(\d{1,3})(?!\d)",
                              re.IGNORECASE)
+#: Справа «т» чи «ч» — недорозібраний том опису («оп.18 т.2 спр.5»).
+_VOL_WORD_RE = re.compile(r"[тч]", re.IGNORECASE)
+#: «ч. 2» після номера справи — частина, якої розбір не розуміє (#85).
+_PART_TAIL_RE = re.compile(r"^\s*[,;]?\s*(?:ч\.|част\.|частина)\s*\d", re.IGNORECASE)
 #: «-N» одразу після номера справи, що не є діапазоном («2719-3»).
 _DASH_TAIL_RE = re.compile(r"^\s*[-–]\s*(\d+)(?![\d-])")
 
@@ -197,11 +206,16 @@ def volume_of_shifra(text: str) -> int | None:
     return int(v.group(1)) if v else None
 
 
-def parse_shifra(text: str, *, repo_hint: str = "") -> Shifra:
+def parse_shifra(text: str, *, repo_hint: str = "", stored: bool = False) -> Shifra:
     """Людський запис шифри → розібрана шифра, або зрозуміла відмова.
 
     Приймає всі форми, якими люди справді пишуть: «315-1-8433»,
     «ДАХмО 315-1-8433», «ф.315 оп.1 спр.8433», «Ф. 211 Оп. 3 Д. 140».
+
+    `stored` — шифра вже лежить у паспорті. Позначка нумерації опису
+    (`opys_numbering`) судить лише нові шифри: записана ключ уже має, і
+    позначка, поставлена пізніше, не мусить ні відмовляти, ні переносити
+    справу тому 1 в інший ключ.
     """
     # 🔴 Невидиме знімається ДО регулярки, а не діагностується після неї.
     # Символ нульової ширини не входить у клас літер, тож група `repo` просто
@@ -257,8 +271,30 @@ def parse_shifra(text: str, *, repo_hint: str = "") -> Shifra:
         # Зв'язку — злито й кирилицею («8св38»): шифра їде в паспорт, а розбір
         # прози (`library._SHIFRA_RE`) із «8 св. 38» узяв би справу «8».
         spr = casekey.show_part(casekey.norm_part(spr))
-    return Shifra(repo=repo, fond=str(L._norm_fond(m.group("fond"))),
-                  opys=m.group("opys"), spr=spr)
+    if _VOL_WORD_RE.fullmatch(m.group("spr")) and re.match(r"\s*\.?\s*\d", raw[m.end():]):
+        # «оп.18 т.2 спр.5», не розкладене на том опису, доти давало справу «т»,
+        # а «2» і «спр.5» зникали (#85). Справи «т» чи «ч» не буває.
+        raise RegisterError(
+            f"у шифрі «{raw}» після номера опису стоїть «{m.group('spr')}.» з числом, і "
+            f"розібрати її не вдалося. Том опису пишіть «ф.Р-7720 оп.18 т.2 спр.5» "
+            f"або злито — «Р-7720-18т2-5».")
+    if _PART_TAIL_RE.match(raw[m.end():]):
+        # «… спр.18 ч.2» доти мовчки ставало справою 18: частина зникала, і друга
+        # книга лягала в ключ першої. Чи це том справи, чи том опису, з рядка
+        # не видно — вирішує людина.
+        raise RegisterError(
+            f"після номера справи «{m.group('spr')}» стоїть «ч.» з числом. Якщо це том "
+            f"справи (частини однієї справи, нумерація аркушів продовжується), "
+            f"напишіть «… {m.group('spr')} т. N». Якщо це том опису, у якому справи "
+            f"нумеруються наново, — том після опису: «оп. 18, т. N, спр. {m.group('spr')}».")
+    fond = str(L._norm_fond(m.group("fond")))
+    opys_raw = m.group("opys") or m.group("opys_vol") or ""
+    try:
+        opys = (ON.as_stored(opys_raw) if stored
+                else ON.apply(repo, fond, opys_raw, shown=raw))
+    except ON.OpysNumberingError as exc:
+        raise RegisterError(str(exc)) from None
+    return Shifra(repo=repo, fond=fond, opys=opys, spr=spr)
 
 
 def read_sidecar(case_dir: Path, *, strict: bool = False) -> dict[str, Any]:
@@ -499,7 +535,7 @@ def describe(case_dir: str | Path, *, shifra: str = "", title: str = "",
     if shifra:
         sh = parse_shifra(shifra, repo_hint=repo_hint)
     elif old.get("shifra"):
-        sh = parse_shifra(str(old["shifra"]), repo_hint=repo_hint)
+        sh = parse_shifra(str(old["shifra"]), repo_hint=repo_hint, stored=True)
     film = " ".join((film or "").split())
     dgs = " ".join((dgs or "").split())
     if dgs and not dgs.isdigit() and not _erase(dgs):

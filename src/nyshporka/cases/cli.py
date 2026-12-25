@@ -201,6 +201,14 @@ def cmd_build(
         console.print(f"[muted]бібліотеку перебудовано: {res['entries']} справ[/muted]")
     for line in renamed_report():
         console.print(f"[warn]{line}[/warn]")
+    from nyshporka.cases import opys_numbering as ON
+
+    try:
+        keys = [str(r.get("key") or "") for r in db.query_rows()]
+    except FileNotFoundError:      # реєстр зібрав інший процес, а файла ще немає
+        keys = []
+    for line in ON.build_report(keys):
+        console.print(f"[warn]{line}[/warn]")
     tail = (f" · свідомо нічиїх: {res['decided']}" if res.get("decided") else "")
     bad = res.get("unreadable") or []
     mark = "⚠" if bad else "✅"

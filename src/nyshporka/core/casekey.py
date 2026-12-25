@@ -36,6 +36,9 @@ __all__ = [
     "OPYS_LABEL",
     "OPYS_NUMBER",
     "OPYS_TOKEN",
+    "OPYS_VOL_LOOSE",
+    "OPYS_VOL_MARK",
+    "OPYS_VOL_TOKEN",
     "SPR_LABEL",
     "SPR_TOKEN",
     "SPR_ZV_LOOSE",
@@ -52,15 +55,20 @@ __all__ = [
     "make",
     "norm_fond",
     "norm_letter",
+    "norm_opys",
     "norm_part",
+    "opys_vol_raw",
     "parse",
     "parse_legacy",
     "require_current",
     "show_letter",
+    "show_opys",
     "show_part",
     "show_shifra",
+    "split_opys_vol",
     "split_zv",
     "stem",
+    "with_opys_vol",
 ]
 
 #: Опис не встановлено. Один символ, якого немає в жодному номері.
@@ -80,7 +88,16 @@ FOND_TOKEN = r"(?:[А-ЯЄІЇҐA-Z]{1,2}-)?\d+"      # 315 · Р-6129 · R-6129
 #: «AGAD 0-_-1413» пише сама `nysh case`, і розбір мусить її читати.
 #: Серія 30.4 у Радомі — окремий опис. Крапка й нулі після неї належать номеру.
 OPYS_NUMBER = r"\d+(?:\.\d+)?"
-OPYS_TOKEN = rf"(?:\d+[{LETTERS}]{{1,3}}|{OPYS_NUMBER}|{UNKNOWN})"
+#: 🔴 ТОМ ОПИСУ (#85): буває, що в томі 2 опису справи нумеруються наново, з 1,
+#: і справа 5 тому 2 — інша книга, ніж справа 5 тому 1. Том — суфікс номера
+#: опису: у ключі `18t2`, у показі `18т2`. «т.» і «ч.» дають ту саму позначку:
+#: архіви називають одне й те саме то томом, то частиною, а дві позначки дали
+#: б два ключі однієї книги. Злите `18т2` — цеглина будь-якого розбору; форми
+#: з пробілами («оп. 18, т. 2») — лише заякорених (`OPYS_VOL_LOOSE`).
+OPYS_VOL_MARK = "t"
+OPYS_VOL_TOKEN = rf"\d+[{LETTERS}]{{0,3}}?(?:т|ч|t)\d+"   # 18т2 · 5допт2 · 18t2
+OPYS_VOL_LOOSE = rf"\d+[{LETTERS}]{{0,3}}?\s*,?\s*(?:том|частина|т|ч)\.?\s*\d+"
+OPYS_TOKEN = rf"(?:{OPYS_VOL_TOKEN}|\d+[{LETTERS}]{{1,3}}|{OPYS_NUMBER}|{UNKNOWN})"
 #: Справа - ОДНА літера, і лише коли за нею не йде ще літера: у прозі шифра
 #: нічим не замикається («227-1-261Справа про…»), і літера-початок слова дала б
 #: фантомну справу `261С`. Злите слово літерою не стає: справа — `261`.
@@ -192,6 +209,62 @@ def norm_part(s: object) -> str | None:
 _ZV_RE = re.compile(r"^(\d+[^\W\d_]?)\s*,?\s*(?:св|sv)\.?\s*(\d+)(_\d+)?$")
 
 
+_OPYS_VOL_RE = re.compile(
+    rf"^(\d+[{LETTERS}]{{0,3}}?)\s*,?\s*(?:том|частина|т|ч|t)\.?\s*0*(\d+)$")
+
+
+def norm_opys(s: object) -> str | None:
+    """Номер опису для ключа: як `norm_part`, і ще том опису → `18t2`.
+
+    `18т2`, `18 т. 2`, `18, ч.2`, `18t2` → `18t2`; `5доп т. 2` → `5dopt2`.
+    🔴 Том 1 — без суфікса (`18т1` → `18`): справи тому 1 уже лежать під
+    ключем `…/18/…`, і явне «т. 1» мусить вести туди ж, а не в нову справу.
+    Справи цей суфікс не стосується: `norm_part` номера справи не міняється.
+    """
+    if s is None or s == "":
+        return None
+    low = str(s).strip().lower()
+    m = _OPYS_VOL_RE.match(low)
+    if not m:
+        return norm_part(low)
+    base = norm_part(m.group(1)) or m.group(1)
+    vol = m.group(2).lstrip("0") or "0"
+    return base if vol == "1" else f"{base}{OPYS_VOL_MARK}{vol}"
+
+
+def opys_vol_raw(s: object) -> tuple[str, str] | None:
+    """Том опису в людському записі: «5dop т. 2» → («5dop», «2»); тому немає — None.
+
+    Номер опису — як набрали (регістр і письмо не зводяться): розбір шифри
+    повертає опис так, як його написала людина.
+    """
+    raw = str(s or "").strip()
+    m = _OPYS_VOL_RE.match(raw.lower())
+    return (raw[: len(m.group(1))], m.group(2)) if m else None
+
+
+def split_opys_vol(opys: object) -> tuple[str, str]:
+    """Опис ключа → (номер опису, том або ``""``): `18t2` → (`18`, `2`)."""
+    o = norm_opys(opys) or ""
+    m = re.match(rf"^(\d+[a-z]*?){OPYS_VOL_MARK}(\d+)$", o)
+    return (m.group(1), m.group(2)) if m else (o, "")
+
+
+def with_opys_vol(opys: object, vol: object) -> str:
+    """Номер опису й том → опис ключа: (`18`, `2`) → `18t2`; том 1 чи порожній → `18`."""
+    base = norm_opys(opys) or ""
+    v = str(vol or "").strip().lstrip("0")
+    return base if v in ("", "1") else f"{split_opys_vol(base)[0]}{OPYS_VOL_MARK}{v}"
+
+
+def show_opys(s: object) -> str:
+    """Номер опису для ПОКАЗУ й імені теки: `18t2` → `18т2`, `5dopt2` → `5допт2`."""
+    base, vol = split_opys_vol(s)
+    if not vol:
+        return show_part(s)
+    return f"{show_part(base)}т{vol}"
+
+
 def split_zv(spr: object) -> tuple[str, str]:
     """Справа ключа → (номер справи, номер зв'язки або ``""``): `8sv38` → (`8`, `38`)."""
     s = str(spr or "").strip().lower()
@@ -247,7 +320,8 @@ def show_shifra(label: str, fond: object, opys: object, spr: object) -> str:
         m = _FOND_PREFIX_RE.match(f)
         if m and m.group(1).upper() in _FOND_PREFIX_SHOW:
             f = f"{_FOND_PREFIX_SHOW[m.group(1).upper()]}-{m.group(2)}"
-        o, sp = (show_part(x) if _SHOW_NUM_RE.match(x) else x for x in (o, sp))
+        o = show_opys(o) if split_opys_vol(o)[1] else (show_part(o) if _SHOW_NUM_RE.match(o) else o)
+        sp = show_part(sp) if _SHOW_NUM_RE.match(sp) else sp
     mid = f"{f}-{o}-{sp}" if o else f"{f}-{sp}"
     return f"{lbl} {mid}".strip()
 
@@ -318,7 +392,7 @@ def fond_variants(s: object) -> list[str]:
 def _norm_opys(s: object) -> str:
     if s is None or str(s).strip() in ("", UNKNOWN):
         return UNKNOWN
-    return norm_part(s) or UNKNOWN
+    return norm_opys(s) or UNKNOWN
 
 
 def is_bundle(spr: object) -> bool:
