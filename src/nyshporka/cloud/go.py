@@ -393,14 +393,16 @@ def resolve_case(arg: str, on_line: Any = None, *, dry: bool = False) -> CaseRef
         key, expected = "", 0
         index = _index()
         if index is not None:
-            from nyshporka.cases.resolve import _from_path
+            from nyshporka.cases.resolve import _from_path, known_path
 
             # Батьківська тека — лише для розкладки `<справа>/pages`. Питати її
             # завжди означало б приписати прогін сусідній справі, щойно тека
             # кадрів лежить усередині чужої: текст під чужою шифрою гірший за
             # текст без шифри.
+            by_library = False
             for cand in ((d, d.parent) if d.name == "pages" else (d,)):
                 try:
+                    by_library = bool(known_path(str(cand), index))
                     key = _from_path(str(cand), index) or ""
                 except Exception:
                     key = ""
@@ -412,9 +414,16 @@ def resolve_case(arg: str, on_line: Any = None, *, dry: bool = False) -> CaseRef
             # номером. ЦДІАК 2-1-31 і 2-1-33 (19.11.2026) так поїхали в хмару
             # під ключами ANRM/2/2/31 і /33, і текст ліг під молдовську справу.
             # Паспорт теки називає архів сам — йому й вирішувати.
+            # Те саме з описом того ж архіву: 25.12.2026 тека `op77-spr-116` з
+            # паспортом «ДАЖО 1-77-116», якої бібліотека ще не бачила, дістала
+            # ключ DAZHO/1/76/116. Тож угаданий ключ мусить збігтися з паспортом
+            # цілим; теці, яку бібліотека знає саме за шляхом, досить архіву.
             pas = _passport_key(d)
-            if key and pas and key.split("/")[0] != pas.split("/")[0]:
-                key = index.canonical(pas) or ""
+            if key and pas:
+                canon = index.canonical(pas) or ""
+                foreign = key.split("/")[0] != pas.split("/")[0]
+                if foreign or (not by_library and key != canon):
+                    key = canon
             expected = int((index.by_key.get(key) or {}).get("frames") or 0)
         return CaseRef(frames_dir=d, key=key, frames_expected=expected)
 
