@@ -1203,7 +1203,7 @@ def _patch_plan(plan_path: Path, convoy: Convoy,
                 own = dict(own) if isinstance(own, dict) else {}
                 own["form_cells"] = "1" if cells else "0"
                 if watch and leg.watch:
-                    own["form_watch"] = "hint"
+                    own["form_watch"] = leg.watch
                 case["params"] = own
     decided = [c for c in (getattr(leg, "cells", None) for leg in convoy.legs)
                if c is not None]
@@ -1622,7 +1622,8 @@ def cells_lines(data: dict[str, Any], run_id: str) -> list[str]:
         if state == "on" and data.get("verdict") and read < pages:
             state = "partial"       # захід скінчено, дочитувати вже нікому
         if state == "on":
-            out.append(f"📋 {name}: клітинки бланка — {row.get('read') or 0} з "
+            why = "бланк упізнано під час читання, клітинки" if hint else "клітинки бланка"
+            out.append(f"📋 {name}: {why} — {row.get('read') or 0} з "
                        f"{row.get('pages') or '?'} сторінок")
         elif state == "partial":
             out.append(f"⚠ {name}: клітинки є лише на {row.get('read') or 0} з "

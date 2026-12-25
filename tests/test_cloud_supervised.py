@@ -2130,7 +2130,20 @@ def test_only_an_undecided_case_is_watched(space: Path, monkeypatch, fake_gpurun
     (metryka / "_source.json").write_text(json.dumps(
         {"title": "Книга народжень", "year_from": 1921}, ensure_ascii=False), encoding="utf-8")
     _go([akty, metryka], dry_run=True)
+    assert _case_watch(fake_gpurunner) == {"sprava": "", "metryka": "auto"}
+    # вимкнути: на один захід — прапорцем, назавжди — у nyshporka.toml; лишається підказка
+    _go([akty, metryka], dry_run=True, auto_cells=False)
     assert _case_watch(fake_gpurunner) == {"sprava": "", "metryka": "hint"}
+    from nyshporka.core.workspace import workspace
+
+    marker = workspace().hub_marker
+    before = marker.read_text(encoding="utf-8") if marker.is_file() else ""
+    marker.write_text(before + "\n[cloud]\ncells_auto = false\n", encoding="utf-8")
+    _go([akty, metryka], dry_run=True)
+    assert _case_watch(fake_gpurunner) == {"sprava": "", "metryka": "hint"}
+    _go([akty, metryka], dry_run=True, auto_cells=True)
+    assert _case_watch(fake_gpurunner)["metryka"] == "auto", "прапорець сильніший за файл"
+    marker.write_text(before, encoding="utf-8")
     _go([akty, metryka], dry_run=True, form_cells=False)
     assert _case_watch(fake_gpurunner) == {"sprava": "", "metryka": ""}, "людина сказала «ні»"
     fake_gpurunner.set(estimate=ESTIMATE, old_watch=True)
@@ -2158,6 +2171,9 @@ def test_state_offers_the_command_while_the_case_is_open(
     assert "--form-cells --rerun" in late and "nysh cloud cells" not in late
     on = _state_text(fake_gpurunner, rid, {"state": "on", "read": 4, "pages": 9})
     assert "4 з 9" in on and "nysh cloud cells" not in on
+    auto = _state_text(fake_gpurunner, rid,
+                       {"hint": [7, 12], "state": "on", "read": 4, "pages": 9})
+    assert "упізнано під час читання" in auto and "4 з 9" in auto
     part = _state_text(fake_gpurunner, rid, {"state": "partial", "read": 4, "pages": 9})
     assert "лише на 4 з 9" in part and "--rerun" in part
     over = _state_text(fake_gpurunner, rid, {"state": "on", "read": 0, "pages": 9},

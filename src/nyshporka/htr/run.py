@@ -923,6 +923,20 @@ def form_watch(case: Path, asked: bool | None) -> bool:
                 or _form_choice(case, None)[0])
 
 
+def cells_auto(asked: bool | None = None) -> bool:
+    """Чи вмикати клітинки самому, щойно хмара впізнала бланк за прочитаним.
+
+    Типово — так. Вимкнути на один захід — `cloud go --no-cells-auto` (`asked`), назавжди —
+    `[cloud] cells_auto = false` у nyshporka.toml Майстерні. Вимкнене лише попереджає."""
+    from nyshporka.core.workspace import _read_toml, workspace
+
+    if asked is not None:
+        return asked
+    table = _read_toml(workspace().hub_marker).get("cloud")
+    got = table.get("cells_auto", True) if isinstance(table, dict) else True
+    return str(got).strip().lower() not in ("false", "0", "no", "off")
+
+
 def cells_hint(case: Path, asked: bool | None) -> str:
     """Підказка до старту: книга народжень, шлюбів чи смертей після 1919 року, а
     клітинок ніхто не вмикав — ні людина, ні паспорт, ні опис справи.

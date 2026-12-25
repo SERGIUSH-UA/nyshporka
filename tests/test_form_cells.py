@@ -528,6 +528,9 @@ def test_the_runner_recognises_a_blank_by_what_it_has_read(tmp_path: Path) -> No
     assert RN.form_hint(out, final=True) == {"hits": 8, "looked": 8}
     assert json.loads((out / RN.FORM_HINT).read_text(encoding="utf-8"))["hits"] == 8
     assert RN.form_hint(out, final=True) is None, "сказано один раз"
+    assert not (out / RN.CELLS_ON).exists(), "без `auto` лише каже"
+    (out / RN.FORM_HINT).unlink()
+    assert RN.form_hint(out, final=True, auto=True) and (out / RN.CELLS_ON).is_file()
     (out / RN.FORM_HINT).unlink()
     pages(0, 20, "кто именно родились\n")
     assert RN.form_hint(out, final=True) is None, "книга з графами"

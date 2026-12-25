@@ -1140,6 +1140,11 @@ def cmd_go(
              "без прапорця — як каже паспорт справи (поле `form`), а акти цивільного стану "
              "(ЗАГС, РАГС, РАЦС) — самі, за описом справи; `--no-form-cells` знімає й "
              "автоматичне для всієї черги"),
+    auto_cells: bool | None = typer.Option(
+        None, "--cells-auto/--no-cells-auto",
+        help="упізнала хмара друкований бланк, поки читає, — додати клітинки самій (типово); "
+             "`--no-cells-auto` — лише попередити в `cloud state`. Назавжди — "
+             "`[cloud] cells_auto = false` у nyshporka.toml"),
     case_key: str = typer.Option("", "--case-key", help="шифра справи для мети прогону"),
     transport: str = typer.Option(
         "auto", "--transport",
@@ -1305,6 +1310,7 @@ def cmd_go(
                 min_pph=min_pph, machine=machine,
                 accept_slow_delivery=accept_slow_delivery, on_event=on_event,
                 seg_height=seg_height, book=book, form_cells=form_cells,
+                auto_cells=auto_cells,
                 not_an_edition=not_an_edition, out_root=out_root,
                 tick_sec=max(1.0, tick))
     if as_json:

@@ -567,6 +567,7 @@ def go(case: str | Sequence[str], *, backend: str = "vast",
        min_pph: float = 0.0, machine: int = 0, accept_slow_delivery: bool = False,
        vydannia: str = "", title: str = "", city: str = "",
        seg_height: int = 0, book: int = 0, form_cells: bool | None = None,
+       auto_cells: bool | None = None,
        not_an_edition: bool = False, out_root: str = "",
        on_event: EventFn | None = None, tick_sec: float = 60.0) -> GoResult:
     """Прочитати справу (або кілька) на орендованій машині від початку до кінця.
@@ -642,7 +643,7 @@ def go(case: str | Sequence[str], *, backend: str = "vast",
             allow_partial=allow_partial, rotate_landscape=rotate_landscape,
             thin=thin, transport=transport,
             max_usd_per_1000=max_usd_per_1000, params=tuple(params),
-            seg_height=seg_height, form_cells=form_cells,
+            seg_height=seg_height, form_cells=form_cells, auto_cells=auto_cells,
             pack_dir=pack_dir, upload_jobs=upload_jobs,
             boxes=boxes, datacenter_only=datacenter_only, pace=pace,
             min_pph=min_pph, machine=machine,
@@ -1337,6 +1338,7 @@ def _go(res: GoResult, cases: tuple[str, ...], say: EventFn,
         accept_slow_delivery: bool = False,
         edition: dict[str, Any] | None = None,
         seg_height: int = 0, form_cells: bool | None = None,
+        auto_cells: bool | None = None,
         pack_dir: str = "", upload_jobs: int = 0) -> None:
     from nyshporka.cloud import plan as PL
 
@@ -1518,6 +1520,7 @@ def _go(res: GoResult, cases: tuple[str, ...], say: EventFn,
         from nyshporka.htr.run import (
             AUTO_PREFIX,
             _form_choice,
+            cells_auto,
             cells_auto_warning,
             cells_hint,
             form_watch,
@@ -1530,11 +1533,17 @@ def _go(res: GoResult, cases: tuple[str, ...], say: EventFn,
         # кожній справі окремо (`supervised._patch_plan`), і мішана черга — акти
         # разом із метриками — читає клітинки лише в актах. Заходовий перемикач
         # нижче — «хоч одна справа»: на ньому стоїть старий наглядач.
+        watch = "auto" if cells_auto(auto_cells) else "hint"
         chosen = [(leg, *(_form_choice(Path(leg.source), None) if form_cells is None
                           else (form_cells, "слово людини"))) for leg in convoy.legs]
         convoy = replace(convoy, legs=tuple(
-            replace(leg, cells=on, watch=not on and form_watch(Path(leg.source), form_cells))
+            replace(leg, cells=on, watch=watch if not on and form_watch(
+                Path(leg.source), form_cells) else "")
             for leg, on, _ in chosen))
+        if watch == "auto" and any(leg.watch for leg in convoy.legs):
+            say("plan", "📋 упізнає хмара друкований бланк, поки читає, — додасть клітинки "
+                        "сама (+30–40 % часу на щільних сторінках такої справи); "
+                        "вимкнути — `--no-cells-auto`")
         cells_on = any(on for _leg, on, _why in chosen)
         for leg, on, why in chosen:
             if on and why.startswith(AUTO_PREFIX):

@@ -3829,11 +3829,14 @@ FORM_HINT = "_form_hint.json"
 FORM_HINT_PAGES = 12
 
 
-def form_hint(out_dir: Path, *, final: bool = False) -> dict | None:
+def form_hint(out_dir: Path, *, final: bool = False, auto: bool = False) -> dict | None:
     """Чи прочитане — бланки актів (`form_text`); знахідку кладе у `FORM_HINT`.
 
     Посеред справи судить від `FORM_HINT_PAGES` сторінок, наприкінці (`final`) — від
-    мінімуму самого `form_text`. Збій тут читання не зупиняє: це лише підказка."""
+    мінімуму самого `form_text`. Збій тут читання не зупиняє: це лише підказка.
+
+    `auto` — одразу ввімкнути клітинки (`CELLS_ON`). Прапорець лягає ПЕРШИМ: бокс, що
+    побачив би знахідку без нього, сказав би людині вмикати те, що вже ввімкнено."""
     path = out_dir / FORM_HINT
     if path.is_file():
         return None
@@ -3845,6 +3848,8 @@ def form_hint(out_dir: Path, *, final: bool = False) -> dict | None:
                 or hits / looked < form_text.MIN_SHARE:
             return None
         got = {"hits": hits, "looked": looked}
+        if auto:
+            (out_dir / CELLS_ON).touch()
         atomic_write(path, json.dumps(got))
     except Exception as exc:
         print(f"[htr-run] ⚠ перевірка бланка не вдалась: {exc!r}", flush=True)
@@ -5753,13 +5758,12 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
         """Упізнати бланк за прочитаним; у режимі `auto` — одразу ввімкнути клітинки."""
         if cells_dir is not None or not args.form_watch or args.whole_line:
             return
-        got = form_hint(out_dir, final=final)
-        if got is None:
-            return
-        print(f"[htr-run] 📋 друковані бланки актів на {got['hits']} з {got['looked']} "
-              f"сторінок, а клітинки не читаються", flush=True)
-        if args.form_watch == "auto":
-            (out_dir / CELLS_ON).touch()
+        auto = args.form_watch == "auto"
+        got = form_hint(out_dir, final=final, auto=auto)
+        if got is not None:
+            print(f"[htr-run] 📋 друковані бланки актів на {got['hits']} з {got['looked']} "
+                  f"сторінок, а клітинки не читаються"
+                  + (" — вмикаю їх" if auto else ""), flush=True)
 
     def cells_start(src: Path) -> None:
         if cells_ahead is None:
