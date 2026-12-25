@@ -25,6 +25,19 @@
  "schema": 1,
  "packs": [
   {
+   "id": "pysar-cyr-v33",
+   "kind": "model",
+   "label": "Писар v33 — кирилиця",
+   "filename": "pysar_cyr_v33.pt",
+   "sha256": "a5c5ad4b51a47d8329e7e5604d0df35cdcacf4414a1d3e6b3a7909fa1e682d1b",
+   "size": 97029856,
+   "release": "weights-v12",
+   "script": "cyrillic",
+   "engine": "parseq",
+   "note": "канцелярія, метрики, сповідки, ревізькі казки, судові й поліцейські справи XVIII–XX ст.",
+   "license": "CC BY-NC-SA 4.0"
+  },
+  {
    "id": "pysar-cyr-v32",
    "kind": "model",
    "label": "Писар v32 — кирилиця",
@@ -34,8 +47,9 @@
    "release": "weights-v8",
    "script": "cyrillic",
    "engine": "parseq",
-   "note": "канцелярія, метрики, сповідки, ревізькі казки, судові й поліцейські справи XVIII–XX ст.; дотреновано на скорописі XVIII ст. за науковим виданням і на метриках та сповідках XIX–XX ст. з поіменним індексом; дотреновано на цифрах граф таблиць і канцелярській прозі",
-   "license": "CC BY-NC-SA 4.0"
+   "note": "канцелярія, метрики, сповідки, ревізькі казки, судові й поліцейські справи XVIII–XX ст.",
+   "license": "CC BY-NC-SA 4.0",
+   "superseded": true
   },
   {
    "id": "pysar-cyr-v31",
@@ -47,9 +61,22 @@
    "release": "weights-v6",
    "script": "cyrillic",
    "engine": "parseq",
-   "note": "канцелярія, метрики, сповідки, ревізькі казки, судові й поліцейські справи XVIII–XX ст.; дотреновано на скорописі XVIII ст. за науковим виданням і на метриках та сповідках XIX–XX ст. з поіменним індексом",
+   "note": "канцелярія, метрики, сповідки, ревізькі казки, судові й поліцейські справи XVIII–XX ст.",
    "license": "CC BY-NC-SA 4.0",
    "superseded": true
+  },
+  {
+   "id": "diak-cyr-v19",
+   "kind": "model",
+   "label": "Дяк-Літописець v19 — кирилиця, другий голос",
+   "filename": "diak_cyr_v19.safetensors",
+   "sha256": "2db3aaf326f8086f5f392d2f24a689ff8444dc72188d7cfa47261292aa46571c",
+   "size": 63781228,
+   "release": "weights-v12",
+   "script": "cyrillic",
+   "engine": "kraken",
+   "note": "PP-OCRv6: читає ті самі кропи, що й Писар, і помиляється інакше — витягує прізвища, яких Писар не бачить",
+   "license": "CC BY-NC-SA 4.0"
   },
   {
    "id": "diak-cyr-v18",
@@ -61,8 +88,9 @@
    "release": "weights-v8",
    "script": "cyrillic",
    "engine": "kraken",
-   "note": "PP-OCRv6: читає ті самі кропи, що й Писар, і помиляється інакше — витягує прізвища, яких Писар не бачить; дотреновано на цифрах граф таблиць і канцелярській прозі",
-   "license": "CC BY-NC-SA 4.0"
+   "note": "PP-OCRv6: читає ті самі кропи, що й Писар, і помиляється інакше — витягує прізвища, яких Писар не бачить",
+   "license": "CC BY-NC-SA 4.0",
+   "superseded": true
   },
   {
    "id": "diak-cyr-v16",
@@ -102,7 +130,7 @@
    "release": "weights-v5",
    "script": "cyrillic",
    "engine": "parseq",
-   "note": "канцелярія, метрики, сповідки, ревізькі казки, судові й поліцейські справи XVIII–XX ст.; дотреновано на нових руках сповідних розписів і ревізії",
+   "note": "канцелярія, метрики, сповідки, ревізькі казки, судові й поліцейські справи XVIII–XX ст.",
    "license": "CC BY-NC-SA 4.0",
    "superseded": true
   },
@@ -130,7 +158,7 @@
    "release": "weights-v3",
    "script": "cyrillic",
    "engine": "parseq",
-   "note": "канцелярія, метрики, сповідки, судові й поліцейські справи XVIII–XX ст.; дотреновано на ~10 тис. рядках важких рук",
+   "note": "канцелярія, метрики, сповідки, судові й поліцейські справи XVIII–XX ст.",
    "superseded": true
   },
   {
