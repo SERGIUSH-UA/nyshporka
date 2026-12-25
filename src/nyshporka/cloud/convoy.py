@@ -67,6 +67,8 @@ class Leg:
     #: додає клітинки, `hint` — лише каже в стані (`nysh cloud state`), а додасть їх
     #: `nysh cloud cells`. Порожньо — питання немає.
     watch: str = ""
+    #: ↕ Голос письма боком (`-vert`) для цієї справи: слово людини або поле `vertical` паспорта.
+    vertical: bool = False
 
     @property
     def name(self) -> str:

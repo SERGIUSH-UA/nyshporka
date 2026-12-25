@@ -567,6 +567,7 @@ def go(case: str | Sequence[str], *, backend: str = "vast",
        min_pph: float = 0.0, machine: int = 0, accept_slow_delivery: bool = False,
        vydannia: str = "", title: str = "", city: str = "",
        seg_height: int = 0, book: int = 0, form_cells: bool | None = None,
+       vertical: bool | None = None,
        auto_cells: bool | None = None,
        not_an_edition: bool = False, out_root: str = "",
        on_event: EventFn | None = None, tick_sec: float = 60.0) -> GoResult:
@@ -644,6 +645,7 @@ def go(case: str | Sequence[str], *, backend: str = "vast",
             thin=thin, transport=transport,
             max_usd_per_1000=max_usd_per_1000, params=tuple(params),
             seg_height=seg_height, form_cells=form_cells, auto_cells=auto_cells,
+            vertical=vertical,
             pack_dir=pack_dir, upload_jobs=upload_jobs,
             boxes=boxes, datacenter_only=datacenter_only, pace=pace,
             min_pph=min_pph, machine=machine,
@@ -1338,7 +1340,7 @@ def _go(res: GoResult, cases: tuple[str, ...], say: EventFn,
         accept_slow_delivery: bool = False,
         edition: dict[str, Any] | None = None,
         seg_height: int = 0, form_cells: bool | None = None,
-        auto_cells: bool | None = None,
+        auto_cells: bool | None = None, vertical: bool | None = None,
         pack_dir: str = "", upload_jobs: int = 0) -> None:
     from nyshporka.cloud import plan as PL
 
@@ -1482,6 +1484,9 @@ def _go(res: GoResult, cases: tuple[str, ...], say: EventFn,
             "`-p` працює лише на наглядацькому шляху: тонкий складає команду "
             "раннера сам і параметрів роботи не передає. Приберіть `--thin` "
             "або `-p`.")
+    if thin and vertical:
+        raise GoRefused("`--vertical` працює лише на наглядацькому шляху — приберіть "
+                        "`--thin` або `--vertical`.")
     pace = (pace or "").strip().lower()
     if pace and pace not in ("fast", "cheap"):
         raise GoRefused(f"`--pace {pace}`: можна лише fast або cheap")
@@ -1524,6 +1529,7 @@ def _go(res: GoResult, cases: tuple[str, ...], say: EventFn,
             cells_auto_warning,
             cells_hint,
             form_watch,
+            vertical_choice,
         )
 
         # 📋 бланк поклітинно: слово людини (`--form-cells` / `--no-form-cells`),
@@ -1540,6 +1546,16 @@ def _go(res: GoResult, cases: tuple[str, ...], say: EventFn,
             replace(leg, cells=on, watch=watch if not on and form_watch(
                 Path(leg.source), form_cells) else "")
             for leg, on, _ in chosen))
+        # ↕ письмо боком — теж по справі: час читання воно подвоює лише там
+        if script != "print":
+            convoy = replace(convoy, legs=tuple(
+                replace(leg, vertical=vertical_choice(Path(leg.source), vertical))
+                for leg in convoy.legs))
+        if with_vert := [leg.name for leg in convoy.legs if leg.vertical]:
+            w = (f"↕ письмо боком — у {len(with_vert)} з {len(convoy.legs)} справ черги: голос "
+                 f"`<прогін>-vert`, час їхнього читання подвоюється; зняти — `--no-vertical`")
+            res.notes.append(w)
+            say("plan", w)
         cells_on = any(on for _leg, on, _why in chosen)
         for leg, on, why in chosen:
             if on and why.startswith(AUTO_PREFIX):

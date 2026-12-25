@@ -5202,6 +5202,8 @@ def run_queue(args: argparse.Namespace) -> int:
             # 📋 Бланк поклітинно — рішення справи, не процесу: у мішаній черзі акти
             # цивільного стану читаються з клітинками, метрики — без.
             a.form_cells = bool(entry["form_cells"])
+        if "vertical" in entry:
+            a.vertical = bool(entry["vertical"])
         if "form_watch" in entry:
             a.form_watch = str(entry["form_watch"] or "")
         _EMIT_EXTRA.clear()

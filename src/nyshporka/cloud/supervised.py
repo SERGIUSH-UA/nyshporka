@@ -1202,6 +1202,13 @@ def _patch_plan(plan_path: Path, convoy: Convoy,
     by_name = {leg.name: leg for leg in convoy.legs}
     per_case = bool(data.get("form_cells_case"))
     watch = bool(data.get("form_watch_case"))
+    if any(getattr(leg, "vertical", False) for leg in convoy.legs) and not data.get(
+            "vertical_case"):
+        from nyshporka.cloud.go import GoRefused
+
+        # Старий пакет оренди параметр мовчки пропустив би: гроші пішли б, а голосу немає.
+        raise GoRefused("пакет оренди не вміє письма боком (`--vertical`): оновіть його "
+                        "(`nysh update`) або запустіть із `--no-vertical`")
     for i, case in enumerate(cases):
         leg = by_name.get(str(case.get("name") or ""))
         if leg is None and i < len(convoy.legs):
@@ -1223,6 +1230,9 @@ def _patch_plan(plan_path: Path, convoy: Convoy,
                 if watch and leg.watch:
                     own["form_watch"] = leg.watch
                 case["params"] = own
+            if getattr(leg, "vertical", False):
+                own = case.get("params")
+                case["params"] = {**(own if isinstance(own, dict) else {}), "vertical": "1"}
     decided = [c for c in (getattr(leg, "cells", None) for leg in convoy.legs)
                if c is not None]
     if note is not None and not per_case and any(decided) and not all(decided):

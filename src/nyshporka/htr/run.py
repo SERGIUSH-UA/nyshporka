@@ -795,9 +795,13 @@ def plan(case_dir: str | Path, *, out_dir: str | Path = "", script: str = "",
                 form_open=(form_cells is None and not form_on and not whole_line
                            and form_of_case(case) != "false"),
                 form_hint="" if whole_line else cells_hint(case, form_cells),
-                vertical=not whole_line and (_passport(case).get("vertical") is True
-                                             if vertical is None else vertical),
+                vertical=not whole_line and vertical_choice(case, vertical),
                 whole_line=whole_line)
+
+
+def vertical_choice(case_dir: Path, asked: bool | None) -> bool:
+    """Чи читати письмо боком: слово людини, а без нього — поле `vertical` паспорта."""
+    return _passport(case_dir).get("vertical") is True if asked is None else asked
 
 
 def _passport(case_dir: Path) -> dict[str, Any]:
