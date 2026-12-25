@@ -2149,6 +2149,17 @@ def test_only_an_undecided_case_is_watched(space: Path, monkeypatch, fake_gpurun
     fake_gpurunner.set(estimate=ESTIMATE, old_watch=True)
     _go([akty, metryka], dry_run=True)
     assert _case_watch(fake_gpurunner) == {"sprava": "", "metryka": ""}, "старий наглядач"
+    assert _said_about_cells([akty, metryka]) == ["не вміє"], "обіцяти нічого"
+    fake_gpurunner.set(estimate=ESTIMATE)
+    assert _said_about_cells([akty, metryka]) == ["сама"]
+    assert _said_about_cells([akty, metryka], auto_cells=False) == []
+
+
+def _said_about_cells(cases: list[Any], **kw: Any) -> list[str]:
+    said: list[str] = []
+    _go(cases, dry_run=True, on_event=lambda _k, text, **_d: said.append(str(text)), **kw)
+    return ["сама" if "додасть клітинки сама" in t else "не вміє" for t in said
+            if "додасть клітинки сама" in t or "не вміє додавати клітинки" in t]
 
 
 def _state_text(fake: Any, run_id: str, cells: dict[str, Any], **more: Any) -> str:

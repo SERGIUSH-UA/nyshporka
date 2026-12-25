@@ -852,6 +852,8 @@ def prepare(convoy: Convoy, res: GoResult, say: Callable[..., None], *,
         say("warning", f"⚠ {w}")
 
     _patch_plan(plan_path, convoy, cells_note)
+    if line := _auto_cells_line(plan_path, convoy):
+        say("plan", line)
 
     # 4. передполіт: живі посилання й доступне сховище — ДО оренди. План для
     # кошторису його не проходить за побудовою: посилання ведуть у порожнечу.
@@ -1163,6 +1165,22 @@ def _workdir() -> Path:
     from nyshporka.core.workspace import workspace
 
     return workspace().derived / "cloud" / "supervised"
+
+
+def _auto_cells_line(plan_path: Path, convoy: Convoy) -> str:
+    """Що хмара зробить, упізнавши бланк, — за тим, що справді лягло у ПЛАН.
+
+    Старий пакет оренди `form_watch` не везе, і обіцянка за самим рішенням (`Leg.watch`)
+    була б хибною."""
+    if not any(leg.watch == "auto" for leg in convoy.legs):
+        return ""
+    cases = json.loads(plan_path.read_text(encoding="utf-8")).get("cases") or []
+    if any((c.get("params") or {}).get("form_watch") == "auto" for c in cases):
+        return ("📋 упізнає хмара друкований бланк актів, поки читає, — додасть клітинки сама "
+                "(+30–40 % часу на щільних сторінках такої справи); вимкнути — "
+                "`--no-cells-auto`")
+    return ("📋 цей пакет оренди не вміє додавати клітинки сам: є в справі друкований бланк "
+            "актів — `--form-cells`")
 
 
 def _patch_plan(plan_path: Path, convoy: Convoy,

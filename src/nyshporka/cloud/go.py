@@ -1540,10 +1540,6 @@ def _go(res: GoResult, cases: tuple[str, ...], say: EventFn,
             replace(leg, cells=on, watch=watch if not on and form_watch(
                 Path(leg.source), form_cells) else "")
             for leg, on, _ in chosen))
-        if watch == "auto" and any(leg.watch for leg in convoy.legs):
-            say("plan", "📋 упізнає хмара друкований бланк, поки читає, — додасть клітинки "
-                        "сама (+30–40 % часу на щільних сторінках такої справи); "
-                        "вимкнути — `--no-cells-auto`")
         cells_on = any(on for _leg, on, _why in chosen)
         for leg, on, why in chosen:
             if on and why.startswith(AUTO_PREFIX):
