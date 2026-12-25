@@ -56,9 +56,9 @@ def test_many_cases_speak_only_where_frames_are_here(tmp_path: Path) -> None:
     case = tmp_path / "kadry"
     case.mkdir()
     a = _run(tmp_path, "a", [BLANK] * 10)
-    assert len(F.missed_by_case([(str(case), a), (str(tmp_path / "nema"), a), ("", a)])) == 1
+    assert len(RUN.missed_cells_by_case([(str(case), a), (str(tmp_path / "nema"), a), ("", a)])) == 1
     (case / "_source.json").write_text(json.dumps({"form": False}), encoding="utf-8")
-    assert F.missed_by_case([(str(case), a)]) == []
+    assert RUN.missed_cells_by_case([(str(case), a)]) == []
 
 
 @pytest.mark.parametrize(("passport", "asked", "said"), [

@@ -752,6 +752,9 @@ def _state_detached(st: RunState, *, as_json: bool) -> None:
         console.print(f"  [{style}]відчеплено: {escape(how)}[/{style}]")
     if data.get("why"):
         console.print(f"  [muted]{escape(str(data['why']))}[/muted]")
+    for line in SUP.cells_lines(data, st.run_id):
+        console.print(f"  [warn]{escape(line)}[/warn]" if line.startswith("⚠")
+                      else f"  {escape(line)}", highlight=False)
     for case in data.get("cases") or []:
         if not isinstance(case, dict):
             continue
@@ -961,6 +964,37 @@ def cmd_stop(
     console.print(f"✅ {st.run_id} закрито")
 
 
+@app.command("cells")
+@route("cloud cells", skill="run-case-remote", mutates=True,
+       when="бланки актів читаються без клітинок — додати клітинки живому заходу")
+def cmd_cells(
+    run_id: str = typer.Argument("", help="ім'я заходу; порожньо — незавершений"),
+    case: list[str] = typer.Option([], "--case", help="справа заходу (можна кілька); без "
+                                   "неї — усі, де впізнано бланк"),
+) -> None:
+    """Увімкнути клітинки бланка ЖИВОМУ хмарному заходу, без нової оренди.
+
+    Прочитані сторінки дістають лише клітинки, решта читається з ними одразу. Справу,
+    яку вже закрито, так не дочитати: для неї — `cloud go --form-cells --rerun`.
+    """
+    from nyshporka.cloud import supervised as SUP
+
+    st = _need_run(run_id)
+    if not st.supervisor:
+        console.print("[err]клітинки на ходу вмикає лише відчеплений наглядач; цей захід "
+                      "ведеться без нього[/err]")
+        raise typer.Exit(code=2)
+    try:
+        done, said = SUP.ask_cells(st, list(case))
+    except SUP.SupervisorMissing as exc:
+        console.print(f"[err]{escape(str(exc))}[/err]", highlight=False)
+        raise typer.Exit(code=2) from None
+    console.print(escape(said), highlight=False)
+    if not done:
+        raise typer.Exit(code=2)
+    console.print(f"[muted]стежити: nysh cloud state {st.run_id}[/muted]")
+
+
 @app.command("drop-frames")
 @route("cloud drop-frames", skill="run-case-remote", mutates=True,
        when="прибрати стиснуті кадри прочитаних справ із хмарної теки")
@@ -1106,6 +1140,11 @@ def cmd_go(
              "без прапорця — як каже паспорт справи (поле `form`), а акти цивільного стану "
              "(ЗАГС, РАГС, РАЦС) — самі, за описом справи; `--no-form-cells` знімає й "
              "автоматичне для всієї черги"),
+    auto_cells: bool | None = typer.Option(
+        None, "--cells-auto/--no-cells-auto",
+        help="упізнала хмара друкований бланк, поки читає, — додати клітинки самій (типово); "
+             "`--no-cells-auto` — лише попередити в `cloud state`. Назавжди — "
+             "`[cloud] cells_auto = false` у nyshporka.toml"),
     case_key: str = typer.Option("", "--case-key", help="шифра справи для мети прогону"),
     transport: str = typer.Option(
         "auto", "--transport",
@@ -1271,6 +1310,7 @@ def cmd_go(
                 min_pph=min_pph, machine=machine,
                 accept_slow_delivery=accept_slow_delivery, on_event=on_event,
                 seg_height=seg_height, book=book, form_cells=form_cells,
+                auto_cells=auto_cells,
                 not_an_edition=not_an_edition, out_root=out_root,
                 tick_sec=max(1.0, tick))
     if as_json:

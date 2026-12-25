@@ -370,9 +370,9 @@ def text_index(a: TextIndexArgs) -> Envelope:
                      f"{rf['refused']} пар ({'; '.join(rf.get('refused_examples') or [])}) — "
                      f"рішення людини: nysh cases refresh", level=ALERT)
     if a.case:
-        from nyshporka.htr.form_text import missed_by_case
+        from nyshporka.htr.run import missed_cells_by_case
 
-        missed = missed_by_case((str(r.get("case_dir") or ""), S.htr_root() / r["name"])
+        missed = missed_cells_by_case((str(r.get("case_dir") or ""), S.htr_root() / r["name"])
                                 for r in got_rows)
         for note in missed[:5]:
             env.warn("cells_missing", note)

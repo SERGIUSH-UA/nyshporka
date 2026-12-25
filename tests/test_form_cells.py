@@ -488,6 +488,54 @@ def test_runner_completeness_counts_a_page_without_grid_as_done(tmp_path: Path) 
     assert not (cells / "0002.nogrid").exists()
 
 
+def test_a_page_whose_cells_a_neighbour_reads_is_not_missing(tmp_path: Path) -> None:
+    """Два шарди: один виходить, поки другий дочитує клітинки сторінки. Проба 25.12.2026
+    казала «неповно: без тексту» про сторінку, яку сусід саме читав."""
+    import subprocess
+    import sys
+
+    from nyshporka.htr import runner as RN
+
+    out, cells = tmp_path / "out", tmp_path / "out-cells"
+    cells.mkdir()
+    (out / RN.CLAIMS_DIR).mkdir(parents=True)
+    frame = tmp_path / "0001.jpg"
+    (out / "0001.txt").write_text("текст", encoding="utf-8")
+    neighbour = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],
+                                 stdin=subprocess.PIPE)
+    try:
+        assert RN.claimable_missing([frame], out, (cells,)) == ["0001.jpg"]
+        (out / RN.CLAIMS_DIR / "0001.cells.claim").write_text(f"{neighbour.pid} 1/2 x\n",
+                                                              encoding="utf-8")
+        assert RN.claimable_missing([frame], out, (cells,)) == []
+    finally:
+        neighbour.communicate()
+
+
+def test_the_runner_recognises_a_blank_by_what_it_has_read(tmp_path: Path) -> None:
+    from nyshporka.htr import runner as RN
+
+    out = tmp_path / "out"
+    out.mkdir()
+
+    def pages(a: int, b: int, text: str) -> None:
+        for i in range(a, b):
+            (out / f"{i:04d}.txt").write_text(text, encoding="utf-8")
+
+    pages(0, 8, "№ записи\nЗапись о рождении\n")
+    assert RN.form_hint(out) is None, "посеред справи восьми сторінок замало"
+    assert not (out / RN.FORM_HINT).exists()
+    assert RN.form_hint(out, final=True) == {"hits": 8, "looked": 8}
+    assert json.loads((out / RN.FORM_HINT).read_text(encoding="utf-8"))["hits"] == 8
+    assert RN.form_hint(out, final=True) is None, "сказано один раз"
+    assert not (out / RN.CELLS_ON).exists(), "без `auto` лише каже"
+    (out / RN.FORM_HINT).unlink()
+    assert RN.form_hint(out, final=True, auto=True) and (out / RN.CELLS_ON).is_file()
+    (out / RN.FORM_HINT).unlink()
+    pages(0, 20, "кто именно родились\n")
+    assert RN.form_hint(out, final=True) is None, "книга з графами"
+
+
 def test_parse_ranges() -> None:
     from nyshporka.htr import cells_read as CR
 

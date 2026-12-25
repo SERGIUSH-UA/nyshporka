@@ -223,7 +223,7 @@ def assets_inputs(models: Sequence[Path]) -> list[tuple[str, Path]]:
 
 
 #: Модулі бланка поклітинно поруч із раннером (`htr.form_cells`, `htr.cells_read`).
-FORM_MODULES = ("form_cells.py", "cells_read.py")
+FORM_MODULES = ("form_cells.py", "cells_read.py", "form_text.py")
 
 #: Вимоги середовища рушіїв у архіві ассетів (читає `gpurunner htr plan`).
 ENGINE_REQUIREMENTS = "engine_requirements.txt"
@@ -852,6 +852,8 @@ def prepare(convoy: Convoy, res: GoResult, say: Callable[..., None], *,
         say("warning", f"⚠ {w}")
 
     _patch_plan(plan_path, convoy, cells_note)
+    if line := _auto_cells_line(plan_path, convoy):
+        say("plan", line)
 
     # 4. передполіт: живі посилання й доступне сховище — ДО оренди. План для
     # кошторису його не проходить за побудовою: посилання ведуть у порожнечу.
@@ -1165,6 +1167,22 @@ def _workdir() -> Path:
     return workspace().derived / "cloud" / "supervised"
 
 
+def _auto_cells_line(plan_path: Path, convoy: Convoy) -> str:
+    """Що хмара зробить, упізнавши бланк, — за тим, що справді лягло у ПЛАН.
+
+    Старий пакет оренди `form_watch` не везе, і обіцянка за самим рішенням (`Leg.watch`)
+    була б хибною."""
+    if not any(leg.watch == "auto" for leg in convoy.legs):
+        return ""
+    cases = json.loads(plan_path.read_text(encoding="utf-8")).get("cases") or []
+    if any((c.get("params") or {}).get("form_watch") == "auto" for c in cases):
+        return ("📋 упізнає хмара друкований бланк актів, поки читає, — додасть клітинки сама "
+                "(+30–40 % часу на щільних сторінках такої справи); вимкнути — "
+                "`--no-cells-auto`")
+    return ("📋 цей пакет оренди не вміє додавати клітинки сам: є в справі друкований бланк "
+            "актів — `--form-cells`")
+
+
 def _patch_plan(plan_path: Path, convoy: Convoy,
                 note: Callable[[str], None] | None = None) -> None:
     """Правки, яких складач плану зробити не може.
@@ -1183,6 +1201,7 @@ def _patch_plan(plan_path: Path, convoy: Convoy,
     cases = data.get("cases") or []
     by_name = {leg.name: leg for leg in convoy.legs}
     per_case = bool(data.get("form_cells_case"))
+    watch = bool(data.get("form_watch_case"))
     for i, case in enumerate(cases):
         leg = by_name.get(str(case.get("name") or ""))
         if leg is None and i < len(convoy.legs):
@@ -1201,6 +1220,8 @@ def _patch_plan(plan_path: Path, convoy: Convoy,
                 own = case.get("params")
                 own = dict(own) if isinstance(own, dict) else {}
                 own["form_cells"] = "1" if cells else "0"
+                if watch and leg.watch:
+                    own["form_watch"] = leg.watch
                 case["params"] = own
     decided = [c for c in (getattr(leg, "cells", None) for leg in convoy.legs)
                if c is not None]
@@ -1592,6 +1613,49 @@ class StopResult:
     killed: bool = False
     #: Машина, про яку знав наглядач, — щоб людині було що шукати в кабінеті.
     machine: str = ""
+
+
+def ask_cells(st: ST.RunState, cases: list[str]) -> tuple[bool, str]:
+    """Попросити наглядача ввімкнути клітинки бланка живому заходу: (вдалось, що сказав).
+
+    Без `cases` — усі справи заходу, де бокс упізнав бланк."""
+    gr = gpurunner_cmd()
+    done = _run([*gr, "htr", "cells", "--session", st.supervisor,
+                 *(x for c in cases for x in ("--case", c))],
+                env=_env(st.supervisor, gr[0] if len(gr) == 1 else sys.executable),
+                capture=True)
+    said = "\n".join(t.strip() for t in (done.stdout, done.stderr) if t and t.strip())
+    if done.returncode and "No such command" in said:
+        said = "пакет оренди клітинок на ходу ще не вміє — оновіть його: nysh update"
+    return done.returncode == 0, said
+
+
+def cells_lines(data: dict[str, Any], run_id: str) -> list[str]:
+    """Рядки про клітинки бланка зі стану наглядача — для `nysh cloud state`."""
+    rows = (data.get("cells") or {}).get("cases") if isinstance(data.get("cells"), dict) else None
+    out: list[str] = []
+    for name, row in (rows or {}).items():
+        state, hint = row.get("state"), row.get("hint") or []
+        read, pages = int(row.get("read") or 0), int(row.get("pages") or 0)
+        if state == "on" and data.get("verdict") and read < pages:
+            state = "partial"       # захід скінчено, дочитувати вже нікому
+        if state == "on":
+            why = "бланк упізнано під час читання, клітинки" if hint else "клітинки бланка"
+            out.append(f"📋 {name}: {why} — {row.get('read') or 0} з "
+                       f"{row.get('pages') or '?'} сторінок")
+        elif state == "partial":
+            out.append(f"⚠ {name}: клітинки є лише на {row.get('read') or 0} з "
+                       f"{row.get('pages') or '?'} сторінок, справу вже закрито. "
+                       f"Дочитати: nysh cloud go <справа> --form-cells --rerun")
+        elif state == "unsupported":
+            out.append(f"⚠ {name}: читач цього заходу клітинок на ходу не вміє")
+        elif state == "late" or (len(hint) == 2 and (row.get("closed") or data.get("verdict"))):
+            out.append(f"⚠ {name}: бланки прочитано без клітинок, справу вже закрито. "
+                       f"Дочитати: nysh cloud go <справа> --form-cells --rerun")
+        elif len(hint) == 2:
+            out.append(f"⚠ {name}: друковані бланки актів на {hint[0]} з {hint[1]} сторінок, "
+                       f"а клітинки не читаються. Додати зараз: nysh cloud cells {run_id}")
+    return out
 
 
 def stop(st: ST.RunState, *, force: bool = False) -> StopResult:

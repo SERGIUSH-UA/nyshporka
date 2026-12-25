@@ -1,5 +1,7 @@
 """Чи прочитано бланки актів без голосу клітинок — за самим прочитаним текстом.
 
+🔴 Модуль їде на бокс поруч із раннером (`runner.form_hint`): лише стандартна бібліотека.
+
 Перед читанням про бланк відомий лише опис справи (`htr.run.civil_acts_why`), а він
 буває загальним чи хибним: книга актів 1921 року з типом «метрична» лишалась без
 клітинок, і рукопис у ній губився мовчки. Після читання доказ уже на диску: рушій
@@ -16,7 +18,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +58,12 @@ def _year(v: Any) -> int:
         return 0
 
 
+def before_forms(passport: dict[str, Any]) -> bool:
+    """Справа скінчилась раніше, ніж з'явились бланки актів."""
+    last = _year(passport.get("year_to")) or _year(passport.get("year_from"))
+    return bool(last and last < ERA)
+
+
 def is_blank(run_dir: Path, passport: dict[str, Any] | None = None) -> tuple[int, int] | None:
     """Прогін прочитав бланки актів — (сторінок, з переглянутих); інакше `None`.
 
@@ -64,8 +72,7 @@ def is_blank(run_dir: Path, passport: dict[str, Any] | None = None) -> tuple[int
     src = passport or {}
     if src.get("form") is False:
         return None
-    last = _year(src.get("year_to")) or _year(src.get("year_from"))
-    if last and last < ERA:
+    if before_forms(src):
         return None
     hits, looked = blank_share(run_dir)
     if looked < MIN_PAGES or hits / looked < MIN_SHARE:
@@ -106,22 +113,3 @@ def missed_message(run: str, hits: int, looked: int) -> str:
             f"переглянутих сторінок), а клітинки бланка окремо не читались, тож частину "
             f"рукопису пропущено. Дочитати лише клітинки: `nysh read <тека справи> "
             f"--form-cells`. Якщо це не бланки — `\"form\": false` у _source.json справи")
-
-
-def missed_by_case(rows: Iterable[tuple[str, Path]], *, limit: int = 40) -> list[str]:
-    """Те саме для багатьох прогонів: (тека справи, тека прогону) → попередження.
-
-    Справи без теки кадрів тут мовчать: текст узято з пулу, і дочитувати нема з чого."""
-    from nyshporka.htr.run import _passport
-
-    cases: dict[str, list[Path]] = {}
-    for case_dir, run_dir in rows:
-        if case_dir:
-            cases.setdefault(case_dir, []).append(run_dir)
-    out: list[str] = []
-    for case_dir, dirs in list(cases.items())[:limit]:
-        if not Path(case_dir).is_dir():
-            continue
-        if w := missed_cells(dirs, _passport(Path(case_dir))):
-            out.append(w)
-    return out
