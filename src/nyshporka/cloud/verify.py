@@ -36,6 +36,7 @@
 from __future__ import annotations
 
 import os
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -172,6 +173,27 @@ def missing_pages(pages_all: list[Path], out_dir: Path,
     return gone
 
 
+#: Імена в корені прогонів, з яких шукаються голоси: корінь → (його `mtime`, імена).
+_IMENA_KORENIA: dict[str, tuple[int, tuple[str, ...]]] = {}
+
+
+def _imena(parent: Path) -> tuple[str, ...]:
+    """Імена записів теки; наново читаються, лише коли тека змінилась.
+
+    ⚡ У корені Майстерні 62 тис. прогонів: один обхід — секунди, а пачка віддачі
+    робила їх по кілька на справу (26.12.2026, 15 % часу `share push`). `mtime`
+    теки міняється, щойно в ній з'явився, зник чи перейменувався запис.
+    """
+    kliuch, mtime = str(parent), parent.stat().st_mtime_ns
+    vidomi = _IMENA_KORENIA.get(kliuch)
+    # свіжій теці не віримо: дві зміни в межах одного кроку годинника дають той самий `mtime`
+    if vidomi is None or vidomi[0] != mtime or time.time_ns() - mtime < 2_000_000_000:
+        with os.scandir(parent) as it:
+            vidomi = (mtime, tuple(e.name for e in it))
+        _IMENA_KORENIA[kliuch] = vidomi
+    return vidomi[1]
+
+
 def voice_dirs(out_dir: Path) -> tuple[Path, ...]:
     """Сестринські теки голосів — `<прогін>-<тег>` поруч із головною.
 
@@ -179,18 +201,16 @@ def voice_dirs(out_dir: Path) -> tuple[Path, ...]:
     нуль знахідок при пошуку без жодної помилки: файли перетирають один одного
     за іменем, і залишається текст того голосу, який писав останнім.
 
-    ⚡ Ім'я — до `is_dir`, і через `scandir`: у корені ~16 тис. прогонів, і
-    `Path.is_dir()` на кожному — це `stat` заради одного-двох голосів. Пакування
-    справи кликало це по кілька разів і витрачало 2,4 с із 4 на самі `stat`
-    (замір 28.10.2026). Запис `scandir` знає тип теки без системного виклику.
+    ⚡ Ім'я — до `is_dir`: у корені десятки тисяч прогонів, і `Path.is_dir()` на
+    кожному — це `stat` заради одного-двох голосів. Пакування справи кликало це по
+    кілька разів і витрачало 2,4 с із 4 на самі `stat` (замір 28.10.2026).
     """
     out_dir = Path(out_dir)
     parent = out_dir.parent
     prefix = out_dir.name + "-"
     try:
-        with os.scandir(parent) as it:
-            found = [Path(e.path) for e in it
-                     if e.name.startswith(prefix) and e.is_dir()]
+        found = [parent / n for n in _imena(parent)
+                 if n.startswith(prefix) and (parent / n).is_dir()]
     except (FileNotFoundError, NotADirectoryError):
         return ()
     return tuple(sorted(found))
