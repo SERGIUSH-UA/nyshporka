@@ -273,7 +273,6 @@ def test_pull_serii_ne_bere_prochytane_tut(space: Any, monkeypatch: pytest.Monke
     k1, k2 = ops_share._row_key(rows[0]), ops_share._row_key(rows[1])
     # прогін без ключа справи: шифра лише в імені теки — «можливо прочитано»;
     # «315-1-1» у ньому не має зачепити справу 1, а «315-1-10» — так
-    monkeypatch.setattr(S, "local_reads_quick", lambda: S.local_reads())
     monkeypatch.setattr(S, "local_reads", lambda: {
         k1: {"own": ["spr-1"], "taken": []}, k2: {"own": [], "taken": ["DAHMO_315-1-2"]},
         "": {"own": ["kostel-315-1-10-1847"], "taken": []}})
@@ -321,7 +320,6 @@ def test_zvirka_bachyt_synonim_arkhivu(space: Any, monkeypatch: pytest.MonkeyPat
     rows = [row("8a"), row("8")]
     monkeypatch.setattr(C, "search", lambda q, base="", *, limit=50, offset=0:
                         (rows[offset:offset + limit], len(rows), 2))
-    monkeypatch.setattr(S, "local_reads_quick", lambda: S.local_reads())
     monkeypatch.setattr(S, "local_reads", lambda: {
         "DAVO/800/1/8a": {"own": ["010800-01-00008a"], "taken": []}})
     taken: list[str] = []
@@ -337,7 +335,6 @@ def test_zvirka_bachyt_synonim_arkhivu(space: Any, monkeypatch: pytest.MonkeyPat
     assert taken == ["u8"], "своя 8а не береться дублем"
 
     # Уся серія вже тут — підказки «--take» немає: брати нічого.
-    monkeypatch.setattr(S, "local_reads_quick", lambda: S.local_reads())
     monkeypatch.setattr(S, "local_reads", lambda: {
         "DAVO/800/1/8a": {"own": ["010800-01-00008a"], "taken": []},
         "DAVIO/800/1/8": {"own": [], "taken": ["DAVIO_800-1-8"]}})
@@ -361,7 +358,6 @@ def test_pull_odniiei_spravy_zviriaie_z_prochytanym_tut(
                      spr=spr, url=f"u{spr}", sha256=f"u{spr}", pages="10", years="1900")
 
     k1, k2 = ops_share._row_key(row("1")), ops_share._row_key(row("2"))
-    monkeypatch.setattr(S, "local_reads_quick", lambda: S.local_reads())
     monkeypatch.setattr(S, "local_reads", lambda: {
         k1: {"own": ["spr-1"], "taken": []}, k2: {"own": [], "taken": ["DAHMO_315-1-2"]},
         "": {"own": ["kostel-315-1-10-1847"], "taken": []}})
@@ -407,7 +403,7 @@ def test_local_reads_bere_kliuch_pryiniatoho_z_shyfry(
              "shifra": "ДАХмО 315-1-7", "case_dir": ""},
             {"name": "own-8", "case_key": "", "case_canon": "", "shared": "",
              "shifra": "ДАХмО 315-1-8", "case_dir": ""}]
-    monkeypatch.setattr(S, "list_cases", lambda: [dict(r) for r in rows])
+    monkeypatch.setattr(S, "raw_rows", lambda: [dict(r) for r in rows])
     got = S.local_reads()
     key = S._canon_case_key("ДАХмО 315-1-7")
     assert key and got[key] == {"own": [], "taken": ["op-7"]}

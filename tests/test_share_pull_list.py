@@ -56,9 +56,10 @@ def pull(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(ops_share, "_index_taken", lambda env, runs: None)
     monkeypatch.setattr(ops_share, "_library_knows", lambda env, keys: None)
     # своє прочитання на цій машині: 127-1015-11
-    monkeypatch.setattr(S, "local_reads_quick", lambda: S.local_reads())
     monkeypatch.setattr(S, "local_reads",
                         lambda: {"CDIAK/127/1015/11": {"own": ["op1015-spr-11"], "taken": []}})
+    # цього прогону на диску немає — звіряти його з обліком плівок нічого
+    monkeypatch.setattr(S, "not_a_reading", lambda names: set())
 
     def run(shyfry: list[str], take: bool = True) -> tuple[Any, list[str]]:
         taken.clear()
@@ -198,7 +199,6 @@ def test_vymoha_pryviazky_vidkladaie_slabki_pakety_perelikom(
     monkeypatch.setattr(C, "search", search)
     monkeypatch.setattr(ops_share, "_index_taken", lambda env, runs: None)
     monkeypatch.setattr(ops_share, "_library_knows", lambda env, keys: None)
-    monkeypatch.setattr(S, "local_reads_quick", lambda: S.local_reads())
     monkeypatch.setattr(S, "local_reads", lambda: {})
     env = ops_share.share_pull(ops_share.SharePullArgs(
         take=True, shyfry=["ЦДІАК 127-1012-8", "ЦДІАК 57-1-436"], require="exact"))
@@ -206,84 +206,3 @@ def test_vymoha_pryviazky_vidkladaie_slabki_pakety_perelikom(
     assert taken == ["s8"]
     assert [b["alignment"] for b in (env.data or {})["skipped_binding"]] == ["text-only"]
     assert any(w.code == "binding_below" for w in env.warnings)
-
-
-# ── звірка перед завантаженням не чекає обліку плівок (відгук 58) ────────────
-
-def _vidhuk_58(monkeypatch: pytest.MonkeyPatch, rows: list[dict[str, Any]],
-               zhyvi: list[dict[str, Any]] | None) -> None:
-    """Прогони диска — `rows`; облік сторінок плівок лишає `zhyvi`, None — не дочекатись."""
-    from nyshporka import htr_store as S
-
-    def list_cases() -> list[dict[str, Any]]:
-        assert zhyvi is not None, "облік плівок рахувати не треба: справи тут немає"
-        return [dict(r) for r in zhyvi]
-
-    monkeypatch.setattr(S, "_bound_runs", lambda: {})
-    monkeypatch.setattr(S, "_local_reads_cache_read", lambda stamp: None)
-    monkeypatch.setattr(S, "_local_reads_cache_write", lambda stamp, reads: None)
-    monkeypatch.setattr(S, "_local_reads_stamp", lambda bound: "x")
-    monkeypatch.setattr(S, "raw_rows", lambda: [dict(r) for r in rows])
-    monkeypatch.setattr(S, "list_cases", list_cases)
-
-
-@pytest.fixture
-def pull_58(pull: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
-    """`pull` зі справжньою звіркою: підмінено лише перелік прогонів."""
-    from nyshporka import ops_share
-
-    def run(query: str) -> tuple[Any, list[str]]:
-        from nyshporka.share import accept as A
-
-        taken: list[str] = []
-        monkeypatch.setattr(A, "accept", lambda url, **kw: (
-            taken.append(url), {"case_key": url, "pages": 10, "runs": [f"run_{url}"]})[1])
-        monkeypatch.setattr(ops_share, "_geometry", lambda env, got, row: None)
-        return ops_share.share_pull(ops_share.SharePullArgs(query=query, take=True)), taken
-
-    return run
-
-
-@pytest.fixture
-def spravzhnia_zvirka(monkeypatch: pytest.MonkeyPatch) -> None:
-    from nyshporka import htr_store as S
-
-    # до фікстури `pull`, яка підмінює звірку: беремо справжні функції
-    monkeypatch.setattr(S, "_spravzhni", (S.local_reads, S.local_reads_quick), raising=False)
-
-
-def _povernuty(monkeypatch: pytest.MonkeyPatch) -> None:
-    from nyshporka import htr_store as S
-
-    povna, shvydka = S._spravzhni
-    monkeypatch.setattr(S, "local_reads", povna)
-    monkeypatch.setattr(S, "local_reads_quick", shvydka)
-
-
-SVOIA = {"name": "spr-436", "case_canon": "CDIAK/57/1/436", "shared": ""}
-INSHA = {"name": "spr-9", "case_canon": "CDIAK/57/1/9", "shared": ""}
-
-
-def test_spravy_nemaie_zavantazhennia_bez_obliku(
-        spravzhnia_zvirka: None, pull_58: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    _povernuty(monkeypatch)
-    _vidhuk_58(monkeypatch, [INSHA], zhyvi=None)
-    env, taken = pull_58("CDIAK 57-1-436")
-    assert env.ok and taken == ["s436"]
-
-
-def test_svoia_sprava_i_dali_ne_beretsia(
-        spravzhnia_zvirka: None, pull_58: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    _povernuty(monkeypatch)
-    _vidhuk_58(monkeypatch, [INSHA, SVOIA], zhyvi=[INSHA, SVOIA])
-    env, taken = pull_58("CDIAK 57-1-436")
-    assert not env.ok and taken == []
-
-
-def test_storinky_zabraly_inshi_spravy_vyrishuie_povna_zvirka(
-        spravzhnia_zvirka: None, pull_58: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Швидка мапа показує зайве: прогін є, а живих сторінок у нього немає."""
-    _povernuty(monkeypatch)
-    _vidhuk_58(monkeypatch, [INSHA, SVOIA], zhyvi=[INSHA])
-    env, taken = pull_58("CDIAK 57-1-436")
-    assert env.ok and taken == ["s436"]

@@ -228,3 +228,125 @@ def test_dovha_robota_kazhe_pro_sebe(monkeypatch: pytest.MonkeyPatch,
     # вікно без консолі: рядок ходу не сміє зірвати саму роботу
     monkeypatch.setattr(sys, "stderr", None)
     dovha.Dovha("звіряю", 3, None).krok()
+
+
+# ── взяти справу з пулу — без обліку всіх плівок (відгук 58) ─────────────────
+
+@pytest.fixture
+def pul(malyi: Path, monkeypatch: pytest.MonkeyPatch):
+    """Простір із плівками й стором; облік плівок холодний, повного бути не має."""
+    from nyshporka import htr_store as S
+    from nyshporka import ops_share
+    from nyshporka.cases import owners as OW
+    from nyshporka.search import store as ST
+    from nyshporka.share import accept as A
+    from nyshporka.share import catalog as C
+
+    list(ST.ensure_all(["film-" + _dgs(0)], optimize=False))
+    assert ST.exists()
+    (OW._derived() / OW.LIVE_NAME).unlink()
+    OW.forget()
+    vziato: list[str] = []
+
+    def accept(url: str, **kw: Any) -> dict[str, Any]:
+        """Прийом кладе прогін на диск — отже, міняє корінь прогонів."""
+        vziato.append(url)
+        name = f"pool-{url}"
+        _run(malyi, name, malyi / "nema" / url, 2)
+        meta = malyi / "reports" / "htr" / name / "_htr_meta.json"
+        d = json.loads(meta.read_text(encoding="utf-8"))
+        d |= {"case_key": f"CDIAK/127/1016/{url}", "case_dir": "", "shared": {"by": "хтось"}}
+        meta.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        return {"case_key": d["case_key"], "pages": 2, "runs": [name]}
+
+    def search(q: str, base: str = "", *, limit: int = 50, offset: int = 0) -> Any:
+        fond, opys, spr = q.split()[-1].split("-")
+        return [C.Row(shifra=q, repo="CDIAK", fond=fond, opys=opys, spr=spr, url=spr, sha256="",
+                      pages="2", years="1900", models="pysar_cyr_v31.pt", segment="")], 1, 1
+
+    spravzhnii, spravzhnii_perelik = OW._refresh, S.list_cases
+    # 🔴 Записуємо, а не кидаємо: і облік, і стор помилку власників ковтають, тож
+    # `assert` усередині підміни тест не завалив би.
+    povne: list[str] = []
+
+    def refresh(*a: Any, only: Any = None, **kw: Any) -> bool:
+        if only is None:
+            povne.append("облік усіх плівок")
+        return spravzhnii(*a, only=only, **kw)
+
+    def list_cases(**kw: Any) -> Any:
+        povne.append("перелік усіх прогонів")
+        return spravzhnii_perelik(**kw)
+
+    monkeypatch.setattr(A, "accept", accept)
+    monkeypatch.setattr(C, "search", search)
+    monkeypatch.setattr(ops_share, "_geometry", lambda env, got, row: None)
+    monkeypatch.setattr(ops_share, "_library_knows", lambda env, keys: None)
+    monkeypatch.setattr(OW, "_refresh", refresh)
+    monkeypatch.setattr(S, "list_cases", list_cases)
+
+    def run(shyfra: str) -> tuple[Any, list[str]]:
+        vziato.clear()
+        env = ops_share.share_pull(ops_share.SharePullArgs(query=shyfra, take=True))
+        assert povne == [], "повна робота заради однієї справи"
+        return env, list(vziato)
+
+    return run
+
+
+def _u_stori(run: str) -> tuple[str, int] | None:
+    from nyshporka.search import store as ST
+
+    conn = ST.connect()
+    try:
+        row = conn.execute("select case_key, (select count(*) from pages p "
+                           "where p.run_id=r.id) "
+                           "from runs r where run=?", (run,)).fetchone()
+    finally:
+        conn.close()
+    return (row[0], row[1]) if row else None
+
+
+def test_vziaty_spravu_ne_rakhuie_plivok(pul: Any) -> None:
+    env, vziato = pul("CDIAK 127-1016-5")
+    assert env.ok and vziato == ["5"]
+    assert not [w for w in env.warnings if "індекс" in str(w)], env.warnings
+    assert _u_stori("pool-5") == ("CDIAK/127/1016/5", 2)
+    # повторна спроба відповідає «вже є» — і теж без повного обліку
+    env, vziato = pul("CDIAK 127-1016-5")
+    assert not env.ok and vziato == [] and "pool-5" in str(env.error)
+
+
+def _kliuch(space: Path, run: str, key: str) -> None:
+    meta = space / "reports" / "htr" / run / "_htr_meta.json"
+    d = json.loads(meta.read_text(encoding="utf-8")) | {"case_key": key}
+    meta.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+
+
+def test_svoia_sprava_ne_beretsia_plivka_ne_zavazhaie(malyi: Path, pul: Any) -> None:
+    _kliuch(malyi, "op1014-spr-3", "CDIAK/127/1014/3")
+    _kliuch(malyi, f"film-{_dgs(3)}", "CDIAK/127/1012/1003")
+    env, vziato = pul("CDIAK 127-1014-3")
+    assert not env.ok and vziato == [] and "op1014-spr-3" in str(env.error)
+    # плівка несе ключ справи, але читання плівки — не прочитана справа
+    env, vziato = pul("CDIAK 127-1012-1003")
+    assert env.ok and vziato == ["1003"]
+
+
+def test_borh_povnoi_zvirky_lyshaietsia(pul: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Точкова рамка не видає себе за повну звірку: перше загальне питання рахує все."""
+    from nyshporka.cases import owners as OW
+
+    pul("CDIAK 127-1016-6")
+    povni: list[int] = []
+    tochkova = OW._refresh
+
+    def refresh(*a: Any, only: Any = None, **kw: Any) -> bool:
+        if only is None:
+            povni.append(1)
+            only = a[0].get("film")
+        return tochkova(*a, only=only, **kw)
+
+    monkeypatch.setattr(OW, "_refresh", refresh)
+    names = [f"film-{_dgs(i)}" for i in range(N_FILMS)]
+    assert all(h == {"0006"} for h in OW.hidden_bulk(names).values()) and povni == [1]

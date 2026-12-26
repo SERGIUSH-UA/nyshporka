@@ -2519,6 +2519,37 @@ def _deps_only(run: str, idx: Index, rs: Runs) -> dict[str, None] | None:
     return out
 
 
+@dataclass
+class _Tochka:
+    runs: frozenset[str]
+    zvireno: bool = False
+
+
+_TOCHKA: ContextVar[_Tochka | None] = ContextVar("nysh_owners_tochka", default=None)
+
+
+@contextlib.contextmanager
+def tochkovo(names: Iterable[str]) -> Iterator[None]:
+    """У цій рамці сховане рахується ЛИШЕ для названих прогонів.
+
+    Для дій над однією-двома справами: взяти з пулу, внести прийняте в пошук. Нова тека
+    прогону міняє корінь, і будь-яке питання про сховане тягло за собою звірку ВСІХ
+    плівок — хвилини й десятки хвилин заради прогону, який плівкою не є (відгук 58).
+    Штамп кореня тут не оновлюється: повна звірка лишається боргом першого, кому треба все.
+    """
+    token = _TOCHKA.set(_Tochka(frozenset(names)))
+    try:
+        yield
+    finally:
+        _TOCHKA.reset(token)
+
+
+def tochka_dlia(names: Iterable[str]) -> bool:
+    """Чи рамка `tochkovo` покриває всі ці прогони."""
+    t = _TOCHKA.get()
+    return t is not None and t.runs.issuperset(names)
+
+
 def _state(*, runs_hint: Iterable[str] | None = None,
            stamps: dict[str, str] | None = None) -> dict[str, Any]:
     """Кеш сховного, звірений із поточним станом диска.
@@ -2537,7 +2568,15 @@ def _state_in(*, runs_hint: Iterable[str] | None = None,
     data = _live_load()
     root = _root_sig()
     ovr = _ovr_sig()
-    if data.get("root") != root or data.get("sig") != idx.sig or data.get("ovr") != ovr:
+    zastarile = (data.get("root") != root or data.get("sig") != idx.sig
+                 or data.get("ovr") != ovr)
+    tochka = _TOCHKA.get()
+    if zastarile and tochka is not None and runs_hint is not None and tochka_dlia(runs_hint):
+        if not tochka.zvireno:
+            if _refresh(data, idx, only=tochka.runs, stamps=stamps):
+                _live_save(data)
+            tochka.zvireno = True
+    elif zastarile:
         # Нова епоха чи тека прогону з'явилась/зникла: перелік плівок і записи
         # звіряються наново, а перераховуються лише ті, чиї котушки чи
         # залежності змінились. Штампи мет — з того самого обходу кореня.
@@ -2594,7 +2633,7 @@ def _every(data: dict[str, Any]) -> set[str]:
 def film_names() -> set[str]:
     """Прогони плівок (без зведених справ) — з того самого стану, що `hidden_bulk`."""
     try:
-        return set(_state().get("film") or [])
+        return set(_state(runs_hint=()).get("film") or [])
     except Exception:
         return set()
 

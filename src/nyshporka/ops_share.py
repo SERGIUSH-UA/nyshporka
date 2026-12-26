@@ -1581,9 +1581,14 @@ def _index_taken(env: Envelope, runs: list[str]) -> None:
     # 🔴 Без злиття сегментів FTS: серія з 71 справи дає ~140 прогонів, це
     # понад `OPTIMIZE_MIN`, і після двох хвилин завантаження прийом десятки
     # хвилин зливав увесь стор на 48 ГБ під write-lock (17.10.2026).
+    # Облік плівок — лише для прийнятих прогонів: інакше кожна взята справа платила
+    # б за звірку всіх плівок простору вже після завантаження (відгук 58).
+    from nyshporka.cases import owners as OW
+
     try:
-        for _ in ST.ensure_all(runs, optimize=False):
-            pass
+        with OW.tochkovo(runs):
+            for _ in ST.ensure_all(runs, optimize=False):
+                pass
     except RuntimeError as exc:
         env.warn("index", f"прийняте не проіндексовано ({exc}) — "
                           f"nysh text index --case <справа>")
@@ -2682,20 +2687,24 @@ def _seen_here(local: dict[str, dict[str, list[str]]], r: Any, *, replace: bool
 
 
 def _local_for(rows: list[Any]) -> dict[str, dict[str, list[str]]]:
-    """Прочитане на цій машині — рівно настільки точно, наскільки треба для цих рядків.
+    """Прочитане на цій машині, звірене для цих рядків каталогу.
 
-    🔴 Повна звірка (`local_reads`) веде облік сторінок усіх плівок, і коли їх
-    набралось багато нових, це хвилини й десятки хвилин. Доти її чекав кожен `pull --take`,
-    навіть коли справи тут немає зовсім: каталог відповідав, а завантаження так і
-    не починалось (відгук 58). Швидка мапа показує хіба зайве, тож її «немає»
-    досить; повна — лише коли бодай один рядок тут, можливо, є.
+    `local_reads` показує й зайве (читання плівок, прогони без живих сторінок), тож
+    прогони, на які рядки натрапили, перевіряються окремо — лише вони.
     """
     from nyshporka import htr_store as S
 
-    quick = S.local_reads_quick()
-    if not any(_seen_here(quick, r, replace=False)[0] for r in rows):
-        return quick
-    return S.local_reads()
+    local = S.local_reads()
+    names: set[str] = set()
+    for r in rows:
+        state, runs = _seen_here(local, r, replace=False)
+        if state:
+            names.update(runs, S.unkeyed_like(local, r.fond, r.opys, r.spr))
+    zaivi = S.not_a_reading(names) if names else set()
+    if not zaivi:
+        return local
+    return {k: {side: [n for n in ns if n not in zaivi] for side, ns in v.items()}
+            for k, v in local.items()}
 
 
 def _missing_locally(env: Envelope, items: list[tuple[str, Any]], *, replace: bool
