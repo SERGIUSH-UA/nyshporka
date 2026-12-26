@@ -24,6 +24,7 @@ class Dovha:
     """`krok()` — після кожної порції; `zberehty` мусить лишати кеш придатним, хоч і неповним.
 
     `None` — зберігати нікуди (рамка «лише читання»): тоді й обіцянки «перервати можна» немає.
+    `usoho=0` — скільки всього, наперед невідомо.
     """
 
     def __init__(self, shcho: str, usoho: int, zberehty: Callable[[], None] | None) -> None:
@@ -39,7 +40,8 @@ class Dovha:
         if t >= self._skazaty:
             self._skazaty = t + KAZHE_S
             mozhna = " Зроблене зберігається, перервати можна." if self.zberehty else ""
-            _stderr(f"… {self.shcho}: {self.zrobleno} з {self.usoho}.{mozhna}")
+            skilky = f"{self.zrobleno} з {self.usoho}" if self.usoho else str(self.zrobleno)
+            _stderr(f"… {self.shcho}: {skilky}.{mozhna}")
         if self.zberehty and t >= self._zapys and self.zrobleno < self.usoho:
             self.zberehty()
             kinets = time.monotonic()

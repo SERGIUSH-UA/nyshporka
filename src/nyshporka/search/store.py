@@ -1126,7 +1126,9 @@ def parse_pages(run: str, names: list[str]) -> list[ParsedPage]:
     if d is None:
         return []
     # Ключ — зі штампом: перечитаний прогін має те саме ім'я й іншу мету.
-    key = f"{run}|{stamp_of(run)}"
+    # 🔴 Штамп — без частини власників: імена сторінок від неї не залежать, а
+    # питання про неї в процесі-робітникові рахувало б облік усіх плівок (відгук 58).
+    key = f"{run}|{D.stamp_base(run)}"
     if _PARSE_META is None or _PARSE_META[0] != key:
         meta = S.load_meta(run) or {}
         # Чого нема в меті голосу — ім'я кадру з базового прогону (відгук №38).

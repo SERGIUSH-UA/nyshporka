@@ -887,13 +887,16 @@ def _build_index(prev: dict[str, Any] | None = None) -> dict[str, Any]:
     """Обхід `data/raw`. Запис теки, чиї файли (паспорти, журнали, картки) не
     змінились за підписом, береться з `prev` без читання JSON."""
     from nyshporka import library as L
+    from nyshporka.core.dovha import Dovha
 
     STATS["walk"] += 1
     raw = L.raw_dir()
+    khid = Dovha("обходжу теки з кадрами", 0, None)
     old: dict[str, dict[str, Any]] = (prev or {}).get("folders") or {}
     folders: dict[str, dict[str, Any]] = {}
     aliases: dict[str, str] = {}
     for d in _walk(raw):
+        khid.krok()
         try:
             real = os.path.normcase(os.path.realpath(d))
         except OSError:

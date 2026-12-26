@@ -225,6 +225,8 @@ def test_dovha_robota_kazhe_pro_sebe(monkeypatch: pytest.MonkeyPatch,
     assert "звіряю: 1 з 3" in got.err and "перервати можна" in got.err and got.out == ""
     dovha.Dovha("звіряю", 3, None).krok()
     assert "перервати" not in capsys.readouterr().err    # зберігати нікуди — не обіцяємо
+    dovha.Dovha("обходжу", 0, None).krok()
+    assert "обходжу: 1." in capsys.readouterr().err
     # вікно без консолі: рядок ходу не сміє зірвати саму роботу
     monkeypatch.setattr(sys, "stderr", None)
     dovha.Dovha("звіряю", 3, None).krok()
@@ -331,6 +333,18 @@ def test_svoia_sprava_ne_beretsia_plivka_ne_zavazhaie(malyi: Path, pul: Any) -> 
     # плівка несе ключ справи, але читання плівки — не прочитана справа
     env, vziato = pul("CDIAK 127-1012-1003")
     assert env.ok and vziato == ["1003"]
+
+
+def test_robitnyk_indeksu_ne_pytaie_vlasnykiv(malyi: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Рамка `tochkovo` в інший процес не переходить: робітник, що спитав би про
+    сховане, рахував би облік усіх плівок сам."""
+    from nyshporka.cases import owners as OW
+    from nyshporka.search import store as ST
+
+    pytaly: list[int] = []
+    monkeypatch.setattr(OW, "_state", lambda **kw: pytaly.append(1) or {})
+    assert len(ST.parse_pages("film-" + _dgs(1), ["0001.txt", "0002.txt"])) == 2
+    assert pytaly == []
 
 
 def test_borh_povnoi_zvirky_lyshaietsia(pul: Any, monkeypatch: pytest.MonkeyPatch) -> None:
