@@ -17,7 +17,9 @@ class _Fake:
     #: local_address → виняток, який дає з'єднання цим шляхом.
     zbii: ClassVar[dict[str | None, Exception]] = {}
 
-    def __init__(self, *, local_address: str | None = None, proxy: Any = None) -> None:
+    def __init__(self, *, verify: Any = True, local_address: str | None = None,
+                 proxy: Any = None) -> None:
+        self.verify = verify
         self.local_address = local_address
         self.proxy = proxy
         self.timeouts: list[dict[str, Any]] = []
@@ -113,3 +115,26 @@ def test_proksi_systemy__transport_ne_pidminiaietsia(
     monkeypatch.setattr(urllib.request, "getproxies",
                         lambda: {"https": "http://proxy.corp:3128"})
     assert http.transport() is None
+
+
+def test_kontekst_tls_odyn_na_potik_i_perevirka_vvimknena(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Збірка контексту — до пів секунди; кілька клієнтів однієї справи беруть готовий."""
+    import ssl
+    import threading
+
+    _zapyt(http.transport())
+    _zapyt(http.transport())
+    pershyi, druhyi = (t.verify for t in _Fake.stvoreno)
+    assert pershyi is druhyi
+    assert pershyi.verify_mode == ssl.CERT_REQUIRED and pershyi.check_hostname
+
+    inshyi: list[Any] = []
+    t = threading.Thread(target=lambda: inshyi.append(http.tls_kontekst()))
+    t.start()
+    t.join()
+    assert inshyi[0] is not pershyi      # потоки контексту не ділять
+
+    import certifi
+
+    monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
+    assert http.tls_kontekst() is not pershyi      # інше джерело сертифікатів — новий контекст
