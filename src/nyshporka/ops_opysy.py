@@ -1414,3 +1414,46 @@ def opysy_norm_api(a: NormApiArgs) -> Envelope:
         env.warn("api_sproby", f"пачок, на які модель {NA.SPROB} рази дала невідповідь: "
                                f"{len(res['vycherpano_sproby'])} — їх лишено агентові")
     return env
+
+
+class NumberingArgs(BaseModel):
+    opys: str = Field(description="опис: архів, фонд і номер опису — «ДАСО Р-7720-18»")
+    numbering: Literal["", "restart", "continue"] = Field(
+        default="", description="restart — у кожному томі опису справи знову з 1; continue — "
+                                "нумерація наскрізна; порожньо — показати поточну позначку")
+    note: str = Field(default="", description="звідки відомо (напр. «сказано на титулі тому 2»)")
+
+
+@op("opys.numbering", summary="Як нумеруються справи в томах опису: з 1 у кожному томі чи наскрізно",
+    args=NumberingArgs, mutates=True, tier="rare",
+    when="шифра з томом опису відмовила «позначте опис» — людина дивиться в опис і ставить позначку")
+def opys_numbering(a: NumberingArgs) -> Envelope:
+    """🔴 Позначку ставить людина: рід нумерації видно лише в самому описі.
+
+    Хибне `continue` на описі з нумерацією від 1 зливає справи томів, хибне
+    `restart` дає одній книзі два ключі. Тому операція не в стартовому переліку
+    агента: агент лише передає людині відмову з командою.
+    """
+    import re
+
+    from nyshporka import library as L
+    from nyshporka.cases import opys_numbering as ON
+    from nyshporka.core import casekey as CK
+
+    m = re.match(rf"^\s*(?P<repo>\S+?)[\s/,-]+(?P<fond>{CK.FOND_TOKEN})\s*[-/\s]\s*"
+                 rf"(?:{CK.OPYS_LABEL})?(?P<opys>{CK.OPYS_VOL_TOKEN}|{CK.OPYS_TOKEN})\s*$",
+                 a.opys, re.IGNORECASE)
+    repo = L._repo_of_word(m.group("repo")) if m else ""
+    if not (m and repo):
+        return fail(f"опис «{a.opys}» не розібрано: потрібні архів, фонд і номер опису, "
+                    f"напр. «ДАСО Р-7720-18»")
+    fond, opys = CK.norm_fond(m.group("fond")) or "", m.group("opys")
+    base = CK.split_opys_vol(opys)[0]
+    data: dict[str, Any] = {"repo": repo, "fond": fond, "opys": CK.show_part(base)}
+    try:
+        if a.numbering:
+            data["file"] = str(ON.set_mode(repo, fond, base, a.numbering, note=a.note))
+        data["numbering"] = ON.mode(repo, fond, base) or ""
+    except ON.OpysNumberingError as exc:
+        return fail(str(exc))
+    return ok(data)
