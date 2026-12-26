@@ -2681,6 +2681,23 @@ def _seen_here(local: dict[str, dict[str, list[str]]], r: Any, *, replace: bool
     return "", []
 
 
+def _local_for(rows: list[Any]) -> dict[str, dict[str, list[str]]]:
+    """Прочитане на цій машині — рівно настільки точно, наскільки треба для цих рядків.
+
+    🔴 Повна звірка (`local_reads`) веде облік сторінок усіх плівок, і коли їх
+    набралось багато нових, це хвилини й десятки хвилин. Доти її чекав кожен `pull --take`,
+    навіть коли справи тут немає зовсім: каталог відповідав, а завантаження так і
+    не починалось (відгук 58). Швидка мапа показує хіба зайве, тож її «немає»
+    досить; повна — лише коли бодай один рядок тут, можливо, є.
+    """
+    from nyshporka import htr_store as S
+
+    quick = S.local_reads_quick()
+    if not any(_seen_here(quick, r, replace=False)[0] for r in rows):
+        return quick
+    return S.local_reads()
+
+
 def _missing_locally(env: Envelope, items: list[tuple[str, Any]], *, replace: bool
                      ) -> list[tuple[str, Any]]:
     """Відсіяти справи, які на цій машині вже прочитано, — до завантаження.
@@ -2690,9 +2707,7 @@ def _missing_locally(env: Envelope, items: list[tuple[str, Any]], *, replace: bo
     поряд зі своїм прогоном під іншим ім'ям — удвічі більший стор і кожен хіт
     пошуку двічі. Раніше прийняте — лише з `replace` (`--force`).
     """
-    from nyshporka import htr_store as S
-
-    local = S.local_reads()
+    local = _local_for([r for _label, r in items])
     keep: list[tuple[str, Any]] = []
     own = taken = 0
     skipped: list[dict[str, Any]] = []
@@ -2942,12 +2957,11 @@ def _pull_series(a: SharePullArgs) -> Envelope:
         if a.fond:
             # Звірка до прийому: скільки з серії вже прочитано тут — щоб
             # «прийняти всю серію» означало відоме число справ, а не здогад.
-            from nyshporka import htr_store as S
-
+            #
             # Те саме рішення, що й прийом (`_seen_here`): окремий підрахунок
             # не знав синонімів архіву й казав «прочитано 0» на своїй справі.
-            local = S.local_reads()
             best = C.best_per_case(rows)
+            local = _local_for(best)
             states = [_seen_here(local, r, replace=False)[0] for r in best]
             have = sum(1 for s in states if s in ("own", "taken"))
             maybe = states.count("maybe")
@@ -3052,9 +3066,7 @@ def _single_seen_here(r: Any, *, replace: bool) -> str:
     людина назвала саме цю справу, і мовчки не взяти її було б гірше, ніж
     сказати, чим вона тут уже є. Своє — не береться навіть із `--force`.
     """
-    from nyshporka import htr_store as S
-
-    state, runs = _seen_here(S.local_reads(), r, replace=replace)
+    state, runs = _seen_here(_local_for([r]), r, replace=replace)
     names = ", ".join(runs[:5]) + (" …" if len(runs) > 5 else "")
     if state == "own":
         return (f"{r.shifra} уже прочитано на цій машині вашим прогоном: {names}. "

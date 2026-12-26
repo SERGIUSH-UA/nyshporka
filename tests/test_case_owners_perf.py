@@ -129,3 +129,102 @@ def test_zhurnal_index_dorivniuie_obkhodu(space: Path) -> None:
 
     assert core(inc) == core(full)
     assert {k: v for k, v in inc.aliases.items()} == {k: v for k, v in full.aliases.items()}
+
+
+# ── обірвана робота не починається з нуля (відгук 58) ────────────────────────
+
+class _Obryv(BaseException):
+    """Процес убито посеред роботи (тайм-аут того, хто запустив команду)."""
+
+
+@pytest.fixture
+def malyi(space: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    import sys
+
+    from nyshporka.core import dovha
+
+    monkeypatch.setattr(sys.modules[__name__], "N_FILMS", 8)
+    monkeypatch.setattr(sys.modules[__name__], "N_CASES", 2)
+    # зберігати після кожної порції, а не раз на 20 с
+    monkeypatch.setattr(dovha, "ZBERIHAIE_S", 0.0)
+    monkeypatch.setattr(dovha, "CHASTKA_ZAPYSU", 0)
+    _space(space)
+    return space
+
+
+def _obirvaty(monkeypatch: pytest.MonkeyPatch, modul: Any, imia: str, na: int) -> list[str]:
+    """Функція падає на `na`-му виклику; → перелік того, що вона встигла."""
+    spravzhnia = getattr(modul, imia)
+    zrobleno: list[str] = []
+
+    def f(run: str, *a: Any, **kw: Any) -> Any:
+        if len(zrobleno) == na:
+            raise _Obryv
+        zrobleno.append(run)
+        return spravzhnia(run, *a, **kw)
+
+    monkeypatch.setattr(modul, imia, f)
+    return zrobleno
+
+
+def test_obirvanyi_oblik_prodovzhuietsia(malyi: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from nyshporka.cases import owners as OW
+
+    names = [f"film-{_dgs(i)}" for i in range(N_FILMS)]
+    etalon = OW.hidden_bulk(names)
+    assert len(etalon) == N_FILMS
+    live = OW._derived() / OW.LIVE_NAME
+    live.unlink()
+    OW.forget()
+    with monkeypatch.context() as m:
+        persha = _obirvaty(m, OW, "_hidden_full", 5)
+        with pytest.raises(_Obryv):
+            OW.hidden_bulk(names)
+    lyshylos = json.loads(live.read_text(encoding="utf-8"))
+    assert len(lyshylos["runs"]) >= 4
+    # недороблене не видає себе за повне: наступний процес звіряє далі
+    assert lyshylos["root"] == ""
+
+    OW.forget()
+    druha = _obirvaty(monkeypatch, OW, "_hidden_full", 10_000)
+    assert OW.hidden_bulk(names) == etalon
+    assert not set(druha) & set(lyshylos["runs"]), "пораховане рахується вдруге"
+    assert len(persha) == 5
+    assert json.loads(live.read_text(encoding="utf-8"))["root"] != ""
+
+
+def test_obirvanyi_perelik_prohoniv_prodovzhuietsia(
+        malyi: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from nyshporka import htr_store as S
+
+    etalon = sorted(r["name"] for r in S.raw_rows())
+    S._runs_cache_path().unlink()
+    monkeypatch.setattr(S, "_RUNS_CACHE", None)
+    with monkeypatch.context() as m:
+        _obirvaty(m, S, "load_meta", 6)
+        with pytest.raises(_Obryv):
+            S.raw_rows()
+    monkeypatch.setattr(S, "_RUNS_CACHE", None)
+    druha = _obirvaty(monkeypatch, S, "load_meta", 10_000)
+    assert sorted(r["name"] for r in S.raw_rows()) == etalon
+    assert len(druha) <= len(etalon) - 5
+
+
+def test_dovha_robota_kazhe_pro_sebe(monkeypatch: pytest.MonkeyPatch,
+                                     capsys: pytest.CaptureFixture[str]) -> None:
+    import sys
+
+    from nyshporka.core import dovha
+
+    khid = dovha.Dovha("звіряю", 3, lambda: None)
+    khid.krok()
+    assert capsys.readouterr().err == ""                 # коротка робота мовчить
+    monkeypatch.setattr(dovha, "MOVCHYT_S", 0.0)
+    dovha.Dovha("звіряю", 3, lambda: None).krok()
+    got = capsys.readouterr()
+    assert "звіряю: 1 з 3" in got.err and "перервати можна" in got.err and got.out == ""
+    dovha.Dovha("звіряю", 3, None).krok()
+    assert "перервати" not in capsys.readouterr().err    # зберігати нікуди — не обіцяємо
+    # вікно без консолі: рядок ходу не сміє зірвати саму роботу
+    monkeypatch.setattr(sys, "stderr", None)
+    dovha.Dovha("звіряю", 3, None).krok()

@@ -25,7 +25,7 @@ import os
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -982,6 +982,8 @@ def _raw_rows() -> list[dict[str, Any]]:
     global _RUNS_CACHE
 
     stamp, metas = _scan()
+    from nyshporka.core.dovha import Dovha
+
     # Сирі рядки від епохи власників не залежать: нова епоха (розкладка в
     # пачці) не перечитує кеш рядків з диска — лише живий перелік поверх них.
     key = raw_stamp(stamp, metas)
@@ -1017,7 +1019,14 @@ def _raw_rows() -> list[dict[str, Any]]:
         return opysy[p]
 
     seen: set[str] = set()
+    # Мети тисяч щойно забраних прогонів читаються хвилинами — зроблене пишеться
+    # частинами: рядок кешу дійсний сам собою, за штампом своєї мети.
+    khid = Dovha("читаю перелік прогонів", len(metas),
+                 None if CACHE_WRITE_OFF.get()
+                 else lambda: _runs_cache_write(entries, lib) if changed else None)
     for name, ms in metas:
+        if seen:
+            khid.krok()
         seen.add(name)
         mstamp = f"{ms.st_mtime_ns:x}-{ms.st_size:x}"
         hit = entries.get(name)
@@ -1470,9 +1479,28 @@ def _local_reads_cache_write(stamp: str, reads: dict[str, dict[str, list[str]]])
         pass  # кеш — зручність, не умова роботи
 
 
+def local_reads_quick() -> dict[str, dict[str, list[str]]]:
+    """Те саме, що `local_reads`, але без обліку сторінок плівок — може показати ЗАЙВЕ.
+
+    Тут є кожен прогін диска, зокрема плівки й прогони, чиї сторінки забрали інші
+    справи. Тож «справи тут немає» з цієї мапи — остаточне, а «є» ще треба звірити
+    з `local_reads`. Облік коштує хвилини, коли зібралось багато нових плівок, а
+    щоб узяти з пулу справу, якої на машині немає, він не потрібен (відгук 58).
+    """
+    bound = _bound_runs()
+    if (hit := _local_reads_cache_read(_local_reads_stamp(bound))) is not None:
+        return hit
+    return _reads_map([r for r in raw_rows() if not r.get("superseded")], bound)
+
+
 def _local_reads_now(bound: dict[str, str | None]) -> dict[str, dict[str, list[str]]]:
+    return _reads_map(list_cases(), bound)
+
+
+def _reads_map(rows: Iterable[dict[str, Any]], bound: dict[str, str | None]
+               ) -> dict[str, dict[str, list[str]]]:
     out: dict[str, dict[str, list[str]]] = {}
-    for r in list_cases():
+    for r in rows:
         name = str(r.get("name") or "")
         if r.get("plivka") and name not in bound:
             # Прогін плівки — не прочитана справа: звірка з пулом іде за справами.

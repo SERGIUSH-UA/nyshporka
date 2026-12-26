@@ -2367,7 +2367,13 @@ def _entry_valid(ent: dict[str, Any], stamps: dict[str, str] | None) -> bool:
 
 def _refresh(data: dict[str, Any], idx: Index, *, only: Iterable[str] | None = None,
              stamps: dict[str, str] | None = None) -> bool:
-    """Звірити записи з переліком прогонів і порахувати застарілі. → чи змінилось."""
+    """Звірити записи з переліком прогонів і порахувати застарілі. → чи змінилось.
+
+    🔴 Пораховане пишеться частинами (`core.dovha`): на просторі з тисячами плівок
+    повний перерахунок — десятки хвилин, і процес, обірваний до кінця, інакше
+    щоразу починав би з нуля (відгук порталу 58)."""
+    from nyshporka.core.dovha import Dovha
+
     rs = runs(idx)
     film, parts = _hidable(idx, rs)
     changed = data.get("film") != film or data.get("parts") != parts
@@ -2383,7 +2389,11 @@ def _refresh(data: dict[str, Any], idx: Index, *, only: Iterable[str] | None = N
         changed = True
     want = sorted(every) if only is None else [n for n in only if n in every]
     cache: dict[str, _Reel] = {}
-    for run in want:
+    khid = Dovha("звіряю, які сторінки плівок уже належать справам", len(want),
+                 None if _READ_ONLY.get() else lambda: _live_save(data))
+    for nomer, run in enumerate(want):
+        if nomer:
+            khid.krok()
         ent = ents.get(run)
         if ent is not None and _entry_fresh(ent, run, idx, rs, stamps):
             continue
@@ -2533,6 +2543,9 @@ def _state_in(*, runs_hint: Iterable[str] | None = None,
         # залежності змінились. Штампи мет — з того самого обходу кореня.
         if stamps is None:
             stamps = _scan_stamps()
+        # Доки не звірено все, кеш лишається застарілим: недороблене, що його
+        # `_refresh` пише частинами, наступний процес продовжить, а не прийме за повне.
+        data["root"] = ""
         _refresh(data, idx, stamps=stamps)
         data["root"] = root
         data["sig"] = idx.sig
