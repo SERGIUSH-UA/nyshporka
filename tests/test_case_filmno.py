@@ -191,6 +191,16 @@ def test_skleika_do_obliku_zsuvu_lyshaietsia_iak_bula(space: Path, monkeypatch: 
     assert OW.claim_of(OW.index(), OW._real(dest), was["last"]) == (f"DGS:{B}", 3)
 
 
+def test_doklenyi_khvist_distaie_kadr_plivky(space: Path, dvi: tuple[Path, Path, Path]) -> None:
+    """У теці справи лежить сама голова (зсуву в ній немає) — це не «стара склейка»."""
+    head, tail, _sosid = dvi
+    dest = space / "data" / "raw" / "dacho_999" / "op1-spr-21"
+    J.join(dest, _pieces(head, tail)[:1], shifra="ДАЧО 999-1-21")
+    got = J.join(dest, _pieces(head, tail), shifra="ДАЧО 999-1-21")
+    assert got["last"] == f"0005_{B}_0003.jpg"
+    assert [j.get("offset") for j in _json(dest / "_source.json")["join_from"]] == [None, 2]
+
+
 def test_teka_bez_zsuvu_iak_dosi(space: Path) -> None:
     head = _teka(space, f"film-{A}", A, _n(1, 6), shifra="ДАЧО 999-1-29", job=(A, 0))
     tail = _teka(space, f"film-{B}", B, _n(1, 5), shifra="ДАЧО 999-1-38")
@@ -252,14 +262,14 @@ def test_faily_do_zsuvu_toi_samoi_plivky_nichoho_ne_zaiavliaiut(space: Path) -> 
 
 
 def test_zaiava_bez_prohonu_bachyt_obydvi_plivky(space: Path) -> None:
-    """Склейка взяла з теки двох плівок файли 0002–0004: краї лежать на різних котушках."""
-    _plivka(space, A, 5), _plivka(space, B, 5)
-    dvoi = _teka(space, "film-dvi", A, _n(1, 4), job=(B, 2))
+    """Склейка взяла з теки двох плівок файли 0002–0007: краї лежать на різних котушках."""
+    _plivka(space, A, 5), _plivka(space, B, 7)
+    dvoi = _teka(space, "film-dvi", A, _n(1, 8), job=(B, 2))
     J.join(space / "data" / "raw" / "dacho_999" / "op1-spr-702",
-           [J.Piece(dvoi, "0002.jpg", "0004.jpg")], shifra="ДАЧО 999-1-702")
+           [J.Piece(dvoi, "0002.jpg", "0007.jpg")], shifra="ДАЧО 999-1-702")
     raw = space / "data" / "raw" / "dacho_999"
-    assert OW.claimed_names(raw / f"film-{A}", _n(1, 5)) == {"0002.jpg"}
-    assert OW.claimed_names(raw / f"film-{B}", _n(1, 5)) == {"0001.jpg", "0002.jpg"}
+    assert OW.claimed_names(raw / f"film-{A}", _n(1, 5)) == {"0002.jpg"}, "кадрів 3–5 плівки A тека не має"
+    assert OW.claimed_names(raw / f"film-{B}", _n(1, 7)) == set(_n(1, 5))
 
 
 def test_chastyna_rozkladky_uspadkovuie_zsuv(space: Path) -> None:

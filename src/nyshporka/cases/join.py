@@ -278,10 +278,11 @@ def _plan(dest: str | Path, spans: list[_Span]) -> list[dict[str, Any]]:
         # тека старого зразка (без номера): доробляємо в тому самому зразку
         legacy = bool(have) and have <= legacy_names
         flat = [(s, name) for s in spans for name in s.names]
-        if legacy or (have and have <= {f"{i:0{width}d}_{s.label}_{n}"
-                                        for i, (s, n) in enumerate(flat, 1)}):
+        if legacy or any(s.offset and f"{i:0{width}d}_{s.label}_{n}" in have
+                         for i, (s, n) in enumerate(flat, 1)):
             # Склейка, зроблена до обліку зсуву (чи старого зразка): імена в ній — за
             # файлами плівки. Повтор доробляє її в тому самому зразку, без поля `offset`.
+            # Видно це лише з кадрів зсунутої частини: сама голова має ті самі імена.
             for s in spans:
                 s.offset = 0
     out: list[dict[str, Any]] = []
