@@ -227,8 +227,8 @@ def auto_refresh(runs: list[str]) -> dict[str, Any]:
         return {"reels": 0}
     idx = OW.index()
     rs = OW.runs(idx)
-    reels = sorted({str((idx.folders.get(rs.by_name[r].folder or "") or {}).get("reel_key") or "")
-                    for r in mine if r in rs.by_name} - {""})
+    dirs = {rs.by_name[r].folder or "" for r in mine if r in rs.by_name}
+    reels = sorted({x for d in dirs for x in OW.own_reels(d, idx.folders.get(d) or {})})
     out: dict[str, Any] = {"reels": len(reels), "done": [], "refused": 0, "refused_examples": [],
                            "notes": []}
     for reel in reels:

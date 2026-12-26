@@ -48,8 +48,9 @@ _FRAME_RE = re.compile(r"(\d+)")
 def _frame_no(stem: str) -> int:
     """Номер кадру плівки з імені сторінки прогону плівки: `0467` → 467.
 
-    Ім'я сторінки теки плівки — номер кадру FS (`fs get` нумерує з 1); для
-    склеєних тек (`0064_005598038_1038`) — останнє число, кадр плівки.
+    Ім'я сторінки теки плівки — номер кадру FS (`fs get` нумерує з 1), крім тек зі
+    зсувом (`cases.filmno`); для склеєних тек (`0064_005598038_1038`) — останнє
+    число, кадр плівки.
     """
     nums = _FRAME_RE.findall(stem or "")
     return int(nums[-1]) if nums else 0
@@ -152,12 +153,14 @@ def _film_groups(keys: set[str]) -> dict[str, list[dict[str, Any]]]:
             k = FR._norm_key(FR._ref_key(repo, str(g.get("ref") or "")))
             if k in keys and int(g.get("last") or 0) >= int(g.get("first") or 0) > 0:
                 out.setdefault(k, []).append({"dir": str(rec.get("path") or real),
-                                              "first": int(g["first"]), "last": int(g["last"])})
+                                              "first": int(g["first"]), "last": int(g["last"]),
+                                              "shift": rec.get("shift")})
     return out
 
 
 def _film_read(groups: list[dict[str, Any]]) -> int:
     """Скільки кадрів груп прочитано прогонами тек плівок (найповніший голос на теку)."""
+    from nyshporka.cases import filmno as FN
     from nyshporka.search import film_rest as FR
 
     if not groups or not ST_exists():
@@ -176,9 +179,11 @@ def _film_read(groups: list[dict[str, Any]]) -> int:
             for rid, cd in runs:
                 if FR._base(str(cd or "")) != base:
                     continue
-                frames = {_frame_no(str(s)) for (s,) in
+                # Групи каталогу лічать кадри плівки, сторінки названо файлами теки.
+                frames = {FN.film_no(_frame_no(str(s)), gs[0].get("shift")) for (s,) in
                           conn.execute("select stem from pages where run_id=?", (rid,))}
-                got = sum(1 for g in gs for f in frames if g["first"] <= f <= g["last"])
+                got = sum(1 for g in gs for f in frames - {None}
+                          if g["first"] <= f <= g["last"])
                 best = max(best, got)
             total += best
         return total

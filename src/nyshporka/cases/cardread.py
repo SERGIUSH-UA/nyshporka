@@ -671,7 +671,8 @@ def own_fond(case_dir: Path) -> str | None:
 
 
 def confirm(rows: list[Row], repo: str, own: str | None, *, accept_ocr: bool = False,
-            catalog: list[dict[str, Any]] | None = None) -> None:
+            catalog: list[dict[str, Any]] | None = None,
+            shift: dict[str, Any] | None = None) -> None:
     """Вписати в карту шифри, яким можна вірити.
 
     🔴 Підтверджено — лише коли (а) картка називає шифру самої теки з паспорта,
@@ -706,7 +707,7 @@ def confirm(rows: list[Row], repo: str, own: str | None, *, accept_ocr: bool = F
 
     run(ocr_word=False)
     if catalog:
-        confirm_catalog(rows, repo, catalog)
+        confirm_catalog(rows, repo, catalog, shift=shift)
     run(ocr_word=True)
 
 
@@ -821,7 +822,8 @@ def _spr_code(r: Row) -> str:
     return r.spr.split(" ", 1)[-1] if r.spr not in (UNKNOWN, "", OUTSIDE) else ""
 
 
-def confirm_catalog(rows: list[Row], repo: str, catalog: list[dict[str, Any]]) -> None:
+def confirm_catalog(rows: list[Row], repo: str, catalog: list[dict[str, Any]], *,
+                    shift: dict[str, Any] | None = None) -> None:
     """Підтвердити «?» назвами справ із каталогу FamilySearch (`catalog_groups`).
 
     📚 01.12.2026: на ф.211 ANRM лишилось 204 шматки «?» (106 тис. кадрів), хоча
@@ -841,7 +843,13 @@ def confirm_catalog(rows: list[Row], repo: str, catalog: list[dict[str, Any]]) -
       `cases join`.
 
     Нема `catalog_groups` чи назв, що розбираються, — нічого не змінюється.
+
+    `shift` — зсув номерів файлів теки (`cases.filmno`): каталог лічить кадри
+    плівки, а рядок карти названо файлами. Рядок з іншої плівки тієї самої теки
+    номера не має, і каталог про нього нічого не каже.
     """
+    from nyshporka.cases import filmno as FN
+
     gs = _groups(catalog)
     if not gs:
         return
@@ -859,7 +867,8 @@ def confirm_catalog(rows: list[Row], repo: str, catalog: list[dict[str, Any]]) -
                 film.append((code, cont))
     film_codes = {_norm_code(c) for c, _ in film}
     cases = [r for r in rows if r.kind == "case"]
-    spans = {id(r): (_frame_no(r.first), _frame_no(r.last)) for r in cases}
+    spans = {id(r): (FN.film_no(_frame_no(r.first), shift), FN.film_no(_frame_no(r.last), shift))
+             for r in cases}
 
     def close(g: dict[str, Any], r: Row) -> bool:
         a, b = spans[id(r)]
@@ -887,6 +896,8 @@ def confirm_catalog(rows: list[Row], repo: str, catalog: list[dict[str, Any]]) -
             put(r, code, "catalog_bounds")
     if not cases or len(cases) != len(film):           # 3. catalog_order
         return
+    if shift and any(None in spans[id(r)] for r in cases):
+        return                                         # є рядок з іншої плівки
     for r, (code, _cont) in zip(cases, film, strict=True):
         have = _spr_code(r)
         if have and _norm_code(have) != _norm_code(code):
@@ -950,6 +961,8 @@ def read(case_dir: str | Path, *, run_ocr: bool = True, accept_ocr: bool = False
     непорожній, а карти немає: читати межі з половини карток означало б
     зліпити дві справи в одну.
     """
+    from nyshporka.cases import filmno as FN
+
     c = candidates(case_dir)
     want = c.want
     missing = [n for n in want if card_path(c, n) is None]
@@ -966,7 +979,8 @@ def read(case_dir: str | Path, *, run_ocr: bool = True, accept_ocr: bool = False
     rd.rows = build_rows(c.names, rd.cards)
     repo, own = own_shifra(c.case_dir)
     cat = catalog_groups(c.case_dir)
-    confirm(rd.rows, repo, own, accept_ocr=accept_ocr, catalog=cat)
+    confirm(rd.rows, repo, own, accept_ocr=accept_ocr, catalog=cat,
+            shift=FN.shift_of(c.case_dir) if cat else None)
     rd.warnings = checks(rd, own, own_fond(c.case_dir), catalog=cat)
     return rd
 

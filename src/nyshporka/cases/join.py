@@ -8,7 +8,9 @@
 Кадри не копіюються. Ім'я кадру в справі — `<№>_<плівка>_<кадр>`
 (`0001_007810475_0672.jpg`): конвеєр далі скрізь сортує кадри за іменами, тож
 порядок «голова → хвіст» тримає наскрізний номер на початку, а не номер плівки
-(номери DGS не йдуть у порядку котушок). З імені видно, звідки кадр. Теки
+(номери DGS не йдуть у порядку котушок). З імені видно, звідки кадр: останнє
+число — кадр плівки, навіть коли файли частини лежали зі зсувом (друга котушка
+під номерами, що продовжують першу, `cases.filmno`). Теки
 старого зразка `<плівка>_<кадр>` лишаються чинними, а повторний виклик на такій
 теці доробляє її в тому самому зразку.
 
@@ -66,6 +68,14 @@ class _Span:
     runs: list[str] = field(default_factory=list)
     whole: bool = False                    # частина — уся тека, а не шматок плівки
     all_names: list[str] = field(default_factory=list)   # усі кадри теки плівки
+    offset: int = 0                        # номер файла − кадр плівки (`cases.filmno`)
+
+    def tail(self, name: str) -> str:
+        """Хвіст імені кадру в справі: кадр плівки, а не номер файла теки."""
+        p = Path(name)
+        if not self.offset or not p.stem.isdigit():
+            return name
+        return f"{int(p.stem) - self.offset:0{len(p.stem)}d}{p.suffix}"
 
 
 def parse_piece(spec: str) -> Piece:
@@ -163,6 +173,23 @@ def _piece_runs(src: Path, frames_dir: Path) -> list[str]:
     return sorted(runs)
 
 
+def _shifted(piece: Piece, first: str) -> tuple[str, int]:
+    """(плівка, зсув) частини, що вся лежить після зсуву теки; інакше («», 0).
+
+    Шматок, який починається до зсуву, несе кадри двох плівок — одного номера плівки
+    на нього немає, і імена лишаються за файлами. Чужу мітку (`label` людини) з
+    кадрами цієї плівки не змішуємо."""
+    from nyshporka.cases import filmno as FN
+
+    sh = FN.shift_of(piece.src)
+    stem = Path(first).stem
+    if not sh or not stem.isdigit() or FN.film_no(int(stem), sh) is None:
+        return "", 0
+    if piece.label and piece.label != sh["dgs"]:
+        return "", 0
+    return str(sh["dgs"]), int(sh["offset"])
+
+
 def _spans(pieces: list[Piece]) -> list[_Span]:
     from nyshporka.cloud.verify import remote_manifest
     from nyshporka.share import align
@@ -190,9 +217,11 @@ def _spans(pieces: list[Piece]) -> list[_Span]:
         a, b = names.index(piece.first), names.index(piece.last)
         if a > b:
             raise JoinError(f"частина {piece.src.name}: «{piece.first}» стоїть після «{piece.last}»")
-        spans.append(_Span(piece, piece.label or _label(piece.src), frames_dir,
+        film, offset = _shifted(piece, names[a])
+        spans.append(_Span(piece, piece.label or film or _label(piece.src), frames_dir,
                            names[a:b + 1], remote, _piece_runs(piece.src, frames_dir),
-                           whole=a == 0 and b == len(names) - 1, all_names=list(names)))
+                           whole=a == 0 and b == len(names) - 1, all_names=list(names),
+                           offset=offset))
     if len({s.remote is None for s in spans}) > 1:
         raise JoinError("частини змішано: одна плівка з кадрами на диску, інша — в бакеті "
                         "(`_r2_frames.json`). Зберіть однаково: докачайте кадри бакетної плівки")
@@ -248,14 +277,21 @@ def _plan(dest: str | Path, spans: list[_Span]) -> list[dict[str, Any]]:
         legacy_names = {f"{s.label}_{name}" for s in spans for name in s.names}
         # тека старого зразка (без номера): доробляємо в тому самому зразку
         legacy = bool(have) and have <= legacy_names
+        flat = [(s, name) for s in spans for name in s.names]
+        if legacy or (have and have <= {f"{i:0{width}d}_{s.label}_{n}"
+                                        for i, (s, n) in enumerate(flat, 1)}):
+            # Склейка, зроблена до обліку зсуву (чи старого зразка): імена в ній — за
+            # файлами плівки. Повтор доробляє її в тому самому зразку, без поля `offset`.
+            for s in spans:
+                s.offset = 0
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     seq = 0
     for i, s in enumerate(spans):
         for name in s.names:
             seq += 1
-            dst = f"{s.label}_{name}" if legacy else f"{seq:0{width}d}_{s.label}_{name}"
-            key = f"{s.label}_{name}"
+            key = f"{s.label}_{s.tail(name)}"
+            dst = f"{s.label}_{name}" if legacy else f"{seq:0{width}d}_{key}"
             if key in seen:
                 raise JoinError(f"кадр «{key}» потрапив би в справу двічі — частини перетинаються")
             seen.add(key)
@@ -297,7 +333,8 @@ def join(dest: str | Path, pieces: list[Piece], *, copy: bool = False, shifra: s
                            "warnings": same}
     journal = _read_json(d / JOURNAL)
     journal.update({"pieces": [{"src": str(s.piece.src), "first": s.piece.first,
-                                "last": s.piece.last, "label": s.label} for s in spans],
+                                "last": s.piece.last, "label": s.label, **_offset(s)}
+                               for s in spans],
                     "frames": len(rows),
                     "order": [{"dst": r["dst"], "src": str(r["src"])} for r in rows]})
     if shifra:
@@ -488,7 +525,8 @@ def _passport(d: Path, spans: list[_Span], rows: list[dict[str, Any]], *, shifra
     side = d / "_source.json"
     meta = _passport_json(side)
     meta["join_from"] = [{"dir": _rel(s.piece.src, root), "film": s.label, "first": s.piece.first,
-                          "last": s.piece.last, "frames": len(s.names)} for s in spans]
+                          "last": s.piece.last, "frames": len(s.names), **_offset(s)}
+                         for s in spans]
     if spans[0].remote is not None:
         meta["frames_remote"] = True
         bucket = spans[0].remote.get("bucket")
@@ -503,6 +541,11 @@ def _passport(d: Path, spans: list[_Span], rows: list[dict[str, Any]], *, shifra
         # 🔒 частина приватної плівки лишається приватною
         meta["private"] = old["private"]
     _write_json(side, meta)
+
+
+def _offset(s: _Span) -> dict[str, int]:
+    """Зсув частини для паспорта: за ним облік власників знаходить файл за іменем кадру."""
+    return {"offset": s.offset} if s.offset else {}
 
 
 def _rel(p: Path, root: Path) -> str:

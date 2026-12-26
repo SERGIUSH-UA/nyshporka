@@ -603,7 +603,7 @@ def describe(case_dir: str | Path, *, shifra: str = "", title: str = "",
 #: Поля паспорта, від яких залежить облік власників кадрів (`cases.owners`):
 #: ідентичність котушки, шифра (ключ склейки) і заяви.
 _OWNER_FIELDS = ("dgs", "film", "fetched_ref", "shifra", "split_from", "join_from",
-                 "joined_into", "split_into", "joined_parts", "spr_to")
+                 "joined_into", "split_into", "joined_parts", "spr_to", "film_shift")
 
 
 def _owners_touch(d: Path, why: str) -> None:
