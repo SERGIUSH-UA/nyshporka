@@ -252,6 +252,12 @@ POVIT_TSENTR = {
 }
 #: Сусіди однієї книги: однойменних розводить відстань до вже поставлених.
 SUSID_KM = 40
+#: Коли сіл у книзі вже досить (`MIN_SUSIDIV`), з однойменних береться ближче до них —
+#: друге має бути далі хоч на стільки (24.12.2026: на 10–15 км — правильне в 91 %).
+MIN_SUSIDIV = 3
+VIDRYV_KM = 10
+#: Назва «на одну літеру» — лише поруч із рештою книги чи опису.
+LITERA_KM = 20
 #: Види поселень, де стоїть повітова установа, костел, примарія.
 MISTA = frozenset({"місто", "смт", "селище міського типу"})
 #: Однойменні ближче за це — один населений пункт, записаний двічі.
@@ -1112,8 +1118,28 @@ def _mitka(kt: _Kontekst) -> tuple[tuple[float, float], ...]:
     return tuple(sorted({(t["lat"], t["lng"]) for t in kt.tsentry}))
 
 
-def _vybraty(c: dict[str, dict[str, Any]], kt: _Kontekst) -> tuple[dict[str, Any] | None, str]:
-    """Один кандидат або (None, причина). Порядок: область → повіт → сусіди."""
+def _blyzhche(rows: list[dict[str, Any]], tochky: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """З однойменних — те, що поруч із `tochky`; два однаково близькі — жодного."""
+    if not tochky:
+        return None
+    km = [(min(_km(d, t) for t in tochky), i) for i, d in enumerate(rows)]
+    km.sort()
+    pershe = rows[km[0][1]]
+    druhe = next((k for k, i in km if _km(rows[i], pershe) > DUBL_KM), math.inf)
+    if km[0][0] > SUSID_KM:
+        return None
+    dosyt = len(tochky) >= MIN_SUSIDIV and druhe - km[0][0] >= VIDRYV_KM
+    return pershe if druhe > SUSID_KM or dosyt else None
+
+
+def _vybraty(c: dict[str, dict[str, Any]], kt: _Kontekst,
+             prokhid: int = 2) -> tuple[dict[str, Any] | None, str]:
+    """Один кандидат або (None, причина). Порядок: область → повіт → сусіди → середина повіту.
+
+    Сусідні села книги кажуть більше за відстань до повітового міста: «Шабельники,
+    Чигиринський пов.» лягали ближче до міста й за 62 км від решти парафій (27.12.2026: з
+    розсуджених оком точок «до 60 км від міста» хибних було 58 %). Тож у першому проході —
+    лише єдині в повіті, у другому — сусіди, а місто — в останньому, коли сусіди мовчать."""
     rows = list(c.values())
     if not rows:
         return None, "nema"
@@ -1139,6 +1165,10 @@ def _vybraty(c: dict[str, dict[str, Any]], kt: _Kontekst) -> tuple[dict[str, Any
     # Дубль Wikidata: те саме місто двома записами за кілька кілометрів (Славута).
     if _odne(rows):
         return rows[0], "oblast"
+    if prokhid and (d := _blyzhche(rows, kt.tochky)):
+        return d, "vidstan"
+    if prokhid < 2:
+        return None, "dvoznachno"
     if kt.povit:
         v = [d for d in rows if any(re.search(rf"\b{re.escape(p)}", d["adm"]) for p in kt.povit)]
         if len(v) == 1 or _odne(v):
@@ -1147,10 +1177,6 @@ def _vybraty(c: dict[str, dict[str, Any]], kt: _Kontekst) -> tuple[dict[str, Any
               if kt.tsentry and min(_km(d, t) for t in kt.tsentry) <= 60]
         if len(v2) == 1 or _odne(v2):
             return v2[0], "povit"
-    if kt.tochky:
-        v = [d for d in rows if min(_km(d, t) for t in kt.tochky) <= SUSID_KM]
-        if len(v) == 1 or _odne(v):
-            return v[0], "vidstan"
     # Сусіди за описом: опис архіву — одна парафія, повіт чи благочиння, тож із
     # кількох однойменних справжнє те, що поруч із уже прив'язаними справами
     # серії (25.10.2026: Фузовка, Томай, Здовбиця, Василівка — 351 книга).
@@ -1272,6 +1298,15 @@ def _nechitko(dov: Dovidnyk, nazva: str, kt: _Kontekst) -> dict[str, Any] | None
     d: dict[str, Any] | None = dov.pamiat(("litera", n, *_mitka(kt)),
                                           lambda: _na_literu(n, _pul(dov, kt)))
     return d
+
+
+def _litera_pevna(d: dict[str, Any], nazva: str, kt: _Kontekst) -> bool:
+    """Чи є в одної літери різниці другий доказ: поруч решта книги чи опису, це саме повітове
+    місто або назва з двох слів («Мечетна Велика» — Велика Мечетня). Без нього вона хибна
+    частіше, ніж правильна: «Великі» — Велике, «Собятин» — Боб'ятин (27.12.2026: з 15
+    розсуджених оком правильних не було)."""
+    return (" " in _chystyty(nazva) or any(_km(d, t) <= DUBL_KM for t in kt.tsentry)
+            or any(_km(d, t) <= LITERA_KM for t in kt.tochky or kt.seriia))
 
 
 def _na_literu(n: str, pul: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -1631,7 +1666,7 @@ def pryviazaty(dov: Dovidnyk, *, repo: str, title: str, place: str,
             for v in z["var"] if d is None else []:
                 c = _kandydaty(dov, v)
                 if c:
-                    d, rez = _vybraty(c, kt)
+                    d, rez = _vybraty(c, kt, prokhid)
                     if d is None and rez == "dvoznachno":
                         z["kand"] = sorted({_z_raionom(x) for x in c.values()})[:6]
                     if d is not None or rez != "dvoznachno":
@@ -1641,7 +1676,7 @@ def pryviazaty(dov: Dovidnyk, *, repo: str, title: str, place: str,
                     for v2 in z["var"][z["var"].index(v) + 1:]:
                         c2 = _kandydaty(dov, v2)
                         spilni = {q: c[q] for q in c if q in c2}
-                        d2, _rez2 = _vybraty(spilni or c2, kt) if (spilni or c2) else (None, "")
+                        d2, _rez2 = _vybraty(spilni or c2, kt, prokhid) if (spilni or c2) else (None, "")
                         if d2 is not None:
                             d, rez = d2, "varianty"
                             break
@@ -1663,7 +1698,7 @@ def pryviazaty(dov: Dovidnyk, *, repo: str, title: str, place: str,
                         d, rez = dk, "kvalifikator"
                         break
                     dn = _nechitko(dov, v, kt)
-                    if dn:
+                    if dn and _litera_pevna(dn, v, kt):
                         d, rez = dn, "nechitko"
                         break
             if d:
