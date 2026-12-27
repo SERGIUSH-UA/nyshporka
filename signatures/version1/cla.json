@@ -47,6 +47,14 @@
       "created_at": "2026-12-17T17:05:27Z",
       "repoId": 1334703042,
       "pullRequestNo": 54
+    },
+    {
+      "name": "sergiy-tsymbal",
+      "id": 50321473,
+      "comment_id": 8116091371,
+      "created_at": "2026-12-27T08:40:28Z",
+      "repoId": 1334703042,
+      "pullRequestNo": 95
     }
   ]
 }
