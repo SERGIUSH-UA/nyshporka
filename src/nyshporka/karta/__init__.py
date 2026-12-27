@@ -215,6 +215,14 @@ TYTUL_FS = re.compile(r"·\s*([A-Za-z'’ -]+?),\s*([A-Za-z'’ -]+?)\s*(?:,|\(|
 TYTUL_POVIT = re.compile(r"([А-ЯІЇЄҐ][а-яіїєґ'’ʼ-]+?)"
                          r"(?:ського|ський|цького|цький|зького|зький|ского|скаго|ский|цкого|зкого)\s+"
                          r"(?:пов|уезд|уѣзд|р-н|район|округ)", re.I)
+#: «Переяславський полк», «Ніжинського козацького полку»: до 1782 року полк — той самий край
+#: довкола міста, що пізніше повіт.
+TYTUL_POLK = re.compile(r"([А-ЯІЇЄҐ][а-яіїєґ'’ʼ-]+?)(?:ського|ський|цького|цький)\s+"
+                        r"(?:козацьк\w+\s+|слобідськ\w+\s+)?полк")
+#: Полки-краї: решта («Азовський», «Ізмайлівський») — військові частини.
+POLKY = ("Переяслав", "Миргород", "Полтав", "Лубен", "Прилу", "Ніжин", "Чернігів", "Стародуб",
+         "Гадя", "Київ", "Сум", "Харків", "Охтир", "Ізюм", "Уман", "Канів", "Черкас",
+         "Чигирин", "Брацлав", "Корсун")
 #: «Ямпільського пов. Подільської губ.» → корінь повіту й губернія.
 POVIT_HUB_RE = re.compile(
     r"([А-ЯІЇЄҐ][а-яіїєґ'’ʼ-]+?)(?:ського|цького|зького|ского|цкого|зкого)\s+пов.*?"
@@ -1045,6 +1053,9 @@ def _povity_tekstu(tekst: str) -> list[_Povit]:
             p = _Povit(osnova_povitu(povne), (*ts, povne), m.group(0)[-1] in "нН")
             if not (p.raion and p.osnova in _RAIONY_MISTA and _MISTO_RAIONY.search(tekst)):
                 out.append(p)
+    if not out:
+        out = [_Povit(osnova_povitu(povne), (povne,)) for m in TYTUL_POLK.finditer(tekst)
+               if m.group(1) in POLKY and (povne := _norm(m.group(1)).translate(STARE))]
     return list(dict.fromkeys(out))
 
 
@@ -1387,12 +1398,19 @@ def _nechitko(dov: Dovidnyk, nazva: str, kt: _Kontekst) -> dict[str, Any] | None
     return d
 
 
+def _bez_podvoien(nazva: str) -> str:
+    return re.sub(r"([^аеиоуюя])\1+", r"\1", nazva)
+
+
 def _litera_pevna(d: dict[str, Any], nazva: str, kt: _Kontekst) -> bool:
     """Чи є в одної літери різниці другий доказ: поруч решта книги чи опису, це саме повітове
     місто або назва з двох слів («Мечетна Велика» — Велика Мечетня). Без нього вона хибна
     частіше, ніж правильна: «Великі» — Велике, «Собятин» — Боб'ятин (27.12.2026: з 15
-    розсуджених оком правильних не було)."""
-    return (" " in _chystyty(nazva) or any(_km(d, t) <= DUBL_KM for t in kt.tsentry)
+    розсуджених оком правильних не було). Подвоєна літера — те саме слово: «Хриники» — Хрінники."""
+    odne = _bez_podvoien(_chystyty(nazva).translate(STARE))
+    return (re.search(r"[ -]", _chystyty(nazva)) is not None
+            or any(_bez_podvoien(k) == odne for k in d["kl"])
+            or any(_km(d, t) <= DUBL_KM for t in kt.tsentry)
             or any(_km(d, t) <= LITERA_KM for t in kt.tochky or kt.seriia))
 
 

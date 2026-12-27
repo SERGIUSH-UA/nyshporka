@@ -840,3 +840,20 @@ def test_povit_kilkoma_napysanniamy(odne: str, druhe: str) -> None:
 def test_raion_mista_ne_krai() -> None:
     assert heo._povity_tekstu("Київ, Подільський район") == []
     assert [p.osnova for p in heo._povity_tekstu("с. Липове, Подільський район")] == ["подил"]
+
+
+def test_polk_yak_povit(dov: heo.Dovidnyk) -> None:
+    """«Переяславський полк» — край довкола міста, а «Азовський полк» — військова частина."""
+    assert [p.osnova for p in heo._povity_tekstu("с. Липове Переяславського козацького полку")
+            ] == [heo.osnova_povitu("переяслав")]
+    assert heo._povity_tekstu("Азовський полк") == []
+    # Назвали повіт — полк уже нічого не додає.
+    assert [p.osnova for p in heo._povity_tekstu("Пирятинський пов., Лубенський полк")
+            ] == [heo.osnova_povitu("пирятин")]
+
+
+def test_litera_podvoiena_i_skladena_nazva(dov: heo.Dovidnyk) -> None:
+    """Одна літера різниці без інших доказів — лише подвоєна («Каплиннці») або в складеній
+    назві: «Донино-Кам'янка» — Долино-Кам'янка."""
+    assert _rushii(dov, "DAPO", "Метрична книга с. Каплиннці Пирятинського повіту") == ["Q9"]
+    assert _rushii(dov, "DAPO", "Метрична книга с. Каплунці Пирятинського повіту") == []
