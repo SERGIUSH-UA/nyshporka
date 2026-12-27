@@ -898,3 +898,27 @@ def test_yedyne_selo_v_shyrokii_mezhi_povitu() -> None:
     assert heo._vybraty({"Q1": rotychi}, kt)[0] is rotychi
     assert heo._vybraty({"Q1": rotychi}, heo._Kontekst(
         obl=["житомир"], povit=["радомисл"], tsentry=[{**centr, "km": 100}]))[0] is None
+
+
+def test_polk_skorocheno() -> None:
+    """Опис ЦДІАК скорочує: «Стародубського п.» — полк, а «Глухівської сот. та п.» — ні."""
+    def polk(t: str) -> list[str]:
+        return [m[1] for m in heo.TYTUL_POLK.finditer(t) if m[1] in heo.POLKY]
+    assert polk("Лист козака с. Вялки Бакланської сот. Стародубського п. Євдокима") == ["Стародуб"]
+    assert polk("Подвірний перепис козаків, Полтавський полк, 1767") == ["Полтав"]
+    assert polk("Метрична книга Полтавського пов.") == []
+
+
+def test_hazetyr_selyshche_bez_raionu() -> None:
+    """Картка: «Корнин, нині Попільнянського р-ну». У паку Корнин району не має, а Корнинське
+    за чотири кілометри — має, і книги Корнина йшли туди."""
+    d = {"country": "UA", "obl": "житомирська область", "top": "Житомирська область"}
+    korninske = {**d, "qid": "Q1", "name_uk": "Корнинське", "kind": "селище", "lat": 50.0603,
+                 "lng": 29.5108, "adm": "попильнянский район", "kl": {"корнинске"}}
+    kornyn = {**d, "qid": "Q2", "name_uk": "Корнин", "kind": "населений пункт", "lat": 50.0953,
+              "lng": 29.5358, "adm": "корнинска волост", "kl": {"корнин"}}
+    dov = heo.Dovidnyk()
+    dov.vsi += [korninske, kornyn]
+    dov.idx["корнинске"]["Q1"], dov.idx["корнин"]["Q2"] = korninske, kornyn
+    dov.haz["корнин"].append({"o": "житоми", "r": "попил", "povity": {"сквир"}})
+    assert heo._z_hazetyra(dov, "Корнин", heo._Kontekst(obl=["житомир"])) is kornyn
