@@ -44,6 +44,7 @@ import math
 import re
 import sqlite3
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -356,6 +357,20 @@ class Dovidnyk:
     #: Старий ключ іншого паку → місце, яке його заступило (`place_replaces`).
     #: Сервер бере звідси, які точки старого ключа вже не рахувати.
     pereneseni: dict[str, str] = field(default_factory=dict)
+    #: Перебори всіх поселень, уже пораховані для того самого повіту чи району (`pamiat`).
+    _pamiat: dict[Any, Any] = field(default_factory=dict)
+
+    def pamiat(self, kliuch: tuple[Any, ...], porakhuvaty: Callable[[], Any]) -> Any:
+        """Вислід перебору — раз на повіт, а не раз на книгу.
+
+        Повітів сотні, а книг десятки тисяч, і кожна заново мірила відстань до 34 тисяч
+        поселень: замір 27.12.2026 — чотири п'ятих часу перерахунку. Склад довідника в
+        ключі: сервер додає до нього міста й села вже після побудови.
+        """
+        kliuch = (len(self.vsi), len(self.mista), len(POVIT_TSENTR), *kliuch)
+        if kliuch not in self._pamiat:
+            self._pamiat[kliuch] = porakhuvaty()
+        return self._pamiat[kliuch]
 
     def dodaty(self, d: dict[str, Any]) -> None:
         d["obl"] = ((d["top"] or "") + " " + ("молдова" if d["country"] == "MD" else "")).lower()
@@ -950,10 +965,10 @@ def _kontekst(dov: Dovidnyk, repo: str, title: str, place: str, places: list[str
         # Без повіту перебір усіх поселень коштував ~1 с на книгу (замір 25.10.2026).
         if not osnovy:
             return []
-        return [m for m in dov.vsi
-                if (not obl_povitu or any(o in m["obl"] for o in obl_povitu)) and any(
-                    k == p or k.startswith(p + "-") or k.startswith(p + " ")
-                    for k in m["kl"] for p in osnovy)]
+        pochatky = dov.pamiat(("pochatky",), lambda: _pochatky(dov.vsi))
+        nomery = sorted({i for p in osnovy for i in pochatky.get(p, ())})
+        return [m for m in (dov.vsi[i] for i in nomery)
+                if not obl_povitu or any(o in m["obl"] for o in obl_povitu)]
 
     tabl = {_norm(POVIT_TSENTR[p]).translate(STARE) for p in povit_povni if p in POVIT_TSENTR}
     tsentry = ([m for m in dov.mista if m["kl"] & tabl and v_zoni(m)] if tabl else []) \
@@ -981,6 +996,17 @@ def _kontekst(dov: Dovidnyk, repo: str, title: str, place: str, places: list[str
     return _Kontekst(obl=obl or obl_povitu, povit=povit, tsentry=tsentry)
 
 
+def _pochatky(vsi: list[dict[str, Any]]) -> dict[str, list[int]]:
+    """Назва або її початок до дефіса чи пробілу → номери поселень: «новоград» веде й на
+    «новоград-волинський»."""
+    out: dict[str, list[int]] = defaultdict(list)
+    for i, m in enumerate(vsi):
+        for p in {k[:j] for k in m["kl"]
+                  for j in (len(k), *(x.start() for x in re.finditer("[- ]", k)))}:
+            out[p].append(i)
+    return out
+
+
 def _povit_km(t: dict[str, Any]) -> int:
     """Межа повіту від цього центру: степові повіти ширші (`POVIT_KM_STEP`)."""
     return POVIT_KM_STEP if any(o in t.get("obl", "") for o in STEP) else POVIT_KM
@@ -995,8 +1021,28 @@ def _pul(dov: Dovidnyk, kt: _Kontekst) -> list[dict[str, Any]]:
     """Поселення в межах повіту — простір для слабких способів (без степової межі:
     у ширшому колі «на одну літеру» знаходить більше чужого)."""
     if kt._pul is None:
-        kt._pul = [d for d in dov.vsi if _v_poviti(d, kt.tsentry)] if kt.tsentry else []
+        kt._pul = dov.pamiat(("pul", *_mitka(kt)), lambda: [
+            dov.vsi[i] for i in sorted(set().union(*(_kolo(dov, *t) for t in _mitka(kt))))
+        ]) if kt.tsentry else []
     return kt._pul
+
+
+#: Градус широти, км, із запасом: коротше не буває ніде.
+_GRADUS_KM = 110.0
+
+
+def _kolo(dov: Dovidnyk, lat: float, lng: float) -> set[int]:
+    """Номери поселень у межах повіту (`POVIT_KM`) від міста."""
+    t = {"lat": lat, "lng": lng}
+    v: set[int] = dov.pamiat(("kolo", lat, lng), lambda: {
+        i for i, d in enumerate(dov.vsi)
+        if abs(d["lat"] - lat) * _GRADUS_KM <= POVIT_KM and _km(d, t) <= POVIT_KM})
+    return v
+
+
+def _mitka(kt: _Kontekst) -> tuple[tuple[float, float], ...]:
+    """Повіти книги як ключ пам'яті: середини їхніх центрів."""
+    return tuple(sorted({(t["lat"], t["lng"]) for t in kt.tsentry}))
 
 
 def _vybraty(c: dict[str, dict[str, Any]], kt: _Kontekst) -> tuple[dict[str, Any] | None, str]:
@@ -1117,8 +1163,10 @@ def _z_hazetyra(dov: Dovidnyk, nazva: str, kt: _Kontekst) -> dict[str, Any] | No
     korin = n.split()[0][:5]
     # Корінь — на початку слова: «янів» усередині «мар'янівки» — інше село
     # (Янів Вінницького повіту — нині Іванів, а лягав на Мар'янівку, 21.10.2026).
-    v = [d for d in dov.vsi if o in d["obl"] and r in d["adm"]
-         and any(w.startswith(korin) for k in d["kl"] for w in re.split(r"[\s-]+", k))]
+    raion = dov.pamiat(("raion", o, r), lambda: [
+        d for d in dov.vsi if o in d["obl"] and r in d["adm"]])
+    v = [d for d in raion
+         if any(w.startswith(korin) for k in d["kl"] for w in re.split(r"[\s-]+", k))]
     return v[0] if len(v) == 1 else None
 
 
@@ -1141,10 +1189,9 @@ def _z_kvalifikatorom(dov: Dovidnyk, nazva: str, kt: _Kontekst) -> dict[str, Any
             if n.endswith(suf) and n[: -len(suf)] + zam in dov.kval:
                 c = dov.kval[n[: -len(suf)] + zam]
                 break
-    pul = _pul(dov, kt)
-    if not c or not pul:
+    if not c or not _pul(dov, kt):
         return None
-    qid = {d["qid"] for d in pul}
+    qid = dov.pamiat(("pul qid", *_mitka(kt)), lambda: {d["qid"] for d in _pul(dov, kt)})
     v = [d for d in c.values() if d["qid"] in qid]
     return v[0] if len(v) == 1 else None
 
@@ -1155,10 +1202,15 @@ def _nechitko(dov: Dovidnyk, nazva: str, kt: _Kontekst) -> dict[str, Any] | None
     По кількох областях одна літера вже дає чуже село: «Юльківка Сумського
     повіту» без повіту лягала на донецьку Юрківку.
     """
+    n = _chystyty(nazva).translate(STARE)
+    d: dict[str, Any] | None = dov.pamiat(("litera", n, *_mitka(kt)),
+                                          lambda: _na_literu(n, _pul(dov, kt)))
+    return d
+
+
+def _na_literu(n: str, pul: list[dict[str, Any]]) -> dict[str, Any] | None:
     from rapidfuzz.distance import Levenshtein
 
-    n = _chystyty(nazva).translate(STARE)
-    pul = _pul(dov, kt)
     if len(n) < 6 or not re.fullmatch(r"[а-яґ' -]+", n) or not pul:
         return None
     # «Мечетна Велика» — у паку «Велика Мечетня»: порядок слів і літера.
