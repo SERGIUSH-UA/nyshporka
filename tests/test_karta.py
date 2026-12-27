@@ -861,3 +861,40 @@ def test_litera_podvoiena_i_skladena_nazva(dov: heo.Dovidnyk) -> None:
     назві: «Донино-Кам'янка» — Долино-Кам'янка."""
     assert _rushii(dov, "DAPO", "Метрична книга с. Каплиннці Пирятинського повіту") == ["Q9"]
     assert _rushii(dov, "DAPO", "Метрична книга с. Каплунці Пирятинського повіту") == []
+
+
+def test_raion_poselennia_inshoiu_osnovoiu() -> None:
+    """«Приазовський район» у довіднику й у назві книги — та сама основа «приазив»."""
+    d = {"adm": "приазовский район | мелитополский район"}
+    assert heo.v_raioni(d, ["приазив"]) and heo.v_raioni(d, ["мелитопол"])
+    assert not heo.v_raioni(d, ["бердян"])
+
+
+@pytest.mark.parametrize(("u_knyzi", "u_dovidnyku", "odne"), [
+    ("топорищи", "топорище", True), ("янушполя", "янушпил", True), ("ходакив", "ходаки", True),
+    ("бичаля", "бичал", True), ("собятин", "бобятин", False), ("калинка", "калинивка", False)])
+def test_te_same_slovo(u_knyzi: str, u_dovidnyku: str, odne: bool) -> None:
+    assert (heo._osnova_nazvy(u_knyzi) == heo._osnova_nazvy(u_dovidnyku)) is odne
+
+
+def test_dva_zapysy_toho_samoho_sela() -> None:
+    """Чорнорудка в паку двічі за 400 метрів: завжди той запис, що знає свій район."""
+    d = {"name_uk": "Чорнорудка", "kind": "село", "obl": "житомирська область", "country": "UA",
+         "lat": 49.846, "lng": 29.061, "kl": {"чорнорудка"}}
+    holyi = {**d, "qid": "Q34793655", "adm": "житомирска област"}
+    povnyi = {**d, "qid": "Q4514142", "adm": "ружинский район", "lat": 49.842}
+    kt = heo._Kontekst(obl=["житомир"])
+    for pary in ((holyi, povnyi), (povnyi, holyi)):
+        vybrane, _ = heo._vybraty({x["qid"]: x for x in pary}, kt)
+        assert vybrane is povnyi
+
+
+def test_yedyne_selo_v_shyrokii_mezhi_povitu() -> None:
+    """Радомисльський повіт сягав Чорнобиля: єдине в довіднику село за 105 км — його."""
+    rotychi = {"qid": "Q1", "name_uk": "Ротичі", "obl": "київська область", "adm": "",
+               "country": "UA", "lat": 51.05, "lng": 30.38, "kl": {"ротичи"}}
+    centr = {"qid": "okruh", "lat": 50.495, "lng": 29.233, "obl": "", "km": 130}
+    kt = heo._Kontekst(obl=["житомир"], povit=["радомисл"], tsentry=[centr])
+    assert heo._vybraty({"Q1": rotychi}, kt)[0] is rotychi
+    assert heo._vybraty({"Q1": rotychi}, heo._Kontekst(
+        obl=["житомир"], povit=["радомисл"], tsentry=[{**centr, "km": 100}]))[0] is None

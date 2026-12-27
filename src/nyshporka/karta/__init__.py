@@ -44,7 +44,7 @@ import math
 import re
 import sqlite3
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -1220,14 +1220,14 @@ def _vybraty(c: dict[str, dict[str, Any]], kt: _Kontekst,
     Чигиринський пов.» лягали ближче до міста й за 62 км від решти парафій (27.12.2026: з
     розсуджених оком точок «до 60 км від міста» хибних було 58 %). Тож у першому проході —
     лише єдині в повіті, у другому — сусіди, а місто — в останньому, коли сусіди мовчать."""
-    rows = list(c.values())
+    rows = sorted(c.values(), key=osnovnyi_zapys)
     if not rows:
         return None, "nema"
     svoi = rows
     if kt.obl:
         svoi = ([d for d in rows if any(o in d["obl"] for o in kt.obl)]
                 or [d for d in rows if any(o in d["obl"] for o in kt.krai)])
-        if len(rows) == 1 and not svoi and not _v_poviti(rows[0], kt.tsentry):
+        if len(rows) == 1 and not svoi and not _v_poviti(rows[0], kt.tsentry, step=True):
             return None, "poza_oblastiu"
     if kt.tsentry:
         # Межа повіту — відстань, а не назва району: Ямпільський район є й на
@@ -1256,7 +1256,7 @@ def _vybraty(c: dict[str, dict[str, Any]], kt: _Kontekst,
     if prokhid < 2:
         return None, "dvoznachno"
     if kt.povit:
-        v = [d for d in rows if any(re.search(rf"\b{re.escape(p)}", d["adm"]) for p in kt.povit)]
+        v = [d for d in rows if v_raioni(d, kt.povit)]
         if len(v) == 1 or _odne(v):
             return v[0], "povit"
         v2 = [d for d in (v or rows)
@@ -1273,10 +1273,27 @@ def _vybraty(c: dict[str, dict[str, Any]], kt: _Kontekst,
     return None, "dvoznachno"
 
 
+#: Район чи повіт самого поселення: «приазовский район | мелитополский район».
+_ADM_PRYKMETNYK = re.compile(r"([\w'-]+?)(?:ск|цк|зк)(?:ий|ого)\b")
+
+
+def v_raioni(d: dict[str, Any], povity: Iterable[str]) -> bool:
+    """Чи зветься район поселення як один із повітів книги. Основи — однією формою:
+    «Приазовський» у довіднику й у назві книги різнились на «о»/«і»."""
+    svoi = {osnova_povitu(m) for m in _ADM_PRYKMETNYK.findall(d["adm"])}
+    return any(p in svoi or re.search(rf"\b{re.escape(p)}", d["adm"]) for p in povity)
+
+
 def _nazvano_mistom(nazva: str, title: str, place: str) -> bool:
     """«м. Васильків»: з кількох однойменних — місто, а не села."""
     return any(re.search(rf"\b(?:м\.|міст[оаі]\b|г\.|город[аъ]?\b)\s*{re.escape(nazva)}(?![\w-])", t)
                for t in (title, place))
+
+
+def osnovnyi_zapys(d: dict[str, Any]) -> tuple[bool, int, str]:
+    """Порядок записів того самого поселення: спершу той, що знає свій район. Чорнорудка в паку
+    двічі за 400 метрів, і книги ділились між обома."""
+    return "район" not in d["adm"], len(d["qid"]), d["qid"]
 
 
 def _odne(rows: list[dict[str, Any]]) -> bool:
@@ -1403,18 +1420,23 @@ def _nechitko(dov: Dovidnyk, nazva: str, kt: _Kontekst) -> dict[str, Any] | None
     return d
 
 
-def _bez_podvoien(nazva: str) -> str:
-    return re.sub(r"([^аеиоуюя])\1+", r"\1", nazva)
+def _osnova_nazvy(nazva: str) -> str:
+    """Назва без подвоєнь і закінчення: «Топорищі» — Топорище, «з Янушполя» — Янушпіль."""
+    nazva = re.sub(r"([^аеиоуюя])\1+", r"\1", nazva)
+    nazva = re.sub(r"п[ои]л[яюиеі]?$", "пол", nazva)
+    return re.sub(r"(?:ив|ов|[аеиоуюяй])$", "", nazva)
 
 
 def _litera_pevna(d: dict[str, Any], nazva: str, kt: _Kontekst) -> bool:
     """Чи є в одної літери різниці другий доказ: поруч решта книги чи опису, це саме повітове
     місто або назва з двох слів («Мечетна Велика» — Велика Мечетня). Без нього вона хибна
     частіше, ніж правильна: «Великі» — Велике, «Собятин» — Боб'ятин (27.12.2026: з 15
-    розсуджених оком правильних не було). Подвоєна літера — те саме слово: «Хриники» — Хрінники."""
-    odne = _bez_podvoien(_chystyty(nazva).translate(STARE))
-    return (re.search(r"[ -]", _chystyty(nazva)) is not None
-            or any(_bez_podvoien(k) == odne for k in d["kl"])
+    розсуджених оком правильних не було). Подвоєна літера чи інше закінчення — те саме слово:
+    «Хриники» — Хрінники, «Топорищі» — Топорище."""
+    n = _chystyty(nazva).translate(STARE)
+    odne = _osnova_nazvy(n)
+    return (re.search(r"[ -]", n) is not None
+            or (n not in _OZNAKY and any(_osnova_nazvy(k) == odne for k in d["kl"]))
             or any(_km(d, t) <= DUBL_KM for t in kt.tsentry)
             or any(_km(d, t) <= LITERA_KM for t in kt.tochky or kt.seriia))
 
