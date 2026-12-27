@@ -781,3 +781,62 @@ def test_slovo_bahatoslivnoi_nazvy_latynkoiu_ne_tochka() -> None:
     # Ціла назва латинкою знаходиться, як і раніше.
     assert heo._lat("Mushyna Hreblia") in d.trl and heo._lat("Мушина Гребля") in d.trl
     assert heo._lat("Muszyna") not in d.trl and heo._lat("Hreblia") not in d.trl
+
+
+def _rushii(d: heo.Dovidnyk, repo: str, title: str, *places: str, place: str = "") -> list[str]:
+    return _qid(heo.pryviazaty(d, repo=repo, title=title, place=place, places=list(places)))
+
+
+def test_povit_siahaie_za_oblast_arkhivu(dov: heo.Dovidnyk) -> None:
+    """Єдине в довіднику село в межах повіту — воно, хоч нині це інша область: Красний Колядин
+    Роменського повіту рушій відкидав, бо архів сумський, а село на Чернігівщині."""
+    assert _rushii(dov, "DAVIO", "Метрична книга с. Каплинці") == []
+    assert _rushii(dov, "DAVIO", "Метрична книга с. Каплинці Пирятинського повіту") == ["Q9"]
+    # Без повіту — лише край, куди сягала губернія архіву.
+    assert _rushii(dov, "DASO", "Метрична книга с. Каплинці") == ["Q9"]
+
+
+def test_u_pereliku_kozhne_selo_svoho_povitu(dov: heo.Dovidnyk) -> None:
+    assert _rushii(dov, "CDIAK", "", "Летичів, Деражнянський пов.",
+                   "Михайлівка, Деражнянський пов.", "Каплинці, Пирятинський пов."
+                   ) == ["Q1", "Q3", "Q9"]
+
+
+def test_susidni_sela_vazhat_bilshe_za_misto(dov: heo.Dovidnyk) -> None:
+    """Дві Кам'янки в повіті: одна ближче до міста, друга — поруч із рештою сіл книги."""
+    r = ["Кам'янка, Балтський пов.", "Ольгопіль", "Демівка", "Таужне"]
+    t = heo.pryviazaty(dov, repo="CDIAK", title="", place="", places=r)
+    assert "Q43" in _qid(t) and not {"Q42"} & {x.qid for x in t}
+
+
+def test_misto_z_prykmetnykom_u_nazvi(dov: heo.Dovidnyk) -> None:
+    """«Новоград-Волинський» — назва міста, а не прикметник без іменника."""
+    assert heo._varianty("Новоград-Волинський, Новоград-Волинський пов.")
+    assert _rushii(dov, "DAZHO", "Метрична книга, м. Новоград-Волинський") == ["Q50"]
+    assert heo._varianty("Подільський") == []
+
+
+def test_nazvano_mistom(dov: heo.Dovidnyk) -> None:
+    from nyshporka.geog.gazetteer import norm_name
+
+    dov.dodaty({"qid": "Q90", "name_uk": "Липовець", "name_ru": "Липовец", "name_pl": "",
+                "name_en": "", "kind": "село", "admin": "Львівський район",
+                "top": "Львівська область", "country": "UA", "lat": 49.9, "lng": 24.0,
+                "norm_uk": norm_name("Липовець"), "norm_ru": norm_name("Липовец"),
+                "norm_alias": "", "translit": ""})
+    assert _rushii(dov, "CDIAK", "Метрична книга церкви м. Липовець") == ["Q30"]
+    assert _rushii(dov, "CDIAK", "Метрична книга церкви с. Липовець") == []
+
+
+@pytest.mark.parametrize(("odne", "druhe"), [
+    ("Борзнянський", "Борзенський"), ("Гадяцький", "Гадячський"),
+    ("Акерманський", "Аккерманський"), ("Оргіївський", "Оргеївський"),
+    ("Новоушицький", "Ушицький")])
+def test_povit_kilkoma_napysanniamy(odne: str, druhe: str) -> None:
+    assert (heo._povity_tekstu(f"{odne} пов.")[0].osnova
+            == heo._povity_tekstu(f"{druhe} пов.")[0].osnova)
+
+
+def test_raion_mista_ne_krai() -> None:
+    assert heo._povity_tekstu("Київ, Подільський район") == []
+    assert [p.osnova for p in heo._povity_tekstu("с. Липове, Подільський район")] == ["подил"]

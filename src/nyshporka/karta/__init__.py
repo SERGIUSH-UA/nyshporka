@@ -55,7 +55,7 @@ log = logging.getLogger("nyshporka.karta")
 
 #: Номер правил прив'язки. Сервер додає його до відбитка книги (`app.heo.vidbytok`):
 #: зміна правил тут перераховує весь пул без окремого кроку на сервері.
-PRAVYLA = 18
+PRAVYLA = 19
 
 POD = ["вінниц", "хмельниц", "одес"]
 VOL = ["волин", "рівнен", "житомир", "тернопіл", "хмельниц"]
@@ -70,11 +70,30 @@ ARKHIV: dict[str, list[str]] = {
     "DACHO": ["чернігів"], "DASO": ["сум", "харків"], "DAHO": ["харків", "сум"],
     "DAKO": ["київ", "черкас", "житомир"], "DAK": ["київ"], "DAKRO": ["кіровоград"],
     "DACHKO": ["черкас"], "DACHVO": ["чернівец"], "DAHEO": ["херсон"],
-    "ANRM": ["молдова", "одес", "чернівец"], "GAKO": ["київ"],
+    "ANRM": ["молдова", "одес", "чернівец"], "GAKO": ["сум", "курськ"],
     # Галичина й південь — архіви, яких таблиця не знала (28.10.2026): їхні книги
     # прив'язувались без звуження областю, і однойменні села йшли «двозначно».
     "CDIAL": ["львів", "тернопіл", "івано-франків"], "DAIFO": ["івано-франків"],
     "DATO": ["тернопіл"], "DALO": ["львів"], "DAMO": ["миколаїв"],
+}
+#: Архів → області, куди його губернія чи нинішні фонди сягають краєм. Лише коли у своїх
+#: областях однойменного немає: Старобільськ у харківських справах, Красний Колядин у сумських
+#: єдині на весь довідник, а рушій відкидав їх як чужі (27.12.2026).
+ARKHIV_KRAI: dict[str, list[str]] = {
+    "DAHO": ["луган", "донец", "полтав"], "DASO": ["чернігів", "полтав"],
+    "DACHO": ["сум", "київ", "полтав"], "DAPO": ["київ", "чернігів", "харків"],
+    "DAKO": ["вінниц", "кіровоград"], "DACHKO": ["київ", "полтав", "кіровоград"],
+    "DAKRO": ["дніпропетров", "полтав", "одес", "миколаїв", "черкас"],
+    "DADNO": ["запоріз", "донец", "луган"], "DAZPO": ["херсон", "донец", "дніпропетров"],
+    "DAHEO": ["миколаїв", "одес", "кіровоград", "запоріз"],
+    "DAMO": ["херсон", "одес", "кіровоград"], "DAVOO": ["тернопіл", "житомир"],
+    "DARO": ["житомир", "тернопіл", "хмельниц"], "DATO": ["рівнен", "хмельниц"],
+    "DACHVO": ["молдова", "хмельниц"], "GABO": ["чернігів", "сум"],
+}
+#: Намісництва 1781–1796 років — не пізніші губернії: Миргород і Говтва були в Київському,
+#: Лохвиця й Ромни — у Чернігівському.
+NAMISNYTSTVA: dict[str, list[str]] = {
+    "київ": ["полтав", "чернігів", "черкас"], "чернігів": ["полтав", "сум", "київ"],
 }
 #: Губернія (корінь, як пишуть у назвах справ) → сучасні області. З запасом:
 #: це звуження пошуку, а не відповідь.
@@ -230,7 +249,7 @@ _TOI_SAMYI_POVIT = {
     "камене": "камяне", "копичин": "копичине", "володимир-волин": "володимир",
     "могилив-подол": "могилив", "новгородсивер": "новгород-сивер", "оргеив": "оргиив",
     "орхей": "оргиив", "соро": "сорок", "станиславив": "станислав", "акерман": "аккерман",
-    "бродив": "брод", "черкас": "черка", "ново-уши": "уши"}
+    "бродив": "брод", "черкас": "черка", "ново-уши": "уши", "новоуши": "уши"}
 
 
 def osnova_povitu(slovo: str) -> str:
@@ -804,7 +823,8 @@ def _obrizaty(s: str) -> str:
     # «м. Літин Державний архів Хмельницької області» — назва архіву за селом.
     if "Державний" in slova:
         slova = slova[: slova.index("Державний")]
-    while slova and PRYKM.search(slova[-1]):
+    # «Кам'янець-Подільський, Подільська губ.» — саме місто, а не прикметник за ним.
+    while slova and PRYKM.search(slova[-1]) and not (len(slova) == 1 and "-" in slova[0]):
         slova.pop()
     return " ".join(slova)
 
@@ -953,6 +973,8 @@ def _z_prykmetnyka(dov: Dovidnyk, formy: list[str], kt: _Kontekst) -> dict[str, 
 @dataclass
 class _Kontekst:
     obl: list[str]
+    #: Області краєм губернії: лише коли в `obl` такого села немає.
+    krai: tuple[str, ...] = ()
     #: Повіти книги (`osnova_povitu`) і їхні міста.
     povit: list[str] = field(default_factory=list)
     tsentry: list[dict[str, Any]] = field(default_factory=list)
@@ -982,7 +1004,10 @@ def _kontekst(dov: Dovidnyk, repo: str, title: str, place: str, places: list[str
                 povity.append(_Povit(osnova_povitu(sorted(m["kl"])[0])))
     # Справа ЦДІАК без губернії в назві: губернія повіту з газетира звужує й
     # самі села («Демівка Ольгопільського повіту» — не Львівщина).
-    kt = _Kontekst(obl=obl or [o for p in povity for o in _obl_povitu(dov, p)])
+    krai = ARKHIV_KRAI.get(repo, []) + [
+        o for k, v in NAMISNYTSTVA.items() if re.search(k + r"\w*\s+нам", low) for o in v]
+    kt = _Kontekst(obl=obl or [o for p in povity for o in _obl_povitu(dov, p)],
+                   krai=tuple(krai))
     return _z_povitamy(dov, kt, povity)
 
 
@@ -1182,23 +1207,29 @@ def _vybraty(c: dict[str, dict[str, Any]], kt: _Kontekst,
     rows = list(c.values())
     if not rows:
         return None, "nema"
+    svoi = rows
     if kt.obl:
-        v = [d for d in rows if any(o in d["obl"] for o in kt.obl)]
-        if len(rows) == 1 and not v:
+        svoi = ([d for d in rows if any(o in d["obl"] for o in kt.obl)]
+                or [d for d in rows if any(o in d["obl"] for o in kt.krai)])
+        if len(rows) == 1 and not svoi and not _v_poviti(rows[0], kt.tsentry):
             return None, "poza_oblastiu"
-        if v:
-            rows = v
     if kt.tsentry:
         # Межа повіту — відстань, а не назва району: Ямпільський район є й на
         # Сумщині, і за назвою туди йшли села Ямпільського повіту Поділля.
         # Степова межа — лише коли в 100 км нічого: інакше друге однойменне за
         # 150 км робило двозначною точку, яка стояла правильно (Костянтинівка
         # Бердянського, Грушка Балтського повіту — звірка 05.11.2026).
-        v = ([d for d in rows if _v_poviti(d, kt.tsentry)]
-             or [d for d in rows if _v_poviti(d, kt.tsentry, step=True)])
+        # Повіт сягає й за область архіву, тож за нею шукаємо, коли в області немає.
+        for zona in (svoi, rows):
+            v = ([d for d in zona if _v_poviti(d, kt.tsentry)]
+                 or [d for d in zona if _v_poviti(d, kt.tsentry, step=True)])
+            if v:
+                break
         if not v:
             return None, "poza_povitom"
         rows = v
+    else:
+        rows = svoi or rows
     if len(rows) == 1:
         return rows[0], "odnoznachno" if len(c) == 1 else "oblast"
     # Дубль Wikidata: те саме місто двома записами за кілька кілометрів (Славута).
@@ -1224,6 +1255,12 @@ def _vybraty(c: dict[str, dict[str, Any]], kt: _Kontekst,
         if len(v) == 1 or _odne(v):
             return v[0], "seriia"
     return None, "dvoznachno"
+
+
+def _nazvano_mistom(nazva: str, title: str, place: str) -> bool:
+    """«м. Васильків»: з кількох однойменних — місто, а не села."""
+    return any(re.search(rf"\b(?:м\.|міст[оаі]\b|г\.|город[аъ]?\b)\s*{re.escape(nazva)}(?![\w-])", t)
+               for t in (title, place))
 
 
 def _odne(rows: list[dict[str, Any]]) -> bool:
@@ -1717,6 +1754,11 @@ def pryviazaty(dov: Dovidnyk, *, repo: str, title: str, place: str,
                 c = _kandydaty(dov, v)
                 if c:
                     d, rez = _vybraty(c, kt, prokhid)
+                    if d is None and rez == "dvoznachno" and prokhid == 2 and _nazvano_mistom(
+                            z["s"], title, place):
+                        d, rez = _vybraty({q: x for q, x in c.items() if x["kind"] == "місто"},
+                                          kt, prokhid)
+                        rez = rez if d is not None else "dvoznachno"
                     if d is None and rez == "dvoznachno":
                         z["kand"] = sorted({_z_raionom(x) for x in c.values()})[:6]
                     if d is not None or rez != "dvoznachno":
