@@ -240,6 +240,8 @@ POVIT_KM = 100
 #: моря (05.11.2026: ~280 книг відкидались «поза повітом» за 100–200 км). Межа —
 #: за областю центру повіту, і лише запасна: коли ближче за `POVIT_KM` нічого.
 POVIT_KM_STEP = 200
+#: Козацький полк, ширший за повіт: Глухівська сотня Ніжинського — за 130 км від Ніжина.
+POLK_KM = {"Ніжин": 150}
 STEP = ("одес", "миколаїв", "херсон", "запоріз", "дніпропетров", "донец", "луган", "крим",
         "молдова", "кіровоград")
 #: Той самий повіт у різних книгах: російською, старим правописом, іншою голосною.
@@ -1030,6 +1032,8 @@ class _Povit:
     #: Гринчук «поза повітом»).
     mista: tuple[str, ...] = ()
     raion: bool = False
+    #: Козацький полк — своя межа, км; повіт — нуль.
+    polk: int = 0
 
 
 #: Луцький і Ясський: коротші за три літери основи — зазвичай уламки слів.
@@ -1054,7 +1058,7 @@ def _povity_tekstu(tekst: str) -> list[_Povit]:
             if not (p.raion and p.osnova in _RAIONY_MISTA and _MISTO_RAIONY.search(tekst)):
                 out.append(p)
     if not out:
-        out = [_Povit(osnova_povitu(povne), (povne,)) for m in TYTUL_POLK.finditer(tekst)
+        out = [_Povit(osnova_povitu(povne), (povne,), polk=POLK_KM.get(m.group(1), POVIT_KM)) for m in TYTUL_POLK.finditer(tekst)
                if m.group(1) in POLKY and (povne := _norm(m.group(1)).translate(STARE))]
     return list(dict.fromkeys(out))
 
@@ -1073,7 +1077,8 @@ def _z_povitamy(dov: Dovidnyk, kt: _Kontekst, povity: list[_Povit]) -> _Kontekst
         obl_povitu = _obl_povitu(dov, p)
         for t in dov.pamiat(("tsentry", p, *obl_povitu, "|", *kt.obl),
                             functools.partial(_tsentry_povitu, dov, p, obl_povitu, kt.obl)):
-            tsentry.setdefault((t.get("qid"), t["lat"], t["lng"]), t)
+            tsentry.setdefault((t.get("qid"), t["lat"], t["lng"]),
+                               {**t, "km": p.polk} if p.polk else t)
     return replace(kt, povit=list(dict.fromkeys(p.osnova for p in povity)),
                    tsentry=list(tsentry.values()), _pul=None)
 

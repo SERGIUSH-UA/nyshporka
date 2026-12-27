@@ -847,6 +847,10 @@ def test_polk_yak_povit(dov: heo.Dovidnyk) -> None:
     assert [p.osnova for p in heo._povity_tekstu("с. Липове Переяславського козацького полку")
             ] == [heo.osnova_povitu("переяслав")]
     assert heo._povity_tekstu("Азовський полк") == []
+    # Межа в полку своя.
+    kt = heo._kontekst(dov, "DAPO", "Пирятинський пов.", "", [])
+    polk = heo._z_povitamy(dov, kt, [heo._Povit("пирятин", ("пирятин",), polk=150)])
+    assert [t["km"] for t in polk.tsentry] == [150] and "km" not in kt.tsentry[0]
     # Назвали повіт — полк уже нічого не додає.
     assert [p.osnova for p in heo._povity_tekstu("Пирятинський пов., Лубенський полк")
             ] == [heo.osnova_povitu("пирятин")]
