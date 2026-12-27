@@ -1237,6 +1237,13 @@ def _z_ruchnoho(dov: Dovidnyk, nazva: str, kt: _Kontekst) -> dict[str, Any] | No
     return next(iter(v.values())) if len(v) == 1 else None
 
 
+#: Означення в назві («Велика», «Старі»), яке саме села не називає.
+_OZNAKY = frozenset(k.translate(STARE) for k in KVALIFIKATORY)
+#: Назва поселення, що несе й назву громади: «Лісове (Вчорайшенська сільська громада)» —
+#: корінь «вчора» там чужий (Вчорайше Ружинського району, 24.12.2026).
+_HROMADA = re.compile(r"громад|рад[аи]\b|район|област")
+
+
 def _z_hazetyra(dov: Dovidnyk, nazva: str, kt: _Kontekst) -> dict[str, Any] | None:
     """Історична назва → район і область «нині» → поселення там зі спільним коренем.
 
@@ -1252,14 +1259,18 @@ def _z_hazetyra(dov: Dovidnyk, nazva: str, kt: _Kontekst) -> dict[str, Any] | No
     if len(rai) != 1 or not n:
         return None
     o, r = rai.pop()
-    korin = n.split()[0][:5]
+    slova = [w for w in n.split() if w not in _OZNAKY] or n.split()
+    korin = slova[0][:5]
     # Корінь — на початку слова: «янів» усередині «мар'янівки» — інше село
     # (Янів Вінницького повіту — нині Іванів, а лягав на Мар'янівку, 21.10.2026).
     raion = dov.pamiat(("raion", o, r), lambda: [
         d for d in dov.vsi if o in d["obl"] and r in d["adm"]])
-    v = [d for d in raion
-         if any(w.startswith(korin) for k in d["kl"] for w in re.split(r"[\s-]+", k))]
-    return v[0] if len(v) == 1 else None
+    # Та сама назва сильніша за спільний початок; а «Велик…» спільним початком не є:
+    # «Великий Чернятин» лягав на Великі Кутища (27.12.2026).
+    v = ([d for d in raion if n in d["kl"]]
+         or [d for d in raion if any(w.startswith(korin) for k in d["kl"] if not _HROMADA.search(k)
+                                     for w in re.split(r"[\s-]+", k))])
+    return v[0] if len(v) == 1 or _odne(v) else None
 
 
 def _poruch(d: dict[str, Any], kt: _Kontekst) -> bool:
