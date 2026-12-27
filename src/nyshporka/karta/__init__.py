@@ -45,7 +45,7 @@ import re
 import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -200,6 +200,8 @@ TYTUL_POVIT = re.compile(r"([А-ЯІЇЄҐ][а-яіїєґ'’ʼ-]+?)"
 POVIT_HUB_RE = re.compile(
     r"([А-ЯІЇЄҐ][а-яіїєґ'’ʼ-]+?)(?:ського|цького|зького|ского|цкого|зкого)\s+пов.*?"
     r"([А-ЯІЇЄҐ][а-яіїєґ'’ʼ-]+?)(?:ської|ськой|ской)\s+губ")
+#: Повіт у картці газетира; губернія й воєводство там стоять у жіночому чи середньому роді.
+POVIT_KARTKY = re.compile(r"([А-ЯІЇЄҐ][\w'’ʼ-]+?)(?:ського|цького|зького)\b(?!\s+(?:воєв|наміс))")
 PRYKM = re.compile(r"(ського|цького|зького|ского|скаго|цкого|зкого|ської|ской|ський|зький|ский"
                    r"|ська|цька|зька|ская)$")
 
@@ -213,8 +215,29 @@ POVIT_KM = 100
 POVIT_KM_STEP = 200
 STEP = ("одес", "миколаїв", "херсон", "запоріз", "дніпропетров", "донец", "луган", "крим",
         "молдова", "кіровоград")
+#: Той самий повіт у різних книгах: російською, старим правописом, іншою голосною.
+_FORMY_POVITU = tuple((re.compile(a), b) for a, b in (
+    ("констант", "костянт"), ("^александр", "олександр"), ("^екатерин", "катерин"),
+    ("^елизавет", "елисавет"), ("^владимир", "володимир"), ("^николаев", "миколаив"),
+    ("^славян", "словян"), ("^ахтир", "охтир"), ("^ровен$", "ривнен"),
+    ("^радомишл$", "радомисл"), ("пил$", "пол"), ("(?:ов|ев)$", "ив")))
+
+
+def osnova_povitu(slovo: str) -> str:
+    """Прикметник повіту без закінчення → одна форма для порівняння.
+
+    Повна, а не перші шість літер: за шістьма Кременецький і Кременчуцький, Олександрівський
+    та Олександрійський, Новгород-Сіверський і Новгород-Волинський були одним повітом, і
+    картка газетира чужого повіту ставила книгу за сотні кілометрів (27.12.2026: 797 книг)."""
+    slovo = _norm(slovo).translate(STARE)
+    for forma, na in _FORMY_POVITU:
+        slovo = forma.sub(na, slovo)
+    return slovo
+
+
 #: Повіти, центр яких зветься не як повіт: повна основа з назви книги (як у
-#: `_kontekst`) → назва центру в паку. Без цього «Дніпровський повіт» брав
+#: `_kontekst`) → назва центру в паку. Ключ «основа район» — лише для району: Чернігівський
+#: повіт — Чернігів, а Чернігівський район Запоріжжя — Чернігівка. Без цього «Дніпровський повіт» брав
 #: за центр Дніпрорудне (центр — Олешки), «Олександрівський» — Олександрівку
 #: (центр — Олександрівськ, нині Запоріжжя).
 POVIT_TSENTR = {
@@ -451,12 +474,14 @@ class Dovidnyk:
         for k in {d["norm_uk"], d["norm_ru"]}:
             if k:
                 self.haz[k.translate(STARE)].append(d)
+        # «Махнівського, з 1846 р. Бердичівського пов. Київської губ.» — обидва повіти
+        d["povity"] = {osnova_povitu(x) for x in POVIT_KARTKY.findall(d.get("uezd_gub") or "")}
         m = POVIT_HUB_RE.search(d.get("uezd_gub") or "")
         if m:
             hub = _norm(m.group(2))
             for kluch in HUBERNIIA:
                 if hub.startswith(kluch):
-                    self.povit_hub[_norm(m.group(1)).translate(STARE)[:6]].add(kluch)
+                    self.povit_hub[osnova_povitu(m.group(1))].add(kluch)
 
 
 _STANY = {"зникле", "злите", "перейменоване", "існує"}
@@ -910,8 +935,9 @@ def _z_prykmetnyka(dov: Dovidnyk, formy: list[str], kt: _Kontekst) -> dict[str, 
 @dataclass
 class _Kontekst:
     obl: list[str]
-    povit: list[str]
-    tsentry: list[dict[str, Any]]
+    #: Повіти книги (`osnova_povitu`) і їхні міста.
+    povit: list[str] = field(default_factory=list)
+    tsentry: list[dict[str, Any]] = field(default_factory=list)
     tochky: list[dict[str, Any]] = field(default_factory=list)
     #: Точки сусідніх книг того самого опису — останній доказ для однойменних.
     seriia: list[dict[str, Any]] = field(default_factory=list)
@@ -928,30 +954,65 @@ def _kontekst(dov: Dovidnyk, repo: str, title: str, place: str, places: list[str
             obl += v
     for m in re.findall(r"([а-яіїєґ'’-]+?)(?:ська|ской|ської)\s+обл", low):
         obl.append(m[:6])
-    povit = []
-    # Повна основа («катеринослав», «проскурів») — щоб знайти саме повітове
-    # місто, а не перше з тим самим початком: «катери…» вело на Кипуче
-    # Луганщини замість Катеринослава (нині Дніпро).
-    povit_povni = []
-    #: Основа міста на «-ець» — першою: «Липовецького» ліниво ріжеться на
-    #: «Липове» + «цького», і точна назва знаходила село Липове, а не Липовець
-    #: (25.10.2026: Іллінці, Гуменці, Гринчук «поза повітом»).
-    povit_ts = []
-    for m in TYTUL_POVIT.finditer(tekst):
-        povne = _norm(m.group(1)).translate(STARE)
-        if len(povne) >= 3:
-            povit.append(povne[:6])
-            povit_povni.append(povne)
-            if tekst[m.end(1)] in "цЦ":
-                povit_ts.append(povne + "ц")
+    povity = _povity_tekstu(tekst)
     # FamilySearch: повіт латинкою («Litin») → повітове місто → корінь кирилицею
     fs = TYTUL_FS.search(title)
     if fs:
         shukane = _lat(fs.group(2))
         for m in dov.mista:
             if shukane in m["latynkoiu"] or shukane in {_lat(k) for k in m["kl"]}:
-                povit.append(sorted(m["kl"])[0][:6])
-    obl_povitu = [o for p in povit for h in dov.povit_hub.get(p, ()) for o in HUBERNIIA[h]]
+                povity.append(_Povit(osnova_povitu(sorted(m["kl"])[0])))
+    # Справа ЦДІАК без губернії в назві: губернія повіту з газетира звужує й
+    # самі села («Демівка Ольгопільського повіту» — не Львівщина).
+    kt = _Kontekst(obl=obl or [o for p in povity for o in _obl_povitu(dov, p)])
+    return _z_povitamy(dov, kt, povity)
+
+
+@dataclass(frozen=True)
+class _Povit:
+    """Повіт чи район, названий у книзі: `osnova` — одною формою (`osnova_povitu`)."""
+
+    osnova: str
+    #: Назви повітового міста, якими його шукати: спершу «липовец», тоді «липове».
+    #: Основа на «-ець» — першою: «Липовецького» ліниво ріжеться на «Липове» + «цького», і
+    #: точна назва знаходила село Липове, а не Липовець (25.10.2026: Іллінці, Гуменці,
+    #: Гринчук «поза повітом»).
+    mista: tuple[str, ...] = ()
+    raion: bool = False
+
+
+def _povity_tekstu(tekst: str) -> list[_Povit]:
+    out = []
+    for m in TYTUL_POVIT.finditer(tekst):
+        povne = _norm(m.group(1)).translate(STARE)
+        if len(povne) >= 3:
+            ts = (povne + "ц",) if tekst[m.end(1)] in "цЦ" else ()
+            out.append(_Povit(osnova_povitu(povne), (*ts, povne), m.group(0)[-1] in "нН"))
+    return list(dict.fromkeys(out))
+
+
+def _obl_povitu(dov: Dovidnyk, p: _Povit) -> list[str]:
+    """Області губернії, де такий повіт був. Районові — ні: Білопільський район Сумщини не
+    в губернії Білопільського повіту."""
+    return [] if p.raion else [o for h in sorted(dov.povit_hub.get(p.osnova, ()))
+                               for o in HUBERNIIA[h]]
+
+
+def _z_povitamy(dov: Dovidnyk, kt: _Kontekst, povity: list[_Povit]) -> _Kontekst:
+    """Контекст `kt`, звужений до цих повітів. Точки книги — спільні з `kt`."""
+    tsentry: dict[tuple[Any, float, float], dict[str, Any]] = {}
+    for p in povity:
+        obl_povitu = _obl_povitu(dov, p)
+        for t in dov.pamiat(("tsentry", p, *obl_povitu, "|", *kt.obl),
+                            functools.partial(_tsentry_povitu, dov, p, obl_povitu, kt.obl)):
+            tsentry.setdefault((t.get("qid"), t["lat"], t["lng"]), t)
+    return replace(kt, povit=list(dict.fromkeys(p.osnova for p in povity)),
+                   tsentry=list(tsentry.values()), _pul=None)
+
+
+def _tsentry_povitu(dov: Dovidnyk, p: _Povit, obl_povitu: list[str],
+                    obl: list[str]) -> list[dict[str, Any]]:
+    """Повітове місто; кілька — коли однойменних не розвести."""
     zvuzhennia = obl_povitu or obl
 
     def v_zoni(m: dict[str, Any]) -> bool:
@@ -961,39 +1022,45 @@ def _kontekst(dov: Dovidnyk, repo: str, title: str, place: str, places: list[str
     # міст його немає), лише в губернії повіту; немає — початок назви серед міст.
     # Точну назву звужує лише губернія повіту, не архів: Катеринославський
     # повіт у справі Запорізького архіву — повітове місто в Дніпрі.
-    def tochno(osnovy: list[str]) -> list[dict[str, Any]]:
-        # Без повіту перебір усіх поселень коштував ~1 с на книгу (замір 25.10.2026).
-        if not osnovy:
-            return []
+    def tochno(misto: str) -> list[dict[str, Any]]:
         pochatky = dov.pamiat(("pochatky",), lambda: _pochatky(dov.vsi))
-        nomery = sorted({i for p in osnovy for i in pochatky.get(p, ())})
-        return [m for m in (dov.vsi[i] for i in nomery)
+        return [m for m in (dov.vsi[i] for i in pochatky.get(misto, ()))
                 if not obl_povitu or any(o in m["obl"] for o in obl_povitu)]
 
-    tabl = {_norm(POVIT_TSENTR[p]).translate(STARE) for p in povit_povni if p in POVIT_TSENTR}
-    tsentry = ([m for m in dov.mista if m["kl"] & tabl and v_zoni(m)] if tabl else []) \
-        or (povit_ts and tochno(povit_ts)) or tochno(povit_povni)
+    nazvy = ((f"{p.osnova} район",) if p.raion else ()) + (p.osnova, *p.mista)
+    tabl = next((_norm(POVIT_TSENTR[n]).translate(STARE) for n in nazvy if n in POVIT_TSENTR), "")
+    if tabl and (tsentry := [m for m in dov.mista if tabl in m["kl"]]):
+        # Таблиця певна й тоді, коли справа лежить в архіві сусідньої області: Пирятинський
+        # повіт у Чернігові — той самий, полтавський.
+        return [m for m in tsentry if v_zoni(m)] or tsentry
+    tsentry = []
+    for misto in p.mista:
+        if tsentry := tochno(misto):
+            break
     # Точна назва лише поза краєм справи — однойменні села, а не центр: для
     # «Білопільського району» Сумщини — Білопіль Кіровоградщини й Хмельниччини,
     # а місто — Білопілля; 33 книги ДАСО Р-7720 лишались без жодної точки
     # як «поза повітом» (05.11.2026). Тоді — як без точної назви, серед міст.
-    # Є центр у краї — однойменні поза ним теж відпадають: сучасний «Василівський
-    # район» у місцях книги ДАЗПО додавав до Мелітополя Василеви Чернівеччини,
-    # Житомирщини й Київщини та Василів Хутір Харківщини, і поруч із ним 18 книг
-    # дістали Попівку Харківщини (06.11.2026).
     if zvuzhennia and tsentry:
         tsentry = [m for m in tsentry if v_zoni(m)]
-    if not tsentry and povit:
-        tsentry = [m for m in dov.mista if any(k.startswith(p) for k in m["kl"] for p in povit)]
+    if tsentry:
+        return tsentry
+    # Місто з тим самим початком: «Городищенський» — Городище, «Вільшанський» — Вільшана.
+    # Найдовший спільний початок, а не перші шість літер: за шістьма Городищенському
+    # району підходили ще Градизьк і Гребінка.
+    osnovy = dict.fromkeys((*p.mista[-1:], p.osnova))
+    poza: list[dict[str, Any]] = []
+    for pochatok in (o[:n] for n in range(max(map(len, osnovy)), 5, -1)
+                     for o in osnovy if len(o) == n or n < len(o)):
+        usi = [m for m in dov.mista if any(k.startswith(pochatok) for k in m["kl"])]
         # Повітове місто — лише в губернії, де такий повіт був: Ямпільський
         # повіт — Поділля, а Ямпіль із Ямпільським районом є й на Сумщині
         # («Антонівка Ямпільського повіту» лягала туди). Губернію повіту знає
         # газетир; не знає — звужує область архіву чи губернії з назви.
-        if zvuzhennia:
-            tsentry = [m for m in tsentry if v_zoni(m)] or tsentry
-    # Справа ЦДІАК без губернії в назві: губернія повіту з газетира звужує й
-    # самі села («Демівка Ольгопільського повіту» — не Львівщина).
-    return _Kontekst(obl=obl or obl_povitu, povit=povit, tsentry=tsentry)
+        if v := [m for m in usi if v_zoni(m)]:
+            return v
+        poza = poza or usi
+    return poza
 
 
 def _pochatky(vsi: list[dict[str, Any]]) -> dict[str, list[int]]:
@@ -1073,7 +1140,7 @@ def _vybraty(c: dict[str, dict[str, Any]], kt: _Kontekst) -> tuple[dict[str, Any
     if _odne(rows):
         return rows[0], "oblast"
     if kt.povit:
-        v = [d for d in rows if any(p in d["adm"] for p in kt.povit)]
+        v = [d for d in rows if any(re.search(rf"\b{re.escape(p)}", d["adm"]) for p in kt.povit)]
         if len(v) == 1 or _odne(v):
             return v[0], "povit"
         v2 = [d for d in (v or rows)
@@ -1125,10 +1192,10 @@ def _perelik_mists(s: str) -> list[str]:
 
 
 def _povit_korin(povit: str) -> str:
-    """«Лебединський» → «лебеди»: той самий корінь, що `_kontekst` бере з назви книги."""
+    """«Лебединський» → «лебедин»: та сама основа, що `_kontekst` бере з назви книги."""
     m = re.fullmatch(r"([А-ЯІЇЄҐа-яіїєґ'’ʼ-]+?)(?:ський|цький|зький|ский|цкий|зкий)?",
                      povit.strip())
-    return _norm(m.group(1) if m else povit).translate(STARE)[:6]
+    return osnova_povitu(m.group(1) if m else povit)
 
 
 def _z_ruchnoho(dov: Dovidnyk, nazva: str, kt: _Kontekst) -> dict[str, Any] | None:
@@ -1154,8 +1221,7 @@ def _z_hazetyra(dov: Dovidnyk, nazva: str, kt: _Kontekst) -> dict[str, Any] | No
     karty = dov.haz.get(n, [])
     if kt.povit:
         # Картка іншого повіту — інше село («Кам'яне Лебединського» не Савранське).
-        karty = [k for k in karty if any(p in _norm(k["uezd_gub"]).translate(STARE)
-                                         for p in kt.povit)]
+        karty = [k for k in karty if not k["povity"].isdisjoint(kt.povit)]
     rai = {(k["o"], k["r"]) for k in karty if k["r"]}
     if len(rai) != 1 or not n:
         return None
@@ -1531,10 +1597,15 @@ def pryviazaty(dov: Dovidnyk, *, repo: str, title: str, place: str,
             zapysy.append({"s": s, "rol": rol, "var": var})
     # Три проходи: другий бачить точки першого (сусіди), слабкі способи —
     # лише в останньому, щоб не перебити сильніший доказ.
+    kontekst_knyhy = kt
     for prokhid in (0, 1, 2):
         for z in zapysy:
             if z.get("d"):
                 continue
+            # «Красне, Луцький пов.» у томі двох повітів — луцьке, а не будь-яке з обох.
+            svoi = z.setdefault("povity", _povity_tekstu(z["s"]))
+            kt = z.setdefault("kt", _z_povitamy(dov, kontekst_knyhy, svoi)
+                              if svoi else kontekst_knyhy)
             d: dict[str, Any] | None = None
             rez = "nema"
             if z.get("prykm"):
@@ -1600,6 +1671,7 @@ def pryviazaty(dov: Dovidnyk, *, repo: str, title: str, place: str,
                 kt.tochky.append(d)
             else:
                 z["chomu"] = rez
+    kt = kontekst_knyhy
     out: dict[tuple[str, str], Tochka] = {}
     for z in zapysy:
         d = z.get("d")
