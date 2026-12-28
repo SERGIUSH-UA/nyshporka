@@ -286,7 +286,7 @@ def resolve_case(value: str) -> CaseRef:
             if not repo:
                 raise ValueError(
                     f"невідомий архів «{label}» (знаю: {', '.join(sorted(_REPO_LABEL.values()))})")
-            opys_n = None if opys in (casekey.UNKNOWN, "?") else _norm_spr(opys)
+            opys_n = None if opys in (casekey.UNKNOWN, "?") else casekey.norm_opys(opys)
             parsed = (repo, str(_norm_spr(fond)), opys_n, str(_norm_spr(spr)))
     if parsed is None and v.startswith("S_"):
         parsed = parse_source_id(v)
@@ -331,11 +331,11 @@ def resolve_case(value: str) -> CaseRef:
         pk = _pack_active()
         # Опису не названо — тоді це опис за замовчуванням фонду, і книга
         # іншого опису під нього не підходить (ДАХмО 230: оп.3 спр.13 — не оп.1).
-        want = _norm_spr(opys or (default_opys(repo, fond) if not casekey.is_bundle(spr)
-                                  else ""))
+        want = casekey.norm_opys(
+            opys or (default_opys(repo, fond) if not casekey.is_bundle(spr) else ""))
         same = [e for e in lib.same_fond_spr(fond, spr)
                 if pk.same_archive(e.get("repo"), repo)
-                and not (want and e.get("opys") and _norm_spr(e["opys"]) != want)]
+                and not (want and e.get("opys") and casekey.norm_opys(e["opys"]) != want)]
         if len(same) == 1:
             entry = same[0]
             repo = str(entry["repo"])

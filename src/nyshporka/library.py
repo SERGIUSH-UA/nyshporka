@@ -287,7 +287,11 @@ def _addr_sep(label: str) -> str:
 _ADDR_RE = re.compile(
     rf"^(?:(?P<repo>[A-Za-zА-Яа-яЄІЇҐєіїґ'’]{{2,}})\.?\s*[-–/\s,]\s*)?"
     rf"(?:{FOND_LABEL})?(?P<fond>{FOND_TOKEN})"
-    rf"{_addr_sep(OPYS_LABEL)}(?P<opys>{OPYS_TOKEN})"
+    # Том опису з пробілами («оп. 18, т. 2, спр. 5») — лише між позначками «оп.» і «спр.»:
+    # та сама умова, що в `cases.register`. Доти реєстрація таку шифру приймала, а
+    # `resolve_case` і сервер Супряги — ні.
+    rf"(?:(?:\s*[-–/,;]\s*|\s+){OPYS_LABEL}(?P<opys_vol>{_ck.OPYS_VOL_LOOSE})(?=\s*[,;]?\s*{SPR_LABEL})"
+    rf"|{_addr_sep(OPYS_LABEL)}(?P<opys>{OPYS_TOKEN}))"
     # Зв'язка в архівному порядку — між описом і справою: «оп.1а св.38 д.8».
     rf"(?:(?:\s*[,;]\s*|\s+)(?:св|sv)\.?\s*(?P<zv>\d+))?"
     rf"{_addr_sep(SPR_LABEL)}(?P<spr>{SPR_ZV_LOOSE}|{SPR_TOKEN})$", re.IGNORECASE)
@@ -340,7 +344,7 @@ def parse_address(value: str) -> Address | None:
     if not m:
         return None
     fond = _norm_fond(m.group("fond"))
-    opys = _norm_spr(m.group("opys"))
+    opys = _ck.norm_opys(m.group("opys_vol") or m.group("opys"))
     spr = _norm_spr(m.group("spr"))
     if m.group("zv") and spr and not _ck.split_zv(spr)[1]:
         spr = _norm_spr(f"{spr}св{m.group('zv')}")
@@ -365,7 +369,7 @@ def find_by_address(addr: Address) -> list[dict[str, Any]]:
             continue
         if str(_norm_spr(e.get("spr")) or "") != addr.spr:
             continue
-        got_opys = _norm_spr(e.get("opys"))
+        got_opys = _ck.norm_opys(e.get("opys"))
         if got_opys and str(got_opys) != addr.opys:
             continue
         if addr.repo and str(e.get("repo") or "") != addr.repo:
@@ -385,8 +389,11 @@ _SPR_DIR_RE = re.compile(r"spr[-_]?0*(\w+?)$", re.IGNORECASE)    # spr-8433 / sp
 # Суфікс - будь-який з таблиці `casekey` (`1а`, `5доп`, `3дод`), але не слово
 # `spr` у БУДЬ-ЯКІЙ його позиції: в `op2spr-148` і `op1дspr-406` воно
 # роздільник, а опис - `2` і `1д` (не `1dspr`).
+# 🔴 Том опису (#85): `op18т2-spr-5` — опис 18, том 2, а не опис 18. Без нього
+# тека тому 2 читалась як справа тому 1 тієї самої шифри.
 _OP_PREFIX_RE = re.compile(
-    rf"(?:^|[-_])op(\d+(?:(?:(?!spr)[{_ck.LETTERS}])+(?=spr|[^{_ck.LETTERS}0-9]|$))?)",
+    rf"(?:^|[-_])op(\d+(?:(?!spr)[{_ck.LETTERS}])*?[тчt]\d+(?=spr|[^{_ck.LETTERS}0-9]|$)"
+    rf"|\d+(?:(?:(?!spr)[{_ck.LETTERS}])+(?=spr|[^{_ck.LETTERS}0-9]|$))?)",
     re.IGNORECASE)
 # davo-стиль тек: 010904-24-00114  → fond 904, опис 24, справа 114
 # ⚠️ Літерний суфікс обов'язковий у групі справи: ДАВіО має пари 84 і 84а (ф.474 —
@@ -419,7 +426,7 @@ def _sidecar_opys(m: dict[str, Any]) -> str | None:
     поруч із «1462-1-11357» з того самого фонду. Читати опис паспорта — тільки
     звідси.
     """
-    return _norm_spr(m.get("inv") or m.get("opys") or m.get("opis") or "")
+    return _ck.norm_opys(m.get("inv") or m.get("opys") or m.get("opis") or "")
 
 
 _norm_fond = _ck.norm_fond
@@ -569,17 +576,17 @@ def parse_case_path(rel: str) -> tuple[str, str, str | None, str] | None:
                or (repo is None and stem.startswith("0"))):
         fond2, opys2, spr2 = md.groups()
         return (repo or davio, str(fond or _norm_spr(fond2)),
-                _norm_spr(opys2), str(_norm_spr(spr2)))
+                _ck.norm_opys(opys2), str(_norm_spr(spr2)))
     # опис із проміжної теки f904_op24
     for seg in parts[1:-1]:
         fm = _FSUB_RE.fullmatch(seg)
         if fm:
             fond = fond or _norm_spr(fm.group(1))
-            opys = opys or _norm_spr(fm.group(2))
+            opys = opys or _ck.norm_opys(fm.group(2))
     # опис у самій назві теки (`op2-spr-148`) — має пріоритет над дефолтом фонду
     mop = _OP_PREFIX_RE.search(stem)
     if mop:
-        opys = opys or _norm_spr(mop.group(1))
+        opys = opys or _ck.norm_opys(mop.group(1))
     # номер справи
     spr = None
     ms = _SPR_DIR_RE.search(stem)
@@ -594,7 +601,7 @@ def parse_case_path(rel: str) -> tuple[str, str, str | None, str] | None:
             # префікс радянського фонду («R-93»), а `_norm_spr` зводить рядок до
             # НИЖНЬОГО регістру — і ключ виходив «DAVO/r-93/19» проти
             # «DAVO/R-93/19» з сайдкара, тобто дві справи замість однієї.
-            f1, o1, s1 = _norm_fond(msh.group(1)), _norm_spr(msh.group(2)), msh.group(3)
+            f1, o1, s1 = _norm_fond(msh.group(1)), _ck.norm_opys(msh.group(2)), msh.group(3)
             if fond and f1 != fond:
                 # 🔴 Трійка в імені НЕ є «фонд-опис-справа», якщо фонд уже дав slug
                 # і з першою групою він не збігся. Заміряно 2026-09-10 на ДАХмО
@@ -773,7 +780,7 @@ def _sidecar_case(rel: str) -> tuple[str, str, str | None, str] | None:
         if not repo.isalpha():
             repo = _repo_from_rel(rel)
         fond = _norm_fond(msh.group(1)) or ""
-        opys = _norm_spr(msh.group(2)) or ""
+        opys = _ck.norm_opys(msh.group(2)) or ""
         spr = _norm_spr(msh.group(3)) or ""
         opys = _sidecar_opys(m) or opys
         if repo and fond and spr:
@@ -1889,10 +1896,10 @@ def _same_case(by_rfs: dict[tuple[str, str, str], list[CaseEntry]], repo: str,
     cands = by_rfs.get((repo, fond, spr)) or []
     if not cands:
         return None
-    want = _norm_spr(opys or default_opys(repo, fond))
+    want = _ck.norm_opys(opys or default_opys(repo, fond))
     if not want:
         return cands[0] if len(cands) == 1 else None
-    hit = [e for e in cands if _norm_spr(e.opys) == want]
+    hit = [e for e in cands if _ck.norm_opys(e.opys) == want]
     if hit:
         return hit[0]
     loose = [e for e in cands if not e.opys]
@@ -2403,14 +2410,14 @@ class LibraryLookup:
     def find(self, repo: str, fond: str, opys: str | None,
              spr: str) -> dict[str, Any] | None:
         """Запис справи за четвіркою; правило — `_same_case` збірки бібліотеки."""
-        want = _norm_spr(opys or default_opys(repo, fond))
+        want = _ck.norm_opys(opys or default_opys(repo, fond))
         key = _mk_key(repo, fond, spr, want or None)
         if key and key in self.by_key:
             return self.by_key[key]
         cands = [e for e in self.same_fond_spr(fond, spr) if e.get("repo") == repo]
         if not want:
             return cands[0] if len(cands) == 1 else None
-        hit = [e for e in cands if _norm_spr(e.get("opys")) == want]
+        hit = [e for e in cands if _ck.norm_opys(e.get("opys")) == want]
         if hit:
             return hit[0]
         loose = [e for e in cands if not e.get("opys")]

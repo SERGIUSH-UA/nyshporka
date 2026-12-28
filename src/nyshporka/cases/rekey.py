@@ -304,7 +304,7 @@ def _plan_pages(pl: Plan, pages_root: Path) -> None:
             continue
         ck = casekey.parse(new)
         assert ck is not None
-        said = casekey.norm_part(d.get("opys")) if d.get("opys") else ""
+        said = casekey.norm_opys(d.get("opys")) if d.get("opys") else ""
         if not kind and said and said != ck.opys and not ck.bundle:
             pl.opys_hint.append(f"{_rel(pl.root, f)}: файл називає опис {said}, а справа "
                                 f"переїжджає як {new}")

@@ -3335,7 +3335,7 @@ def case_register(a: CaseRegisterArgs) -> Envelope:
                        doc_type=a.doc_type, year_from=a.year_from,
                        year_to=a.year_to, place=a.place, note=a.note,
                        repo_hint=a.repo, film=a.film, dgs=a.dgs,
-                       one_case=a.one_case, private=a.private)
+                       one_case=a.one_case, private=a.private, typed=True)
     except RegisterError as exc:
         return fail(str(exc))
     from nyshporka.library import _mk_key
@@ -4195,7 +4195,7 @@ def case_check(a: CaseCheckArgs) -> Envelope:
     out: dict[str, Any] = {"shifra": None, "shifra_error": "", "dir": None}
     if a.shifra.strip():
         try:
-            sh = parse_shifra(a.shifra, repo_hint=a.repo)
+            sh = parse_shifra(a.shifra, repo_hint=a.repo, typed=True)
         except RegisterError as exc:
             out["shifra_error"] = str(exc)
         else:

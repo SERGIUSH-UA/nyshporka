@@ -487,6 +487,27 @@ def meta_cmd(
     _next(d)
 
 
+@app.command("numbering")
+def numbering_cmd(
+    opys: str = typer.Argument(..., help="опис: «ДАСО Р-7720-18»"),
+    numbering: str = typer.Argument("", help="restart — у кожному томі справи знову з 1; "
+                                             "continue — наскрізно; порожньо — показати"),
+    note: str = typer.Option("", "--note", help="звідки відомо"),
+    as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
+) -> None:
+    """Як нумеруються справи в томах опису (#85). Від цього залежить, чи йде том опису в ключ справи."""
+    from nyshporka import ops as O
+
+    env = O.call("opys.numbering", {"opys": opys, "numbering": numbering, "note": note})
+    if _answer(env, as_json):
+        return
+    d = env.data or {}
+    what = {"restart": "у кожному томі справи з 1 — том іде в ключ",
+            "continue": "нумерація наскрізна — том у ключ не йде"}.get(d.get("numbering") or "",
+                                                                       "не позначено")
+    console.print(f"{_e(d.get('repo'))} {_e(d.get('fond'))}-{_e(d.get('opys'))}: {what}")
+
+
 @app.command("init")
 def init_cmd(
     folder: str = typer.Argument(..., help="робоча тека опису (буде створена)"),

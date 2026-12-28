@@ -123,7 +123,7 @@ def _registry_want(keys: set[str]) -> dict[str, tuple[int, str]]:
                     rows = REG.load_rows(fid)
             fonds[fid] = rows
         for r in fonds[fid]:
-            if (casekey.norm_part(r.get("opys")) == ck.opys
+            if (casekey.norm_opys(r.get("opys")) == ck.opys
                     and casekey.norm_part(r.get("spr")) == ck.spr):
                 n = REG.expected_frames(r)
                 if n:
