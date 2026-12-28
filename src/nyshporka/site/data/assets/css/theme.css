@@ -516,7 +516,10 @@ body { background: var(--nysh-bg); }
 
 /* Вирізка-доказ під фактом: мініатюра рядка документа, по кліку — лайтбокс. */
 .md-typeset .nysh-fact-crops { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.35rem 0 0.2rem; }
-.md-typeset .nysh-fact-crop img { display: block; max-height: 4.5rem; max-width: 100%; border: 1px solid var(--nysh-line); border-radius: 4px; background: #fff; }
+/* Клас плитки галереї тут лише заради перегляду на весь екран. Її рамка 4/3 під рядком метрики 1400×207
+   лишала ~360px порожнечі: висота зображення обмежена, а рамка рахувалась від його ширини. */
+.md-typeset .nysh-fact-crop { aspect-ratio: auto; max-width: 100%; }
+.md-typeset .nysh-fact-crop img { width: auto; height: auto; max-height: 4.5rem; max-width: 100%; background: #fff; }
 .md-typeset .nysh-fact-crop--pdf { font-size: 0.75rem; }
 @media (max-width: 600px) { .md-typeset .nysh-fact-crop img { max-height: 3.5rem; } }
 
