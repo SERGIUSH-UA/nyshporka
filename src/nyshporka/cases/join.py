@@ -363,6 +363,7 @@ def join(dest: str | Path, pieces: list[Piece], *, copy: bool = False, shifra: s
         _seg_cache(d, spans, rows)
         out["runs"] = runs
         out["voices_skipped"] = voices.skipped
+        out["voices_why"] = voices.why
         out["notes_moved"] = _move_notes(spans, rows, shifra)
         out["key"] = key
         out["retired"] = _retire(spans, runs, key)
@@ -694,8 +695,10 @@ def _pair_voices(parts: list[list[str]], known: list[_Voice] | None = None,
         best = max(own, key=lambda v: (with_frames(v), v.suf == ""))
         if best is not base:
             if base is not None:        # спільний, але без рамок — побічний, під іменем моделі
-                name = "-{}_v{}".format(*ver[base.runs[0]])
-                base.suf = name if name not in {v.suf for v in whole} else None
+                line, num = ver[base.runs[0]]
+                name = f"-{line}" + ("" if num is None else f"_v{num}")
+                ok = re.fullmatch(r"[\w.-]+", name) and name not in {v.suf for v in whole}
+                base.suf = name if ok else None      # модель невідома — голос лише в переліку
             best.suf, base = "", best
     if base is not None:
         # Рамки рядків справі дає основний прогін: є вони в іншого прогону того самого читача —
@@ -747,6 +750,7 @@ class _VoicePlan:
     """Що стане прогонами справи — вирішене до першого запису на диск."""
     runs: dict[str, tuple[str, list[tuple[int, str]]]] = field(default_factory=dict)
     skipped: list[str] = field(default_factory=list)
+    why: dict[str, str] = field(default_factory=dict)     # прогін → чому його не зведено
 
 
 def _was_from(target: str, spans: list[_Span], root: Path) -> dict[int, str]:
@@ -758,13 +762,18 @@ def _was_from(target: str, spans: list[_Span], root: Path) -> dict[int, str]:
     return {i: r for i, r in out.items() if r}
 
 
+#: Скільки сторінок частини звіряти: чужий текст видно з вибірки, а справа буває на тисячі.
+_SAMPLE = 60
+
+
 def _strangers(target: str, src: list[tuple[int, str]], was: dict[int, str],
                rows: list[dict[str, Any]]) -> list[str]:
     """Прогони, чий текст не той, що вже лежить у `target` на сторінках їхньої частини.
 
-    Імена й мета тут не доказ: прогін могли перечитати під тим самим іменем, а зведений —
-    лишитись від знятої склейки. Поодинокі розбіжності — правки людини; чужий текст — коли з
-    джерелом збігається менше однієї сторінки з десяти."""
+    Імена тут не доказ: прогін могли перечитати під тим самим іменем, а зведений — лишитись від
+    знятої склейки. Той самий прогін тієї самої моделі — своє, скільки б сторінок людина не
+    виправила. Стара склейка моделі не записала — чуже, коли збігається менше однієї сторінки з
+    десяти; прогін чи модель інші — менше половини."""
     from nyshporka import htr_store as S
 
     d = S.htr_root() / target
@@ -774,19 +783,22 @@ def _strangers(target: str, src: list[tuple[int, str]], was: dict[int, str],
     named = {str(j.get("run")): str(j.get("model") or "")
              for j in _run_meta(target).get("join_from") or [] if isinstance(j, dict)}
     for i, run in src:
+        before, now = named.get(run) or "", str(_run_meta(run).get("model") or "")
+        known = was.get(i) == run
+        if known and now and before == now:
+            continue
         seen = same = 0
-        for r in rows:
+        its = [r for r in rows if r["piece"] == i]
+        for r in its[::max(1, len(its) // _SAMPLE)]:
             f = d / f"{Path(r['dst']).stem}.txt"
-            if r["piece"] != i or not f.is_file() or not (text := f.read_bytes().strip()):
+            if not f.is_file() or not (text := f.read_bytes().strip()):
                 continue
             g = S.htr_root() / run / f"{Path(r['name']).stem}.txt"
             if not g.is_file() and was.get(i) == run:
                 continue
             seen += 1
             same += g.is_file() and g.read_bytes().strip() == text
-        # Одну-дві сторінки з того самого читання людина могла виправити всі.
-        its = was.get(i) == run and named.get(run) and named[run] == _run_meta(run).get("model")
-        if same * 10 < seen and (seen > 2 or not its):
+        if same * (10 if known and not (before and now) else 2) < seen:
             out.append(run)
     return out
 
@@ -825,7 +837,12 @@ def _voice_plan(d: Path, spans: list[_Span], key: str, rows: list[dict[str, Any]
         return _VoicePlan()
     known = {str(k): str(v) for k, v in (_read_json(d / JOURNAL).get("runs") or {}).items()}
     for run in known.values():
-        if made := _mixed(run):
+        its = _was_from(run, spans, root)
+        unsaid = any(not j.get("model") for j in _run_meta(run).get("join_from") or [])
+        # Стара склейка моделі не записала, а плівку відтоді перечитано під тим самим іменем:
+        # нинішня модель прогону про текст справи не каже нічого.
+        if (made := _mixed(run)) and not (
+                unsaid and _strangers(run, sorted(its.items()), its, rows)):
             raise JoinError(f"у справі змішано двох читачів: прогін «{run}» зібрано з {made}. "
                             f"{_way_out(d, known)}")
     was = {suf: _was_from(run, spans, root) for suf, run in known.items()}
@@ -856,7 +873,8 @@ def _voice_plan(d: Path, spans: list[_Span], key: str, rows: list[dict[str, Any]
                 for r in s.runs) or "не прочитано")
             for s in spans)
         raise JoinError(f"у частинах немає спільного прогону — текст не зводиться: {seen}. "
-                        + ("Справу вже зібрано раніше, її текст лишається як є" if known else
+                        + ("Справу вже зібрано раніше, її текст лишається як є; щоб додати нову "
+                           "частину, дочитайте її тією ж моделлю, що й решту" if known else
                            "Дочитайте частину тією ж моделлю, що й решту, і повторіть"))
     base = known.get("") or run_name(d, key)
     out = _VoicePlan(skipped=skipped)
@@ -882,6 +900,7 @@ def _voice_plan(d: Path, spans: list[_Span], key: str, rows: list[dict[str, Any]
             raise JoinError(why)
         if why:
             out.skipped = sorted({*out.skipped, *pairs[suf]})
+            out.why.update({r: why for r in pairs[suf]})
             continue
         out.runs[suf] = (target, src)
     for i, run in out.runs[""][1]:
@@ -930,8 +949,10 @@ def _carry_run(target: str, src: list[tuple[int, str]], d: Path, spans: list[_Sp
             stem, dstem = Path(name).stem, Path(dname).stem
             for suffix in _PAGE_FILES:
                 f = sdir / f"{stem}{suffix}"
-                if f.is_file() and not (dst / f"{dstem}{suffix}").exists():
-                    shutil.copy2(f, dst / f"{dstem}{suffix}")
+                g = dst / f"{dstem}{suffix}"
+                # Порожню сторінку, яку в плівці відтоді дочитано, заповнюємо.
+                if f.is_file() and (not g.exists() or (not g.stat().st_size and f.stat().st_size)):
+                    shutil.copy2(f, g)
         for k, v in (meta.get("pages") or {}).items():
             if k in ren:
                 pages[ren[k]] = v
@@ -1083,15 +1104,20 @@ def _norm(p: Path) -> str:
 def _undo_rows(journal: dict[str, Any]) -> list[list[tuple[str, str]]]:
     """Кадри кожної частини з журналу: [(ім'я в справі, ім'я в плівці)] за порядком частин."""
     pieces = journal.get("pieces") or []
-    where = {_norm(_here(str(p.get("src") or ""))): i for i, p in enumerate(pieces)}
+    dirs = [_norm(_here(str(p.get("src") or ""))) for p in pieces]
+    cur = -1
     out: list[list[tuple[str, str]]] = [[] for _ in pieces]
     for row in journal.get("order") or []:
         src = _here(str(row.get("src") or ""))
-        i = where.get(_norm(src.parent))
-        if i is None and src.parent.name == "pages":
-            i = where.get(_norm(src.parent.parent))     # кадри в підтеці справи
-        if i is not None:
-            out[i].append((str(row.get("dst")), src.name))
+        home = {_norm(src.parent)}
+        if src.parent.name == "pages":
+            home.add(_norm(src.parent.parent))      # кадри в підтеці справи
+        # Одна плівка буває двома частинами поспіль: другу починає її перший кадр.
+        if cur + 1 < len(pieces) and dirs[cur + 1] in home and (
+                cur < 0 or dirs[cur] not in home or src.name == str(pieces[cur + 1].get("first"))):
+            cur += 1
+        if cur >= 0 and dirs[cur] in home:
+            out[cur].append((str(row.get("dst")), src.name))
     return out
 
 

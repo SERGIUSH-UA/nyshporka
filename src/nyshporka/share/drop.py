@@ -30,6 +30,7 @@ def plan(target: str) -> dict[str, Any]:
     Прогін означає всю його справу: пакет пулу несе всі голоси справи разом.
     """
     from nyshporka import htr_store as S
+    from nyshporka.cloud.verify import read_meta
     from nyshporka.share import journal
     from nyshporka.share.accept import _is_shared
 
@@ -59,6 +60,11 @@ def plan(target: str) -> dict[str, Any]:
                if names & set(r.get("runs") or [])
                or (r.get("case_key") and str(r.get("case_key")) in keys)]
     if not theirs and not imports:
+        # Зведений зі склейки — своя робота, хоч частини й узято із Супряги.
+        if made := next((n for n in own if read_meta(root / n).get("shared")), ""):
+            raise DropError(f"прогін «{made}» зведено з частин, узятих із Супряги: спершу зніміть "
+                            f"склейку — nysh cases join <тека справи> --undo, тоді приберіть "
+                            f"прийняте з теки кожної плівки")
         raise DropError(f"у «{target}» прийнятого з Супряги немає"
                         + (f" (власних прогонів {len(own)} — їх ця команда не чіпає)"
                            if own else ""))

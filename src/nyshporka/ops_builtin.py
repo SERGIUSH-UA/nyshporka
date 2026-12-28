@@ -3923,7 +3923,8 @@ def cases_join(a: CasesJoinArgs) -> Envelope:
         env.warn("passport", f"кадри зібрано; паспорт справи — nysh case {a.dest} --shifra … "
                              f"--one-case, далі nysh cases build")
     for run in got.get("voices_skipped") or []:
-        env.warn("voice_skipped", f"голос «{run}» є не в усіх частинах — у справу не зведено")
+        why = (got.get("voices_why") or {}).get(run) or "є не в усіх частинах"
+        env.warn("voice_skipped", f"голос «{run}» у справу не зведено: {why}")
     for text in got.get("warnings") or []:
         env.warn("same_case_reading", text)
     for note in (got.get("index") or {}).get("notes") or []:

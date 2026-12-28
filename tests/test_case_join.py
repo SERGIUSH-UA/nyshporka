@@ -907,6 +907,64 @@ def test_chuzha_chastyna_robyt_chuzhym_zvedene(space: Path, two: tuple[Path, Pat
     assert S.shared_of(voice) == ""
 
 
+def test_osnovnyi_bez_modeli_i_ramok_ne_lamaie_zbyrannia(space: Path,
+                                                         two: tuple[Path, Path]) -> None:
+    """Основні прогони без моделі й рамок, спільний Дяк — із рамками: основним стає Дяк, а
+    читання невідомою моделлю лишається в переліку. Імені «-?_vNone» на Windows не буває."""
+    from nyshporka.cases import db
+
+    for film in ("film-007800124", "film-007800789"):
+        base, voice = (space / "reports" / "htr" / f"{film}{x}" for x in ("", "-diak_v10"))
+        for f in base.glob("*.lines.json"):
+            f.rename(voice / f.name)
+        _model(space, film, "")
+    db.rebuild(rescan=True)
+    got = J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    assert got["runs"] == {"": DEST.name}
+    assert got["voices_skipped"] == ["film-007800124", "film-007800789"]
+    assert _meta(space, DEST.name)["model"] == "diak_cyr_v10.mlmodel"
+
+
+def test_sutsilna_vychytka_povtoru_ne_spyniaie(space: Path, two: tuple[Path, Path]) -> None:
+    """Людина виправила кожну сторінку: прогін і модель ті самі, тож це правки, а не інший текст."""
+    J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    pages = sorted((space / "reports" / "htr" / DEST.name).glob("*.txt"))
+    for f in pages:
+        f.write_text("виправлено " + f.stem, encoding="utf-8")
+    J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    assert all(f.read_text(encoding="utf-8") == "виправлено " + f.stem for f in pages)
+
+
+def test_dochytanu_storinku_povtor_zapovniuie(space: Path, two: tuple[Path, Path]) -> None:
+    """Сторінка справи порожня, а в плівці її вже дочитано."""
+    J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    f = space / "reports" / "htr" / DEST.name / "0003_007800789_0001.txt"
+    f.write_text("", encoding="utf-8")
+    J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    assert "писар" in f.read_text(encoding="utf-8")
+
+
+def test_chysta_stara_skleika_ne_zvetsia_zmishanoiu(space: Path, two: tuple[Path, Path]) -> None:
+    """Склейка до 0.67.0 моделей не писала; плівку відтоді перечитав інший рушій під тим самим
+    іменем. Справа чиста — «двох читачів» у ній немає."""
+    from nyshporka.cases import db
+
+    J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    f = space / "reports" / "htr" / DEST.name / "_htr_meta.json"
+    meta = _json.loads(f.read_text(encoding="utf-8"))
+    for j in meta["join_from"]:
+        j.pop("model")
+    f.write_text(_json.dumps(meta), encoding="utf-8")
+    film = space / "reports" / "htr" / "film-007800789"
+    for t in film.glob("*.txt"):
+        t.write_text("інше читання " + t.stem, encoding="utf-8")
+    _model(space, film.name, "skryba_pp_v5.safetensors")
+    db.rebuild(rescan=True)
+    with pytest.raises(J.JoinError) as exc:
+        J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    assert "змішано" not in str(exc.value) and "лишається як є" in str(exc.value)
+
+
 def test_undo_prybyraie_kadry_z_pidteky_pages(space: Path) -> None:
     """Кадри плівки в `<тека>/pages`: зняття склейки прибирає і їх, і прогін справи, а не лише
     журнал — інакше зібрати знову було б нема як."""

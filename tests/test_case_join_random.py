@@ -24,7 +24,7 @@ from test_case_join import DEST, SHIFRA, _r2_film, space  # noqa: F401
 from nyshporka.cases import join as J
 
 SEEDS = range(int(os.environ.get("NYSH_JOIN_SEED0", "0")),
-              int(os.environ.get("NYSH_JOIN_SEED0", "0")) + int(os.environ.get("NYSH_JOIN_SEEDS", "8")))
+              int(os.environ.get("NYSH_JOIN_SEED0", "0")) + int(os.environ.get("NYSH_JOIN_SEEDS", "5")))
 FILMS = ("007800124", "007800789", "007800900")
 MODELS = ("pysar_cyr_v31.pt", "pysar_cyr_v33.pt", "diak_cyr_v10.mlmodel",
           "diak_cyr_v16.safetensors", "skryba_f792_v6.mlmodel", "skryba_pp_v5.safetensors")
@@ -47,11 +47,20 @@ class _Svit:
                       for i, d in enumerate(FILMS[:self.rnd.choice((2, 2, 3))])}
         for r in list(self.htr.iterdir()):
             shutil.rmtree(r)
+        # Перша плівка — одним шматком або двома: між ними міг бути кадр чужої справи.
+        spans = [(d, "0001.jpg", "0004.jpg") for d in self.films]
+        spans[:1] = self.rnd.choice(([(FILMS[0], "0003.jpg", "0005.jpg")],
+                                     [(FILMS[0], "0001.jpg", "0002.jpg"),
+                                      (FILMS[0], "0004.jpg", "0005.jpg")]))
+        self.pieces = [J.Piece(self.films[d], a, b) for d, a, b in spans]
         for d in self.films:
-            self.read(d, "", self.rnd.choice(MODELS))
+            self.read(d, "", self.model(), geom=self.rnd.random() < 0.8)
             if self.rnd.random() < 0.7:
                 self.read_side(d)
         self.fresh()
+
+    def model(self) -> str:
+        return "" if self.rnd.random() < 0.1 else self.rnd.choice(MODELS)
 
     def fresh(self) -> None:
         from nyshporka.cases import db
@@ -103,12 +112,10 @@ class _Svit:
 
     def join(self) -> str:
         """Зібрати справу й перевірити правила 1–3. Повертає текст відмови або порожньо."""
-        pieces = [J.Piece(d, "0001.jpg" if i else "0003.jpg", "0004.jpg" if i else "0005.jpg")
-                  for i, d in enumerate(self.films.values())]
         dest = self.root / DEST
         was, made = self.snap(self.htr, dest), self.snap(*self.htr.glob(DEST.name + "*"))
         try:
-            got = J.join(dest, pieces, shifra=SHIFRA)
+            got = J.join(dest, self.pieces, shifra=SHIFRA)
         except J.JoinError as exc:
             assert self.snap(self.htr, dest) == was, f"відмова щось записала: {exc}"
             return str(exc)
@@ -132,9 +139,7 @@ class _Svit:
             m.setattr(J, "_family_of", lambda model: "?")
             m.setattr(J, "_pair_voices", lambda parts, *a, **k: old(parts))
             try:
-                J.join(self.root / DEST, [J.Piece(d, "0001.jpg" if i else "0003.jpg",
-                                                  "0004.jpg" if i else "0005.jpg")
-                                          for i, d in enumerate(self.films.values())], shifra=SHIFRA)
+                J.join(self.root / DEST, self.pieces, shifra=SHIFRA)
             except J.JoinError:
                 return
         for d in self.htr.glob(DEST.name + "*"):
@@ -185,11 +190,11 @@ class _Svit:
         elif what == "drop" and (runs := self.film_runs()):
             shutil.rmtree(self.htr / self.rnd.choice(runs))
         elif what == "reread":
-            self.read(film, "", self.rnd.choice(MODELS))
+            self.read(film, "", self.model())
         elif what == "side":
             self.read_side(film)
         elif what == "new":
-            self.read(film, "", self.rnd.choice(MODELS), name=f"novyi-{self.nonce}-{film}")
+            self.read(film, "", self.model(), name=f"novyi-{self.nonce}-{film}")
         elif what == "edit" and (pages := sorted(self.htr.glob(f"{DEST.name}*/*.txt"))):
             f = self.rnd.choice(pages)
             f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")), "pravka": True}),
