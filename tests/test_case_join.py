@@ -564,3 +564,18 @@ def test_operatsiia_undo_proba_nichoho_ne_pyshe(space: Path, two: tuple[Path, Pa
     assert env.ok and env.data["dry_run"] is True
     assert (dest / J.JOURNAL).is_file()
     assert not O.call("cases.join", {"dest": str(dest)}).ok, "без частин і без --undo — відмова"
+
+
+def test_join_refuses_mixed_voice_models(space: Path, two: tuple[Path, Path]) -> None:
+    """ДАСО 1191-4-55 (28.12.2026): у першій частині базовий прогін — Писар,
+    у другій — Дяк. Склейка не має зливати різні моделі в один прогін."""
+    head, tail = two
+    tail_meta_path = space / "reports" / "htr" / "film-007800789" / "_htr_meta.json"
+    tail_meta = _json.loads(tail_meta_path.read_text(encoding="utf-8"))
+    tail_meta["model"] = "pysar_cyr_v31.pt+diak_v16"
+    tail_meta["engine"] = "kraken"
+    tail_meta_path.write_text(_json.dumps(tail_meta, ensure_ascii=False), encoding="utf-8")
+
+    dest = space / "data" / "raw" / "cdiak_127" / "op1012-spr-535-mixed"
+    with pytest.raises(J.JoinError, match="різні моделі"):
+        J.join(dest, _pieces(head, tail), shifra="ЦДІАК 127-1012-535", rebuild=False)

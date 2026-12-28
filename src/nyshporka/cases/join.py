@@ -592,6 +592,13 @@ def _carry_runs(d: Path, spans: list[_Span], rows: list[dict[str, Any]], key: st
     return out, skipped
 
 
+def _voice_sig(meta: dict[str, Any]) -> tuple[str, str, str]:
+    """Підпис моделі прогону: модель, рушій і письмо (порожні — невідомо)."""
+    return (str(meta.get("model") or "").strip(),
+            str(meta.get("engine") or "").strip(),
+            str(meta.get("script") or "").strip())
+
+
 def _carry_run(target: str, src: list[tuple[int, str]], d: Path, spans: list[_Span],
                rows: list[dict[str, Any]], key: str, root: Path) -> None:
     from nyshporka import htr_store as S
@@ -604,8 +611,17 @@ def _carry_run(target: str, src: list[tuple[int, str]], d: Path, spans: list[_Sp
     if dst.is_dir() and old and not old.get("join_from"):
         raise JoinError(f"прогін «{target}» уже існує й не походить зі збирання — "
                         f"текст справи ліг би поверх чужого")
+    metas = [(run, _read_json(S.htr_root() / run / META_NAME)) for _, run in src]
+    first = metas[0][1]
+    ref_sig = _voice_sig(first)
+    for run, meta in metas[1:]:
+        sig = _voice_sig(meta)
+        if any(a and b and a != b for a, b in zip(ref_sig, sig, strict=True)):
+            raise JoinError(
+                f"у прогін «{target}» потрапляють різні моделі/рушії: "
+                f"{metas[0][0]} ({ref_sig[0]}/{ref_sig[1]}/{ref_sig[2]}) ≠ "
+                f"{run} ({sig[0]}/{sig[1]}/{sig[2]})")
     dst.mkdir(parents=True, exist_ok=True)
-    first = _read_json(S.htr_root() / src[0][1] / META_NAME)
     new = {k: v for k, v in first.items() if k not in _RUN_AGGREGATES and k != "split_from"}
     pages: dict[str, Any] = {}
     lists: dict[str, list[str]] = {"failed": [], "quarantined": []}

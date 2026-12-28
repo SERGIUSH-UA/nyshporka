@@ -1418,6 +1418,25 @@ def _cells_missing(case: dict[str, Any], run_dirs: list[Path]) -> str:
         return ""
 
 
+def _shared_voice_dropped(decode: dict[str, Any], skipped_runs: list[dict[str, str]]) -> str:
+    """Попередити, коли пакується <2 голосів, а парний прогін відкинуто через `shared`."""
+    voices = decode.get("voices") or []
+    if len(voices) >= 2:
+        return ""
+    dropped = [
+        str(x.get("run") or "")
+        for x in skipped_runs
+        if "чужий прийнятий" in str(x.get("why") or "") and x.get("run")
+    ]
+    if not dropped:
+        return ""
+    return (
+        f"у пакеті лише {len(voices)} голос, але пропущено прийнятий прогін(и) "
+        f"{', '.join(dropped)} (позначка shared) — перевірте, чи не загубився "
+        f"другий голос після cases split"
+    )
+
+
 def pack(scope: str, dest: Path | None = None, *, geometry: bool = True,
          hash_frames: bool = False, partial_why: str = "",
          dry_run: bool = False, stub_title_ok: str = "", **meta: Any) -> dict[str, Any]:
@@ -1445,6 +1464,8 @@ def pack(scope: str, dest: Path | None = None, *, geometry: bool = True,
     verdict = gates.check(m, partial_why=partial_why)
     if cells := _cells_missing(m.case, run_dirs):
         verdict.warn("cells_missing", cells)
+    if shared_warn := _shared_voice_dropped(m.decode, details["skipped_runs"]):
+        verdict.warn("shared_voice_skipped", shared_warn)
     sketch = bundle.plan(run_dirs)
     geom_dirs = [d for d in run_dirs if bundle.has_geometry(d)]
     geom_sketch = bundle.plan(geom_dirs, patterns=bundle.PACKED_GEOM) if geom_dirs else None
