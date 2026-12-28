@@ -147,13 +147,12 @@ def _write_json(path: Path, data: Any) -> None:
     atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=1) + "\n")
 
 
-def _piece_runs(src: Path, frames_dir: Path, *, journal: bool = True) -> list[str]:
+def _piece_runs(src: Path, frames_dir: Path) -> list[str]:
     """Прогони теки плівки разом із голосами.
 
-    Розкладену плівку — з журналу розбивки: саме там названо прогони, чий
-    текст шматків лишився поза справами (`-`). Інакше — усі прогони теки,
-    зокрема ті, чиї сторінки забрали справи (`all_runs`). `journal=False` — і ті, що
-    з'явились у теці після розбивки чи склейки.
+    Названі журналом розбивки чи паспортом плівки, що ввійшла в справу цілою, — навіть коли
+    на диску їх уже немає: про прибраний відмова скаже прямо. І всі, що є в теці тепер,
+    зокрема ті, чиї сторінки забрали справи (`all_runs`), і дочитані після склейки.
     """
     from nyshporka import htr_store as S
     from nyshporka.cases import split as SPL
@@ -164,12 +163,10 @@ def _piece_runs(src: Path, frames_dir: Path, *, journal: bool = True) -> list[st
         # Тека, що ввійшла в справу цілою: повтор бере її прогони з паспорта.
         joined = _read_json(src / "_source.json").get("joined_runs")
         named = joined if isinstance(joined, list) else None
-    if named and journal:
-        return sorted(str(r) for r in named)
     by_dir = S.runs_by_case_dir(all_runs=True)
     mains = {str(r.get("name") or "") for key in SPL._dir_keys(frames_dir, src)
              for r in by_dir.get(key) or []} - {""}
-    runs = mains | {str(r) for r in named or [] if (S.htr_root() / str(r)).is_dir()}
+    runs = mains | {str(r) for r in named or []}
     for name in sorted(mains):
         runs |= {v.name for v in own_voice_dirs(S.htr_root() / name)}
     return sorted(runs)
@@ -279,9 +276,14 @@ def _plan(dest: str | Path, spans: list[_Span]) -> list[dict[str, Any]]:
     d = Path(dest)
     legacy = False
     have: set[str] = set()
+    laid: set[str] = set()
     if d.is_dir():
         have = {p.name for p in align.frames_sorted(align._frames_dir(d) or d)}
         have |= {str(f.get("name")) for f in _read_json(d / REMOTE_FRAMES).get("frames") or []}
+        # Кадри з теки могли прибрати, а прогони справи тримаються старих імен сторінок:
+        # інший порядок частин поклав би ті самі сторінки вдруге, під новими номерами.
+        laid = {str(r.get("dst")) for r in _read_json(d / JOURNAL).get("order") or []}
+        have |= laid
         legacy_names = {f"{s.label}_{name}" for s in spans for name in s.names}
         # тека старого зразка (без номера): доробляємо в тому самому зразку
         legacy = bool(have) and have <= legacy_names
@@ -310,6 +312,12 @@ def _plan(dest: str | Path, spans: list[_Span]) -> list[dict[str, Any]]:
         raise JoinError("тека зібрана за старим зразком (<плівка>_<кадр>), а за іменами кадри "
                         "стали б не в порядку частин; зберіть справу заново в порожню теку")
     alien = have - set(order)
+    if alien and alien <= laid:
+        raise JoinError(f"справу в теці {d} вже зібрано, і частини в ній стоять інакше (напр. кадр "
+                        f"«{sorted(alien)[0]}»): її прочитане лягло б удруге під новими номерами. "
+                        f"Повторіть із тими самими частинами в тому самому порядку (вони в "
+                        f"{JOURNAL}, поле `pieces`), а нову додавайте в кінець. "
+                        f"{_rebuild_hint(d)}")
     if alien:
         raise JoinError(f"у теці {d} уже є інші кадри ({len(alien)}, напр. «{sorted(alien)[0]}») — "
                         f"збирати справу поверх чужих кадрів не можна")
@@ -803,18 +811,43 @@ def _strangers(target: str, src: list[tuple[int, str]], was: dict[int, str],
     return out
 
 
-def _way_out(d: Path, known: dict[str, str]) -> str:
-    """Що радити, коли в зібраній справі не той текст. Порада ніколи не веде до втрати:
-    знімати склейку — лише коли кожен її прогін є дослівною копією прогонів плівок."""
+def _other_pages(target: str, rows: list[dict[str, Any]]) -> str:
+    """Сторінка прогону `target`, якої в цьому складі справи немає. Прогін, що пережив зняту
+    склейку, тримається старих номерів: зібрати справу в іншому порядку — і кожна сторінка
+    лягла б у нього вдруге."""
     from nyshporka import htr_store as S
 
-    rows = _undo_rows(_read_json(d / JOURNAL))
-    have = [r for r in known.values() if (S.htr_root() / r).is_dir()]
-    if all(_carried_is_copy(S.htr_root() / r, _run_meta(r), rows) for r in have):
+    ours = {Path(r["dst"]).stem for r in rows}
+    return min((f.stem for f in (S.htr_root() / target).glob("*.txt")
+                if not f.name.startswith("_") and f.stem not in ours), default="")
+
+
+def _all_copies(d: Path) -> bool:
+    """Чи кожен прогін зібраної справи — дослівна копія прогонів плівок."""
+    from nyshporka import htr_store as S
+
+    journal = _read_json(d / JOURNAL)
+    rows = _undo_rows(journal)
+    have = [r for r in map(str, (journal.get("runs") or {}).values()) if (S.htr_root() / r).is_dir()]
+    return all(_carried_is_copy(S.htr_root() / r, _run_meta(r), rows) for r in have)
+
+
+def _way_out(d: Path) -> str:
+    """Що радити, коли в зібраній справі не той текст. Порада ніколи не веде до втрати:
+    знімати склейку — лише коли кожен її прогін є дослівною копією прогонів плівок."""
+    if _all_copies(d):
         return f"Спершу зніміть склейку — nysh cases join {d} --undo, тоді зберіть знову"
     return (f"Текст справи лишається як є, і склейки не знімайте: у ній є сторінки, яких прогони "
             f"плівок уже не мають (їх правили або прогін прибрано). Щоб виправити, прочитайте "
             f"справу наново однією моделлю в нову теку — nysh read {d} --out <нова тека>")
+
+
+def _rebuild_hint(d: Path) -> str:
+    """Як скласти справу інакше. Знімати склейку радимо, лише коли її текст є в прогонах плівок."""
+    if _all_copies(d):
+        return f"Скласти інакше: nysh cases join {d} --undo, тоді зберіть знову"
+    return ("Текст справи лишається як є, і склейки не знімайте: у ній є сторінки, яких прогони "
+            "плівок уже не мають")
 
 
 def _leftover(target: str) -> str:
@@ -830,7 +863,6 @@ def _voice_plan(d: Path, spans: list[_Span], key: str, rows: list[dict[str, Any]
 
     Побічний голос збирання не спиняє: не зводиться — лишається як є й названий у `skipped`."""
     from nyshporka import htr_store as S
-    from nyshporka.cases import split as SPL
     from nyshporka.htr.runname import run_name
 
     if not any(s.runs for s in spans):
@@ -844,7 +876,7 @@ def _voice_plan(d: Path, spans: list[_Span], key: str, rows: list[dict[str, Any]
         if (made := _mixed(run)) and not (
                 unsaid and _strangers(run, sorted(its.items()), its, rows)):
             raise JoinError(f"у справі змішано двох читачів: прогін «{run}» зібрано з {made}. "
-                            f"{_way_out(d, known)}")
+                            f"{_way_out(d)}")
     was = {suf: _was_from(run, spans, root) for suf, run in known.items()}
     seeds = [_Voice(suf, _family(run), pinned=was[suf])
              for suf, run in sorted(known.items()) if was[suf]]
@@ -856,11 +888,6 @@ def _voice_plan(d: Path, spans: list[_Span], key: str, rows: list[dict[str, Any]
                             lambda i, run: _has_geometry(run, spans[i].names))
 
     pairs, skipped = pair()
-    if "" not in pairs and any((s.piece.src / SPL.JOURNAL).exists() for s in spans):
-        # Розкладену плівку дочитано після розбивки: журнал нового прогону не знає.
-        for s in spans:
-            s.runs = _piece_runs(s.piece.src, s.frames_dir, journal=False)
-        pairs, skipped = pair()
     if "" not in pairs:
         gone = [r for r in was.get("", {}).values() if not (S.htr_root() / r).is_dir()]
         if gone:
@@ -893,6 +920,9 @@ def _voice_plan(d: Path, spans: list[_Span], key: str, rows: list[dict[str, Any]
                                              - {"?"}) > 1 else "")):
             why = (f"прогін «{target}» лишився від знятої склейки, і в ньому інший читач: {made}. "
                    f"{_leftover(target)}")
+        elif bad := _other_pages(target, rows):
+            why = (f"у прогоні «{target}» є сторінка «{bad}», якої в цій справі немає: його зібрано "
+                   f"з інших частин або в іншому порядку. {_leftover(target)}")
         elif bad := next(iter(_strangers(target, src, _was_from(target, spans, root), rows)), ""):
             why = (f"у прогоні «{target}» лежить не той текст, що нині в «{bad}»: прогін плівки "
                    f"відтоді перечитано чи замінено. {_leftover(target)}")

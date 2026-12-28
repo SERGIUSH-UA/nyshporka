@@ -990,3 +990,66 @@ def test_undo_prybyraie_kadry_z_pidteky_pages(space: Path) -> None:
     assert got["kept"] == [] and got["runs_removed"] == [DEST.name]
     assert not (space / DEST).exists() and len(list(space.rglob("film-*/pages/*.jpg"))) == 4
     assert J.join(space / DEST, pieces, shifra=SHIFRA)["runs"] == {"": DEST.name}
+
+
+def test_inshyi_poriadok_bez_kadriv_storinok_ne_podvoiuie(space: Path, two: tuple[Path, Path]) -> None:
+    """Кадри справи прибрали руками, а повтор назвав частини навпаки: кожна сторінка лягала в
+    прогін удруге, під новим номером. Порядок пам'ятає журнал склейки, а не лише кадри."""
+    parts = _pieces(*two)
+    run = J.join(space / DEST, parts, shifra=SHIFRA)["runs"][""]
+    pages = sorted(f.name for f in (space / "reports/htr" / run).glob("*.txt"))
+    (space / DEST / "_r2_frames.json").unlink()
+    was = _teksty(space)
+
+    with pytest.raises(J.JoinError, match="частини в ній стоять інакше") as e:
+        J.join(space / DEST, parts[::-1], shifra=SHIFRA)
+    assert "--undo" in str(e.value)
+    assert _teksty(space) == was
+
+    J.join(space / DEST, parts, shifra=SHIFRA)      # той самий порядок доробляє справу
+    assert sorted(f.name for f in (space / "reports/htr" / run).glob("*.txt")) == pages
+    assert (space / DEST / "_r2_frames.json").is_file()
+
+
+def test_pravlenyi_prohin_pislia_undo_ne_podvoiuietsia(space: Path, two: tuple[Path, Path]) -> None:
+    """Правлений прогін переживає `--undo`. Зібрати справу навпаки — і він узяв би її сторінки
+    вдруге: журналу вже немає, тож дивимось у сам прогін."""
+    parts = _pieces(*two)
+    run = J.join(space / DEST, parts, shifra=SHIFRA)["runs"][""]
+    page = next(iter(sorted((space / "reports/htr" / run).glob("*.txt"))))
+    page.write_text("виправлено рукою", encoding="utf-8")
+    J.undo(space / DEST, rebuild=False)
+    was = _teksty(space)
+    with pytest.raises(J.JoinError, match="в іншому порядку") as e:
+        J.join(space / DEST, parts[::-1], shifra=SHIFRA)
+    assert "не стираючи" in str(e.value)
+    assert _teksty(space) == was
+
+
+@pytest.mark.parametrize("obydvi", [True, False], ids=["u_vsikh_chastynakh", "lyshe_v_odnii"])
+def test_dochytanyi_pislia_skleiky_holos(space: Path, obydvi: bool) -> None:
+    """Плівки ввійшли в справу цілими, а потім їх дочитали ще одним голосом. Є він у всіх
+    частинах — повтор його бере; лише в одній — називає серед незведених."""
+    import shutil
+
+    from nyshporka.cases import db
+
+    films = [_r2_film(space, d, 3, shifra=f"ЦДІАК 127-1012-{n}", run=f"film-{d}")
+             for d, n in (("007800124", 501), ("007800789", 502))]
+    parts = [J.Piece(f, "0001.jpg", "0003.jpg") for f in films]
+    first = J.join(space / DEST, parts, shifra=SHIFRA)
+    assert _side(films[0]).get("joined_into"), "плівка мала ввійти цілою"
+    htr = space / "reports/htr"
+    for f in films[:2 if obydvi else 1]:
+        src = htr / f"film-{f.name[5:]}"
+        shutil.copytree(src, htr / f"{src.name}-diak_v16")
+        _model(space, f"{src.name}-diak_v16", "diak_cyr_v16.safetensors")
+    db.rebuild(rescan=True)
+
+    again = J.join(space / DEST, parts, shifra=SHIFRA)
+    if obydvi:
+        assert again["runs"]["-diak_v16"] == f"{first['runs']['']}-diak_v16"
+        assert len(list((htr / again["runs"]["-diak_v16"]).glob("*.txt"))) == again["frames"] == 6
+    else:
+        assert set(again["runs"]) == set(first["runs"])
+        assert f"film-{films[0].name[5:]}-diak_v16" in again["voices_skipped"]

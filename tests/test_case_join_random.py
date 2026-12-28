@@ -6,7 +6,9 @@
 1. у прогоні справи — один читач, і кожна сторінка стоїть на своєму кадрі;
 2. збирання не переписує сторінок, які вже лежать у прогоні справи;
 3. відмова нічого не пише на диск;
-4. жодна порада з відмови не веде до втрати тексту, і за нею можна дійти до кінця.
+4. жодна порада з відмови не веде до втрати тексту, і за нею можна дійти до кінця;
+5. сторінок у прогоні справи не більше, ніж кадрів, у якому б порядку частини не назвали;
+6. кожен прогін плівки або зведено, або названо серед незведених — мовчки не лишається жоден.
 """
 from __future__ import annotations
 
@@ -123,7 +125,12 @@ class _Svit:
         assert all(now[k] == v for k, v in made.items() if k.endswith(".txt")), "текст переписано"
         order = {Path(r["dst"]).stem: Path(r["src"]) for r in
                  json.loads((dest / J.JOURNAL).read_text(encoding="utf-8"))["order"]}
+        used = {j["run"] for run in got["runs"].values() for j in self.meta(run)["join_from"]}
+        ours = {p.src.name[5:] for p in self.pieces}
+        lost = {r for r in self.film_runs() if any(d in r for d in ours)} - used - set(got["voices_skipped"])
+        assert not lost, f"прогони не зведено й не названо: {lost}"
         for run in got["runs"].values():
+            assert {f.stem for f in (self.htr / run).glob("*.txt")} <= set(order), run
             its = _reader(self.meta(run)["model"])
             for f in (self.htr / run).glob("*.txt"):
                 t, src = json.loads(f.read_text(encoding="utf-8")), order[f.stem]
@@ -180,7 +187,7 @@ class _Svit:
     def step(self, monkeypatch: pytest.MonkeyPatch) -> None:
         film, dest = self.rnd.choice(list(self.films)), self.root / DEST
         what = self.rnd.choice(("join", "join", "legacy", "drop", "reread", "side", "edit", "undo",
-                                "new", "follow", "follow"))
+                                "new", "follow", "follow", "order"))
         if what == "join":
             if not self.join():
                 assert not self.join(), "повтор щойно зібраного — не відмова"
@@ -201,6 +208,15 @@ class _Svit:
                          encoding="utf-8")
         elif what == "undo" and (dest / J.JOURNAL).is_file():
             self.undo()
+        elif what == "order":
+            # Кадри справи прибрали руками, а частини назвали в іншому порядку.
+            (dest / "_r2_frames.json").unlink(missing_ok=True)
+            was, built = self.pieces, (dest / J.JOURNAL).is_file()
+            self.pieces = was[1:] + was[:1]
+            why = self.join()
+            assert why or not built, "справу зібрано вдруге в іншому порядку"
+            if built or why:
+                self.pieces = was
         elif what == "follow" and (why := self.join()):
             self.follow(why)
         self.fresh()
