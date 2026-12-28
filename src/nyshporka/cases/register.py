@@ -502,10 +502,17 @@ def describe(case_dir: str | Path, *, shifra: str = "", title: str = "",
         sh = parse_shifra(str(old["shifra"]), repo_hint=repo_hint)
     film = " ".join((film or "").split())
     dgs = " ".join((dgs or "").split())
-    if dgs and not dgs.isdigit() and not _erase(dgs):
-        raise RegisterError(
-            f"«{dgs}» не номер групи зображень FamilySearch: потрібні лише цифри "
-            f"(DGS, з адреси …/film/<номер>). Номер мікрофільму — це `--film`.")
+    if dgs and not _erase(dgs):
+        if not dgs.isdigit():
+            raise RegisterError(
+                f"«{dgs}» не номер групи зображень FamilySearch: потрібні лише цифри "
+                f"(DGS, з адреси …/film/<номер>). Номер мікрофільму — це `--film`.")
+        if len(dgs) != 9:
+            pad = (f" Якщо це DGS без початкових нулів — передайте `{dgs.zfill(9)}`."
+                   if len(dgs) < 9 else "")
+            raise RegisterError(
+                f"«{dgs}» не 9-значний DGS FamilySearch.{pad} "
+                f"Номер мікрофільму — це `--film`.")
     if sh is None and not (film or old.get("film")):
         raise RegisterError(
             "у теці ще немає опису, тож потрібна шифра: саме вона робить теку "
