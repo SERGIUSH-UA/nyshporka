@@ -90,9 +90,23 @@ def test_folder_name_carries_the_volume(name: str, opys: str) -> None:
     assert m and CK.norm_opys(m.group(1)) == opys
 
 
-def test_address_carries_the_volume() -> None:
-    a = L.parse_address("ДАСО Р-7720-18т2-5")
+@pytest.mark.parametrize("text", ["ДАСО Р-7720-18т2-5", "ДАСО ф.Р-7720 оп.18 т.2 спр.5",
+                                  "ДАСО ф. Р-7720, оп. 18, т. 2, спр. 5", "ДАСО ф.Р-7720 оп.18 ч.2 спр.5"])
+def test_address_carries_the_volume(text: str) -> None:
+    """Справу за адресою шукають усі команди й сервер: форми ті самі, що приймає `nysh case`."""
+    from nyshporka.pagestore import resolve_case
+
+    a = L.parse_address(text)
     assert a is not None and (a.opys, a.spr) == ("18t2", "5")
+    ref = resolve_case(text)
+    assert (ref.key, ref.shifra) == ("DASO/R-7720/18t2/5", "ДАСО Р-7720-18т2-5")
+
+
+def test_volume_after_the_case_is_not_an_opys_volume() -> None:
+    a = L.parse_address("ДАСО ф.Р-7720 оп.18 спр.5")
+    assert a is not None and (a.opys, a.spr) == ("18", "5")
+    b = L.parse_address("ДАСО ф.Р-7720 оп.18 спр.5 т.2")
+    assert b is None or b.opys == "18"
 
 
 # ── розбір шифри й позначка ──────────────────────────────────────────────────

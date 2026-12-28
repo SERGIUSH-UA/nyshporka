@@ -287,7 +287,11 @@ def _addr_sep(label: str) -> str:
 _ADDR_RE = re.compile(
     rf"^(?:(?P<repo>[A-Za-zА-Яа-яЄІЇҐєіїґ'’]{{2,}})\.?\s*[-–/\s,]\s*)?"
     rf"(?:{FOND_LABEL})?(?P<fond>{FOND_TOKEN})"
-    rf"{_addr_sep(OPYS_LABEL)}(?P<opys>{OPYS_TOKEN})"
+    # Том опису з пробілами («оп. 18, т. 2, спр. 5») — лише між позначками «оп.» і «спр.»:
+    # та сама умова, що в `cases.register`. Доти реєстрація таку шифру приймала, а
+    # `resolve_case` і сервер Супряги — ні.
+    rf"(?:(?:\s*[-–/,;]\s*|\s+){OPYS_LABEL}(?P<opys_vol>{_ck.OPYS_VOL_LOOSE})(?=\s*[,;]?\s*{SPR_LABEL})"
+    rf"|{_addr_sep(OPYS_LABEL)}(?P<opys>{OPYS_TOKEN}))"
     # Зв'язка в архівному порядку — між описом і справою: «оп.1а св.38 д.8».
     rf"(?:(?:\s*[,;]\s*|\s+)(?:св|sv)\.?\s*(?P<zv>\d+))?"
     rf"{_addr_sep(SPR_LABEL)}(?P<spr>{SPR_ZV_LOOSE}|{SPR_TOKEN})$", re.IGNORECASE)
@@ -340,7 +344,7 @@ def parse_address(value: str) -> Address | None:
     if not m:
         return None
     fond = _norm_fond(m.group("fond"))
-    opys = _ck.norm_opys(m.group("opys"))
+    opys = _ck.norm_opys(m.group("opys_vol") or m.group("opys"))
     spr = _norm_spr(m.group("spr"))
     if m.group("zv") and spr and not _ck.split_zv(spr)[1]:
         spr = _norm_spr(f"{spr}св{m.group('zv')}")
