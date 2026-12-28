@@ -17,9 +17,8 @@ display_order: [podillia] # порядок груп на сторінці; бе�
 eras:                     # фільтр мапи за роками подій
   - {label: "до 1860", to: 1860}
   - {label: "1860–1917", from: 1860, to: 1917}
-citation_pages: private   # аркуш джерела у виносках: private — лише приватна версія,
+citation_pages: private   # аркуш джерела у виносках і під вирізками: private — лише приватна,
                           # all — і відкрита, none — жодна; у живих його немає ніколи.
-                          # Підпису під вирізкою-доказом це не стосується: там аркуш є
 languages: [uk, en, pl]   # мови сайту з перемикачем; без поля — усі сім, основна — language
 nav_after:                # власні сторінки з data/site/overlay/
   - {title: Історії, path: stories/index.md}
@@ -91,7 +90,7 @@ class PlaceGroup:
 
 OTHER_GROUP = PlaceGroup(id="other", label="Інше")
 
-#: Де виноска каже й аркуш джерела (`citation_pages:`).
+#: Де виноска й підпис під вирізкою кажуть аркуш джерела (`citation_pages:`).
 CITATION_PAGES = ("private", "all", "none")
 
 
@@ -133,7 +132,7 @@ class SiteConfig:
         return next((g for g in self.place_groups if g.hits(admin)), OTHER_GROUP)
 
     def shows_pages(self, public: bool) -> bool:
-        """Чи пише ця версія аркуші джерел у виносках."""
+        """Чи пише ця версія аркуші джерел — у виносках і під вирізками."""
         return self.citation_pages == "all" or (self.citation_pages == "private" and not public)
 
     def ordered_groups(self) -> list[PlaceGroup]:

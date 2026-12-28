@@ -23,7 +23,17 @@ from typing import Any
 from jinja2 import BytecodeCache, ChoiceLoader, Environment, FileSystemLoader, StrictUndefined
 from jinja2.bccache import Bucket
 
-from nyshporka.models import Fact, Family, Hypothesis, MediaRef, Person, Place, Source, kin
+from nyshporka.models import (
+    Citation,
+    Fact,
+    Family,
+    Hypothesis,
+    MediaRef,
+    Person,
+    Place,
+    Source,
+    kin,
+)
 from nyshporka.models.common import is_family_media, is_own_media
 from nyshporka.site import i18n as I18N
 from nyshporka.site import public as PUB
@@ -414,7 +424,8 @@ def _build(
                 life=life,
                 life_crops=_fact_crops(
                     life, project_root, docs_dir,
-                    {d["url"] for d in citation_docs.get(p.id, [])} if public else None),
+                    {d["url"] for d in citation_docs.get(p.id, [])} if public else None,
+                    pages=show_pages and not near_hidden, published=published_sources),
                 hypotheses=hyp_by_about.get(p.id, []),
                 hyp_ids=hyp_ids,
                 place_names=place_names,
@@ -504,7 +515,8 @@ def _build(
                 documents=citation_docs.get(f.id, []),
                 life_crops=_fact_crops(
                     f.facts, project_root, docs_dir,
-                    {d["url"] for d in citation_docs.get(f.id, [])} if public else None),
+                    {d["url"] for d in citation_docs.get(f.id, [])} if public else None,
+                    pages=show_pages, published=published_sources),
             ),
             encoding="utf-8",
         )
@@ -874,6 +886,19 @@ def _citing_ids(persons: list[Person], families: list[Family]) -> dict[str, set[
 
 
 
+def _leaf(c: Citation, *, pages: bool, public: bool) -> str:
+    """Аркуш цитати так, як його каже сайт, — одне правило для виноски й підпису під вирізкою.
+    Порожньо, коли ця версія аркушів не пише; адрес відкритий сайт не показує."""
+    if not (pages and c.page):
+        return ""
+    return " ".join((URL_RE.sub("", c.page) if public else c.page).split()).strip(" ,;·")
+
+
+def _doc_label() -> str:
+    """Підпис скана на відкритому сайті: ім'я файлу часто називає людину."""
+    return _t("media.document").capitalize()
+
+
 def _used_sources_for(
     facts: list[Fact], sources_by_id: dict[str, Source], published: set[str] | None = None,
     *, pages: bool = False, public: bool = False,
@@ -892,9 +917,7 @@ def _used_sources_for(
             if c.source_id not in sources_by_id:
                 continue
             leaves = seen.setdefault(c.source_id, {})
-            text = " ".join((URL_RE.sub("", c.page) if public else c.page).split()) if (
-                pages and c.page) else ""
-            if text := text.strip(" ,;·"):
+            if text := _leaf(c, pages=pages, public=public):
                 leaves[text] = None
     out: list[dict[str, Any]] = []
     for sid, leaves in seen.items():
@@ -1108,7 +1131,7 @@ def _public_citation_docs(project_root: Path, docs_dir: Path,
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dest)
         entry = {"url": "../assets/citations/" + rel.as_posix(),
-                 "caption": "Документ", "is_pdf": ext == ".pdf",
+                 "caption": _doc_label(), "is_pdf": ext == ".pdf",
                  "is_img": ext in _DOC_IMG_EXT, "filename": src.name}
         for page in who:
             by_page.setdefault(page, []).append(entry)
@@ -1453,7 +1476,8 @@ def _life(p: Person, families_by_id: dict[str, Family] | None = None,
 
 
 def _fact_crops(facts: list[Fact], project_root: Path, docs_dir: Path,
-                allowed: set[str] | None = None) -> list[list[dict[str, Any]]]:
+                allowed: set[str] | None = None, *, pages: bool = True,
+                published: set[str] | None = None) -> list[list[dict[str, Any]]]:
     """Вирізка-доказ кожного факту — поруч із самим фактом, а не лише в галереї.
 
     🔴 Факт зі зноскою на джерело без вирізки змушував читача йти на сайт
@@ -1461,7 +1485,8 @@ def _fact_crops(facts: list[Fact], project_root: Path, docs_dir: Path,
     фактом: мініатюра, по кліку — на весь екран. Шлях береться з `note` цитати
     («Доказ: `data/source/citations/…`»). `allowed` (відкрита збірка) — лише
     файли, які галерея сторінки вже публікує: власних правил оприлюднення тут
-    немає, щоб не розійтися з ними.
+    немає, щоб не розійтися з ними. Аркуш у підписі — за тими самими правилами, що й у
+    виносці (`pages`, `published`): інакше сховане у виносці читалося б під вирізкою.
     """
     from nyshporka.canon import refs
     from nyshporka.canon.check import evidence_refs
@@ -1489,7 +1514,11 @@ def _fact_crops(facts: list[Fact], project_root: Path, docs_dir: Path,
                 if not dest.exists():
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(src, dest)
-                crops.append({"url": url, "caption": c.page or _humanize_doc_name(src.stem),
+                public = allowed is not None
+                leaf = _leaf(c, public=public,
+                             pages=pages and (published is None or c.source_id in published))
+                crops.append({"url": url, "caption": leaf or (
+                                  _doc_label() if public else _humanize_doc_name(src.stem)),
                               "is_img": ext in _DOC_IMG_EXT, "is_pdf": ext == ".pdf"})
         out.append(crops)
     return out
