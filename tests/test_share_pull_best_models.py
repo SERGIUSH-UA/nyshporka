@@ -29,24 +29,26 @@ NEWEST5 = "pysar_cyr_v29.pt, diak_cyr_v12.safetensors"
 NEWEST6 = "pysar_cyr_v31.pt, diak_cyr_v15.safetensors"
 NEWEST7 = "pysar_cyr_v31.pt, diak_cyr_v16.safetensors"
 NEWEST8 = "pysar_cyr_v32.pt, diak_cyr_v18.safetensors"
+NEWEST9 = "pysar_cyr_v33.pt, diak_cyr_v19.safetensors"
 
 
 def test_rang_za_pokolinniam_z_pakiv_vag() -> None:
-    # покоління — з тегу релізу ваг: weights-v8 (v32/v18) > weights-v7 (лише Дяк v16) > weights-v6 (v31/v15) >
+    # покоління — з тегу релізу ваг: weights-v12 (v33/v19) > weights-v8 (v32/v18) > weights-v7 (лише Дяк v16) > weights-v6 (v31/v15) >
     # weights-v5 (v29/v12) > weights-v3 (v28/v10) > weights-v2 (v19/v6) > weights-v1 (v17/v4);
     # weights-v4 — лише спеціаліст Логофет
-    assert C.model_rank(_row("RGIA 1-1-1", "u", NEWEST8)) == (2, 0, 0, 0, 0, 0, 0)
-    assert C.model_rank(_row("RGIA 1-1-1", "u", NEWEST7)) == (0, 1, 1, 0, 0, 0, 0)
-    assert C.model_rank(_row("RGIA 1-1-1", "u", NEWEST6)) == (0, 0, 2, 0, 0, 0, 0)
-    assert C.model_rank(_row("RGIA 1-1-1", "u", NEWEST5)) == (0, 0, 0, 2, 0, 0, 0)
-    assert C.model_rank(_row("RGIA 1-1-1", "u", NEWEST)) == (0, 0, 0, 0, 2, 0, 0)
-    assert C.model_rank(_row("RGIA 1-1-1", "u", NEW)) == (0, 0, 0, 0, 0, 2, 0)
-    assert C.model_rank(_row("RGIA 1-1-1", "u", OLD)) == (0, 0, 0, 0, 0, 0, 2)
-    assert C.model_rank(_row("RGIA 1-1-1", "u", "pysar_cyr_v19.pt, diak_cyr_v4.mlmodel")) == (0, 0, 0, 0, 0, 1, 1)
+    assert C.model_rank(_row("RGIA 1-1-1", "u", NEWEST9)) == (2, 0, 0, 0, 0, 0, 0, 0)
+    assert C.model_rank(_row("RGIA 1-1-1", "u", NEWEST8)) == (0, 2, 0, 0, 0, 0, 0, 0)
+    assert C.model_rank(_row("RGIA 1-1-1", "u", NEWEST7)) == (0, 0, 1, 1, 0, 0, 0, 0)
+    assert C.model_rank(_row("RGIA 1-1-1", "u", NEWEST6)) == (0, 0, 0, 2, 0, 0, 0, 0)
+    assert C.model_rank(_row("RGIA 1-1-1", "u", NEWEST5)) == (0, 0, 0, 0, 2, 0, 0, 0)
+    assert C.model_rank(_row("RGIA 1-1-1", "u", NEWEST)) == (0, 0, 0, 0, 0, 2, 0, 0)
+    assert C.model_rank(_row("RGIA 1-1-1", "u", NEW)) == (0, 0, 0, 0, 0, 0, 2, 0)
+    assert C.model_rank(_row("RGIA 1-1-1", "u", OLD)) == (0, 0, 0, 0, 0, 0, 0, 2)
+    assert C.model_rank(_row("RGIA 1-1-1", "u", "pysar_cyr_v19.pt, diak_cyr_v4.mlmodel")) == (0, 0, 0, 0, 0, 0, 1, 1)
     # власна модель поза переліком паків не важить нічого
-    assert C.model_rank(_row("RGIA 1-1-1", "u", "moia_model.pt")) == (0, 0, 0, 0, 0, 0, 0)
+    assert C.model_rank(_row("RGIA 1-1-1", "u", "moia_model.pt")) == (0, 0, 0, 0, 0, 0, 0, 0)
     # шлях і регістр не заважають упізнати модель
-    assert C.model_rank(_row("RGIA 1-1-1", "u", r"C:\m\PYSAR_CYR_V19.pt")) == (0, 0, 0, 0, 0, 1, 0)
+    assert C.model_rank(_row("RGIA 1-1-1", "u", r"C:\m\PYSAR_CYR_V19.pt")) == (0, 0, 0, 0, 0, 0, 1, 0)
 
 
 def test_vidlik_u_kozhnoho_pysma_svii() -> None:
@@ -57,7 +59,7 @@ def test_vidlik_u_kozhnoho_pysma_svii() -> None:
 
     skryba = "skryba_pp_v7.safetensors"
     assert r(skryba)[0] == 1
-    assert r(f"{NEWEST8}, {skryba}") > r(NEWEST8) > r(skryba)
+    assert r(f"{NEWEST9}, {skryba}") > r(NEWEST9) > r(skryba)
     assert r(skryba) > r("skryba_pp_v3.safetensors") > r("skryba_f792_v6.mlmodel")
 
 
@@ -70,6 +72,7 @@ def test_dva_zaminenykh_pokolinnia_ne_rivni() -> None:
     assert C.model_rank(_row("RGIA 1-1-1", "u", NEWEST6)) > C.model_rank(_row("RGIA 1-1-1", "u", NEWEST5))
     assert C.model_rank(_row("RGIA 1-1-1", "u", NEWEST7)) > C.model_rank(_row("RGIA 1-1-1", "u", NEWEST6))
     assert C.model_rank(_row("RGIA 1-1-1", "u", NEWEST8)) > C.model_rank(_row("RGIA 1-1-1", "u", NEWEST7))
+    assert C.model_rank(_row("RGIA 1-1-1", "u", NEWEST9)) > C.model_rank(_row("RGIA 1-1-1", "u", NEWEST8))
 
 
 def test_najnovishi_boiovi_a_bez_nykh_poperedni() -> None:

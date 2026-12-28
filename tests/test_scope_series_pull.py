@@ -403,7 +403,7 @@ def test_local_reads_bere_kliuch_pryiniatoho_z_shyfry(
              "shifra": "ДАХмО 315-1-7", "case_dir": ""},
             {"name": "own-8", "case_key": "", "case_canon": "", "shared": "",
              "shifra": "ДАХмО 315-1-8", "case_dir": ""}]
-    monkeypatch.setattr(S, "list_cases", lambda: [dict(r) for r in rows])
+    monkeypatch.setattr(S, "raw_rows", lambda: [dict(r) for r in rows])
     got = S.local_reads()
     key = S._canon_case_key("ДАХмО 315-1-7")
     assert key and got[key] == {"own": [], "taken": ["op-7"]}

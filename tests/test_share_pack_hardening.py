@@ -310,6 +310,25 @@ def test_konfesiia_kartky_ide_v_manifest(space: Path, monkeypatch: Any) -> None:
     assert "denomination" not in got["manifest"]["case"], "стерте не їде"
 
 
+def test_tablytsia_z_chyslamy_pakuietsia(space: Path, monkeypatch: Any) -> None:
+    """Козацький список 1739 року: числа окремими рядками, імена прочитано (25.12.2026).
+
+    Сервер судить за маніфестом, тож обидва нові числа мусять доїхати в ньому.
+    """
+    from nyshporka.share import publish as PUB
+
+    run = make_run(_root(space), "spr-8433")
+    for f in run.glob("*.txt"):
+        f.write_text("Ѳедоръ Ярошенка\n27\n1\n1\n2\n-\n1\n", encoding="utf-8")
+    monkeypatch.setattr(PUB, "resolve_runs", lambda scope, **kw: (
+        [run], {"key": "DAHMO/315/8433", "shifra": "ДАХмО 315-1-8433"}))
+    got = PUB.pack("DAHMO/315/8433", geometry=False, extra=BEZ_KADRIV)
+    d = got["manifest"]["decode"]
+    assert d["chars"] / d["lines"] < 5
+    assert d["text_chars"] / d["text_lines"] == len("Ѳедоръ Ярошенка")
+    assert not got["gates"]["refusals"]
+
+
 def test_kartka_nazyvaie_khto_trymaie_kadry(space: Path, monkeypatch: Any) -> None:
     """Текст, читаний із приватної колекції, мусить казати, куди йти по кадри.
 

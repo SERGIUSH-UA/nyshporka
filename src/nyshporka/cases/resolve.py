@@ -652,17 +652,23 @@ def slug_case(rel: str, index: LibraryIndex) -> str | None:
     return index.lookup(_Cand(fond=fond, spr=spr, opys=opys, repo=repo))
 
 
+def known_path(path: str, index: LibraryIndex) -> str | None:
+    """Ключ справи, чию САМЕ теку бібліотека знає. Без угадування з імені теки."""
+    if not path:
+        return None
+    rel = str(path).replace("\\", "/").rstrip("/")
+    return index.by_path.get(rel) or index.by_path.get(dejunction(path) or "")
+
+
 def _from_path(path: str, index: LibraryIndex) -> str | None:
     """Шлях (rel, абсолютний, крізь junction) → key справи."""
     if not path:
         return None
+    known = known_path(path, index)
+    if known:
+        return known
     rel = str(path).replace("\\", "/").rstrip("/")
-    if rel in index.by_path:
-        return index.by_path[rel]
-    dj = dejunction(path)
-    if dj and dj in index.by_path:
-        return index.by_path[dj]
-    for cand in (dj, rel):
+    for cand in (dejunction(path), rel):
         if not cand:
             continue
         parsed = parse_case_code(cand)

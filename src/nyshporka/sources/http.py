@@ -15,6 +15,8 @@
 from __future__ import annotations
 
 import os
+import ssl
+import threading
 import time
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
@@ -72,6 +74,36 @@ def _sertyfikat(exc: Exception) -> bool:
     return "certificate_verify_failed" in nyzh or "certificate verify failed" in nyzh
 
 
+#: Готові контексти TLS потоку: ключ — чим їх зібрано.
+_TLS_POTOKU = threading.local()
+
+
+def tls_kontekst() -> ssl.SSLContext:
+    """Контекст TLS, зібраний один раз на потік, а не на кожен запит.
+
+    ⚡ Збірка — це розбір усього списку `certifi` (~0,5 с на зайнятій машині), а
+    заливка справи робить кілька окремих клієнтів: 26.12.2026 на це йшла чверть
+    часу `nysh share push`.
+
+    Ключ — чинний клас `ssl.SSLContext` (`core.tls` підміняє його системним) і
+    змінні, з яких `httpx` бере власний список: змінилось щось із них — контекст
+    збирається наново.
+
+    🔴 На потік, а не на процес: `truststore` на час рукостискання вимикає в
+    контексті перевірку й вертає її назад. Старіші його версії роблять це без
+    замка, і два потоки з одним контекстом могли б лишити перевірку вимкненою.
+    """
+    import httpx
+
+    kliuch = (ssl.SSLContext, os.environ.get("SSL_CERT_FILE") or "",
+              os.environ.get("SSL_CERT_DIR") or "")
+    if getattr(_TLS_POTOKU, "kliuch", None) != kliuch:
+        _TLS_POTOKU.kontekst = httpx.create_ssl_context()
+        _TLS_POTOKU.kliuch = kliuch
+    gotovyi: ssl.SSLContext = _TLS_POTOKU.kontekst
+    return gotovyi
+
+
 def transport(proxy: str | None = None) -> Any:
     """Транспорт httpx: спершу IPv4, звичайний шлях — запасний.
 
@@ -106,7 +138,8 @@ def transport(proxy: str | None = None) -> Any:
             global _IPV4_NE_PRATSIUIE
             if not _IPV4_NE_PRATSIUIE:
                 if self._v4 is None:
-                    self._v4 = httpx.HTTPTransport(local_address="0.0.0.0", proxy=proxy)
+                    self._v4 = httpx.HTTPTransport(verify=tls_kontekst(),
+                                                   local_address="0.0.0.0", proxy=proxy)
                 # Коротший ліміт на з'єднання лише для IPv4-спроби: мертвий
                 # IPv4 не мусить тримати людину всі п'ять хвилин PUT.
                 orig = request.extensions.get("timeout")
@@ -126,14 +159,14 @@ def transport(proxy: str | None = None) -> Any:
                         request.extensions["timeout"] = orig
                 # До з'єднання не пішло жодного байта, тож повтор безпечний.
                 if self._zvychainyi is None:
-                    self._zvychainyi = httpx.HTTPTransport(proxy=proxy)
+                    self._zvychainyi = httpx.HTTPTransport(verify=tls_kontekst(), proxy=proxy)
                 # Упав і він — віддаємо його помилку: саме її дав би httpx без
                 # цієї обгортки, і за нею класифікують збій (`_klas_obryvu`).
                 resp = self._zvychainyi.handle_request(request)
                 _IPV4_NE_PRATSIUIE = True
                 return resp
             if self._zvychainyi is None:
-                self._zvychainyi = httpx.HTTPTransport(proxy=proxy)
+                self._zvychainyi = httpx.HTTPTransport(verify=tls_kontekst(), proxy=proxy)
             return self._zvychainyi.handle_request(request)
 
         def close(self) -> None:

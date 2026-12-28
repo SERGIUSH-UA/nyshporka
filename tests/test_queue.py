@@ -298,7 +298,7 @@ def test_tymchasova_vidmova_povtoriuietsia_za_rozkladom(etapy: Etapy) -> None:
 
 def test_pislia_trokh_povtoriv_chekaie_liudynu(etapy: Etapy) -> None:
     _add("s1")
-    etapy.answers[("s1", "a")] = [ST.retry("x", "хост лежить", after=0.001)] * 9
+    etapy.answers[("s1", "a")] = [ST.retry("x", "хост лежить", after=0.0)] * 9
 
     for _ in range(len(R.BACKOFF) + 1):
         _run()
@@ -312,7 +312,7 @@ def test_terpliache_chekannia_sprob_ne_rakhuie(etapy: Etapy) -> None:
     """Зайнята карта — не збій: справа чекає, скільки треба, і не стає «чекає вас»."""
     _add("s1")
     etapy.answers[("s1", "a")] = [
-        ST.retry("gpu_busy", "карта зайнята", after=0.001, patient=True)
+        ST.retry("gpu_busy", "карта зайнята", after=0.0, patient=True)
         for _ in range(len(R.BACKOFF) + 3)]
 
     _run()

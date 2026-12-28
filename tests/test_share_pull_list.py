@@ -58,6 +58,8 @@ def pull(monkeypatch: pytest.MonkeyPatch) -> Any:
     # своє прочитання на цій машині: 127-1015-11
     monkeypatch.setattr(S, "local_reads",
                         lambda: {"CDIAK/127/1015/11": {"own": ["op1015-spr-11"], "taken": []}})
+    # цього прогону на диску немає — звіряти його з обліком плівок нічого
+    monkeypatch.setattr(S, "not_a_reading", lambda names: set())
 
     def run(shyfry: list[str], take: bool = True) -> tuple[Any, list[str]]:
         taken.clear()

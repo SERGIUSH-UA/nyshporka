@@ -366,9 +366,13 @@ def tally(pages: Mapping[str, Mapping[str, str]],
     прочитану двома частинами тією самою моделлю, `max` по голосах рахував
     би половиною; два прочитання різними моделями, складені сумою, —
     подвійною.
+
+    `text_lines` і `text_chars` — ті самі рядки, але лише ті, де є хоч одна
+    літера. У таблиці кожна клітинка з числом стає окремим рядком, і за
+    середнім по всіх рядках добрий список не відрізнити від сміття сегментації.
     """
     per_model: dict[str, set[str]] = {}
-    lines = chars = 0
+    lines = chars = text_lines = text_chars = 0
     blank_by_model: dict[str, set[str]] = {}
     for run, texts in pages.items():
         model = models.get(run) or run
@@ -379,11 +383,15 @@ def tally(pages: Mapping[str, Mapping[str, str]],
             rows = [r for r in body.splitlines() if r.strip()]
             lines += len(rows)
             chars += sum(len(r) for r in rows)
+            slovesni = [r for r in rows if any(c.isalpha() for c in r)]
+            text_lines += len(slovesni)
+            text_chars += sum(len(r) for r in slovesni)
             if not rows:
                 empty.add(name)
     best = max(per_model, key=lambda m: len(per_model[m]), default="")
     return {"pages": len(per_model.get(best, set())), "lines": lines,
-            "chars": chars, "blank_pages": len(blank_by_model.get(best, set()))}
+            "chars": chars, "text_lines": text_lines, "text_chars": text_chars,
+            "blank_pages": len(blank_by_model.get(best, set()))}
 
 
 def _conf_mean(meta: dict[str, Any]) -> float | None:

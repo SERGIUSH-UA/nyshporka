@@ -1060,6 +1060,8 @@ def build_manifest(scope: str, *,
         "pages": counted["pages"],
         "lines": counted["lines"],
         "chars": counted["chars"],
+        "text_lines": counted["text_lines"],
+        "text_chars": counted["text_chars"],
         "blank_pages": counted["blank_pages"],
         "voices": [v.as_json() for v in voices],
         # 🔴 Хеш ЗМІСТУ пакета — не той самий, що sha256 файла. Файл того

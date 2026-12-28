@@ -121,6 +121,9 @@ class Plan:
     #: читання дочитує їх саме (`session.read_case`). `form_hint` — підказка до старту.
     form_open: bool = False
     form_hint: str = ""
+    #: ↕ Письмо боком (`--vertical` раннера): голос `<out>-vert`, ще прохід по сторінці,
+    #: повернутій на 90°. Вмикає людина або поле `vertical` паспорта справи.
+    vertical: bool = False
     #: 🧩 «Готові рядки» (`--whole-line` раннера): кожен кадр — уже рядок, без сегментації. Для
     #: кропів, нарізаних пакетом: номери справ у колонці описів (`opysy.dochyt`), клітинки. Один
     #: голос — основна модель: другий на коротких кропах лише подвоїв би час.
@@ -195,6 +198,8 @@ class Plan:
             cmd += ["--voice-batch", str(voice_batch)]
         if self.form_cells:
             cmd.append("--form-cells")
+        if self.vertical:
+            cmd.append("--vertical")
         if self.whole_line:
             cmd.append("--whole-line")
         if progress_json:
@@ -210,7 +215,7 @@ class Plan:
                 "bokovi": self.bokovi, "form_cells": self.form_cells,
                 "form_why": self.form_why, "form_auto": self.form_auto,
                 "form_warning": self.form_warning, "form_hint": self.form_hint,
-                "whole_line": self.whole_line}
+                "vertical": self.vertical, "whole_line": self.whole_line}
 
     # ── шарди ────────────────────────────────────────────────────────────────
     def shards(self, workers: int = 1, *, device: str = "", dynamic: bool = True,
@@ -634,7 +639,8 @@ def plan(case_dir: str | Path, *, out_dir: str | Path = "", script: str = "",
          second_voice: bool = True, model: str = "",
          seg_cache: str | Path = "", also: Sequence[str] = (),
          zone: bool = False, fix_sideways: bool = False,
-         form_cells: bool | None = None, whole_line: bool = False) -> Plan:
+         form_cells: bool | None = None, whole_line: bool = False,
+         vertical: bool | None = None) -> Plan:
     """Зібрати план прогону або пояснити, чого бракує.
 
     `model` — перечитати справу ЯВНО названою моделлю (напр. Скрибою, коли
@@ -657,6 +663,8 @@ def plan(case_dir: str | Path, *, out_dir: str | Path = "", script: str = "",
 
     `form_cells` — бланк поклітинно. `None` — як каже паспорт справи (поле
     `form` у `_source.json`); `True`/`False` — явне слово людини.
+
+    `vertical` — ще голос письма боком; `None` — як каже поле `vertical` паспорта.
 
     `fix_sideways` — розгорнути бокові кадри PDF і відкласти прочитане з них
     (`htr.bokovi`). Лише для запуску: без нього план тільки каже, скільки
@@ -787,7 +795,13 @@ def plan(case_dir: str | Path, *, out_dir: str | Path = "", script: str = "",
                 form_open=(form_cells is None and not form_on and not whole_line
                            and form_of_case(case) != "false"),
                 form_hint="" if whole_line else cells_hint(case, form_cells),
+                vertical=not whole_line and vertical_choice(case, vertical),
                 whole_line=whole_line)
+
+
+def vertical_choice(case_dir: Path, asked: bool | None) -> bool:
+    """Чи читати письмо боком: слово людини, а без нього — поле `vertical` паспорта."""
+    return _passport(case_dir).get("vertical") is True if asked is None else asked
 
 
 def _passport(case_dir: Path) -> dict[str, Any]:
@@ -841,6 +855,15 @@ def _year_from(src: dict[str, Any]) -> int:
         return 0
 
 
+def _latin_book(src: dict[str, Any], *, soviet: bool) -> bool:
+    """Книга латинкою з нерадянського фонду — клітинок не вмикати й не радити.
+
+    «Акти гражданского состояния» 1920–1930-х у польських і румунських фондах — або
+    книги з графами, де клітинки дають уламки слів, або румунський бланк, де вони не
+    додають нічого до звичайного читання (заміри 25.12.2026 — `form_text`)."""
+    return not soviet and str(src.get("script") or "").strip().lower() == "latin"
+
+
 def civil_acts_why(src: dict[str, Any]) -> str:
     """Чому справа — книга радянських актів цивільного стану (порожньо — ні).
 
@@ -865,6 +888,8 @@ def civil_acts_why(src: dict[str, Any]) -> str:
             soviet and year >= CIVIL_ERA and _REGISTERED_ACTS.search(text)):
         return ""
     if not soviet and year < CIVIL_ERA:
+        return ""
+    if _latin_book(src, soviet=soviet):
         return ""
     # «Метрическая книга записи актов гражданского состояния» 1919–1920 — ще книга
     # церкви з графами, а не бланк акта.
@@ -945,6 +970,9 @@ def cells_hint(case: Path, asked: bool | None) -> str:
     бачить кадр: рядок лише просить глянути. Порожньо — питання немає."""
     src = _passport(case)
     if asked is not None or form_of_case(case) or civil_acts_why(src):
+        return ""
+    if _latin_book(src, soviet=bool(_SOVIET_FOND.search(
+            _joined(src, "fond", "shifra", "case_key")))):
         return ""
     year, text = _year_from(src), _joined(src, *_TITLE_KEYS, "doc_type")
     if year < CIVIL_ERA or not _EVENTS.search(text) or not _EVENT_BOOK.search(text):

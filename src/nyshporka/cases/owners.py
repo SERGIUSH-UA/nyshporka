@@ -86,7 +86,8 @@ def read_only() -> Iterator[None]:
 #: 6 — заява старої склейки (без `join_from` у паспорті) з журналу `_join.json`;
 #: тека з шифрою-заглушкою цілої плівки (`…-film005601999`) — плівка, не досилка.
 #: 7 — заява з журналу лише за шифри в паспорті (склейка без шифри — як була).
-INDEX_VERSION = 7
+#: 8 — зсув номерів файлів теки відносно кадрів плівки (`shift`, `cases.filmno`).
+INDEX_VERSION = 8
 #: Шифра-заглушка цілої плівки: «ANRM 211-5-film005601999», «ДАЧвО 605-1-film110580211».
 _FILM_SHIFRA = re.compile(r"-film\s*\d{6,}", re.IGNORECASE)
 #: Версія кешу сховного: змінились правила — відповіді рахуються наново.
@@ -110,6 +111,8 @@ KIND_CASE = "case"          # тека справи із заявою (`split_fr
 KIND_REELCASE = "reelcase"  # тека справи з ідентичністю котушки (досилка)
 
 _PASSPORTS = ("_source.json", "meta.json")
+#: Завдання завантажувача: зсув номерів файлів відносно кадрів плівки (`cases.filmno`).
+_FILM_JOB = "_fs_remote.json"
 _SPLIT = "_split.json"
 _JOIN = "_join.json"
 _CARDS_DIR = "_cards"
@@ -722,8 +725,19 @@ def _sep(x: Any) -> str:
     return s.replace("\\", "/") if os.sep == "/" else s
 
 
+def _piece_offset(p: dict[str, Any]) -> dict[str, int]:
+    """Зсув частини склейки, чиї кадри названо номерами плівки (`join._plan`).
+
+    Склейка без цього поля (зроблена раніше чи без зсуву) носить імена файлів."""
+    with contextlib.suppress(TypeError, ValueError):
+        off = int(p.get("offset") or 0)
+        return {"offset": off} if off else {}
+    return {}
+
+
 def _folder_record(d: Path) -> dict[str, Any] | None:
     """Те, що індексу треба знати про теку: паспорт, журнали, картки."""
+    from nyshporka.cases import filmno as FN
     from nyshporka.core import skanoteka
 
     STATS["folder_record"] += 1
@@ -747,6 +761,10 @@ def _folder_record(d: Path) -> dict[str, Any] | None:
         "joined_parts": [p for p in _lst(meta.get("joined_parts")) if isinstance(p, dict)],
         "repo": str(meta.get("repo") or ""),
     }
+    sh = FN.shift_of(d, meta) if reel else None
+    if sh:
+        # Номер файла — не номер кадру плівки (`cases.filmno`). Поле лише там, де зсув є.
+        rec["shift"] = {"reel": f"DGS:{sh['dgs']}", "offset": sh["offset"]}
     # Групи каталогу FS — лише для аудиту (шифра проміжку), у сховане не йдуть.
     cat: list[dict[str, Any]] = []
     for g in _lst(meta.get("catalog_groups")):
@@ -763,7 +781,8 @@ def _folder_record(d: Path) -> dict[str, Any] | None:
     jf = meta.get("join_from")
     if isinstance(jf, list) and jf:
         rec["join_from"] = [{"dir": _sep(p.get("dir")), "film": str(p.get("film") or ""),
-                             "first": str(p.get("first") or ""), "last": str(p.get("last") or "")}
+                             "first": str(p.get("first") or ""), "last": str(p.get("last") or ""),
+                             **_piece_offset(p)}
                             for p in jf if isinstance(p, dict)]
     if _lst(split_j.get("parts")):
         rec["split_journal"] = {
@@ -783,7 +802,8 @@ def _folder_record(d: Path) -> dict[str, Any] | None:
         # Лише з шифрою в паспорті: сучасна склейка БЕЗ шифри теж пише самий
         # журнал (`join.py`), і її тека лишається, як була (рецензія 08.12, п. 4).
         got = [{"dir": _sep(p.get("src")), "film": str(p.get("label") or ""),
-                "first": str(p.get("first") or ""), "last": str(p.get("last") or "")}
+                "first": str(p.get("first") or ""), "last": str(p.get("last") or ""),
+                **_piece_offset(p)}
                for p in _lst(join_j["pieces"])
                if isinstance(p, dict) and p.get("src") and p.get("label")]
         if got:
@@ -858,7 +878,8 @@ class Index:
 
 
 #: Файли теки, від яких залежить її запис в індексі (підпис — час і розмір).
-_SIG_FILES = (*_PASSPORTS, _SPLIT, _JOIN, f"{_CARDS_DIR}/map.json", f"{_CARDS_DIR}/_ocr.jsonl")
+_SIG_FILES = (*_PASSPORTS, _SPLIT, _JOIN, _FILM_JOB, f"{_CARDS_DIR}/map.json",
+              f"{_CARDS_DIR}/_ocr.jsonl")
 
 
 def _fsig(d: Path) -> str:
@@ -887,13 +908,16 @@ def _build_index(prev: dict[str, Any] | None = None) -> dict[str, Any]:
     """Обхід `data/raw`. Запис теки, чиї файли (паспорти, журнали, картки) не
     змінились за підписом, береться з `prev` без читання JSON."""
     from nyshporka import library as L
+    from nyshporka.core.dovha import Dovha
 
     STATS["walk"] += 1
     raw = L.raw_dir()
+    khid = Dovha("обходжу теки з кадрами", 0, None)
     old: dict[str, dict[str, Any]] = (prev or {}).get("folders") or {}
     folders: dict[str, dict[str, Any]] = {}
     aliases: dict[str, str] = {}
     for d in _walk(raw):
+        khid.krok()
         try:
             real = os.path.normcase(os.path.realpath(d))
         except OSError:
@@ -1066,10 +1090,8 @@ def _classify(data: dict[str, Any], reels: dict[str, Any]) -> Index:
         if kind == KIND_FILM and not reel:
             reel = "DIR:" + real
         rec["reel_key"] = reel
-        if reel:
-            idx.by_reel.setdefault(reel, []).append(real)
-        for m in rec["mirror"]:
-            idx.by_reel.setdefault(m["dgs"], []).append(real)
+        for r in sorted(_rec_reels(real, rec)):
+            idx.by_reel.setdefault(r, []).append(real)
         rec["rank"] = _rank(real, rec)
     for real, rec in folders.items():
         if rec["kind"] != "reel":
@@ -1077,11 +1099,31 @@ def _classify(data: dict[str, Any], reels: dict[str, Any]) -> Index:
         # Котушка без шифри — плівка, лише коли її кадри ще хтось читає (інша
         # тека того самого DGS, тека справи). Сама по собі вона лишається, як
         # була: прогін живий цілим і не стає «плівкою» в переліку.
-        others = [f for f in idx.by_reel.get(rec["reel_key"], []) if f != real]
+        others = [f for r in _rec_reels(real, rec) for f in idx.by_reel.get(r, []) if f != real]
         rec["kind"] = KIND_FILM if others else ""
     for v in idx.by_reel.values():
         v.sort()
     return idx
+
+
+def _rec_reels(real: str, rec: dict[str, Any]) -> set[str]:
+    """Усі котушки, на які `to_reel` кладе кадри теки: своя, дзеркала, плівка зі зсувом.
+
+    🔴 Кожен, хто перелічує котушки теки, бере їх звідси: котушка, якої перелік не
+    назвав, не потрапляє ні в `by_reel`, ні в залежності кешу, і читання на ній
+    лишається в пошуку двічі."""
+    out = {str(rec.get("reel_key") or "")} | {str(m["dgs"]) for m in rec.get("mirror") or []}
+    sh = rec.get("shift")
+    if sh:
+        out.add(sh["reel"])
+        if sh["reel"] == rec.get("reel"):
+            out.add("DIR:" + real)      # файли до зсуву: чия це плівка, не записано
+    return out - {""}
+
+
+def own_reels(real: str, rec: dict[str, Any]) -> set[str]:
+    """Котушки самої теки, без дзеркал: одна, а в теки зі зсувом — і друга плівка."""
+    return _rec_reels(real, {**rec, "mirror": []})
 
 
 def _rank(real: str, rec: dict[str, Any]) -> int:
@@ -1232,10 +1274,21 @@ _KEY_MEMO: dict[tuple[str, str], str] = {}
 
 # ── відображення кадрів на котушку ───────────────────────────────────────────
 def to_reel(idx: Index, real: str, name: str) -> tuple[str, Any]:
-    """Кадр `name` теки `real` → (котушка, номер кадру котушки)."""
+    """Кадр `name` теки `real` → (котушка, номер кадру котушки).
+
+    Тека зі зсувом (`shift`, `cases.filmno`): файли після зсуву — кадри плівки
+    завдання, лічені з першого. Файли до зсуву належать котушці паспорта; коли
+    паспорт називає ту саму плівку, їхня котушка невідома, і вони лишаються у
+    власному просторі теки (`DIR:`) — хибної заяви на чужі кадри не буде."""
     rec = idx.folders.get(real) or {}
     reel = str(rec.get("reel") or "")
     no = frame_no(name)
+    sh = rec.get("shift")
+    if reel and no is not None and sh:
+        if no > sh["offset"]:
+            return sh["reel"], no - sh["offset"]
+        if sh["reel"] == reel:
+            return "DIR:" + real, stem_of(name).casefold()
     if reel and no is not None:
         for m in rec.get("mirror") or []:
             if m["from"] <= no <= m["to"]:
@@ -1327,6 +1380,18 @@ def _join_dests(idx: Index) -> dict[str, list[str]]:
     return idx.join_dests
 
 
+def _piece_name(tail: str, jf: dict[str, Any]) -> str:
+    """Ім'я файла в теці плівки за хвостом імені кадру склейки.
+
+    Частина зі зсувом (`offset`) носить у справі номер кадру плівки, а не файла
+    (`join._plan`): `…_0001.jpg` → `0156.jpg`."""
+    off = jf.get("offset")
+    stem, ext = os.path.splitext(tail)
+    if not off or not stem.isdigit():
+        return tail
+    return f"{int(stem) + off:0{len(stem_of(jf['first']))}d}{ext}"
+
+
 def claim_of(idx: Index, real: str, name: str, *, _depth: int = 0) -> tuple[str, Any] | None:
     """Кадр котушки, який забирає кадр `name` теки справи `real`; `None` — не заява."""
     rec = idx.folders.get(real) or {}
@@ -1340,7 +1405,7 @@ def claim_of(idx: Index, real: str, name: str, *, _depth: int = 0) -> tuple[str,
             m = re.match(rf"^(?:\d+_)?{label}_(.+)$", name) if label else None
             if not m:
                 continue
-            src = m.group(1)
+            src = _piece_name(m.group(1), jf)
             if jf.get("real") in idx.folders and _in(jf["first"], jf["last"], src):
                 return _src_coord(idx, jf["real"], src, _depth)
         if rec.get("reel") and not sf and not rec.get("join_from"):
@@ -1737,7 +1802,7 @@ def _run_reels(idx: Index, real: str) -> set[str]:
     while todo:
         f = todo.pop()
         rec = idx.folders.get(f) or {}
-        out |= {str(rec.get("reel_key") or "")} | {m["dgs"] for m in rec.get("mirror") or []}
+        out |= _rec_reels(f, rec)
         if rec.get("kind") in (KIND_CASE, KIND_REELCASE):
             if rec.get("reel"):
                 out.add(str(rec["reel"]))
@@ -2254,6 +2319,15 @@ _FP_FIELDS = ("kind", "rank", "reel", "reel_key", "mirror", "cards", "split_from
               "join_from", "joined_into", "shifra", "stub_film")
 
 
+def _fields(rec: dict[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
+    """Поля запису для відбитка. Зсув — лише там, де він є: порожній ключ змінив би
+    відбиток кожної котушки, і сховане перерахувалось би наново для всіх."""
+    out = {k: rec.get(k) for k in names}
+    if rec.get("shift"):
+        out["shift"] = rec["shift"]
+    return out
+
+
 def _reel_fp(idx: Index, reel: str) -> str:
     """Відбиток котушки: записи її тек і заявників (транзитивно) та декларації.
 
@@ -2266,7 +2340,7 @@ def _reel_fp(idx: Index, reel: str) -> str:
         return got
     keys = sorted(set(_reel_folders(idx, reel)) | _reel_claimants(idx, reel))
     payload = [reel,
-               [[f, {k: (idx.folders.get(f) or {}).get(k) for k in _FP_FIELDS}] for f in keys],
+               [[f, _fields(idx.folders.get(f) or {}, _FP_FIELDS)] for f in keys],
                [c for c in idx.reels.get("coverage") or [] if f"DGS:{c.get('dgs')}" == reel],
                [m for m in idx.reels.get("mirrors") or []
                 if f"DGS:{m.get('dgs')}" == reel or f"MF:{m.get('mf')}" == reel]]
@@ -2367,7 +2441,13 @@ def _entry_valid(ent: dict[str, Any], stamps: dict[str, str] | None) -> bool:
 
 def _refresh(data: dict[str, Any], idx: Index, *, only: Iterable[str] | None = None,
              stamps: dict[str, str] | None = None) -> bool:
-    """Звірити записи з переліком прогонів і порахувати застарілі. → чи змінилось."""
+    """Звірити записи з переліком прогонів і порахувати застарілі. → чи змінилось.
+
+    🔴 Пораховане пишеться частинами (`core.dovha`): на просторі з тисячами плівок
+    повний перерахунок — десятки хвилин, і процес, обірваний до кінця, інакше
+    щоразу починав би з нуля (відгук порталу 58)."""
+    from nyshporka.core.dovha import Dovha
+
     rs = runs(idx)
     film, parts = _hidable(idx, rs)
     changed = data.get("film") != film or data.get("parts") != parts
@@ -2383,7 +2463,11 @@ def _refresh(data: dict[str, Any], idx: Index, *, only: Iterable[str] | None = N
         changed = True
     want = sorted(every) if only is None else [n for n in only if n in every]
     cache: dict[str, _Reel] = {}
-    for run in want:
+    khid = Dovha("звіряю, які сторінки плівок уже належать справам", len(want),
+                 None if _READ_ONLY.get() else lambda: _live_save(data))
+    for nomer, run in enumerate(want):
+        if nomer:
+            khid.krok()
         ent = ents.get(run)
         if ent is not None and _entry_fresh(ent, run, idx, rs, stamps):
             continue
@@ -2509,6 +2593,37 @@ def _deps_only(run: str, idx: Index, rs: Runs) -> dict[str, None] | None:
     return out
 
 
+@dataclass
+class _Tochka:
+    runs: frozenset[str]
+    zvireno: bool = False
+
+
+_TOCHKA: ContextVar[_Tochka | None] = ContextVar("nysh_owners_tochka", default=None)
+
+
+@contextlib.contextmanager
+def tochkovo(names: Iterable[str]) -> Iterator[None]:
+    """У цій рамці сховане рахується ЛИШЕ для названих прогонів.
+
+    Для дій над однією-двома справами: взяти з пулу, внести прийняте в пошук. Нова тека
+    прогону міняє корінь, і будь-яке питання про сховане тягло за собою звірку ВСІХ
+    плівок — хвилини й десятки хвилин заради прогону, який плівкою не є (відгук 58).
+    Штамп кореня тут не оновлюється: повна звірка лишається боргом першого, кому треба все.
+    """
+    token = _TOCHKA.set(_Tochka(frozenset(names)))
+    try:
+        yield
+    finally:
+        _TOCHKA.reset(token)
+
+
+def tochka_dlia(names: Iterable[str]) -> bool:
+    """Чи рамка `tochkovo` покриває всі ці прогони."""
+    t = _TOCHKA.get()
+    return t is not None and t.runs.issuperset(names)
+
+
 def _state(*, runs_hint: Iterable[str] | None = None,
            stamps: dict[str, str] | None = None) -> dict[str, Any]:
     """Кеш сховного, звірений із поточним станом диска.
@@ -2527,12 +2642,23 @@ def _state_in(*, runs_hint: Iterable[str] | None = None,
     data = _live_load()
     root = _root_sig()
     ovr = _ovr_sig()
-    if data.get("root") != root or data.get("sig") != idx.sig or data.get("ovr") != ovr:
+    zastarile = (data.get("root") != root or data.get("sig") != idx.sig
+                 or data.get("ovr") != ovr)
+    tochka = _TOCHKA.get()
+    if zastarile and tochka is not None and runs_hint is not None and tochka_dlia(runs_hint):
+        if not tochka.zvireno:
+            if _refresh(data, idx, only=tochka.runs, stamps=stamps):
+                _live_save(data)
+            tochka.zvireno = True
+    elif zastarile:
         # Нова епоха чи тека прогону з'явилась/зникла: перелік плівок і записи
         # звіряються наново, а перераховуються лише ті, чиї котушки чи
         # залежності змінились. Штампи мет — з того самого обходу кореня.
         if stamps is None:
             stamps = _scan_stamps()
+        # Доки не звірено все, кеш лишається застарілим: недороблене, що його
+        # `_refresh` пише частинами, наступний процес продовжить, а не прийме за повне.
+        data["root"] = ""
         _refresh(data, idx, stamps=stamps)
         data["root"] = root
         data["sig"] = idx.sig
@@ -2581,7 +2707,7 @@ def _every(data: dict[str, Any]) -> set[str]:
 def film_names() -> set[str]:
     """Прогони плівок (без зведених справ) — з того самого стану, що `hidden_bulk`."""
     try:
-        return set(_state().get("film") or [])
+        return set(_state(runs_hint=()).get("film") or [])
     except Exception:
         return set()
 
@@ -2729,17 +2855,41 @@ def claims_on(folder: str | Path, names: list[str], *, exclude: Iterable[str] = 
     return out
 
 
+def _shift_covers(idx: Index, piece: dict[str, Any], rf: tuple[str, Any]) -> bool:
+    """Чи шматок теки зі зсувом охоплює кадр `rf`, коли тека несе дві плівки.
+
+    Краї шматка тоді лежать на різних котушках, і порівняння номерів країв кадру не
+    бачить. Тож кадр переводиться назад у номер файла: файли теки йдуть підряд."""
+    rec = idx.folders.get(piece["real"]) or {}
+    sh = rec.get("shift")
+    if not sh:
+        return False
+    if rf[0] == sh["reel"]:
+        no = rf[1] + sh["offset"]
+    elif rf[0] == "DIR:" + piece["real"]:
+        no = frame_no(rf[1])
+    elif rf[0] == rec.get("reel") and rf[1] <= sh["offset"]:
+        no = rf[1]
+    else:
+        return False
+    return _between(frame_no(piece["first"]), no, frame_no(piece["last"]))
+
+
 def _claims_frame(idx: Index, c: str, rf: tuple[str, Any]) -> bool:
     """Чи тека справи `c` за паспортом забирає кадр котушки `rf` (без прогонів)."""
     rec = idx.folders.get(c) or {}
     sf = rec.get("split_from")
     if sf and sf.get("real") in idx.folders:
+        if sf["first"] and sf["last"] and _shift_covers(idx, sf, rf):
+            return True
         a = to_reel(idx, sf["real"], sf["first"]) if sf["first"] else None
         b = to_reel(idx, sf["real"], sf["last"]) if sf["last"] else None
         if a and b and a[0] == rf[0] == b[0]:
             return _between(a[1], rf[1], b[1])
     for jf in rec.get("join_from") or []:
         if jf.get("real") in idx.folders and jf["first"] and jf["last"]:
+            if _shift_covers(idx, jf, rf):
+                return True
             a = _src_coord(idx, jf["real"], jf["first"])
             b = _src_coord(idx, jf["real"], jf["last"])
             if a[0] == rf[0] == b[0] and _between(a[1], rf[1], b[1]):
@@ -2874,27 +3024,26 @@ def _starsha_mapa(pairs: Any) -> dict[str, int]:
 def _reels_of(idx: Index, *, reel: str = "", series: str = "") -> list[str]:
     """Котушки, на яких є читання плівки (тека `film`), — з фільтром."""
     out: set[str] = set()
-    want_reel = ""
+    want: set[str] = set()
     if reel:
         r = reel.strip()
         if r.isdigit() and len(r) == 9:
-            want_reel = f"DGS:{r}"
+            want = {f"DGS:{r}"}
         elif r.isdigit() and len(r) == 7:
-            want_reel = f"MF:{r}"
+            want = {f"MF:{r}"}
         elif r.startswith(("DGS:", "MF:", "DIR:")):
-            want_reel = r
+            want = {r}
         else:
             real = folder_of(r, idx) or _real(r)
-            want_reel = str((idx.folders.get(real) or {}).get("reel_key") or "")
-            if not want_reel:
+            want = own_reels(real, idx.folders.get(real) or {})
+            if not want:
                 raise OwnersError(f"«{reel}»: це не котушка й не тека котушки в індексі")
     ser = re.sub(r"[\s_/]+", "-", series.strip().casefold()) if series else ""
     for real, rec in idx.folders.items():
         if rec.get("kind") != KIND_FILM:
             continue
-        reels = {str(rec.get("reel_key") or "")} | {m["dgs"] for m in rec.get("mirror") or []}
-        for r in reels - {""}:
-            if want_reel and r != want_reel:
+        for r in _rec_reels(real, rec):
+            if want and r not in want:
                 continue
             if ser:
                 texts = [real, str(rec.get("shifra") or "")]
@@ -2943,6 +3092,7 @@ def _gap_keys(idx: Index, real: str, names: list[str]) -> dict[str, str]:
     проміжку — підказка, де ще може лежати читання, а не заява на кадри, і
     сховане від неї не залежить."""
     from nyshporka.cases import cardread as CR
+    from nyshporka.cases import filmno as FN
 
     rec = idx.folders.get(real) or {}
     repo = str(rec.get("repo") or "") or str(rec.get("shifra") or "").split(" ")[0]
@@ -2958,14 +3108,19 @@ def _gap_keys(idx: Index, real: str, names: list[str]) -> dict[str, str]:
         key = _canon_key(f"{repo} {spr}")
         for n in names[a:b + 1]:
             out.setdefault(n, key)
-    for g in rec.get("catalog") or []:
+    # Група каталогу лічить кадри ПЛІВКИ, а тека буває її шматком (кадри 501–700) чи
+    # лежить зі зсувом: місце файла в переліку теки кадром плівки не є.
+    groups = [g for g in rec.get("catalog") or [] if isinstance(g, dict)]
+    nos = {n: FN.film_no(frame_no(n), rec.get("shift")) for n in names} if groups else {}
+    for g in groups:
         refs = CR.parse_group_ref(str(g.get("ref") or ""))
         a, b = int(g.get("first") or 0), int(g.get("last") or 0)
         if len(refs) != 1 or a < 1 or b < a:
             continue
         key = _canon_key(f"{repo} {refs[0][0]}")
-        for n in names[a - 1:b]:
-            out.setdefault(n, key)
+        for n, no in nos.items():
+            if no is not None and a <= no <= b:
+                out.setdefault(n, key)
     return out
 
 
@@ -3599,7 +3754,7 @@ def shape(idx: Index, rs: Runs) -> str:
     for real in sorted(idx.folders):
         rec = idx.folders[real]
         if rec.get("kind") in (KIND_CASE, KIND_REELCASE, KIND_FILM):
-            claims.append([real, {k: rec.get(k) for k in _SHAPE_FIELDS}])
+            claims.append([real, _fields(rec, _SHAPE_FIELDS)])
     payload = [claims, idx.reels.get("coverage") or [], idx.reels.get("mirrors") or []]
     return hashlib.blake2b(json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
                            .encode("utf-8"), digest_size=8).hexdigest()
@@ -3632,6 +3787,9 @@ def gap_pairs(idx: Index, rs: Runs) -> list[tuple[str, str]]:
             spr = str(row.get("spr") or "")
             if _SPR_RE.fullmatch(spr):
                 got.add(_canon_key(f"{repo} {spr}"))
+        if rec.get("shift"):
+            # каталог у паспорті — тієї плівки, яку качали зі зсувом
+            got = keys_of.setdefault(str(rec["shift"]["reel"]), set())
         for g in rec.get("catalog") or []:
             refs = CR.parse_group_ref(str(g.get("ref") or ""))
             if len(refs) == 1:

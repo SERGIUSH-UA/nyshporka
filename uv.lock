@@ -1197,7 +1197,7 @@ wheels = [
 
 [[package]]
 name = "gpuhire"
-version = "0.12.0"
+version = "0.13.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
@@ -1209,9 +1209,9 @@ dependencies = [
     { name = "rich" },
     { name = "typer" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3c/85/95eba0fdcfccb2f2c1b2bd517d1fa46868be795f4e3a731b8f1ebadbf3a2/gpuhire-0.12.0.tar.gz", hash = "sha256:1cc3a34d964bb7c74bb37ae819e0f8244d4bcb8b77f3730519fb6c36bf722930", size = 1533864, upload-time = "2026-12-09T11:41:56.372Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f3/cd/e33cee767cf7d8d8a28ac097aa99015eb210c52e685938f36c15abd94e7d/gpuhire-0.13.0.tar.gz", hash = "sha256:a07e675e291ee34c94f560c99dde314dfef825ee4eb6e9dd4e94d1b1bd2bc456", size = 1566728, upload-time = "2026-12-25T13:59:12.47Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c3/33/cedf59412640a72f19419442caea54db3a9244f909b5b0886abd99893386/gpuhire-0.12.0-py3-none-any.whl", hash = "sha256:99dd558e64c380558b87cec3141071a4d7378d1ddb9e4dd06ec5c5e3dfac389d", size = 1047052, upload-time = "2026-12-09T11:41:54.819Z" },
+    { url = "https://files.pythonhosted.org/packages/e7/b4/8eb1a51c550be15f3f31c26d1fa3ade1e35a69ecf1e6ca7abb7f6f38bc66/gpuhire-0.13.0-py3-none-any.whl", hash = "sha256:84d62aedf932c68cc829749e77876acb6c57adc2d142e1a2330645c901b75800", size = 1066390, upload-time = "2026-12-25T13:59:11.027Z" },
 ]
 
 [package.optional-dependencies]
@@ -2628,7 +2628,7 @@ requires-dist = [
     { name = "fastapi", marker = "extra == 'app'", specifier = ">=0.115" },
     { name = "ged4py", marker = "extra == 'all'", specifier = ">=0.5" },
     { name = "ged4py", marker = "extra == 'gedcom'", specifier = ">=0.5" },
-    { name = "gpuhire", extras = ["r2", "vast"], marker = "extra == 'rent'", specifier = ">=0.12.0" },
+    { name = "gpuhire", extras = ["r2", "vast"], marker = "extra == 'rent'", specifier = ">=0.13.0" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "httpx", extras = ["socks"], marker = "extra == 'all'", specifier = ">=0.27" },
     { name = "httpx", extras = ["socks"], marker = "extra == 'archives'", specifier = ">=0.27" },

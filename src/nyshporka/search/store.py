@@ -1126,7 +1126,9 @@ def parse_pages(run: str, names: list[str]) -> list[ParsedPage]:
     if d is None:
         return []
     # Ключ — зі штампом: перечитаний прогін має те саме ім'я й іншу мету.
-    key = f"{run}|{stamp_of(run)}"
+    # 🔴 Штамп — без частини власників: імена сторінок від неї не залежать, а
+    # питання про неї в процесі-робітникові рахувало б облік усіх плівок (відгук 58).
+    key = f"{run}|{D.stamp_base(run)}"
     if _PARSE_META is None or _PARSE_META[0] != key:
         meta = S.load_meta(run) or {}
         # Чого нема в меті голосу — ім'я кадру з базового прогону (відгук №38).
@@ -1565,9 +1567,16 @@ def ensure_all(runs: list[str], *, force: bool = False, reset_rules: bool = Fals
         _ROWS.clear()
         if todo:
             from nyshporka import htr_store as S
+            from nyshporka.cases import owners as OW
 
             with contextlib.suppress(Exception):
-                _ROWS.update({str(r.get("name")): r for r in S.list_cases()})
+                if OW.tochka_dlia(todo):
+                    # `_run_key` прогону, якого тут немає, шукає його в повному переліку
+                    _ROWS.update({run: {"name": run, "case_key": str(
+                        (S.load_meta(run) or {}).get("case_key") or "").strip()} for run in todo})
+                    _ROWS.update({str(r.get("name")): r for r in S.rows_of(todo)})
+                else:
+                    _ROWS.update({str(r.get("name")): r for r in S.list_cases()})
         # Розбір наперед у процесах-робітниках; запис — тут, у порядку переліку.
         ahead = _ParseAhead(todo, conn, force=force)
         # ⏱ Поступове злиття на вставці — лише там, де ніхто інший борг не

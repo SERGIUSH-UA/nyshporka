@@ -25,7 +25,7 @@ import os
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -982,6 +982,8 @@ def _raw_rows() -> list[dict[str, Any]]:
     global _RUNS_CACHE
 
     stamp, metas = _scan()
+    from nyshporka.core.dovha import Dovha
+
     # Сирі рядки від епохи власників не залежать: нова епоха (розкладка в
     # пачці) не перечитує кеш рядків з диска — лише живий перелік поверх них.
     key = raw_stamp(stamp, metas)
@@ -1017,7 +1019,14 @@ def _raw_rows() -> list[dict[str, Any]]:
         return opysy[p]
 
     seen: set[str] = set()
+    # Мети тисяч щойно забраних прогонів читаються хвилинами — зроблене пишеться
+    # частинами: рядок кешу дійсний сам собою, за штампом своєї мети.
+    khid = Dovha("читаю перелік прогонів", len(metas),
+                 None if CACHE_WRITE_OFF.get()
+                 else lambda: _runs_cache_write(entries, lib) if changed else None)
     for name, ms in metas:
+        if seen:
+            khid.krok()
         seen.add(name)
         mstamp = f"{ms.st_mtime_ns:x}-{ms.st_size:x}"
         hit = entries.get(name)
@@ -1411,6 +1420,12 @@ def unique_pages(rows: list[dict[str, Any]]) -> int:
 def local_reads() -> dict[str, dict[str, list[str]]]:
     """Прочитане на цій машині за канонічним ключем справи: своє й прийняте.
 
+    🔴 Може показати ЗАЙВЕ: тут кожен прогін диска, зокрема читання плівок і прогони,
+    чиї сторінки забрали інші справи. «Справи тут немає» з цієї мапи — остаточне, а
+    «є» звіряє `not_a_reading`, і лише для знайдених прогонів. Доти мапа йшла з
+    `list_cases`, тобто після обліку сторінок УСІХ плівок, і взяти з пулу одну
+    справу коштувало хвилин мовчання (відгук 58).
+
     `{ключ: {"own": [прогони], "taken": [прогони]}}`. Ключ — той самий, яким
     `runs_for_scope` збирає справу: прив'язка людини (`cases.bind`) понад мету
     прогону. Прогін без ключа сюди не входить — чия це справа, невідомо.
@@ -1440,7 +1455,8 @@ def _local_reads_stamp(bound: dict[str, str | None]) -> str:
     scan_stamp, _metas = _scan()
     b = hashlib.sha1(json.dumps(bound, sort_keys=True, ensure_ascii=False)
                      .encode("utf-8")).hexdigest()[:16]
-    return f"{ROW_SCHEMA}|{scan_stamp[0]}|{scan_stamp[1]}|{scan_stamp[2]}|{scan_stamp[3]}|{b}"
+    # «r» — мапа сирих рядків; кеш старших версій (після обліку плівок) — інша мапа.
+    return f"{ROW_SCHEMA}r|{scan_stamp[0]}|{scan_stamp[1]}|{scan_stamp[2]}|{scan_stamp[3]}|{b}"
 
 
 def _local_reads_cache_path() -> Path:
@@ -1472,11 +1488,10 @@ def _local_reads_cache_write(stamp: str, reads: dict[str, dict[str, list[str]]])
 
 def _local_reads_now(bound: dict[str, str | None]) -> dict[str, dict[str, list[str]]]:
     out: dict[str, dict[str, list[str]]] = {}
-    for r in list_cases():
-        name = str(r.get("name") or "")
-        if r.get("plivka") and name not in bound:
-            # Прогін плівки — не прочитана справа: звірка з пулом іде за справами.
+    for r in raw_rows():
+        if r.get("superseded"):
             continue
+        name = str(r.get("name") or "")
         if name in bound:
             key = _canon_case_key(bound[name] or "")
         else:
@@ -1496,6 +1511,27 @@ def _local_reads_now(bound: dict[str, str | None]) -> dict[str, dict[str, list[s
         slot = out.setdefault(key, {"own": [], "taken": []})
         slot["taken" if r.get("shared") else "own"].append(name)
     return out
+
+
+def rows_of(names: Iterable[str]) -> list[dict[str, Any]]:
+    """Рядки лише цих прогонів — ті самі, що в `list_cases`, без обліку решти плівок."""
+    from nyshporka.cases import owners as OW
+    from nyshporka.core.scope import read_scope
+
+    want = set(names)
+    with read_scope(), OW.tochkovo(want):
+        rows = [dict(r) for r in raw_rows() if r.get("name") in want and not r.get("superseded")]
+        return _mark_film(rows, all_runs=False)
+
+
+def not_a_reading(names: Iterable[str]) -> set[str]:
+    """Які з цих прогонів не є прочитаною справою: читання плівки або прогін, чиї
+    сторінки всі забрали інші справи. Прогону, якого на диску немає, тут не буде."""
+    want = set(names)
+    bound = _bound_runs()
+    live = {str(r.get("name") or "") for r in rows_of(want)
+            if not r.get("plivka") or r.get("name") in bound}
+    return {n for r in raw_rows() if (n := str(r.get("name") or "")) in want} - live
 
 
 def unkeyed_like(local: dict[str, dict[str, list[str]]], fond: str, opys: str,

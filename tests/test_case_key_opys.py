@@ -388,6 +388,22 @@ def test_cloud_go_never_takes_a_key_from_another_archive(space: Path) -> None:
     assert go.resolve_case(str(cd)).key == "CDIAK/2/1/31"
 
 
+def test_cloud_go_never_takes_a_key_from_another_opys(space: Path) -> None:
+    """25.12.2026: тека `op77-spr-116` з паспортом «ДАЖО 1-77-116», якої
+    бібліотека ще не бачила, діставала ключ сусіднього опису — DAZHO/1/76/116."""
+    from nyshporka.cloud import go
+
+    other = _folder(space, "dazho_1/op76-spr-116")
+    R.describe(other, shifra="ДАЖО 1-76-116", title="Метричні книги")
+    _rebuild()
+    cd = _folder(space, "dazho_1/op77-spr-116")
+    (cd / "_source.json").write_text(json.dumps(
+        {"shifra": "ДАЖО 1-77-116"}, ensure_ascii=False), encoding="utf-8")
+    assert go.resolve_case(str(cd)).key != "DAZHO/1/76/116"
+    _rebuild()
+    assert go.resolve_case(str(cd)).key == "DAZHO/1/77/116"
+
+
 @pytest.mark.parametrize("arg", ["ДАДнО R-1234-15-20", "ДАДнО Р-1234-15-20",
                                  "ДАДнО Р-1234 оп.15 спр.20", "DADNO/R-1234/15/20"])
 def test_cloud_go_finds_the_case_by_a_human_shifra(space: Path, arg: str) -> None:

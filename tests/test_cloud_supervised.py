@@ -99,6 +99,7 @@ if args[:2] == ["htr", "plan"]:
         **({"print_engine": 1} if "engine=paddle_vl" in params else {}),
         # як наглядач, що везе рішення справи про клітинки (`form_cells` у її params)
         **({} if cfg.get("old_cells") else {"form_cells_case": 1}),
+        **({} if cfg.get("old_vertical") else {"vertical_case": 1}),
         # як наглядач, що везе на бокс `form_watch` справи й уміє `htr cells`
         **({} if cfg.get("old_cells") or cfg.get("old_watch") else {"form_watch_case": 1}),
         # як наглядач, що виконує `on_exit` плану на виході
@@ -2104,6 +2105,38 @@ def test_an_old_supervisor_gets_one_knob_and_a_warning(
     assert _case_cells(fake_gpurunner) == {"sprava": "", "metryka": ""}
     assert "form_cells=1" in _plan_of(fake_gpurunner)["params"]
     assert any("справ черги" in n and "пакет оренди" in n for n in res.notes), res.notes
+
+
+def _vertical_of(fake) -> dict[str, str]:
+    call = fake.called("htr", "plan")[-1]
+    plan = json.loads(Path(call[call.index("--out") + 1]).read_text("utf-8"))
+    return {Path(c["case_dir"]).name: str((c.get("params") or {}).get("vertical", ""))
+            for c in plan["cases"]}
+
+
+def test_vertical_goes_to_the_cases_that_ask(
+        space: Path, monkeypatch, fake_gpurunner) -> None:
+    """Письмо боком — рішення справи: у мішаній черзі подвоюється час лише тих, де воно є."""
+    akty, metryka = _two_cases(space, monkeypatch)
+    side = json.loads((metryka / "_source.json").read_text(encoding="utf-8"))
+    (metryka / "_source.json").write_text(json.dumps({**side, "vertical": True}),
+                                          encoding="utf-8")
+    res = _go([akty, metryka], dry_run=True)
+    assert _vertical_of(fake_gpurunner) == {akty.name: "", metryka.name: "1"}
+    assert any("письмо боком — у 1 з 2" in n for n in res.notes)
+    _go([akty, metryka], dry_run=True, vertical=True)
+    assert set(_vertical_of(fake_gpurunner).values()) == {"1"}
+    _go([akty, metryka], dry_run=True, vertical=False)
+    assert set(_vertical_of(fake_gpurunner).values()) == {""}
+
+
+def test_an_old_supervisor_refuses_vertical_instead_of_dropping_it(
+        space: Path, monkeypatch, fake_gpurunner) -> None:
+    fake_gpurunner.set(estimate=ESTIMATE, old_vertical=True)
+    akty, _ = _two_cases(space, monkeypatch)
+    res = _go(akty, dry_run=True, vertical=True)
+    assert res.verdict == "refused" and "письма боком" in res.why
+    assert _go(akty, dry_run=True).verdict != "refused"
 
 
 def test_no_form_cells_turns_the_whole_queue_off(

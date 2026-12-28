@@ -1287,6 +1287,7 @@ def _remote_part(pl: Plan, p: Part) -> None:
 
 
 def _passport(pl: Plan, p: Part, root: Path) -> None:
+    from nyshporka.cases import filmno as FN
     from nyshporka.cases import register as REG
 
     assert p.dir is not None
@@ -1300,6 +1301,10 @@ def _passport(pl: Plan, p: Part, root: Path) -> None:
         value = old.get(key) or loader.get(key)
         if value and key not in meta:
             meta[key] = value
+    # Імена кадрів частина успадковує від плівки — отже, і зсув їхніх номерів.
+    shift = FN.shift_of(pl.case_dir, {**loader, **old})
+    if shift:
+        meta.setdefault(FN.FIELD, shift)
     # 🔴 Походження частини — у її паспорті: тека переїжджає й потрапляє до
     # колег, і «ці кадри вирізано з плівки такої-то» мусить їхати разом із нею.
     meta["split_from"] = {"dir": _rel(pl.case_dir, root), "first": p.first,
