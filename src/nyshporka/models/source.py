@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -54,6 +54,18 @@ CoverageRecordType = Literal[
     "book",         # разові друковані книги: книги пам'яті, мартирологи, списки виборців
     "other",
 ]
+
+
+#: Тип джерела, на яке лише посилалося дерево з GEDCOM: не звірене.
+TREE_SOURCE: Final = "tree_source"
+#: Початок рядка тіла картки з адресою й ID посилання в програмі родоводу (#46): пише
+#: засів із GEDCOM під рядком «Джерел з дерева», а відкритий сайт такі рядки прибирає —
+#: зовнішніх ID назовні не даємо (#44).
+TREE_IDS_LINE = "    - у програмі родоводу: "
+#: Заголовок розділу тіла картки з посиланнями дерева: «- [[S_…]] — аркуш · «текст» · дата».
+TREE_REFS_HEAD = "### Джерела з дерева"
+#: Рядок тіла картки джерела з ID запису в програмі родоводу.
+TREE_APID = "Ancestry _APID"
 
 
 class CoverageSpan(BaseModel):

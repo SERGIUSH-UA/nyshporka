@@ -24,6 +24,7 @@ from jinja2 import BytecodeCache, ChoiceLoader, Environment, FileSystemLoader, S
 from jinja2.bccache import Bucket
 
 from nyshporka.models import Fact, Family, Hypothesis, MediaRef, Person, Place, Source, kin
+from nyshporka.models.common import is_family_media, is_own_media
 from nyshporka.site import i18n as I18N
 from nyshporka.site import public as PUB
 from nyshporka.site.config import GENERATIONS, SOURCE_TYPES, SiteConfig
@@ -31,11 +32,16 @@ from nyshporka.site.filters import hypothesis_status
 from nyshporka.site.filters import register as register_filters
 from nyshporka.site.privacy import (
     STRICT,
+    URL_RE,
     PrivateView,
-    family_members,
+    family_circles,
+    file_less,
+    public_source,
     redact_family,
     redact_person,
     strip_notes,
+    tree_refs,
+    without_tree_ids,
 )
 from nyshporka.storage.files import (
     read_entity,
@@ -233,8 +239,17 @@ def _build(
     if public:
         # Зовнішні ID (`aliases`: xref, UID чужої програми) — зв'язок із деревом
         # дослідника, а не для публікації (#44).
-        persons_raw = [p.model_copy(update={"aliases": []}) for p in persons_raw]
-        families = [f.model_copy(update={"aliases": []}) for f in families]
+        persons_raw = [p.model_copy(update={"aliases": [], "notes": without_tree_ids(p.notes)})
+                       for p in persons_raw]
+        families = [f.model_copy(update={"aliases": [], "notes": without_tree_ids(f.notes)})
+                    for f in families]
+    show_pages = cfg.shows_pages(public)
+    if public or not show_pages:
+        persons_raw = [p.model_copy(update={
+            "notes": tree_refs(p.notes, pages=show_pages, public=public)}) for p in persons_raw]
+        families = [f.model_copy(update={
+            "notes": tree_refs(f.notes, pages=show_pages, public=public)}) for f in families]
+    circles = family_circles(families, persons_raw)
     places = sorted(
         (read_place(p) for p in (canonical / "places").glob("*.md")),
         key=lambda x: x.id,
@@ -248,6 +263,7 @@ def _build(
         key=lambda x: x.id,
     )
     if public:
+        sources = [public_source(s) for s in sources]
         # 🔴 Гіпотеза про прихованого не публікується цілком: її твердження й
         # підстави описують саме його, і вирізати рядки означало б лишити
         # сторінку без суті.
@@ -272,12 +288,12 @@ def _build(
     if public:
         families = [
             f for f in families
-            if not _family_members(f) or _family_members(f) - hidden
+            if not circles[f.id] or circles[f.id] - hidden
         ]
         # 🔴 Родина, де прихований хоч один член, лишається (опублікований член
         # на неї посилається), але без подій: точна дата шлюбу прихованої
         # людини — те саме, що її рік народження.
-        families = [f.model_copy(update={"facts": []}) if _family_members(f) & hidden else f
+        families = [f.model_copy(update={"facts": []}) if circles[f.id] & hidden else f
                     for f in families]
         citing = _citing_ids(persons_raw, families)
         kept: list[Source] = []
@@ -302,7 +318,7 @@ def _build(
         # 🔴 Приватна збірка: джерело, яке цитують лише живі, — без назви й без
         # сторінки. Назва часто сама несе рік («Школа 1967», «1940 Census»), і
         # тоді «живі лише десятиліттями» стає неправдою. `dates: full` вертає їх.
-        closed_ids = set(living) | {f.id for f in families if _family_members(f) & set(living)}
+        closed_ids = set(living) | {f.id for f in families if circles[f.id] & set(living)}
         citing = _citing_ids(persons_raw, families)
         kept = []
         for s in sources:
@@ -336,7 +352,7 @@ def _build(
         # тут не важить: його дописують, але ніщо не прибирає, і застарілий
         # запис уже виносив назовні метрику живої людини.
         published = ({p.id for p in shown} | {f.id for f in families
-                                              if not _family_members(f) & hidden}
+                                              if not circles[f.id] & hidden}
                      | {pl.id for pl in places} | published_sources)
         citation_docs = _public_citation_docs(project_root, docs_dir, published,
                                               blocked=private_cards)
@@ -354,12 +370,12 @@ def _build(
     # «Життя» кожного з подружжя.
     closed = set(living) | hidden
     families = [_withhold_family_notes(f, set(hidden) if view.notes else closed,
-                                       hidden if public else frozenset())
+                                       hidden if public else frozenset(), circles[f.id])
                 for f in families]
     # 🔴 Далі всім виходам — лише редаговане: родини з живими з датами до
     # десятиліття, особи через `redact_person`. Точна дата живого більше не має
     # звідки взятись ні покажчику, ні сторінці місця, ні шлюбу в картці (#50).
-    families = [redact_family(f, closed, view) for f in families]
+    families = [redact_family(f, closed, view, circles[f.id]) for f in families]
 
     # Persons.
     persons = [redact_person(p, view) for p in shown]
@@ -369,16 +385,26 @@ def _build(
     card = _card_factory(viewed_by_id, hidden)
     siblings_of = kin.SiblingIndex(persons_raw, families)
     person_tpl = env.get_template("person.md.j2")
+    rodyny = _families_of(persons, families, circles)
     for p in persons:
-        if public and _touches_hidden(p, families_by_id, hidden):
+        near_hidden = public and _touches_hidden(p.id, rodyny, hidden)
+        if near_hidden:
             p = p.model_copy(update={"notes": _notes_withheld(), "facts": strip_notes(p.facts)})
         life = _life(p, families_by_id, person_names,
                      hidden if public else set())
-        used = _used_sources_for(life, sources_by_id, published_sources)
+        used = _used_sources_for(life, sources_by_id, published_sources,
+                                 pages=show_pages and not near_hidden, public=public)
         relations = _person_relations(p, families_by_id, person_names)
-        media_lines = ([_media_line(m) for m in p.media
-                        if not public or not _file_less(m)]
-                       if view.media or not p.private else [])
+        if _touches_hidden(p.id, rodyny, closed):
+            # 🔴 Медіа шлюбу, де живий другий із подружжя чи дитина, — за правилами
+            # живих, хоч сам власник картки помер: так само, як дата шлюбу (#47).
+            p = p.model_copy(update={"media": [
+                x for m in p.media for x in (_family_media(m, view) if is_family_media(m) else [m])]})
+        if near_hidden:
+            # Підпис — та сама нотатка: називає живих рідних, дати й адреси.
+            p = p.model_copy(update={"media": [m.model_copy(update={"caption": None})
+                                               for m in p.media]})
+        media_lines = _media_lines(p.media, public)
         out = docs_dir / "persons" / f"{p.id}.md"
         out.write_text(
             person_tpl.render(
@@ -463,7 +489,8 @@ def _build(
     # Families.
     family_tpl = env.get_template("family.md.j2")
     for f in families:
-        used = _used_sources_for(f.facts, sources_by_id, published_sources)
+        used = _used_sources_for(f.facts, sources_by_id, published_sources,
+                                 pages=show_pages, public=public)
         out = docs_dir / "families" / f"{f.id}.md"
         out.write_text(
             family_tpl.render(
@@ -583,7 +610,7 @@ def _build(
                 place=pl,
                 related_persons=related_by_place.get(pl.id, []),
                 documents=citation_docs.get(pl.id, []),
-                media_lines=[_media_line(m) for m in pl.media],
+                media_lines=_media_lines(pl.media, public),
             ),
             encoding="utf-8",
         )
@@ -730,7 +757,7 @@ def _build(
 
     # Родини з живим чи прихованим: їхні події не йдуть у дерево й граф, навіть
     # коли подія висить на тому з подружжя, хто не живий (#50).
-    closed_fams = {f.id: family_members(f) for f in families if family_members(f) & closed}
+    closed_fams = {f.id: circles[f.id] for f in families if circles[f.id] & closed}
     # Безпечна копія graph.json: приватні особи без імен і точних років.
     # 🔴 Повних `*.full.json` у docs немає: жоден скрипт сайту їх не читав, а
     # в приватній збірці вони несли точні роки живих (#50). Старі — геть.
@@ -791,13 +818,13 @@ def _notes_withheld() -> str:
     return f"_{_t('notes.withheld')}_"
 
 
-def _withhold_family_notes(f: Family, closed: set[str], hidden: frozenset[str]) -> Family:
+def _withhold_family_notes(f: Family, closed: set[str], hidden: frozenset[str],
+                           members: set[str]) -> Family:
     """Родина з живим чи прихованим (`closed`) — без нотаток картки й `note` фактів.
 
     Маркер «приховано» — коли нотатки були; у відкритій збірці родина з
     прихованим (`hidden`) дістає його завжди.
     """
-    members = _family_members(f)
     if not members & closed:
         return f
     marker = bool(f.notes) or bool(members & hidden)
@@ -805,22 +832,23 @@ def _withhold_family_notes(f: Family, closed: set[str], hidden: frozenset[str]) 
                                 "notes": _notes_withheld() if marker else ""})
 
 
-def _touches_hidden(p: Person, families_by_id: dict[str, Family], hidden: frozenset[str]) -> bool:
+def _families_of(persons: list[Person], families: list[Family],
+                 circles: dict[str, set[str]]) -> dict[str, list[set[str]]]:
+    """Особа → склади родин, де вона чоловік чи дружина — за карткою родини чи власною."""
+    own: dict[str, set[str]] = {
+        p.id: {*p.spouse_families, *p.hypothetical_spouse_families} & circles.keys()
+        for p in persons}
+    for f in families:
+        for pid in (f.husband, f.wife, f.hypothetical_husband, f.hypothetical_wife):
+            if pid:
+                own.setdefault(pid, set()).add(f.id)
+    return {pid: [circles[fid] for fid in fids] for pid, fids in own.items()}
+
+
+def _touches_hidden(pid: str, rodyny: dict[str, list[set[str]]],
+                    hidden: set[str] | frozenset[str]) -> bool:
     """Чи є серед подружжя або дітей особи прихований."""
-    for fid in [*p.spouse_families, *p.hypothetical_spouse_families]:
-        fam = families_by_id.get(fid)
-        if fam and (_family_members(fam) - {p.id}) & hidden:
-            return True
-    return False
-
-
-def _family_members(f: Family) -> set[str]:
-    return {
-        x for x in [
-            f.husband, f.wife, f.hypothetical_husband, f.hypothetical_wife,
-            *f.children, *f.hypothetical_children,
-        ] if x
-    }
+    return any((circle - {pid}) & hidden for circle in rodyny.get(pid, ()))
 
 
 #: `[[ID]]` у тілі картки — як у `canon.check.WIKILINK`.
@@ -847,23 +875,34 @@ def _citing_ids(persons: list[Person], families: list[Family]) -> dict[str, set[
 
 
 def _used_sources_for(
-    facts: list[Fact], sources_by_id: dict[str, Source], published: set[str] | None = None
+    facts: list[Fact], sources_by_id: dict[str, Source], published: set[str] | None = None,
+    *, pages: bool = False, public: bool = False,
 ) -> list[dict[str, Any]]:
     """Зібрати тільки ті джерела, що реально цитуються у фактах сторінки.
 
     Джерело поза `published` (відкрита збірка) лишає зноску, але без назви й
-    посилання: назва усного свідчення часто сама називає живу людину."""
-    seen: list[str] = []
+    посилання: назва усного свідчення часто сама називає живу людину.
+
+    `pages` — додати аркуші, на які ці факти посилаються (#46). У живих їх уже
+    прибрала редакція (`PrivateView.fact`). Кожен аркуш — окремий рядок виноски:
+    чистка відкритої збірки викидає рядок з іменем прихованого, а не всю виноску."""
+    seen: dict[str, dict[str, None]] = {}
     for f in facts:
         for c in f.citations:
-            if c.source_id in sources_by_id and c.source_id not in seen:
-                seen.append(c.source_id)
-    out = []
-    for sid in seen:
+            if c.source_id not in sources_by_id:
+                continue
+            leaves = seen.setdefault(c.source_id, {})
+            text = " ".join((URL_RE.sub("", c.page) if public else c.page).split()) if (
+                pages and c.page) else ""
+            if text := text.strip(" ,;·"):
+                leaves[text] = None
+    out: list[dict[str, Any]] = []
+    for sid, leaves in seen.items():
         if published is not None and sid not in published:
-            out.append({"id": sid, "title": _t('source.withheld'), "withheld": True})
+            out.append({"id": sid, "title": _t('source.withheld'), "withheld": True, "pages": []})
         else:
-            out.append({"id": sid, "title": sources_by_id[sid].title, "withheld": False})
+            out.append({"id": sid, "title": sources_by_id[sid].title, "withheld": False,
+                        "pages": list(leaves)})
     return out
 
 
@@ -1078,27 +1117,35 @@ def _public_citation_docs(project_root: Path, docs_dir: Path,
     return by_page
 
 
-_MEDIA_LOCAL = {"photo": "локальне фото", "document": "документ у сторі доказів",
-                "other": "локальний файл"}
+def _family_media(m: MediaRef, view: PrivateView) -> list[MediaRef]:
+    """Медіа родини з живим — за правилами живих; те, що воно ж і власне медіа померлого, лишається,
+    але без підпису: у ньому дата й місце події родини."""
+    if not is_own_media(m):
+        return view.media_of([m])
+    return [m if view.notes else m.model_copy(update={"caption": None})]
 
 
-def _file_less(m: MediaRef) -> bool:
-    """Медіа з дерева без файлу (#47): є лише ID у програмі родоводу. Відкритий сайт
-    його не показує — зовнішніх ID назовні не даємо (#44), а без ID рядок порожній."""
-    return not (m.url or m.path or m.sha256)
+def _media_lines(media: list[MediaRef], public: bool) -> list[str]:
+    """Рядки медіа особи чи місця — одним правилом. Живих уже редаговано
+    (`PrivateView.media_of`)."""
+    return [_media_line(m) for m in media if not public or not file_less(m)]
 
 
 def _media_line(m: MediaRef) -> str:
+    """«підпис — документ · [оригінал](…)»: оболонка мовою збірки, підпис — як у картці."""
     parts: list[str] = ["- "]
     if m.caption:
         parts.append(f"{m.caption} — ")
+    kind = _t(f"media.{m.type}")
     if m.url:
-        parts.append(f"[оригінал]({m.url})")
-    elif not m.path and not m.sha256 and m.external_id:
-        # Медіа з дерева без файлу (#47): є лише в програмі родоводу.
-        parts.append(f"лише в програмі родоводу `{m.external_id}`")
+        parts.append(f"{kind} · [{_t('media.original')}]({m.url})")
+    elif file_less(m):
+        # Медіа з дерева без файлу (#47). У живих ID немає: його прибрала редакція.
+        parts.append(f"{kind} · {_t('media.tree_only')}")
+        if m.external_id:
+            parts.append(f" `{m.external_id}` ({_t('media.login')})")
     else:
-        parts.append(_MEDIA_LOCAL.get(m.type, "локальний файл"))
+        parts.append(_t(f"media.local.{m.type}"))
     if m.sha256:
         parts.append(f" `{m.sha256[:12]}…`")
     return "".join(parts)

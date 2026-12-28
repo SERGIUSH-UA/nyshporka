@@ -3,7 +3,9 @@
 🔴 Команд редагування тут немає і не буде. Картки канону правлять файлами —
 агент за скілом `keep-canon` або людина в редакторі. Ці операції — механіка
 навколо правки: що зламали, що перебудувати, який ID вільний, куди покласти
-кроп так, щоб цитата не провисла.
+кроп так, щоб цитата не провисла. Дві дописують у готові картки те, що береться
+не з голови, а з файлу чи довідника, і решти картки не чіпають: `canon.import
+--backfill-source-id` (ID записів дерева) і `canon.place_link` (ключ поселення).
 
 🔴 Усі — `agent=False` з тієї самої причини, що й `ops_records`: стартовий перелік агента (`nysh ops --agent`)
 тримається коротким. Операції доступні як `nysh canon …` і
@@ -118,6 +120,109 @@ def canon_index(_a: NoArgs) -> Envelope:
     from nyshporka.core import vcs as V
 
     V.autosave_env(env, f"Канон проіндексовано: {rep.persons} осіб, {rep.facts} фактів")
+    return env
+
+
+class PlacesArgs(BaseModel):
+    limit: int = Field(default=50, ge=0, description="скільки місць показати; 0 — усі")
+    state: Literal["", "sure", "one", "many", "far", "missing", "no_country"] = Field(
+        default="", description="лише такі: sure — збіг за 3 км від точки картки, one — один "
+                                "кандидат, many — кілька, far — однойменні лише далеко, missing — "
+                                "назви немає, no_country — довідник не має країни")
+
+
+@op("canon.places", summary="Місця канону без ключа поселення — з кандидатами з довідника",
+    args=PlacesArgs, mutates=False, gui=False, section="research",
+    next_hints=(("canon.place_link", "записати ключі, які підтвердила людина"),),
+    scope="project", skill="keep-canon",
+    when="яке саме село з однойменних стоїть у картці місця; прив'язати місця канону до довідника")
+def canon_places(a: PlacesArgs) -> Envelope:
+    """Кандидати з пака поселень каталогу, без мережі. Нічого не записує.
+
+    🔴 Один кандидат — ще не відповідь: довідник знає не всі зниклі села, а назва могла
+    належати іншому. Показати людині разом із районом і відстанню."""
+    from nyshporka.canon import check as C
+    from nyshporka.canon import places as P
+    from nyshporka.core.workspace import workspace
+
+    root = _root()
+    if not workspace().canonical.is_dir():
+        return fail("канону в просторі немає (data/canonical)")
+    sv = P.survey(C.load(root))
+    rows = [r for r in sv.rows if not a.state or r["state"] == a.state]
+    shown = rows[:a.limit] if a.limit else rows
+    env = ok({"total": sv.total, "linked": sv.linked, "unlinked": sv.total - sv.linked,
+              "pack": sv.pack, "countries": sv.countries,
+              "states": {s: sv.states[s] for s in P.STATES} if sv.pack else None,
+              "sure_km": P.SURE_KM, "near_km": P.NEAR_KM, "rows": shown, "found": len(rows)})
+    if not sv.pack:
+        env.warn("no_pack", "довідника поселень немає в каталозі, кандидатів не шукано: "
+                            "`nysh catalog update`")
+    if absent := sorted({r["country"] for r in sv.rows if r["state"] == "no_country"}):
+        env.warn("no_country", f"місць цих країн у встановлених довідниках немає: "
+                               f"{', '.join(absent)} — це не «не знайдено»"
+                 + (". Польщу й Словаччину ставить `nysh catalog places`"
+                    if {"PL", "SK"} & set(absent) else ""))
+    if len(shown) < len(rows):
+        env.warn("truncated", f"показано {len(shown)} із {len(rows)}; усі — limit 0")
+    return env
+
+
+class PlaceLinkArgs(BaseModel):
+    pairs: list[str] = Field(default_factory=list,
+                             description="«PL9007=Q123» — місце канону й ключ поселення")
+    sure: bool = Field(default=False,
+                       description="прийняти й усі місця, чия точка вже стоїть за 3 км від "
+                                   "єдиного поселення з цією назвою (стан sure)")
+    dry_run: bool = Field(default=False, description="лише показати, нічого не писати")
+
+
+@op("canon.place_link", summary="Записати місцям канону ключ поселення, який обрала людина",
+    args=PlaceLinkArgs, mutates=True, gui=False, section="research",
+    next_hints=(("canon.check", "чи цілий канон після запису"),
+                ("canon.index", "перебудувати базу роду")),
+    scope="project", skill="keep-canon",
+    when="людина підтвердила, яке це поселення: записати ключ і точку в картку місця")
+def canon_place_link(a: PlaceLinkArgs) -> Envelope:
+    """Дописує `qid`, а точку — лише коли її в картці немає; решта картки байт у байт.
+
+    🔴 Пари — лише ті, що їх переглянула людина (`canon.places`). Наявної точки не міняє:
+    коли вона далеко від обраного села, про це сказано попередженням."""
+    from nyshporka.canon import check as C
+    from nyshporka.canon import places as P
+
+    pairs: list[tuple[str, str]] = []
+    for text in a.pairs:
+        pid, eq, key = (p.strip() for p in text.partition("="))
+        if not (pid and eq and key):
+            return fail(f"«{text}» — не пара: треба PL9007=Q123. Нічого не записано")
+        pairs.append((pid, key))
+    if not pairs and not a.sure:
+        return fail("не названо жодної пари: PL9007=Q123 або `sure`. Кандидати — "
+                    "`nysh canon places`")
+    canon = C.load(_root())
+    if a.sure:
+        named = {pid for pid, _ in pairs}
+        pairs += [(r["id"], r["candidates"][0]["qid"]) for r in P.survey(canon).rows
+                  if r["state"] == "sure" and r["id"] not in named]
+    try:
+        rep = P.link(canon, pairs, dry_run=a.dry_run)
+    except P.LinkError as exc:
+        return fail(str(exc))
+    env = ok(rep.as_dict())
+    if rep.skipped:
+        env.warn("skipped", f"не записано: {len(rep.skipped)} — причини у `skipped`")
+    if other := [r for r in rep.linked if not r["same_name"]]:
+        env.warn("other_name", "поселення за ключем зветься інакше, ніж місце в картці: "
+                 + ", ".join(f"{r['id']} {r['name']} → {r['settlement']}" for r in other[:5])
+                 + ". Помилка — приберіть `qid` і точку з картки; давня назва — допишіть її у "
+                   "`name_variants`")
+    if away := [r for r in rep.linked if (r["km"] or 0) > P.SURE_KM]:
+        env.warn("point_away", "точка в картці стоїть не там, де обране поселення: "
+                 + ", ".join(f"{r['id']} — {r['km']} км" for r in away)
+                 + ". Точку не змінено — перевірте, котра правильна")
+    if a.dry_run:
+        env.warn("dry_run", "пробний прогін — нічого не записано")
     return env
 
 

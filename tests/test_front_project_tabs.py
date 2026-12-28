@@ -35,7 +35,13 @@ const DATA = {
   'canon.card': { id: 'I9001', kind: 'persons', title: 'Іван Сидорук', private: false,
     file: 'data/canonical/persons/I9001.md',
     card: { id: 'I9001', sex: 'M', facts: [{ type: 'birth', date: { raw: '~1817' }, status: 'hypothesis',
-      citations: [{ source_id: 'S_TEST', page: 'арк. 5', quote: 'Сидорукъ Іоаннъ' }] }] },
+      citations: [{ source_id: 'S_TEST', page: 'арк. 5', quote: 'Сидорукъ Іоаннъ',
+        note: 'Скан: https://example.org/a?x=1&y=2. javascript:alert(1) <b>' }] }],
+      media: [
+        { type: 'photo', caption: 'Портрет <i>', url: 'https://example.org/p.jpg', primary: true },
+        { type: 'document', caption: 'Метрика', external_id: 'ANC:1-A' },
+        { type: 'document', path: 'data/source/citations/a.jpg' },
+        { type: 'other', caption: 'Пастка', url: 'javascript:alert(2)' }] },
     notes: '', issues: [], hypotheses: [{ id: 'H9001', claim: 'Іван — син Петра', status: 'open' }] },
   'canon.hyps': { counts: { open: 1, awaiting: 0, closed: 0 }, rows: [{ id: 'H9001', claim: 'Іван — син Петра',
     status: 'open', decides: 'сповідка 1838', weight: 3, hits: 1, strong: true, updated: '2026-10-01' }] },
@@ -320,6 +326,18 @@ def test_canon_card_window_has_facts_evidence_and_hypotheses(probe) -> None:
     assert 'data-act="canon.evidence"' in d
     # 🔴 Консоль канон не править: жодної кнопки «змінити поле».
     assert "canon.set" not in d and "contenteditable" not in d
+
+
+def test_canon_card_window_shows_media_and_links(probe) -> None:
+    d = probe["card"]
+    assert ('<a href="https://example.org/a?x=1&amp;y=2" target="_blank" rel="noopener noreferrer">'
+            in d), "адреса в цитаті — посилання, а крапка після неї — ні"
+    assert "Портрет &lt;i&gt;" in d and 'href="https://example.org/p.jpg"' in d
+    assert "Медіа" in d and "основне" in d
+    assert "ANC:1-A" in d and "лише в програмі родоводу" in d
+    assert "data/source/citations/a.jpg" in d
+    # 🔴 Картку пише агент або чужа програма: посиланням стає лише http(s).
+    assert 'href="javascript' not in d and "<b>" + "</small>" not in d
 
 
 def test_hypothesis_crops_and_goes_to_sift_with_the_run(probe) -> None:

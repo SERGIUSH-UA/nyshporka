@@ -88,6 +88,12 @@ def test_many_cases_speak_only_where_frames_are_here(tmp_path: Path) -> None:
     # тут клітинки вмикаються самі, і підказувати нема чого
     ({"title": "Книга актів цивільного стану про шлюб", "year_from": 1932}, None, False),
     ({}, None, False),
+    # рік з назви — той самий, що й для самих клітинок
+    ({"title": "Книга реєстрації народжень за 1920 рік"}, None, True),
+    ({"title": "Книга реєстрації народжень, спр. 1920"}, None, False),
+    # покажчик: не вмикаємо й не радимо
+    ({"title": "Алфавітний журнал реєстрації актів про народження", "year_from": 1924},
+     None, False),
 ])
 def test_the_hint_before_the_start(tmp_path: Path, passport: dict, asked: bool | None,
                                    said: bool) -> None:

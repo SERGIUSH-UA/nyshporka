@@ -17,6 +17,9 @@ display_order: [podillia] # порядок груп на сторінці; бе�
 eras:                     # фільтр мапи за роками подій
   - {label: "до 1860", to: 1860}
   - {label: "1860–1917", from: 1860, to: 1917}
+citation_pages: private   # аркуш джерела у виносках: private — лише приватна версія,
+                          # all — і відкрита, none — жодна; у живих його немає ніколи.
+                          # Підпису під вирізкою-доказом це не стосується: там аркуш є
 languages: [uk, en, pl]   # мови сайту з перемикачем; без поля — усі сім, основна — language
 nav_after:                # власні сторінки з data/site/overlay/
   - {title: Історії, path: stories/index.md}
@@ -25,7 +28,7 @@ private:                  # що ПРИВАТНА версія показує п
   dates: decade           # full | year | decade | none (none — і з дерева, і з покажчиків)
   places: true            # місця подій: народження, проживання, шлюбу
   notes: false            # нотатки картки й `note` фактів; адреси (`RESI` → «Адреса: …») — з ними
-  media: false            # фото й медіа
+  media: false            # фото й медіа; підпис (у ньому буває дата й адреса) — ще й з notes: true
   facts: all              # all або перелік типів: [birth, marriage, occupation]
 ```
 
@@ -88,6 +91,9 @@ class PlaceGroup:
 
 OTHER_GROUP = PlaceGroup(id="other", label="Інше")
 
+#: Де виноска каже й аркуш джерела (`citation_pages:`).
+CITATION_PAGES = ("private", "all", "none")
+
 
 @dataclass
 class SiteConfig:
@@ -114,6 +120,9 @@ class SiteConfig:
     templates: str = ""
     #: Що приватна версія показує про живих (`private:`); типово — як завжди.
     private: PrivateView = STRICT
+    #: Аркуш джерела у виносках: типово лише приватна версія. Для відкритої його вмикає
+    #: власник (`all`): це вільний текст, і перевірити його машиною нічим (#46).
+    citation_pages: str = "private"
     #: Які зв'язки дитини з батьками ведуть родовідну лінію: покоління, лічильники
     #: предків і нащадків у дереві (#43). Типово — лише рідні; додати `adopted`,
     #: щоб усиновлені були в лінії. Читає його й `nysh canon index`.
@@ -122,6 +131,10 @@ class SiteConfig:
     def place_group(self, admin: list[str] | None) -> PlaceGroup:
         """Перша група, чий підрядок є в адмінподілі; інакше «Інше»."""
         return next((g for g in self.place_groups if g.hits(admin)), OTHER_GROUP)
+
+    def shows_pages(self, public: bool) -> bool:
+        """Чи пише ця версія аркуші джерел у виносках."""
+        return self.citation_pages == "all" or (self.citation_pages == "private" and not public)
 
     def ordered_groups(self) -> list[PlaceGroup]:
         by_id = {g.id: g for g in self.place_groups}
@@ -155,6 +168,9 @@ def load(root: Path) -> SiteConfig:
             or not set(lineage) <= kinds):
         raise ConfigError(f"{CONFIG.as_posix()}: lineage — перелік із {sorted(kinds)}, "
                           f"де є birth; зараз {lineage!r}")
+    if (pages := data.get("citation_pages", "private")) not in CITATION_PAGES:
+        raise ConfigError(f"{CONFIG.as_posix()}: citation_pages — одне з {list(CITATION_PAGES)}; "
+                          f"зараз {pages!r}")
     known = set(SiteConfig.__dataclass_fields__)
     unknown = sorted(set(data) - known)
     if unknown:

@@ -316,6 +316,7 @@ def check(root: Path, *, hash_evidence: bool = False) -> Report:
     _citations(canon, report)
     _media(canon, report)
     _coords(canon, report)
+    _place_keys(canon, report)
     _hypotheses(canon, report)
     _evidence(canon, report, hash_evidence)
     _regions(canon, report)
@@ -336,6 +337,31 @@ def _coords(c: Canon, r: Report) -> None:
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
             r.add("ERROR", "coords_range", pid, f"coords {lat}, {lon} поза межами",
                   say=f"Координати {lat}, {lon} не на Землі: широта −90…90, довгота −180…180")
+
+
+def _place_keys(c: Canon, r: Report) -> None:
+    """Ключ поселення (`qid`): записаний як ключ, і одне поселення — одна картка (#51).
+
+    Однаковий ключ — довідка, а не помилка: місто й кладовище в ньому чи хутір, що
+    злився із селом, бувають окремими картками свідомо."""
+    from nyshporka.catalog.schema import KLIUCH_MISTSIA
+
+    owners: dict[str, list[str]] = {}
+    for pid, pl in c.places.items():
+        if pl.qid is None:
+            continue
+        if not KLIUCH_MISTSIA.fullmatch(pl.qid):
+            r.add("ERROR", "place_key", pid, f"qid «{pl.qid}» — не ключ поселення",
+                  say=f"Ключ поселення «{pl.qid}» записано не так: буває Q123, "
+                      "p:pl-simc-0972192 або r:…")
+            continue
+        owners.setdefault(pl.qid, []).append(pid)
+    for qid, pids in owners.items():
+        if len(pids) > 1:
+            who = ", ".join(f"{c.places[p].name} ({p})" for p in pids)
+            r.add("INFO", "place_twin", pids[0], f"той самий qid {qid}: {', '.join(pids)}",
+                  say=f"Той самий ключ поселення {qid} у кількох місць: {who}. "
+                      "Можливо, це одна картка двічі")
 
 
 def _media(c: Canon, r: Report) -> None:

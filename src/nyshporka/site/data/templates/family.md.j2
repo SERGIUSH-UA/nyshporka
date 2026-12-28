@@ -91,4 +91,7 @@ title: {{ t("family.of", id=family.id) | q }}
 
 {% for s in all_sources %}
 [^{{ s.id }}]: {{ s.title if s.withheld else "[" ~ s.title ~ "](../sources/" ~ s.id ~ ".md)" }}
+{% for x in s.pages %}
+    · {{ x | md_text }}
+{% endfor %}
 {% endfor %}

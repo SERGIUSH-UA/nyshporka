@@ -190,6 +190,49 @@ def test_media_true_shows_photos(space: Path) -> None:
     assert CARD_NOTE not in text and BIRTH not in text
 
 
+#: Підпис медіа з GEDCOM — вільний текст: у ньому й дата, й адреса події (#47).
+CAPTION_DAY, CAPTION_ADDRESS, MEDIA_ID = "14 MAR 1967", "вул. Лугова, 7", "ANC:FOTO-I9020"
+
+
+def _living_with_tree_media(space: Path) -> None:
+    from nyshporka.storage.files import read_person
+
+    _living(space)
+    path = space / "data" / "canonical" / "persons" / "I9020.md"
+    _w(space, "persons", read_person(path).model_copy(update={"media": [
+        MediaRef(type="photo", url=f"https://{PHOTO}.jpg", external_id=MEDIA_ID,
+                 caption=f"Хрестини · {CAPTION_DAY} · {CAPTION_ADDRESS}"),
+        MediaRef(type="document", external_id=f"{MEDIA_ID}-2",
+                 caption=f"Свідоцтво · {CAPTION_DAY} · {CAPTION_ADDRESS}")]}))
+
+
+def _tree_media_html(space: Path, private: str, *, public: bool = False) -> str:
+    _config(space, private)
+    _living_with_tree_media(space)
+    return _site_text(B.build(space, public=public, html=True).out / "html")
+
+
+def test_media_true_does_not_print_the_caption_of_the_living(space: Path) -> None:
+    """Фото живої видно, а підпис — лише разом із нотатками: дата в ньому точна,
+    хоч `dates` лишає самі десятиліття. ID у чужій програмі не друкується ніколи."""
+    text = _tree_media_html(space, "private:\n  media: true\n")
+    assert PHOTO in text
+    for leak in (CAPTION_DAY, CAPTION_ADDRESS, MEDIA_ID, "Свідоцтво"):
+        assert leak not in text, leak
+
+
+def test_media_and_notes_true_print_the_caption_but_not_the_tree_id(space: Path) -> None:
+    text = _tree_media_html(space, "private:\n  media: true\n  notes: true\n")
+    assert PHOTO in text and CAPTION_ADDRESS in text and "Свідоцтво" in text
+    assert MEDIA_ID not in text
+
+
+def test_the_public_site_has_no_media_of_the_living_whatever_private_says(space: Path) -> None:
+    text = _tree_media_html(space, "private:\n  media: true\n  notes: true\n", public=True)
+    for leak in (PHOTO, CAPTION_DAY, CAPTION_ADDRESS, MEDIA_ID, "Свідоцтво"):
+        assert leak not in text, leak
+
+
 def test_facts_list_keeps_only_listed_types(space: Path) -> None:
     text = _html(space, "private:\n  facts: [birth]\n")
     assert JOB not in text and JOB_YEAR not in text

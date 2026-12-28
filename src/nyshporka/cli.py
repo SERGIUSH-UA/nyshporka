@@ -3796,6 +3796,73 @@ def canon_index_cmd(
     _notes(env)
 
 
+_PLACE_STATES = {
+    "sure": "збіг за 3 км від точки картки", "one": "один кандидат", "many": "кілька кандидатів",
+    "far": "однойменні лише далеко від точки", "missing": "назви в довіднику немає",
+    "no_country": "країни немає у встановлених довідниках"}
+
+
+@canon_app.command("places")
+def canon_places_cmd(
+    limit: int = typer.Option(50, "--limit", help="скільки місць показати; 0 — усі"),
+    state: str = typer.Option("", "--state", help="лише такі: " + ", ".join(_PLACE_STATES)),
+    as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
+) -> None:
+    """Місця канону без ключа поселення: котре це село з однойменних."""
+    from rich.markup import escape
+
+    from nyshporka import ops as O
+
+    env = O.call("canon.places", {"limit": limit, "state": state})
+    if _answer(env, as_json):
+        return
+    d = env.data
+    for r in d["rows"]:
+        point = " · точка є" if r["coords"] else ""
+        console.print(f"[bold]{r['id']}[/] {escape(r['name'])}{point} — "
+                      f"{_PLACE_STATES[r['state']]}")
+        for c in r["candidates"][:8]:
+            where = ", ".join(x for x in (c["admin"].split(" | ")[0], c["region"]) if x)
+            km = "" if c["km"] is None else f" · {c['km']} км"
+            console.print(f"    {c['qid']} {escape(c['name'])} ({escape(where)}){km}")
+        if len(r["candidates"]) > 8:
+            console.print(f"    [dim]і ще {len(r['candidates']) - 8} — у --json[/dim]")
+    console.print(f"\nмісць {d['total']} · з ключем {d['linked']} · без ключа {d['unlinked']}")
+    for name, n in (d["states"] or {}).items():
+        if n:
+            console.print(f"  {_PLACE_STATES[name]}: {n}")
+    _notes(env)
+
+
+@canon_app.command("place-link")
+def canon_place_link_cmd(
+    pairs: list[str] = typer.Argument(None, help="PL9007=Q123 …"),
+    sure: bool = typer.Option(False, "--sure", help="і всі, чия точка за 3 км від єдиного "
+                                                    "поселення з цією назвою"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="лише показати, нічого не писати"),
+    as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
+) -> None:
+    """Записати місцям ключ поселення, який підтвердила людина."""
+    from rich.markup import escape
+
+    from nyshporka import ops as O
+
+    env = O.call("canon.place_link", {"pairs": pairs or [], "sure": sure, "dry_run": dry_run})
+    if _answer(env, as_json):
+        return
+    d = env.data
+    for r in d["linked"]:
+        where = ", ".join(x for x in (r["admin"].split(" | ")[0], r["region"]) if x)
+        tail = "точку записано" if r["coords_added"] else f"точка картки за {r['km']} км"
+        console.print(f"{r['id']} {escape(r['name'])} → {r['qid']} {escape(r['settlement'])} "
+                      f"({escape(where)}) · {tail}")
+    for s in d["skipped"]:
+        console.print(f"[yellow]{escape(s['id'])} = {escape(s['qid'])}[/]: {escape(s['why'])}")
+    console.print(f"ключів {len(d['linked'])} · уже стояли {d['already']} · "
+                  f"не прийнято {len(d['skipped'])}")
+    _notes(env)
+
+
 @canon_app.command("new-id")
 def canon_new_id_cmd(
     kind: str = typer.Argument(..., help="person | family | place | hypothesis"),
@@ -4114,7 +4181,8 @@ def canon_import_cmd(
                       + ", ".join(f"{k} {n}" for k, n in unknown.items()) + "[/]")
     if media := d.get("media"):
         console.print("медіа в картках осіб: " + ", ".join(f"{k} {n}" for k, n in media.items())
-                      + f" · без файлу {d['media_without_file']}")
+                      + f" · без файлу {d['media_without_file']} · посилань на них: "
+                      + ", ".join(f"{k} {n}" for k, n in d["media_refs"].items()))
     if ids := d.get("source_ids"):
         console.print(f"ID записів в aliases (префікс {_untrusted(d['alias_prefix'])}): "
                       + ", ".join(f"{k} {n}" for k, n in ids.items()))
@@ -4150,7 +4218,7 @@ def _print_gedcom_tags(d: dict[str, Any]) -> None:
                                          (c["typed"], c["other"], c["card"], skipped)),
                       _untrusted(why))
     console.print(table)
-    for key, label in (("subtags_skipped", "під подіями не перенесено"),
+    for key, label in (("subtags_skipped", "підзаписів не перенесено"),
                        ("records_skipped", "записів нульового рівня не перенесено")):
         if d[key]:
             console.print(f"{label}: " + ", ".join(f"{_untrusted(t)} {n}" for t, n in d[key].items()))

@@ -99,6 +99,8 @@ def test_when_skill_scope_are_filled_where_they_must_be() -> None:
 # Дизайн багатопроєктності, розд. 7: проєктні й змішані дії.
 PROJECT = {"text.sheet", "text.verdicts", "text.verdict", "library.verdict",
            "canon.check", "canon.import", "canon.index", "canon.new_id", "canon.next",
+           # Ключі поселень канону: кандидати й запис обраного (#51).
+           "canon.places", "canon.place_link",
            "site.build", "site.rebuild", "site.status",
            "profile.set", "profile.show", "profile.source", "profile.where",
            # Екрани проєкту (хвиля 7б): канон, гіпотези, звіти, історія.

@@ -53,7 +53,7 @@ def paket(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 
     p = tmp_path / "p.nyshtext"
     p.write_bytes(b"bytes")
-    monkeypatch.setattr(bundle, "read_manifest", lambda _p: _Manifest())
+    monkeypatch.setattr(bundle, "read_manifest", lambda _p, **_k: _Manifest())
     monkeypatch.setattr(catalog, "may_send_key", lambda home, explicit=False: True)
     monkeypatch.setattr(upload, "STAN_PAUZA", 0.0)
     monkeypatch.setattr(upload, "POVTOR_COMPLETE_PAUZA", 0.0)
@@ -119,7 +119,7 @@ def test_vidmova_429_na_reiestratsii(paket: Path, fail_krokiv: Path,
     monkeypatch.setattr(kroky, "path", lambda: fail_krokiv)
     from nyshporka.share import bundle
 
-    monkeypatch.setattr(bundle, "read_manifest", lambda _p: _Manifest())
+    monkeypatch.setattr(bundle, "read_manifest", lambda _p, **_k: _Manifest())
     monkeypatch.setattr(catalog, "may_send_key", lambda home, explicit=False: True)
     monkeypatch.setattr(catalog, "_fetcher", _norma_429)
     with pytest.raises(upload.UploadError) as ei:
@@ -411,3 +411,49 @@ def test_sprava_segmentamy_na_steli_tezh_chekaie(
     got = B.viddaty_dochekuiuchys(_spravy(1), jobs=1, sleep=_son)
     assert got["waited_sec"] == 7440 + RETRY_AFTER_PAD_S
     assert got["rows"][0]["ok"] and not got["failed"]
+
+
+@pytest.mark.parametrize("obryviv", [1, 3])
+def test_obryv_do_ziednannia_zavershuie_shche_raz(
+        paket: Path, fail_krokiv: Path, monkeypatch: pytest.MonkeyPatch, obryviv: int) -> None:
+    """З'єднання не встановилось — пул запиту не бачив, тож чекати на його відповідь нема чого."""
+    import httpx
+
+    from nyshporka.sources.http import HttpError
+
+    raziv: list[str] = []
+
+    def _request(method: str, url: str, **kw: Any) -> dict[str, Any]:
+        if url.endswith("/complete"):
+            raziv.append(url)
+            if len(raziv) <= obryviv:
+                obryv = HttpError("ConnectError після 1 спроб")
+                obryv.__cause__ = httpx.ConnectError("[SSL: UNEXPECTED_EOF_WHILE_READING]")
+                raise upload.UploadError("HTTP") from obryv
+        return _pul_pryimaie(method, url)
+
+    monkeypatch.setattr(upload, "_request", _request)
+    monkeypatch.setattr(upload, "_stan_vnesku",
+                        lambda home, tok, v: {"ready": False, "status": "zaiavleno"})
+    monkeypatch.setattr(upload, "POVTOR_COMPLETE_PAUZA", 0.0)
+    got = upload.publish(paket, base=HOME, auth="k")
+    assert len(raziv) == obryviv + 1 and got["after_restart"] is True
+
+
+@pytest.mark.parametrize(("vyniatok", "diishlo"), [("ConnectError", False), ("ConnectTimeout", False),
+                                                  ("ReadTimeout", True), ("RemoteProtocolError", True)])
+def test_prychyna_obryvu_vydna_kriz_merezhevyi_shar(
+        monkeypatch: pytest.MonkeyPatch, vyniatok: str, diishlo: bool) -> None:
+    """Обрив після надсилання — інша справа: пул міг пакет і прийняти, повторювати сліпо не можна."""
+    import httpx
+
+    from nyshporka.sources import http as H
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise getattr(httpx, vyniatok)("обрив")
+
+    f = H.Fetcher(attempts=1)
+    monkeypatch.setattr(f, "client", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    with pytest.raises(H.HttpError) as ei:
+        f.post("https://pul.example/x", json_body={})
+    assert upload._ne_diishlo(ei.value) is not diishlo

@@ -15,7 +15,9 @@ import { esc, el, setView, boxError, renderWarnings, curGen, alive, emptyMini } 
 import { SCREENS, ACTIONS } from '../core/registry.js';
 import { goto } from '../core/nav.js';
 import { openModal, modalSeq, modalTitle } from '../core/modal.js';
-import { kv, pill, toast, unwiki, fieldLabel, fieldValue, named, fmtDay, HYP_TONE, decRow } from '../core/bits.js';
+import {
+  kv, pill, toast, unwiki, fieldLabel, fieldValue, named, fmtDay, HYP_TONE, decRow, linkify, extLink,
+} from '../core/bits.js';
 import { openEvidence } from './evidence.js';
 import { listView } from '../core/listview.js';
 
@@ -63,7 +65,7 @@ const ISSUE_KIND = {
   hypothetical_unlinked: 'hyp', disputed_unlinked: 'hyp', wikilink: 'ref', sex: 'sex',
   schema: 'file', unreadable: 'file', file_name: 'file', regions: 'file',
   tree_only: 'proof', media_empty: 'proof', media_duplicate: 'proof',
-  coords_range: 'file', coords_source: 'file',
+  coords_range: 'file', coords_source: 'file', place_key: 'file', place_twin: 'dup',
 };
 const issueKind = (code) => ISSUE_KIND[code]
   || (String(code).startsWith('hyp_') ? 'hyp' : String(code).startsWith('kin_') ? 'family' : 'other');
@@ -161,8 +163,19 @@ function plain(v) {
 
 function citeRow(c, where = '', refs = {}) {
   return `<li>${where ? `<b>${esc(where)}</b> · ` : ''}${named(c.source_id || '', refs)}
-    ${c.page ? ` · ${esc(c.page)}` : ''}${c.quote ? `<blockquote>${esc(c.quote)}</blockquote>` : ''}
-    ${c.note ? `<small class="muted">${esc(c.note)}</small>` : ''}</li>`;
+    ${c.page ? ` · ${linkify(c.page)}` : ''}${c.quote ? `<blockquote>${esc(c.quote)}</blockquote>` : ''}
+    ${c.note ? `<small class="muted">${linkify(c.note)}</small>` : ''}</li>`;
+}
+
+/** Медіа картки: вид, підпис, де лежить. Файлу з дерева може не бути (#47). */
+function mediaRow(m) {
+  const where = /^https?:\/\//.test(m.url || '') ? extLink(m.url, t('canon.media.open'))
+    : m.path ? `<span class="mono">${esc(m.path)}</span>`
+      : `${esc(t('canon.media.tree'))}${m.external_id
+        ? ` <span class="mono">${esc(m.external_id)}</span> (${esc(t('canon.media.login'))})` : ''}`;
+  return `<li>${pill('neutral', tOr(`canon.media.${m.type}`, m.type || ''))}${
+    m.primary ? ` ${pill('ok', t('canon.media.primary'))}` : ''}
+    ${m.caption ? `${esc(m.caption)} · ` : ''}${where}</li>`;
 }
 
 /** Картка у вікні: поля, факти з доказами, зауваження перевірки, гіпотези. */
@@ -178,7 +191,7 @@ async function openCard(id) {
   modalTitle(`${unwiki(d.title || id)} · ${id}`);
   // Службове (шлях сирого файла, ID OpenStreetMap) людині ні до чого: шлях до
   // картки — у «Історії картки», а не текстом під нею.
-  const skip = new Set(['id', 'facts', 'citations', 'names', 'media', 'notes', 'hits', 'raw_path', 'osm_id']);
+  const skip = new Set(['id', 'facts', 'citations', 'names', 'media', 'notes', 'hits', 'raw_path', 'osm_id', 'qid']);
   const fields = Object.entries(c).filter(([k, v]) => !skip.has(k) && (typeof v === 'boolean' || plain(v)))
     .map(([k, v]) => [fieldLabel(k), named(fieldValue(k, v), refs)]);
   const facts = (c.facts || []).map((f) => `<li><b>${esc(tOr(`canon.ft.${f.type}`, f.type))}</b>
@@ -189,6 +202,7 @@ async function openCard(id) {
       ${f.note ? `<div class="muted">${esc(f.note).replace(/\n/g, '<br>')}</div>` : ''}</li>`).join('');
   const cites = [...(c.citations || []).map((x) => citeRow(x, '', refs)),
     ...(c.facts || []).flatMap((f) => (f.citations || []).map((x) => citeRow(x, tOr(`canon.ft.${f.type}`, f.type), refs)))].join('');
+  const media = (c.media || []).map(mediaRow).join('');
   const issues = (d.issues || []).map((i) => `<li>${pill(i.severity === 'ERROR' ? 'err' : i.severity === 'WARN' ? 'warn' : 'neutral',
     tOr(`canon.sev.${i.severity}`, i.severity))}
       ${named(i.text, refs)}</li>`).join('');
@@ -199,6 +213,7 @@ async function openCard(id) {
     ${kv(fields)}
     ${facts ? `<h4>${t('canon.facts')}</h4><ul>${facts}</ul>` : ''}
     <h4>${t('canon.evidence')}</h4>${cites ? `<ul>${cites}</ul>` : `<p class="muted">${t('canon.evidence.none')}</p>`}
+    ${media ? `<h4>${t('canon.media')}</h4><ul>${media}</ul>` : ''}
     ${issues ? `<h4>${t('canon.issues')}</h4><ul>${issues}</ul>` : ''}
     ${hyps ? `<h4>${t('nav.hyp')}</h4><ul>${hyps}</ul>` : ''}
     <div class="row dlg-acts">

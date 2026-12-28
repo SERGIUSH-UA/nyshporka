@@ -128,3 +128,52 @@ def test_a_map_with_points_has_no_empty_notice(gspace: Path) -> None:
     page = (B.build(gspace, public=False, html=False).out / "docs" / "places-map.md"
             ).read_text(encoding="utf-8")
     assert "Мапа порожня" not in page
+
+
+def _with_key(root: Path, n: int, qid: str) -> None:
+    path = root / "data" / "canonical" / "places" / f"{place_id(n)}.md"
+    write_entity(path, _place(root, n).model_copy(update={"qid": qid}))
+
+
+def test_a_place_without_a_key_has_the_old_card(gspace: Path) -> None:
+    _import(gspace)
+    card = gspace / "data" / "canonical" / "places" / f"{place_id(1)}.md"
+    assert "qid" not in card.read_text(encoding="utf-8")
+    _with_key(gspace, 1, "Q31487")
+    assert "qid: Q31487" in card.read_text(encoding="utf-8") and _place(gspace, 1).qid == "Q31487"
+
+
+def test_check_knows_a_bad_key_and_two_cards_of_one_place(gspace: Path) -> None:
+    _import(gspace)
+    for n, qid in ((1, "Q31487"), (2, "Краків"), (3, "p:pl-simc-0972192"), (4, "Q31487")):
+        _with_key(gspace, n, qid)
+    found = {(i.severity, i.code, i.where) for i in C.check(gspace).issues
+             if i.code.startswith("place_")}
+    assert found == {("ERROR", "place_key", place_id(2)), ("INFO", "place_twin", place_id(1))}
+
+
+def test_the_base_knows_the_key(gspace: Path) -> None:
+    import sqlite3
+
+    from nyshporka.storage.reindex import reindex
+
+    _import(gspace)
+    _with_key(gspace, 1, "Q31487")
+    con = sqlite3.connect(reindex(gspace).sqlite_path)
+    try:
+        rows = dict(con.execute("SELECT id, qid FROM places"))
+    finally:
+        con.close()
+    assert rows[place_id(1)] == "Q31487" and rows[place_id(2)] is None
+
+
+@pytest.mark.parametrize("public", [False, True])
+def test_the_key_is_for_the_program_and_not_for_the_site(gspace: Path, public: bool) -> None:
+    from nyshporka.site import build as B
+
+    _import(gspace)
+    _with_key(gspace, 1, "Q31487")
+    docs = B.build(gspace, public=public, html=False).out / "docs"
+    text = "\n".join(f.read_text(encoding="utf-8") for f in docs.rglob("*")
+                     if f.suffix in (".md", ".json", ".geojson"))
+    assert "Kraków" in text and "Q31487" not in text

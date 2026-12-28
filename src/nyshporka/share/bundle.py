@@ -706,13 +706,15 @@ def is_compact(path: Path) -> bool:
         return False
 
 
-def _open(path: Path) -> tarfile.TarFile:
+def _open(path: Path, raw: bytes | None = None) -> tarfile.TarFile:
     """Відкрити пакет; битий чи чужий файл — `BundleError` з причиною.
 
     Єдині двері читання: щільний пакет геометрії звідси виходить уже розгорнутим
     у звичну розкладку (`_expand_compact`), і жоден читач далі про нього не знає.
     """
     try:
+        if raw is not None:
+            return tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz")
         if is_compact(path):
             return _expand_compact(Path(path))
         return tarfile.open(path, "r:gz")
@@ -797,14 +799,17 @@ def zlib_error() -> type[Exception]:
     return zlib.error
 
 
-def read_manifest(path: Path) -> Manifest:
+def read_manifest(path: Path, *, raw: bytes | None = None) -> Manifest:
     """Маніфест без розпакування пакета — для `inspect` і для воріт.
 
     Будь-яка вада пакета — `BundleError` з причиною, а не сирий виняток:
     битий gzip, маніфест не в UTF-8, не JSON, поле не того типу.
+
+    `raw` — уже прочитані байти текстового пакета `path`: маніфест береться з них,
+    а не з файлу, який інше пакування тим часом могло замінити.
     """
     try:
-        with _open(path) as tar:
+        with _open(path, raw) as tar:
             blob = _member_bytes(tar, MANIFEST_NAME, MAX_MANIFEST_BYTES)
     except (tarfile.TarError, EOFError, OSError) as exc:
         raise BundleError(f"пакет не прочитався: {exc}") from exc
