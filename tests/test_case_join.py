@@ -631,8 +631,9 @@ def test_stara_zmishana_skleika_prosyt_undo(space: Path, two: tuple[Path, Path],
     with monkeypatch.context() as m:
         m.setattr(J, "_family", lambda run: "?")
         J.join(dest, _pieces(head, tail), shifra="ЦДІАК 127-1012-535")
-    with pytest.raises(J.JoinError, match="--undo"):
-        J.join(dest, _pieces(head, tail), shifra="ЦДІАК 127-1012-535")
+    for run in (J.plan, J.join):
+        with pytest.raises(J.JoinError, match="--undo"):
+            run(dest, _pieces(head, tail), shifra="ЦДІАК 127-1012-535")
     J.undo(dest)
     got = J.join(dest, _pieces(head, tail), shifra="ЦДІАК 127-1012-535")
     text = space / "reports" / "htr" / got["runs"][""] / "0003_007800789_0001.txt"
