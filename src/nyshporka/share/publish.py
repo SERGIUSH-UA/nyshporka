@@ -234,8 +234,16 @@ def choose_voices(dirs: list[Path], key: str, *,
         if d.name in skip_set:
             skipped.append({"run": d.name, "why": "прибрано явно (--skip-run)"})
             continue
+        its = str(meta.get("case_key") or "")
+        if d.name in bound:
+            ours = S._canon_case_key(bound[d.name] or "") == want
+        else:
+            ours = (d.name in own_set
+                    or S.frames_dir_key(meta.get("case_dir")) in own_frames)
+        inshoi = (f"прогін іншої справи ({its})"
+                  if want and its and not ours and S._canon_case_key(its) != want else "")
         if meta.get("shared"):
-            skipped.append({"run": d.name, "why": _WHY_SHARED})
+            skipped.append({"run": d.name, "why": inshoi or _WHY_SHARED})
             continue
         if meta.get("superseded") or d.name in films:
             skipped.append({"run": d.name, "why": "прогін збірної теки, розкладеної "
@@ -245,15 +253,8 @@ def choose_voices(dirs: list[Path], key: str, *,
             skipped.append({"run": d.name, "why": "вимірювальний прогін "
                                                   "(control_run), а не прочитання"})
             continue
-        its = str(meta.get("case_key") or "")
-        if d.name in bound:
-            ours = S._canon_case_key(bound[d.name] or "") == want
-        else:
-            ours = (d.name in own_set
-                    or S.frames_dir_key(meta.get("case_dir")) in own_frames)
-        if want and its and not ours and S._canon_case_key(its) != want:
-            skipped.append({"run": d.name,
-                            "why": f"прогін іншої справи ({its})"})
+        if inshoi:
+            skipped.append({"run": d.name, "why": inshoi})
             continue
         pages = {p.name for p in d.glob(bundle.PACKED_TEXT)}
         keep.append((d, meta, pages))

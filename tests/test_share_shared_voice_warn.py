@@ -42,3 +42,14 @@ def test_zaivoho_poperedzhennia_nemaie(space: Path, modeli: list[str], chuzha: s
     _prohin(space, CHUZHYI, chuzha)
     voices = [{"run": f"r{i}", "model": m} for i, m in enumerate(modeli)]
     assert P._holos_lyshyvsia(voices, [{"run": CHUZHYI, "why": why}]) == ""
+
+
+def test_chuzhyi_prohin_inshoi_spravy_nazvano_inshoiu_spravoiu(space: Path) -> None:
+    """Сусід за початком імені — інша справа, а не голос цієї."""
+    _prohin(space, CHUZHYI, "pysar_cyr_v31.pt")
+    d = space / "reports" / "htr" / CHUZHYI
+    f = d / "_htr_meta.json"
+    f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")),
+                             "case_key": "DASO/1191/4/43"}), encoding="utf-8")
+    _, skipped = P.choose_voices([d], "DASO/1191/4/42")
+    assert [x["why"] for x in skipped] == ["прогін іншої справи (DASO/1191/4/43)"]

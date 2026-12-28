@@ -237,10 +237,9 @@ def plan(dest: str | Path, pieces: list[Piece], *, shifra: str = "") -> list[dic
         raise JoinError("жодної частини — нема що збирати")
     spans = _spans(pieces)
     _refuse_overlap(dest, spans, shifra=shifra)
+    _need_shifra(spans, shifra)
     if shifra:
-        from nyshporka.core.workspace import workspace
-
-        _voice_plan(Path(dest), spans, _typed(shifra)[1], workspace().hub)
+        _voice_plan(Path(dest), spans, _typed(shifra)[1])
     return _plan(dest, spans)
 
 
@@ -325,9 +324,7 @@ def join(dest: str | Path, pieces: list[Piece], *, copy: bool = False, shifra: s
     spans = _spans(pieces)
     same = _refuse_overlap(dest, spans, shifra=shifra)
     rows = _plan(dest, spans)
-    if any(s.runs for s in spans) and not shifra:
-        raise JoinError("плівки вже прочитано: щоб текст переїхав у справу, назвіть її шифру "
-                        "(--shifra «ЦДІАК 127-1012-535»); без неї прогону нема до якої справи лягти")
+    _need_shifra(spans, shifra)
     d = Path(dest)
     key = ""
     voices = _VoicePlan()
@@ -336,7 +333,7 @@ def join(dest: str | Path, pieces: list[Piece], *, copy: bool = False, shifra: s
 
         shifra, key = _typed(shifra)
         root = workspace().hub
-        voices = _voice_plan(d, spans, key, root)
+        voices = _voice_plan(d, spans, key)
     d.mkdir(parents=True, exist_ok=True)
     remote = spans[0].remote is not None
     made = _remote_frames(d, spans, rows) if remote else _link_frames(d, rows, copy=copy)
@@ -372,7 +369,11 @@ def join(dest: str | Path, pieces: list[Piece], *, copy: bool = False, shifra: s
         film = set(OW.touched_runs(*(s.piece.src for s in spans)))
         film |= {r for s in spans for r in s.runs}
         out["index"] = _reindex(sorted(set(runs.values()) | film), rebuild=rebuild)
-        journal.update({"shifra": shifra, "key": key, "runs": runs})
+        # Голос, якого в новому зведенні вже немає, лишається в журналі, поки є його тека:
+        # інакше `--undo` його не прибрав би.
+        was = {str(k): str(v) for k, v in (journal.get("runs") or {}).items()
+               if _run_meta(str(v)).get("join_from")}
+        journal.update({"shifra": shifra, "key": key, "runs": {**was, **runs}})
     _write_json(d / JOURNAL, journal)
     return out
 
@@ -580,44 +581,90 @@ def _run_meta(run: str) -> dict[str, Any]:
     return _read_json(S.htr_root() / run / META_NAME)
 
 
-def _family(run: str) -> str:
-    """Чий це голос (`pysar`, `diak`, `skryba`…) за моделлю прогону; невідомо — «?»."""
+def _family_of(model: Any) -> str:
+    """Чий це голос (`pysar`, `diak`, `skryba`…) за іменем моделі; невідомо — «?»."""
     from nyshporka.cases.owners import families_of
 
-    return next(iter(families_of(str(_run_meta(run).get("model") or ""))))
+    return next(iter(families_of(str(model or ""))))
+
+
+def _family(run: str) -> str:
+    return _family_of(_run_meta(run).get("model"))
+
+
+def _version(run: str) -> int:
+    from nyshporka.cases.owners import voice_of
+
+    got = voice_of(str(_run_meta(run).get("model") or ""))[1]
+    return -1 if got is None else got
+
+
+@dataclass
+class _Voice:
+    """Один голос справи: суфікс у першій частині (`None` — ім'я без спільного початку)."""
+    suf: str | None
+    family: str
+    runs: list[str]
 
 
 def _pair_voices(parts: list[list[str]]) -> tuple[dict[str, list[str]], list[str]]:
     """(суфікс голосу → його прогін у кожній частині, прогони без пари).
 
-    Пара — той самий суфікс і та сама родина моделі. Суфікс сам нічого не доводить: базовим
-    прогоном однієї частини буває Писар, а іншої — Дяк, і сторінки двох читачів лягали в один
-    прогін під іменем першого (ДАСО 1191-4-55, PR #97, 28.12.2026). Коли суфікс веде до чужої
-    родини, пару шукаємо за родиною. Різні версії однієї моделі — той самий голос."""
-    per = [_voices(r) for r in parts]
-    if not per or not per[0]:
-        return {}, sorted({r for v in per for r in v.values()})
-    fam = {r: _family(r) for v in per for r in v.values()}
-    found: dict[str, list[str]] = {suf: [run] for suf, run in per[0].items()}
-    order = sorted(per[0], key=lambda suf: (len(suf), suf))
-    for v in per[1:]:
-        pair: dict[str, str] = {}
-        for suf in order:
-            run = v.get(suf)
-            if run and (fam[run] == fam[per[0][suf]] or "?" in (fam[run], fam[per[0][suf]])):
-                pair[suf] = run
-        for suf in order:
-            if suf in pair or fam[per[0][suf]] == "?":
-                continue
-            same = [r for r in v.values()
-                    if r not in pair.values() and fam[r] == fam[per[0][suf]]]
-            if len(same) == 1:
-                pair[suf] = same[0]
-        for suf, run in pair.items():
-            found[suf].append(run)
-    whole = {suf: runs for suf, runs in found.items() if len(runs) == len(per)}
-    used = {r for runs in whole.values() for r in runs}
-    return whole, sorted({r for v in per for r in v.values()} - used)
+    Пара — та сама родина моделі; суфікс лише каже, котрий із двох прогонів однієї родини
+    брати. Сам він нічого не доводить: основним прогоном однієї частини буває Писар, а іншої —
+    Дяк, і сторінки двох читачів лягали в один прогін під іменем першого (ДАСО 1191-4-55,
+    PR #97, 28.12.2026). Різні версії однієї моделі — той самий голос. Основний прогін без пари
+    поступається місцем першому голосу, що є в усіх частинах."""
+    everything = {r for runs in parts for r in runs}
+    if not all(parts):
+        return {}, sorted(everything)
+    fam = {r: _family(r) for r in everything}
+    first = _voices(parts[0])
+    voices = [_Voice(suf, fam[first[suf]], [first[suf]])
+              for suf in sorted(first, key=lambda suf: (len(suf), suf))]
+    voices += [_Voice(None, fam[r], [r]) for r in sorted(set(parts[0]) - set(first.values()))]
+    for n, runs in enumerate(parts[1:], start=2):
+        named, free = _voices(runs), set(runs)
+        for v in voices:
+            run = named.get(v.suf) if v.suf is not None else None
+            if run in free and (v.family == fam[run] or "?" in (v.family, fam[run])):
+                v.runs.append(run)
+                free.discard(run)
+                v.family = fam[run] if v.family == "?" else v.family
+        for v in voices:
+            same = [r for r in free if fam[r] == v.family != "?"] if len(v.runs) < n else []
+            if same and len(v.runs) == n - 1:
+                best = max(same, key=lambda r: (_version(r), -len(r), r))
+                v.runs.append(best)
+                free.discard(best)
+    whole = [v for v in voices if len(v.runs) == len(parts)]
+    if whole and all(v.suf != "" for v in whole):
+        whole[0].suf = ""
+    out = {v.suf: v.runs for v in whole if v.suf is not None}
+    return out, sorted(everything - {r for runs in out.values() for r in runs})
+
+
+def _mixed(run: str) -> str:
+    """Прогін справи, у якому змішано двох читачів: з чого його зібрано. Порожньо — ні."""
+    src = [(str(j.get("run") or ""), str(j.get("model") or ""))
+           for j in _run_meta(run).get("join_from") or [] if isinstance(j, dict)]
+    src = [(r, m or str(_run_meta(r).get("model") or "")) for r, m in src]
+    if len({_family_of(m) for _, m in src} - {"?"}) < 2:
+        return ""
+    return ", ".join(f"{r} ({m or 'модель невідома'})" for r, m in src)
+
+
+def _has_geometry(run: str, names: list[str]) -> bool:
+    from nyshporka import htr_store as S
+
+    d = S.htr_root() / run
+    return any((d / f"{Path(n).stem}{suf}").is_file() for n in names for suf in HL.GEOMETRY_SUFFIXES)
+
+
+def _need_shifra(spans: list[_Span], shifra: str) -> None:
+    if any(s.runs for s in spans) and not shifra:
+        raise JoinError("плівки вже прочитано: щоб текст переїхав у справу, назвіть її шифру "
+                        "(--shifra «ЦДІАК 127-1012-535»); без неї прогону нема до якої справи лягти")
 
 
 @dataclass
@@ -627,49 +674,77 @@ class _VoicePlan:
     skipped: list[str] = field(default_factory=list)
 
 
-def _voice_plan(d: Path, spans: list[_Span], key: str, root: Path) -> _VoicePlan:
+def _voice_plan(d: Path, spans: list[_Span], key: str) -> _VoicePlan:
     """Голоси справи й імена їхніх прогонів. Відмова — тут, поки теки справи ще не чіпали."""
+    from nyshporka import htr_store as S
     from nyshporka.htr.runname import run_name
 
     if not any(s.runs for s in spans):
         return _VoicePlan()
+    known = {str(k): str(v) for k, v in (_read_json(d / JOURNAL).get("runs") or {}).items()}
+    for run in known.values():
+        if made := _mixed(run):
+            raise JoinError(f"у справі змішано двох читачів: прогін «{run}» зібрано з {made}. "
+                            f"Спершу зніміть склейку — nysh cases join {d} --undo, тоді зберіть "
+                            f"знову")
     pairs, skipped = _pair_voices([s.runs for s in spans])
-    if "" not in pairs:
+    if not pairs:
         rows = "; ".join(
             f"{s.piece.src.name} — " + (", ".join(
                 f"{r} ({_run_meta(r).get('model') or 'модель невідома'})"
-                for r in _voices(s.runs).values()) or "не прочитано")
+                for r in s.runs) or "не прочитано")
             for s in spans)
-        raise JoinError(f"у частинах немає спільного основного прогону — текст не зводиться: "
-                        f"{rows}. Дочитайте частину тією ж моделлю, що й решту, і повторіть")
-    base = str((_read_json(d / JOURNAL).get("runs") or {}).get("") or run_name(d, key))
+        raise JoinError(f"у частинах немає спільного прогону — текст не зводиться: {rows}. "
+                        + ("Справу вже зібрано раніше, її текст цілий" if known else
+                           "Дочитайте частину тією ж моделлю, що й решту, і повторіть"))
+    base = known.get("") or run_name(d, key)
     out = _VoicePlan(skipped=skipped)
     for suf in sorted(pairs):
-        target, src = base + suf, list(enumerate(pairs[suf]))
+        target, src = known.get(suf) or base + suf, list(enumerate(pairs[suf]))
+        gone = [r for r in pairs[suf] if not (S.htr_root() / r).is_dir()]
+        if gone and not suf:
+            raise JoinError(f"прогону «{gone[0]}» на диску вже немає (його прибрано після "
+                            f"збирання), тож зводити нема з чого. Уже зібрана справа ціла")
+        if gone:
+            out.skipped += [r for r in pairs[suf] if r not in gone]
+            continue
         old = _run_meta(target)
         if old and not old.get("join_from"):
             raise JoinError(f"прогін «{target}» уже існує й не походить зі збирання — "
                             f"текст справи ліг би поверх чужого")
-        was = {str(j.get("dir")): str(j.get("run")) for j in old.get("join_from") or []}
-        now = {_rel(spans[i].piece.src, root): run for i, run in src}
-        if moved := [f"{was[k]} → {run}" for k, run in now.items() if was.get(k, run) != run]:
-            raise JoinError(f"прогін «{target}» зібрано раніше з інших прогонів ({'; '.join(moved)}): "
-                            f"старий текст лишився б під новим іменем. Спершу зніміть склейку — "
-                            f"nysh cases join {d} --undo, тоді зберіть знову")
+        theirs = {_family_of(old.get("model")), *(_family(r) for r in pairs[suf])} - {"?"}
+        made = _mixed(target) or (str(old.get("model") or "") if len(theirs) > 1 else "")
+        if made:
+            if known:
+                how = f"Спершу зніміть склейку — nysh cases join {d} --undo, тоді зберіть знову"
+            else:
+                how = (f"Він лишився від знятої склейки, бо його після неї правили. Перенесіть "
+                       f"правки, приберіть теку {S.htr_root() / target} і зберіть знову")
+            raise JoinError(f"прогін «{target}» уже є, і в ньому інший читач: {made}. {how}")
         out.runs[suf] = (target, src)
+    crossed = [i for i, run in out.runs[""][1] if _voices(spans[i].runs).get("") != run]
+    for i in crossed:
+        run, sp = out.runs[""][1][i][1], spans[i]
+        inshi = [r for r in sp.runs if r != run and _has_geometry(r, sp.all_names)]
+        if inshi and not _has_geometry(run, sp.all_names):
+            raise JoinError(f"спільний голос частин — {_run_meta(run).get('model')}, але в "
+                            f"{sp.piece.src.name} рамки рядків має лише «{inshi[0]}» "
+                            f"({_run_meta(inshi[0]).get('model')}): вирізок у справі не було б. "
+                            f"Дочитайте решту частин моделлю {_run_meta(inshi[0]).get('model')} "
+                            f"або цю — спільною моделлю окремим прогоном, і повторіть")
     return out
 
 
 def _carry_runs(voices: _VoicePlan, d: Path, spans: list[_Span], rows: list[dict[str, Any]],
                 key: str, root: Path) -> dict[str, str]:
     """Кожен голос, що є в УСІХ частинах, — прогін справи (суфікс → прогін)."""
-    for target, src in voices.runs.values():
-        _carry_run(target, src, d, spans, rows, key, root)
+    for suf, (target, src) in voices.runs.items():
+        _carry_run(target, src, d, spans, rows, key, root, main=not suf)
     return {suf: target for suf, (target, _) in voices.runs.items()}
 
 
 def _carry_run(target: str, src: list[tuple[int, str]], d: Path, spans: list[_Span],
-               rows: list[dict[str, Any]], key: str, root: Path) -> None:
+               rows: list[dict[str, Any]], key: str, root: Path, *, main: bool) -> None:
     from nyshporka import htr_store as S
     from nyshporka.cases.split import _RUN_AGGREGATES
     from nyshporka.cases.split import _now as now_iso
@@ -722,9 +797,15 @@ def _carry_run(target: str, src: list[tuple[int, str]], d: Path, spans: list[_Sp
     for lk, vals in lists.items():
         if isinstance(first.get(lk), list) or vals:
             new[lk] = vals
-    # У побічних теках голосів `done` — число сторінок, у головній — «дочитано».
-    new["done"] = (len(pages) if not isinstance(first.get("done"), bool)
-                   else all(n in pages for n in names) and all(x is True for x in done_flags))
+    # У побічних теках голосів `done` — число сторінок, у головній — «дочитано». Основний
+    # прогін справи буває зведений з головного однієї частини й побічного іншої.
+    flags = [x for x in done_flags if isinstance(x, bool)]
+    if (flags and main) or len(flags) == len(done_flags):
+        counts = [x for x in done_flags if not isinstance(x, bool)]
+        new["done"] = (all(n in pages for n in names) and all(flags)
+                       and all(isinstance(x, int) for x in counts))
+    else:
+        new["done"] = len(pages)
     _write_json(dst / META_NAME, new)
     if held:
         _write_json(dst / QUARANTINE_NAME, {"version": 1, "pages": held})

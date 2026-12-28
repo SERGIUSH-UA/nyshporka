@@ -579,36 +579,99 @@ def _drop(space: Path, run: str) -> None:
     shutil.rmtree(space / "reports" / "htr" / run)
 
 
-def test_join_refuses_mixed_voice_models(space: Path, two: tuple[Path, Path]) -> None:
-    """ДАСО 1191-4-55 (28.12.2026): у першій частині базовий прогін — Писар, у другій — Дяк,
-    а Писаря немає. Дві моделі в один прогін не зливаються, і відмова нічого не лишає на диску."""
+DEST = Path("data/raw/cdiak_127/op1012-spr-535")
+SHIFRA = "ЦДІАК 127-1012-535"
+
+
+def _swap_tail(space: Path) -> None:
+    """У хвості основний за іменем — Дяк без рамок, Писар із рамками — побічний."""
+    base, side = (space / "reports" / "htr" / r for r in ("film-007800789",
+                                                           "film-007800789-diak_v10"))
+    tmp = base.with_name("tmp")
+    base.rename(tmp)
+    side.rename(base)
+    tmp.rename(side)
+
+
+def _text(space: Path, run: str, stem: str) -> str:
+    return (space / "reports" / "htr" / run / f"{stem}.txt").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("dyak_u_holovi", [False, True])
+def test_join_refuses_mixed_voice_models(space: Path, two: tuple[Path, Path],
+                                         dyak_u_holovi: bool) -> None:
+    """ДАСО 1191-4-55 (28.12.2026): у першій частині основний прогін — Писар, у другій — Дяк,
+    а Писаря немає. Дві моделі в один прогін не зливаються, і відмова нічого не лишає на диску.
+    Дяк голови рамок не має: справа, зведена ним, лишилась би без вирізок."""
     from nyshporka.cases import db
 
     head, tail = two
     _drop(space, "film-007800789-diak_v10")
     _model(space, "film-007800789", "pysar_cyr_v31.pt+diak_v16")
+    if not dyak_u_holovi:
+        _drop(space, "film-007800124-diak_v10")
     db.rebuild(rescan=True)
-    dest = space / "data" / "raw" / "cdiak_127" / "op1012-spr-535"
     for run in (J.plan, J.join):
-        with pytest.raises(J.JoinError, match="немає спільного основного прогону") as exc:
-            run(dest, _pieces(head, tail), shifra="ЦДІАК 127-1012-535")
-        assert "diak_v16" in str(exc.value) and "pysar_x18_v1.pt" in str(exc.value)
-    assert not dest.exists(), "відмова — до першого запису"
-    assert not (space / "reports" / "htr" / "op1012-spr-535").exists()
+        with pytest.raises(J.JoinError, match="рамки рядків" if dyak_u_holovi
+                           else "немає спільного прогону") as exc:
+            run(space / DEST, _pieces(head, tail), shifra=SHIFRA)
+        assert "pysar_x18_v1.pt" in str(exc.value) and "очитайте" in str(exc.value)
+    assert not (space / DEST).exists(), "відмова — до першого запису"
+    assert not (space / "reports" / "htr" / DEST.name).exists()
+
+
+def test_proba_bez_shyfry_vidmovliaie_yak_i_zbyrannia(space: Path, two: tuple[Path, Path]) -> None:
+    with pytest.raises(J.JoinError, match="--shifra"):
+        J.plan(space / DEST, _pieces(*two))
 
 
 def test_holosy_zvodiatsia_za_modelliu_a_ne_za_imenem(space: Path, two: tuple[Path, Path]) -> None:
-    """У другій частині Дяк — основний прогін, Писар — побічний: пара шукається за моделлю."""
-    head, tail = two
-    _model(space, "film-007800789", "diak_cyr_v10.mlmodel")
-    _model(space, "film-007800789-diak_v10", "pysar_cyr_v31.pt")
-    dest = space / "data" / "raw" / "cdiak_127" / "op1012-spr-535"
-    got = J.join(dest, _pieces(head, tail), shifra="ЦДІАК 127-1012-535")
+    """У хвості Дяк — основний за іменем, Писар — побічний: пара шукається за моделлю."""
+    _swap_tail(space)
+    got = J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
     assert got["voices_skipped"] == []
     base, voice = (_meta(space, got["runs"][k]) for k in ("", "-diak_v10"))
     assert [j["run"] for j in base["join_from"]] == ["film-007800124", "film-007800789-diak_v10"]
     assert [j["run"] for j in voice["join_from"]] == ["film-007800124-diak_v10", "film-007800789"]
-    assert [j["model"] for j in base["join_from"]] == ["pysar_x18_v1.pt", "pysar_cyr_v31.pt"]
+    assert [j["model"] for j in base["join_from"]] == ["pysar_x18_v1.pt"] * 2
+    assert (base["done"], voice["done"]) == (True, 4)
+    assert "писар" in _text(space, got["runs"][""], "0003_007800789_0001")
+    assert "дяк" in _text(space, got["runs"]["-diak_v10"], "0003_007800789_0001")
+
+
+@pytest.mark.parametrize("navpaky", [False, True])
+def test_spilnyi_holos_staie_osnovnym(space: Path, two: tuple[Path, Path], navpaky: bool) -> None:
+    """Писар є в обох частинах, у хвості — побічним. Порядок частин не вирішує."""
+    from nyshporka.cases import db
+
+    _swap_tail(space)
+    _drop(space, "film-007800124-diak_v10")
+    db.rebuild(rescan=True)
+    pieces = _pieces(*two)
+    got = J.join(space / DEST, pieces[::-1] if navpaky else pieces, shifra=SHIFRA)
+    assert got["runs"] == {"": DEST.name} and got["voices_skipped"] == ["film-007800789"]
+    meta = _meta(space, DEST.name)
+    assert meta["model"] == "pysar_x18_v1.pt" and meta["done"] is True
+
+
+def test_dva_pysari_v_chastyni_beretsia_novishyi() -> None:
+    fam = {"a": "pysar_cyr_v31.pt", "a-diak": "diak_v16",
+           "b": "diak_v16", "b-p31": "pysar_cyr_v31.pt", "b-p33": "pysar_cyr_v33.pt",
+           "inshyi": "pysar_cyr_v30.pt"}
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(J, "_run_meta", lambda run: {"model": fam[run]})
+        assert J._pair_voices([["a", "a-diak"], ["b", "b-p31", "b-p33"]]) == (
+            {"": ["a", "b-p33"], "-diak": ["a-diak", "b"]}, ["b-p31"])
+        # прогін без спільного початку імені: і пара, і перелік «не зведено»
+        assert J._pair_voices([["a"], ["b", "inshyi"]]) == ({"": ["a", "inshyi"]}, ["b"])
+
+
+def test_nevidoma_model_ne_zvodyt_dvokh_chytachiv() -> None:
+    fam = {"a": "", "b": "pysar_cyr_v31.pt", "c": "diak_v16", "d": "pysar_cyr_v33.pt"}
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(J, "_run_meta", lambda run: {"model": fam[run]})
+        assert J._pair_voices([["a"], ["b"], ["c"]])[0] == {}
+        assert J._pair_voices([["a"], ["b"], ["d"]])[0] == {"": ["a", "b", "d"]}
 
 
 def test_rizni_versii_odniiei_modeli_zvodiatsia(space: Path, two: tuple[Path, Path]) -> None:
@@ -621,23 +684,86 @@ def test_rizni_versii_odniiei_modeli_zvodiatsia(space: Path, two: tuple[Path, Pa
     assert set(got["runs"]) == {"", "-diak_v10"} and got["voices_skipped"] == []
 
 
+def _stara_zmishana(space: Path, two: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Склейка, як її робили до 0.67.0: голоси — за іменем, моделі в `join_from` не названо."""
+    _swap_tail(space)
+    with monkeypatch.context() as m:
+        m.setattr(J, "_family_of", lambda model: "?")
+        J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    for run in (DEST.name, DEST.name + "-diak_v10"):
+        f = space / "reports" / "htr" / run / "_htr_meta.json"
+        meta = _json.loads(f.read_text(encoding="utf-8"))
+        for j in meta["join_from"]:
+            j.pop("model")
+        f.write_text(_json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    assert "дяк" in _text(space, DEST.name, "0003_007800789_0001")
+
+
 def test_stara_zmishana_skleika_prosyt_undo(space: Path, two: tuple[Path, Path],
                                             monkeypatch: pytest.MonkeyPatch) -> None:
     """Склейку, змішану до 0.67.0, повтор не «доробляє» поверх старого тексту."""
-    head, tail = two
-    _model(space, "film-007800789", "diak_cyr_v10.mlmodel")
-    _model(space, "film-007800789-diak_v10", "pysar_cyr_v31.pt")
-    dest = space / "data" / "raw" / "cdiak_127" / "op1012-spr-535"
-    with monkeypatch.context() as m:
-        m.setattr(J, "_family", lambda run: "?")
-        J.join(dest, _pieces(head, tail), shifra="ЦДІАК 127-1012-535")
+    _stara_zmishana(space, two, monkeypatch)
     for run in (J.plan, J.join):
-        with pytest.raises(J.JoinError, match="--undo"):
-            run(dest, _pieces(head, tail), shifra="ЦДІАК 127-1012-535")
-    J.undo(dest)
-    got = J.join(dest, _pieces(head, tail), shifra="ЦДІАК 127-1012-535")
-    text = space / "reports" / "htr" / got["runs"][""] / "0003_007800789_0001.txt"
-    assert text.read_text(encoding="utf-8") == "007800789 0001.jpg дяк\n"   # тека побічного
+        with pytest.raises(J.JoinError, match=r"змішано двох читачів.*--undo"):
+            run(space / DEST, _pieces(*two), shifra=SHIFRA)
+    J.undo(space / DEST)
+    got = J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    assert "писар" in _text(space, got["runs"][""], "0003_007800789_0001")
+
+
+def test_zmishana_z_pravkamy_pislia_undo_kazhe_shcho_robyty(
+        space: Path, two: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Правлений прогін `--undo` лишає. Нове збирання не відсилає до `--undo`, якого вже нема."""
+    import shutil
+
+    _stara_zmishana(space, two, monkeypatch)
+    run = space / "reports" / "htr" / DEST.name
+    (run / "0003_007800789_0001.txt").write_text("правка\n", encoding="utf-8")
+    assert any(DEST.name in x for x in J.undo(space / DEST)["kept"])
+    with pytest.raises(J.JoinError, match="від знятої склейки") as exc:
+        J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    assert "--undo" not in str(exc.value) and str(run) in str(exc.value)
+    shutil.rmtree(run)
+    assert J.join(space / DEST, _pieces(*two), shifra=SHIFRA)["runs"][""] == DEST.name
+
+
+def test_pereimenovanyi_prohin_plivky_povtoru_ne_spyniaie(space: Path,
+                                                          two: tuple[Path, Path]) -> None:
+    """Те саме читання під іншим іменем — не інший читач."""
+    from nyshporka.cases import db
+
+    J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    for suf in ("", "-diak_v10"):
+        d = space / "reports" / "htr" / f"film-007800789{suf}"
+        d.rename(d.with_name(f"nova-007800789{suf}"))
+    db.rebuild(rescan=True)
+    again = J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    assert again["made"] == 0 and set(again["runs"]) == {"", "-diak_v10"}
+
+
+def test_prybranyi_prohin_plivky_ne_psuie_zvedenoho(space: Path, two: tuple[Path, Path]) -> None:
+    """Після `cases owners --drop-run` повтор не переписує мети зведеного прогону порожнім."""
+    J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    before = _meta(space, DEST.name)
+    journal = space / "data/raw/cdiak_127/film-007800789/_split.json"
+    journal.write_text(_json.dumps({"runs": ["film-007800789", "film-007800789-diak_v10"]}),
+                       encoding="utf-8")
+    _drop(space, "film-007800789")
+    with pytest.raises(J.JoinError, match="на диску вже немає"):
+        J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    assert _meta(space, DEST.name) == before
+
+
+def test_pobichnyi_holos_shcho_vypav_undo_prybyraie(space: Path, two: tuple[Path, Path]) -> None:
+    """Голос плівки прибрано — зведений лишається в журналі, і `--undo` його бачить."""
+    from nyshporka.cases import db
+
+    J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    _drop(space, "film-007800789-diak_v10")
+    db.rebuild(rescan=True)
+    J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    journal = _json.loads((space / DEST / J.JOURNAL).read_text(encoding="utf-8"))
+    assert journal["runs"]["-diak_v10"] == DEST.name + "-diak_v10"
 
 
 def test_chuzha_chastyna_robyt_chuzhym_zvedene(space: Path, two: tuple[Path, Path]) -> None:
