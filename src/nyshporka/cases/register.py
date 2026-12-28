@@ -206,16 +206,20 @@ def volume_of_shifra(text: str) -> int | None:
     return int(v.group(1)) if v else None
 
 
-def parse_shifra(text: str, *, repo_hint: str = "", stored: bool = False) -> Shifra:
+def parse_shifra(text: str, *, repo_hint: str = "", typed: bool = False) -> Shifra:
     """Людський запис шифри → розібрана шифра, або зрозуміла відмова.
 
     Приймає всі форми, якими люди справді пишуть: «315-1-8433»,
     «ДАХмО 315-1-8433», «ф.315 оп.1 спр.8433», «Ф. 211 Оп. 3 Д. 140».
 
-    `stored` — шифра вже лежить у паспорті. Позначка нумерації опису
-    (`opys_numbering`) судить лише нові шифри: записана ключ уже має, і
-    позначка, поставлена пізніше, не мусить ні відмовляти, ні переносити
-    справу тому 1 в інший ключ.
+    `typed` — шифру справи щойно вписує людина (`nysh case`, частина в `cases
+    split`, `--shifra` у `cases join`). Лише тут питається позначка нумерації
+    опису (`opys_numbering`) і відмовляє «ч. N» після номера справи.
+
+    🔴 Без `typed` шифра читається, як написана: вона вже є в паспорті, у пулі чи в
+    запиті, тож ключ у неї є. Доти відмова стояла за замовчуванням, і людина без
+    позначки не могла взяти з Супряги справу «ДАСО Р-7720-18т2-5» — `share pull`
+    відповідав, що такої немає.
     """
     # 🔴 Невидиме знімається ДО регулярки, а не діагностується після неї.
     # Символ нульової ширини не входить у клас літер, тож група `repo` просто
@@ -278,20 +282,20 @@ def parse_shifra(text: str, *, repo_hint: str = "", stored: bool = False) -> Shi
             f"у шифрі «{raw}» після номера опису стоїть «{m.group('spr')}.» з числом, і "
             f"розібрати її не вдалося. Том опису пишіть «ф.Р-7720 оп.18 т.2 спр.5» "
             f"або злито — «Р-7720-18т2-5».")
-    if _PART_TAIL_RE.match(raw[m.end():]):
+    if typed and _PART_TAIL_RE.match(raw[m.end():]):
         # «… спр.18 ч.2» доти мовчки ставало справою 18: частина зникала, і друга
         # книга лягала в ключ першої. Чи це том справи, чи том опису, з рядка
         # не видно — вирішує людина.
         raise RegisterError(
-            f"після номера справи «{m.group('spr')}» стоїть «ч.» з числом. Якщо це том "
-            f"справи (частини однієї справи, нумерація аркушів продовжується), "
-            f"напишіть «… {m.group('spr')} т. N». Якщо це том опису, у якому справи "
-            f"нумеруються наново, — том після опису: «оп. 18, т. N, спр. {m.group('spr')}».")
+            f"після номера справи «{m.group('spr')}» стоїть «ч.» з числом. Частини справи — "
+            f"одна справа з однією шифрою: напишіть її без «ч.», а кадри частин зведіть "
+            f"`nysh cases join`. Якщо це том опису, у якому справи нумеруються наново, він "
+            f"пишеться після опису: «оп. 18, т. N, спр. {m.group('spr')}».")
     fond = str(L._norm_fond(m.group("fond")))
     opys_raw = m.group("opys") or m.group("opys_vol") or ""
     try:
-        opys = (ON.as_stored(opys_raw) if stored
-                else ON.apply(repo, fond, opys_raw, shown=raw))
+        opys = (ON.apply(repo, fond, opys_raw, shown=raw) if typed
+                else ON.as_written(opys_raw))
     except ON.OpysNumberingError as exc:
         raise RegisterError(str(exc)) from None
     return Shifra(repo=repo, fond=fond, opys=opys, spr=spr)
@@ -427,7 +431,7 @@ def key_mismatch(case_dir: Path, sidecar: dict[str, Any]) -> str:
         return ""
     repo, fond, opys, spr = parsed
     if (repo, fond, spr) == (ck.repo, ck.fond, ck.spr) and \
-            (not opys or casekey.norm_part(opys) == ck.opys):
+            (not opys or casekey.norm_opys(opys) == ck.opys):
         return ""
     got = L._mk_key(repo, fond, spr, opys or L.default_opys(repo, fond))
     return (f"бібліотека покладе теку під ключ «{got}» (зібраний з імені теки), "
@@ -503,7 +507,8 @@ def describe(case_dir: str | Path, *, shifra: str = "", title: str = "",
              doc_type: str = "", year_from: int | str | None = None,
              year_to: int | str | None = None, place: str = "", note: str = "",
              repo_hint: str = "", film: str = "", dgs: str = "",
-             one_case: bool = False, private: bool | None = None) -> dict[str, Any]:
+             one_case: bool = False, private: bool | None = None,
+             typed: bool = False) -> dict[str, Any]:
     """Записати або доповнити опис справи в її теці. Повертає готовий сайдкар.
 
     Порожнє поле не затирає наявне: правка одного заголовка не має стирати
@@ -533,9 +538,9 @@ def describe(case_dir: str | Path, *, shifra: str = "", title: str = "",
     old = read_sidecar(d, strict=True)
     sh: Shifra | None = None
     if shifra:
-        sh = parse_shifra(shifra, repo_hint=repo_hint)
+        sh = parse_shifra(shifra, repo_hint=repo_hint, typed=typed)
     elif old.get("shifra"):
-        sh = parse_shifra(str(old["shifra"]), repo_hint=repo_hint, stored=True)
+        sh = parse_shifra(str(old["shifra"]), repo_hint=repo_hint)
     film = " ".join((film or "").split())
     dgs = " ".join((dgs or "").split())
     if dgs and not dgs.isdigit() and not _erase(dgs):

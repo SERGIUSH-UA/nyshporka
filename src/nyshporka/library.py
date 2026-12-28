@@ -365,7 +365,7 @@ def find_by_address(addr: Address) -> list[dict[str, Any]]:
             continue
         if str(_norm_spr(e.get("spr")) or "") != addr.spr:
             continue
-        got_opys = _norm_spr(e.get("opys"))
+        got_opys = _ck.norm_opys(e.get("opys"))
         if got_opys and str(got_opys) != addr.opys:
             continue
         if addr.repo and str(e.get("repo") or "") != addr.repo:
@@ -572,13 +572,13 @@ def parse_case_path(rel: str) -> tuple[str, str, str | None, str] | None:
                or (repo is None and stem.startswith("0"))):
         fond2, opys2, spr2 = md.groups()
         return (repo or davio, str(fond or _norm_spr(fond2)),
-                _norm_spr(opys2), str(_norm_spr(spr2)))
+                _ck.norm_opys(opys2), str(_norm_spr(spr2)))
     # опис із проміжної теки f904_op24
     for seg in parts[1:-1]:
         fm = _FSUB_RE.fullmatch(seg)
         if fm:
             fond = fond or _norm_spr(fm.group(1))
-            opys = opys or _norm_spr(fm.group(2))
+            opys = opys or _ck.norm_opys(fm.group(2))
     # опис у самій назві теки (`op2-spr-148`) — має пріоритет над дефолтом фонду
     mop = _OP_PREFIX_RE.search(stem)
     if mop:
@@ -597,7 +597,7 @@ def parse_case_path(rel: str) -> tuple[str, str, str | None, str] | None:
             # префікс радянського фонду («R-93»), а `_norm_spr` зводить рядок до
             # НИЖНЬОГО регістру — і ключ виходив «DAVO/r-93/19» проти
             # «DAVO/R-93/19» з сайдкара, тобто дві справи замість однієї.
-            f1, o1, s1 = _norm_fond(msh.group(1)), _norm_spr(msh.group(2)), msh.group(3)
+            f1, o1, s1 = _norm_fond(msh.group(1)), _ck.norm_opys(msh.group(2)), msh.group(3)
             if fond and f1 != fond:
                 # 🔴 Трійка в імені НЕ є «фонд-опис-справа», якщо фонд уже дав slug
                 # і з першою групою він не збігся. Заміряно 2026-09-10 на ДАХмО
@@ -776,7 +776,7 @@ def _sidecar_case(rel: str) -> tuple[str, str, str | None, str] | None:
         if not repo.isalpha():
             repo = _repo_from_rel(rel)
         fond = _norm_fond(msh.group(1)) or ""
-        opys = _norm_spr(msh.group(2)) or ""
+        opys = _ck.norm_opys(msh.group(2)) or ""
         spr = _norm_spr(msh.group(3)) or ""
         opys = _sidecar_opys(m) or opys
         if repo and fond and spr:
@@ -1892,10 +1892,10 @@ def _same_case(by_rfs: dict[tuple[str, str, str], list[CaseEntry]], repo: str,
     cands = by_rfs.get((repo, fond, spr)) or []
     if not cands:
         return None
-    want = _norm_spr(opys or default_opys(repo, fond))
+    want = _ck.norm_opys(opys or default_opys(repo, fond))
     if not want:
         return cands[0] if len(cands) == 1 else None
-    hit = [e for e in cands if _norm_spr(e.opys) == want]
+    hit = [e for e in cands if _ck.norm_opys(e.opys) == want]
     if hit:
         return hit[0]
     loose = [e for e in cands if not e.opys]
@@ -2406,14 +2406,14 @@ class LibraryLookup:
     def find(self, repo: str, fond: str, opys: str | None,
              spr: str) -> dict[str, Any] | None:
         """Запис справи за четвіркою; правило — `_same_case` збірки бібліотеки."""
-        want = _norm_spr(opys or default_opys(repo, fond))
+        want = _ck.norm_opys(opys or default_opys(repo, fond))
         key = _mk_key(repo, fond, spr, want or None)
         if key and key in self.by_key:
             return self.by_key[key]
         cands = [e for e in self.same_fond_spr(fond, spr) if e.get("repo") == repo]
         if not want:
             return cands[0] if len(cands) == 1 else None
-        hit = [e for e in cands if _norm_spr(e.get("opys")) == want]
+        hit = [e for e in cands if _ck.norm_opys(e.get("opys")) == want]
         if hit:
             return hit[0]
         loose = [e for e in cands if not e.get("opys")]

@@ -93,7 +93,7 @@ def case_dir_for(repo: str, fond: str, spr: str, letter: str, opys: str = "") ->
     """
     from nyshporka.core.workspace import workspace
     from nyshporka.fonds import registry as F
-    from nyshporka.library import _norm_spr, _sidecar_opys
+    from nyshporka.library import _sidecar_opys
 
     base = workspace().raw / f"{F.REPO_SLUG.get(repo, repo.lower())}_{fond}"
     # 🔴 Наявна тека знаходиться в БУДЬ-ЯКОМУ письмі: на диску лежать і
@@ -127,7 +127,7 @@ def case_dir_for(repo: str, fond: str, spr: str, letter: str, opys: str = "") ->
             except (OSError, ValueError):
                 continue
     was = _sidecar_opys(meta) or _sidecar_opys(read_sidecar(plain))
-    return plain if not was or was == _norm_spr(opys) else own
+    return plain if not was or was == norm_opys(opys) else own
 
 
 def plan(key: str, commons_file: str = "") -> dict[str, Any]:
@@ -358,11 +358,11 @@ def take(key: str, *, force: bool = False, reindex: bool = True,
     out["reindexed"] = True
     # 🔴 Порівняння — у каноні письма (`casekey`): бібліотека дає `5a`, план —
     # `5а`, і пряма рівність казала «не видима» про кожну справу з літерою.
-    from nyshporka.core.casekey import norm_part
+    from nyshporka.core.casekey import norm_opys, norm_part
 
     mine = [e for e in entries
             if str(e.get("fond")) == fond and norm_part(e.get("spr") or "") == norm_part(spr)
-            and (not e.get("opys") or norm_part(e["opys"]) == norm_part(opys))
+            and (not e.get("opys") or norm_opys(e["opys"]) == norm_opys(opys))
             and (e.get("repo") or "").upper() == repo]
     out["in_library"] = bool(mine)
     # Письмо — лише з паспорта справи (`script`/`langs`), не з жанру й років:

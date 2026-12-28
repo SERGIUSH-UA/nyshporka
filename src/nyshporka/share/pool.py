@@ -104,11 +104,12 @@ def quad_key(repo: str, fond: str, opys: str, spr: str) -> str:
     розв'язує неоднозначності по диску. У циклі на 4885 рядків реєстру це
     неприйнятно, а тут потрібен чистий нормалізатор без жодного I/O.
     """
+    from nyshporka.core.casekey import norm_opys
     from nyshporka.library import _norm_fond, _norm_spr
 
     r = (repo or "").strip().upper()
     f = _norm_fond(fond) or ""
-    o = _norm_spr(opys) or ""
+    o = norm_opys(opys) or ""
     s = _norm_spr(spr) or ""
     if not (r and f and s):
         return ""

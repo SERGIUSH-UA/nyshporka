@@ -617,7 +617,8 @@ def case_home_for(case_key: str, opys: str = "") -> Path | None:
     тим самим номером справи не береться.
     """
     from nyshporka.cases.register import read_sidecar
-    from nyshporka.library import _norm_spr, _sidecar_opys
+    from nyshporka.core.casekey import norm_opys
+    from nyshporka.library import _sidecar_opys
 
     key = (case_key or "").strip()
     got = case_dir_for(key)
@@ -627,7 +628,7 @@ def case_home_for(case_key: str, opys: str = "") -> Path | None:
     if parts is None:
         return None
     repo, fond, opys_key, spr = parts
-    want = _norm_spr(opys_key or opys.strip())
+    want = norm_opys(opys_key or opys.strip())
     got = _library_home(key, want or "")
     if got is not None:
         return got
@@ -665,7 +666,7 @@ def _library_home(key: str, want_opys: str) -> Path | None:
     знає (07.10.2026, MK 180–189).
     """
     from nyshporka.cases.register import read_sidecar
-    from nyshporka.library import _norm_spr
+    from nyshporka.core.casekey import norm_opys
 
     try:
         from nyshporka.core.workspace import workspace
@@ -676,7 +677,7 @@ def _library_home(key: str, want_opys: str) -> Path | None:
     except Exception:
         return None
     for row in _rows_of(rows, key):
-        have = _norm_spr(str(row.get("opys") or ""))
+        have = norm_opys(str(row.get("opys") or ""))
         if want_opys and have and have != want_opys:
             continue
         for rel in [row.get("path"), *(row.get("extra_paths") or [])]:

@@ -325,7 +325,9 @@ def join(dest: str | Path, pieces: list[Piece], *, copy: bool = False, shifra: s
         raise JoinError("плівки вже прочитано: щоб текст переїхав у справу, назвіть її шифру "
                         "(--shifra «ЦДІАК 127-1012-535»); без неї прогону нема до якої справи лягти")
     d = Path(dest)
-    key = _key_of(shifra) if shifra else ""
+    key = ""
+    if shifra:      # далі йде зведена шифра: паспорт, нотатки й ключ — про ту саму справу
+        shifra, key = _typed(shifra)
     d.mkdir(parents=True, exist_ok=True)
     remote = spans[0].remote is not None
     made = _remote_frames(d, spans, rows) if remote else _link_frames(d, rows, copy=copy)
@@ -459,15 +461,16 @@ def retire_if_covered(src: Path, names: list[str], film_runs: list[str],
     return True
 
 
-def _key_of(shifra: str) -> str:
+def _typed(shifra: str) -> tuple[str, str]:
+    """Шифра, яку назвала людина, → (зведена шифра, ключ справи)."""
     from nyshporka import library as L
     from nyshporka.cases import register as REG
 
     try:
-        sh = REG.parse_shifra(shifra)
+        sh = REG.parse_shifra(shifra, typed=True)
     except REG.RegisterError as exc:
         raise JoinError(f"шифра «{shifra}»: {exc}") from None
-    return str(L._mk_key(sh.repo, sh.fond, sh.spr, sh.opys) or "")
+    return sh.as_text(), str(L._mk_key(sh.repo, sh.fond, sh.spr, sh.opys) or "")
 
 
 def _link_frames(d: Path, rows: list[dict[str, Any]], *, copy: bool) -> int:

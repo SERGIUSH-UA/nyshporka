@@ -105,8 +105,8 @@ def set_mode(repo: object, fond: object, opys: object, numbering: str, *,
     return target
 
 
-def as_stored(opys: str) -> str:
-    """Опис шифри з паспорта → показ, без позначки: ключ у справи вже є."""
+def as_written(opys: str) -> str:
+    """Опис шифри, як його написано, — без позначки: ключ у справи вже є."""
     raw = str(opys or "").strip()
     if not raw or raw == casekey.UNKNOWN or not _has_vol(raw):
         return raw

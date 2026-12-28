@@ -239,7 +239,7 @@ def _shifra_of(what: str, base: Any) -> Any:
 
     if any(ch in what for ch in " -–/"):
         try:
-            return REG.parse_shifra(what, repo_hint=base.repo if base else "")
+            return REG.parse_shifra(what, repo_hint=base.repo if base else "", typed=True)
         except REG.RegisterError as exc:
             raise SplitError(f"частина «{what}»: {exc}") from None
     if base is None:

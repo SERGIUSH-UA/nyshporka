@@ -444,7 +444,7 @@ def make_key(repo: object, fond: object, opys: object, spr: object) -> CaseKey |
     if not (r and f and spr not in (None, "")):
         return None
     if is_bundle(spr):
-        o = "" if opys is None or str(opys).strip() in ("", UNKNOWN) else norm_part(opys)
+        o = "" if opys is None or str(opys).strip() in ("", UNKNOWN) else norm_opys(opys)
         return CaseKey(r, f, o or "", str(spr).strip())
     s = norm_part(spr)
     if not s:
@@ -502,7 +502,7 @@ def parse_legacy(value: object) -> tuple[str, str, str | None, str] | None:
         return None
     repo = m.group("repo").upper()
     fond = norm_fond(m.group("fond")) or ""
-    opys = norm_part(m.group("opys")) if m.group("opys") else None
+    opys = norm_opys(m.group("opys")) if m.group("opys") else None
     raw = m.group("spr")
     spr = raw.strip() if is_bundle(raw) else (norm_part(raw) or "")
     return repo, fond, opys, spr

@@ -182,11 +182,14 @@ def rozklasty(teka: str | Path, arkhiv: str = "", *, dry_run: bool = False,
         if len(spravy) == 1 and len(specs) == 1:
             if dry_run:
                 return {"stan": "plan", "prychyna": "", "spravy": [specs[0][0]]}
-            tsil, poperedzhennia = _odna_na_mistse(d, specs[0][0], imena)
-            REG.describe(tsil, shifra=specs[0][0], dgs=dgs, **_opys(spravy[0]))
+            # Каталог тому опису не називає: позначка «справи тому знову з 1» зупиняє тут
+            # так само, як у розкладці на кілька справ.
+            shifra = REG.parse_shifra(specs[0][0], typed=True).as_text()
+            tsil, poperedzhennia = _odna_na_mistse(d, shifra, imena)
+            REG.describe(tsil, shifra=shifra, dgs=dgs, **_opys(spravy[0]))
             _dzherelo(tsil, pasport)
             return {"stan": "odna", "prychyna": poperedzhennia,
-                    "spravy": [{"shifra": REG.parse_shifra(specs[0][0]).as_text(), "teka": str(tsil),
+                    "spravy": [{"shifra": shifra, "teka": str(tsil),
                                 "kadriv": len(imena)}]}
         if dry_run:
             pl = SPL.plan(d, specs)
