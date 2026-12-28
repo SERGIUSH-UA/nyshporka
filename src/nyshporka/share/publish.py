@@ -175,6 +175,10 @@ def _meta_of(d: Path) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
+#: Чому прогін не їде в пакет: його прийнято із Супряги.
+_WHY_SHARED = "чужий прийнятий прогін — його віддає автор, не ви"
+
+
 def choose_voices(dirs: list[Path], key: str, *,
                   skip: tuple[str, ...] | list[str] = (),
                   own: tuple[str, ...] | list[str] = ()) -> tuple[list[Path], list[dict[str, str]]]:
@@ -230,9 +234,16 @@ def choose_voices(dirs: list[Path], key: str, *,
         if d.name in skip_set:
             skipped.append({"run": d.name, "why": "прибрано явно (--skip-run)"})
             continue
+        its = str(meta.get("case_key") or "")
+        if d.name in bound:
+            ours = S._canon_case_key(bound[d.name] or "") == want
+        else:
+            ours = (d.name in own_set
+                    or S.frames_dir_key(meta.get("case_dir")) in own_frames)
+        inshoi = (f"прогін іншої справи ({its})"
+                  if want and its and not ours and S._canon_case_key(its) != want else "")
         if meta.get("shared"):
-            skipped.append({"run": d.name, "why": "чужий прийнятий прогін — його "
-                                                  "віддає автор, не ви"})
+            skipped.append({"run": d.name, "why": inshoi or _WHY_SHARED})
             continue
         if meta.get("superseded") or d.name in films:
             skipped.append({"run": d.name, "why": "прогін збірної теки, розкладеної "
@@ -242,15 +253,8 @@ def choose_voices(dirs: list[Path], key: str, *,
             skipped.append({"run": d.name, "why": "вимірювальний прогін "
                                                   "(control_run), а не прочитання"})
             continue
-        its = str(meta.get("case_key") or "")
-        if d.name in bound:
-            ours = S._canon_case_key(bound[d.name] or "") == want
-        else:
-            ours = (d.name in own_set
-                    or S.frames_dir_key(meta.get("case_dir")) in own_frames)
-        if want and its and not ours and S._canon_case_key(its) != want:
-            skipped.append({"run": d.name,
-                            "why": f"прогін іншої справи ({its})"})
+        if inshoi:
+            skipped.append({"run": d.name, "why": inshoi})
             continue
         pages = {p.name for p in d.glob(bundle.PACKED_TEXT)}
         keep.append((d, meta, pages))
@@ -1419,6 +1423,27 @@ def _cells_missing(case: dict[str, Any], run_dirs: list[Path]) -> str:
         return ""
 
 
+def _holos_lyshyvsia(voices: list[dict[str, Any]], skipped: list[dict[str, str]]) -> str:
+    """Голос справи, який не їде, бо його взято із Супряги, а в пакеті такого немає.
+
+    Рядок «не їде» в підсумку є і так, але сірий, а в пакетній віддачі його не видно: справа
+    виходила з одним голосом замість двох мовчки (ДАСО 1191-4, PR #97, 28.12.2026)."""
+    from nyshporka import htr_store as S
+    from nyshporka.cases.owners import families_of
+
+    ye: set[str] = set()
+    for v in voices:
+        ye |= families_of(str(v.get("model") or ""))
+    lyshylys = [str(x["run"]) for x in skipped if x.get("why") == _WHY_SHARED and x.get("run")]
+    inshi = [r for r in lyshylys
+             if not families_of(str(_meta_of(S.htr_root() / r).get("model") or "")) & ye]
+    if not inshi:
+        return ""
+    return (f"не їде голос {', '.join(inshi)}: його взято із Супряги, і віддає його автор. "
+            f"У пакеті голосів: {len(voices)}. Щоб віддати справу й цим голосом, прочитайте "
+            f"її такою моделлю самі")
+
+
 def _znak_prohoniv(run_dirs: list[Path]) -> str:
     """Прогони в імені пакета, коли пакується не вся справа.
 
@@ -1455,6 +1480,8 @@ def pack(scope: str, dest: Path | None = None, *, geometry: bool = True,
     verdict = gates.check(m, partial_why=partial_why)
     if cells := _cells_missing(m.case, run_dirs):
         verdict.warn("cells_missing", cells)
+    if holos := _holos_lyshyvsia(m.decode.get("voices") or [], details["skipped_runs"]):
+        verdict.warn("shared_voice_skipped", holos)
     sketch = bundle.plan(run_dirs)
     geom_dirs = [d for d in run_dirs if bundle.has_geometry(d)]
     geom_sketch = bundle.plan(geom_dirs, patterns=bundle.PACKED_GEOM) if geom_dirs else None
