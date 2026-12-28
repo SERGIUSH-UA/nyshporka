@@ -550,17 +550,22 @@ def offload_candidates(limit: int = 20) -> list[dict[str, Any]]:
     return out
 
 
-def _korinni() -> tuple[list[str], list[str]]:
-    """(корені, що самі справою не є; межі, всередині яких мусить лежати справа)."""
+def _korinni() -> tuple[list[str], list[str], list[str]]:
+    """(корені простору — справою не бувають; оголошені `case_roots`; межі, всередині яких
+    мусить лежати справа).
+
+    Оголошена тека — або корінь багатьох справ, або сама справа: `nysh case --adopt` пише в
+    `case_roots` теку однієї справи. Котра з двох — вирішують перевірки `_folder`."""
     from nyshporka.core.workspace import workspace
 
     ws = workspace()
-    roots = [ws.root, ws.data, ws.hub, ws.hub_data, ws.raw]
+    prostir = [ws.root, ws.data, ws.hub, ws.hub_data, ws.raw]
+    oholosheni: list[Path] = []
     with contextlib.suppress(Exception):
-        roots += list(ws.case_roots())
-    norm = [_norm(p) for p in roots]
-    bounds = [_norm(ws.raw)] + [_norm(p) for p in roots[3:]]
-    return norm, bounds
+        oholosheni = list(ws.case_roots())
+    mezhi = [ws.hub_data, ws.raw, *oholosheni]
+    return ([_norm(p) for p in prostir], [_norm(p) for p in oholosheni],
+            [_norm(p) for p in mezhi])
 
 
 def _vseredyni(p: str, base: str) -> bool:
@@ -622,10 +627,17 @@ def _folder(case: str, *, z_dzherela: bool = False) -> tuple[str, Path]:
         raise DiskError(f"{key}: тека {d} фізично лежить у {os.path.realpath(d)} (лінк на "
                         f"шляху). Кадри там — це і є копія; тут місця не звільнити. Якщо "
                         f"кадри перекачуються з джерела (FS, архів, Commons) — --z-dzherela")
-    roots, bounds = _korinni()
-    if _norm(d) in roots:
+    prostir, oholosheni, mezhi = _korinni()
+    tut = _norm(d)
+    if tut in prostir or any(_vseredyni(p, tut) for p in prostir):
         raise DiskError(f"{d} — корінь, а не тека справи")
-    if not any(_vseredyni(_norm(d), b) for b in bounds):
+    if tut in oholosheni and d.name == "pages":
+        # Позначка зняття лягає поруч паспорта, у батьківську теку, а обхід бібліотеки
+        # починається з `pages` і її не бачить: справа зникла б із реєстру.
+        raise DiskError(f"{key}: коренем справ оголошено саму теку {d}. Оголосіть теку справи "
+                        f"{d.parent} — nysh case {d.parent} --adopt, інакше після зняття кадрів "
+                        f"справа зникне з реєстру")
+    if tut not in oholosheni and not any(_vseredyni(tut, b) for b in mezhi):
         raise DiskError(f"{key}: тека {d} поза data/raw і оголошеними коренями справ")
     from nyshporka.cases.walk import READ_EXT
 

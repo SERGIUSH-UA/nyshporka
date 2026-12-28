@@ -348,6 +348,28 @@ def test_offloaded_case_is_archived_not_ordered(space: Path) -> None:
         "archived", "skanoteka_download.py · https://sadowe.genealodzy.pl/id1703-sy51-se")
 
 
+def test_okrema_teka_pislia_zniattia_lyshaietsia_archived(space: Path, tmp_path_factory) -> None:
+    """`nysh case --adopt` оголошує теку однієї справи коренем. Кадри знято — справа лишається
+    в реєстрі `archived`, а не зникає разом із ними (PR #98, 28.12.2026)."""
+    from dataclasses import replace
+
+    from nyshporka.cases.collect import collect_rows
+    from nyshporka.core import workspace as W
+
+    d = tmp_path_factory.mktemp("skany") / "cdiak-127-1012-1167"
+    d.mkdir()
+    (d / "_source.json").write_text(json.dumps(
+        {"shifra": "ЦДІАК 127-1012-1167", "title": "Метрична книга"}, ensure_ascii=False),
+        encoding="utf-8")
+    restore = 'rclone copy "gdrive:scans/1167" "E:/x/1167"'
+    (d / "_offloaded.json").write_text(json.dumps({"restore": restore}), encoding="utf-8")
+    W.use(replace(W.workspace(), extra_case_roots=(d,)))
+    _library()
+    rows, _ = collect_rows()
+    got = [(r.key, r.state, r.archived_to) for r in rows if r.key.startswith("CDIAK/127")]
+    assert got == [("CDIAK/127/1012/1167", "archived", restore)]
+
+
 def test_commons_purged_take_passport_stays_archived(space: Path) -> None:
     """Справа з `cases take`, з якої Commons-чистка зняла PDF, — `archived`.
 
