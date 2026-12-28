@@ -683,3 +683,12 @@ def test_stale_full_json_is_removed_from_the_private_build(space: Path) -> None:
     (out / "tree.full.json").write_text("{}", encoding="utf-8")
     B.build(space, public=False, html=False)
     assert not (out / "tree.full.json").exists()
+
+
+def test_fact_crop_frame_does_not_inherit_the_gallery_ratio() -> None:
+    """Кроп під подією носить клас плитки галереї заради лайтбоксу, але її рамка 4/3
+    лишала під широким рядком метрики сотні пікселів порожнечі."""
+    css = (Path(B.__file__).parent / "data/assets/css/theme.css").read_text(encoding="utf-8")
+    tile = css.index(".md-typeset .nysh-gallery__item {")
+    crop = css.index(".md-typeset .nysh-fact-crop { aspect-ratio: auto;")
+    assert crop > tile, "однакова вага селекторів: перемагає правило, що стоїть нижче"
