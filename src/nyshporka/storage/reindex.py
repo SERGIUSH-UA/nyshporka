@@ -17,11 +17,12 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from nyshporka.site.config import SiteConfig
+
 from nyshporka.models import (
     Citation,
     Fact,
     Family,
-    ParentRelation,
     Person,
     Place,
     RegionRegistry,
@@ -100,6 +101,7 @@ CREATE TABLE places (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     osm_id INTEGER,
+    qid TEXT,
     lat REAL,
     lon REAL,
     admin_json TEXT NOT NULL,
@@ -187,12 +189,12 @@ class ReindexReport:
     coverage_path: Path | None = None
 
 
-def _lineage(project_root: Path) -> frozenset[ParentRelation]:
-    """Родовідна лінія з `lineage:` у `data/site/site.yml` (#43); без файлу —
-    лише рідні. Зламаний файл зупиняє індекс з назвою поля, як і збірку сайту."""
+def _site_config(project_root: Path) -> SiteConfig:
+    """`data/site/site.yml`: родовідна лінія `lineage:` (#43; без файлу — лише рідні) і
+    групи місць. Зламаний файл зупиняє індекс з назвою поля, як і збірку сайту."""
     from nyshporka.site import config as site_config
 
-    return frozenset(site_config.load(project_root).lineage)
+    return site_config.load(project_root)
 
 
 def reindex(project_root: Path) -> ReindexReport:
@@ -246,9 +248,11 @@ def reindex(project_root: Path) -> ReindexReport:
     # Нова tree.json для multi-pane візуалізації (sugiyama-DAG, фото, generation).
     from nyshporka.storage.tree_graph import build_tree_graph
 
+    site = _site_config(project_root)
+
     tree_path = derived / "tree.json"
     tree_path.write_text(
-        json.dumps(build_tree_graph(persons, families, _lineage(project_root)),
+        json.dumps(build_tree_graph(persons, families, frozenset(site.lineage)),
                    ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
@@ -257,7 +261,7 @@ def reindex(project_root: Path) -> ReindexReport:
     lived_map = _compute_lived_all(persons, families)
     geojson_path.write_text(
         json.dumps(
-            _build_geojson(places, persons, lived_map),
+            _build_geojson(places, persons, lived_map, site),
             ensure_ascii=False,
             indent=2,
         ),
@@ -404,12 +408,13 @@ def _write_sqlite(
 
     for pl in places:
         cur.execute(
-            "INSERT INTO places (id, name, osm_id, lat, lon, admin_json, period_notes, notes) "
-            "VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO places (id, name, osm_id, qid, lat, lon, admin_json, period_notes, "
+            "notes) VALUES (?,?,?,?,?,?,?,?,?)",
             (
                 pl.id,
                 pl.name,
                 pl.osm_id,
+                pl.qid,
                 pl.coords[0] if pl.coords else None,
                 pl.coords[1] if pl.coords else None,
                 json.dumps(pl.admin, ensure_ascii=False),
@@ -1077,28 +1082,11 @@ def _build_graph(persons: list[Person], families: list[Family]) -> dict[str, Any
 # ----- places.geojson --------------------------------------------------------
 
 
-def _classify_region(admin: list[str] | None) -> str:
-    a = " ".join(admin or []).lower()
-    if "крим" in a or "крым" in a:
-        return "crimea"
-    if any(x in a for x in ["воронеж", "соликам", "ташкент", "таштагол", "слюдянк"]):
-        return "rf"
-    if (
-        "молдова" in a
-        or "бессараб" in a
-        or "білгород-дністровськ" in a
-        or "белгород-днестровск" in a
-    ):
-        return "bessarabia"
-    if any(x in a for x in ["вінницьк", "хмельницьк", "кіровоградськ", "поділ"]):
-        return "podillia"
-    return "other"
-
-
 def _build_geojson(
     places: list[Place],
     persons: list[Person],
     lived_map: dict[str, dict[str, Any]],
+    site: SiteConfig,
 ) -> dict[str, Any]:
     place_persons: dict[str, list[dict[str, Any]]] = {pl.id: [] for pl in places}
     for p in persons:
@@ -1143,7 +1131,9 @@ def _build_geojson(
                     "id": pl.id,
                     "name": pl.name,
                     "admin": pl.admin,
-                    "region": _classify_region(pl.admin),
+                    # Група місць із `site.yml` роду (#51), а не перелік у пакеті:
+                    # для чужого роду він давав чужі регіони.
+                    "region": site.place_group(pl.admin).id,
                     "persons": place_persons[pl.id],
                 },
             }

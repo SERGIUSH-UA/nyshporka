@@ -213,6 +213,14 @@ def _old_rin(alias: str, prefix: str) -> set[str]:
     return {f"GED:{alias}", f"GED:{alias.removeprefix(f'{prefix}:')}"}
 
 
+def front_bounds(text: str) -> tuple[int, int] | None:
+    """Де в тексті картки стоїть YAML-шапка: від першого поля до закривного `---`."""
+    fences = list(_FM_FENCE.finditer(text.replace("\r\n", " \n")))
+    if len(fences) < 2 or fences[0].start() != 0:
+        return None
+    return text.index("\n") + 1, fences[1].start()
+
+
 def add_aliases(blob: bytes, new: list[str]) -> bytes | None:
     """Дописати рядки в `aliases` картки, не торкаючись решти байтів.
 
@@ -221,12 +229,10 @@ def add_aliases(blob: bytes, new: list[str]) -> bytes | None:
     переписаною. `None` — поле записане так, що дописати точково не вдалось.
     """
     text = blob.decode("utf-8")
-    fences = list(_FM_FENCE.finditer(text.replace("\r\n", " \n")))
-    if len(fences) < 2 or fences[0].start() != 0:
+    if (bounds := front_bounds(text)) is None:
         return None
     nl = "\r\n" if "\r\n" in text else "\n"
-    start = text.index("\n") + 1
-    end = fences[1].start()
+    start, end = bounds
     head = text[start:end]
     node = yaml.compose(head)
     if not isinstance(node, yaml.MappingNode):

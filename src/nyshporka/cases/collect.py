@@ -1346,7 +1346,7 @@ def collect_rows(index: LibraryIndex | None = None, *,
         row.guberniya = geo["guberniya"] or guberniya_by_fond(row.repo, row.fond)
         row.settlement = geo["settlements"][0] if geo["settlements"] else ""
         row.uezd = geo["uezds"][0] if geo["uezds"] else ""
-        row.place_id = match_place_id(geo["settlements"])
+        row.place_id = match_place_id(geo["settlements"], geo["uezds"])
         row.geo_blob = geo_blob(geo["settlements"], geo["uezds"], geo["guberniya"],
                                 geo["alt_names"])
 

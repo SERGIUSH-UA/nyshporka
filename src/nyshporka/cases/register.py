@@ -188,8 +188,12 @@ def _no_repo_why(raw: str, word: str) -> str:
 #: Том після шифри: «… 2719 т. 3», «…, том 3», «… vol. 3» (відгук порталу №43).
 _VOLUME_TAIL_RE = re.compile(r"^\s*[,;]?\s*(?:т\.|том|vol\.?|tom)\s*(\d{1,3})(?!\d)",
                              re.IGNORECASE)
-#: Справа «т» чи «ч» — недорозібраний том опису («оп.18 т.2 спр.5»).
-_VOL_WORD_RE = re.compile(r"[тч]", re.IGNORECASE)
+#: Справа «т», «ч», «vol» — недорозібраний том опису («оп.18 т.2 спр.5», «vol. 2», «т. II»).
+_VOL_WORD = r"(?:том|tom|vol|част(?:ина|ь)?|т|ч|t)"
+_VOL_WORD_RE = re.compile(_VOL_WORD, re.IGNORECASE)
+_VOL_NUMBER_RE = re.compile(r"\s*\.?\s*(?:\d|[IVXІХ]+\b)", re.IGNORECASE)
+#: «Р-7720-18-т2-5»: том окремим відрізком, а за ним справа.
+_VOL_PIECE_RE = re.compile(rf"{_VOL_WORD}\d+", re.IGNORECASE)
 #: «ч. 2» після номера справи — частина, якої розбір не розуміє (#85).
 _PART_TAIL_RE = re.compile(r"^\s*[,;]?\s*(?:ч\.|част\.|частина)\s*\d", re.IGNORECASE)
 #: «-N» одразу після номера справи, що не є діапазоном («2719-3»).
@@ -275,11 +279,12 @@ def parse_shifra(text: str, *, repo_hint: str = "", typed: bool = False) -> Shif
         # Зв'язку — злито й кирилицею («8св38»): шифра їде в паспорт, а розбір
         # прози (`library._SHIFRA_RE`) із «8 св. 38» узяв би справу «8».
         spr = casekey.show_part(casekey.norm_part(spr))
-    if _VOL_WORD_RE.fullmatch(m.group("spr")) and re.match(r"\s*\.?\s*\d", raw[m.end():]):
+    if ((_VOL_WORD_RE.fullmatch(m.group("spr")) and _VOL_NUMBER_RE.match(raw[m.end():]))
+            or (_VOL_PIECE_RE.fullmatch(m.group("spr")) and re.match(r"\s*[-–/]\s*\d", raw[m.end():]))):
         # «оп.18 т.2 спр.5», не розкладене на том опису, доти давало справу «т»,
         # а «2» і «спр.5» зникали (#85). Справи «т» чи «ч» не буває.
         raise RegisterError(
-            f"у шифрі «{raw}» після номера опису стоїть «{m.group('spr')}.» з числом, і "
+            f"у шифрі «{raw}» після номера опису стоїть «{m.group('spr')}», і "
             f"розібрати її не вдалося. Том опису пишіть «ф.Р-7720 оп.18 т.2 спр.5» "
             f"або злито — «Р-7720-18т2-5».")
     if typed and _PART_TAIL_RE.match(raw[m.end():]):
@@ -299,6 +304,18 @@ def parse_shifra(text: str, *, repo_hint: str = "", typed: bool = False) -> Shif
     except ON.OpysNumberingError as exc:
         raise RegisterError(str(exc)) from None
     return Shifra(repo=repo, fond=fond, opys=opys, spr=spr)
+
+
+def _ta_sama(shifra: str, stara: str, repo_hint: str = "") -> bool:
+    """Чи шифра — та, що вже в паспорті. «… ч. 2» після номера справи — завжди нова."""
+    raw = T.strip_invisible(shifra or "").strip()
+    m = _SHIFRA_RE.search(raw)
+    if not stara or m is None or _PART_TAIL_RE.match(raw[m.end():]):
+        return False
+    try:
+        return parse_shifra(raw, repo_hint=repo_hint) == parse_shifra(stara, repo_hint=repo_hint)
+    except RegisterError:
+        return False
 
 
 def read_sidecar(case_dir: Path, *, strict: bool = False) -> dict[str, Any]:
@@ -559,13 +576,18 @@ def describe(case_dir: str | Path, *, shifra: str = "", title: str = "",
 
     old = read_sidecar(d, strict=True)
     sh: Shifra | None = None
+    # Шифра, що вже стоїть у паспорті, не «щойно вписана»: форма вікна надсилає її з кожною
+    # правкою назви чи років, а позначку нумерації тому тоді вже не питають (#85).
+    if typed and shifra and _ta_sama(shifra, str(old.get("shifra") or ""), repo_hint):
+        typed = False
     if shifra:
         sh = parse_shifra(shifra, repo_hint=repo_hint, typed=typed)
     elif old.get("shifra"):
         sh = parse_shifra(str(old["shifra"]), repo_hint=repo_hint)
     film = " ".join((film or "").split())
     dgs = " ".join((dgs or "").split())
-    if dgs and not _erase(dgs) and (why := dgs_why(dgs)):
+    if (dgs and not _erase(dgs) and dgs != str(old.get("dgs") or "")
+            and (why := dgs_why(dgs))):
         raise RegisterError(why)
     if sh is None and not (film or old.get("film")):
         raise RegisterError(

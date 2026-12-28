@@ -12,6 +12,7 @@ from typing import Any
 
 from nyshporka.models import Family, ParentRelation, Person
 from nyshporka.models import kin as K
+from nyshporka.models.common import is_own_media
 from nyshporka.storage.reindex import (
     _build_events,
     _compute_lived_all,
@@ -301,9 +302,12 @@ def _compute_relation_counts(
 
 
 def _select_photo(p: Person) -> dict[str, Any]:
-    """Перше photo з media. Не редагує — для приватних робить redact layer."""
-    for m in p.media:
-        if m.type != "photo":
+    """Основне фото (`primary`), а без нього перше. Не редагує — для приватних робить
+    redact layer."""
+    for m in sorted(p.media, key=lambda m: not m.primary):
+        # 🔴 Фото родини — не портрет, навіть позначене `primary`: дерево не знає, чи живий
+        # хто в тій родині, а сторінка особи знає (#47).
+        if m.type != "photo" or not is_own_media(m):
             continue
         if m.url:
             # MyHeritage URL: підписаний, може протухнути.

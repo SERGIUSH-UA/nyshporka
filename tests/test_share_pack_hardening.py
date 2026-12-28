@@ -440,6 +440,59 @@ def test_bez_heometrii_staryi_geom_prybyraietsia(space: Path, monkeypatch: Any) 
     assert not geom.exists(), "рамки старого пакування поїхали б до нового тексту"
 
 
+def test_chastyny_spravy_ne_perepysuiut_odna_odnu(space: Path, monkeypatch: Any) -> None:
+    """🔴 Шифра в частин одна. Під спільним іменем файла внесок частини 1 привіз текст
+    частини 2 (26.12.2026)."""
+    from nyshporka.share import publish as PUB
+
+    runs = {n: make_run(_root(space), n, pages=k) for k, n in enumerate(("spr-t1", "spr-t2"), 3)}
+
+    def pack(scope: str, kind: str, **kw: Any) -> Path:
+        dirs = [runs[scope]] if kind == "run" else list(runs.values())
+        monkeypatch.setattr(PUB, "resolve_runs", lambda s, **k: (
+            dirs, {"key": "", "shifra": "ДАХмО 315-1-8433", "kind": kind}))
+        got = PUB.pack(scope, geometry=False, extra=BEZ_KADRIV, **kw)
+        return Path(got["path"])
+
+    t1, t2 = pack("spr-t1", "run"), pack("spr-t2", "run")
+    assert t1 != t2 and [bundle.read_manifest(f).pages for f in (t1, t2)] == [3, 4]
+    assert pack("spr-t1", "run") == t1, "повтор тієї самої частини — той самий файл"
+    tsila = pack("ДАХмО 315-1-8433", "case")
+    assert tsila.stem.endswith("8433"), "ім'я пакета цілої справи не міняється"
+    assert t1.stem.startswith(tsila.stem + "_") and t2.stem.startswith(tsila.stem + "_")
+
+
+def test_zaiavka_i_baity_z_odnoho_chytannia(space: Path, tmp_path: Path,
+                                            monkeypatch: Any) -> None:
+    """Файл переписано між заявкою й заливкою — їде те, що заявлено."""
+    from _share import manifest_for
+
+    from nyshporka.share import catalog, upload
+
+    pershyi, druhyi = tmp_path / "p.nyshtext", tmp_path / "d.nyshtext"
+    for f, kilk in ((pershyi, 3), (druhyi, 4)):
+        run = make_run(_root(space), f"spr-{kilk}", pages=kilk)
+        bundle.write(f, manifest_for([bundle.voice_of(run)], pages=kilk, frames=kilk), [run])
+    zaiavleno: dict[str, Any] = {}
+    zalyto: list[bytes] = []
+
+    def _request(method: str, url: str, **kw: Any) -> dict[str, Any]:
+        if "/contributions/" in url:
+            return {"ready": True, "status": "nove"}
+        zaiavleno.update(kw["body"])
+        pershyi.write_bytes(druhyi.read_bytes())
+        return {"contribution": 7, "upload": {"text": "https://r2.example/t.nyshtext"}}
+
+    monkeypatch.setattr(catalog, "may_send_key", lambda home, explicit=False: True)
+    monkeypatch.setattr(upload, "_request", _request)
+    monkeypatch.setattr(upload, "_put", lambda url, blob: zalyto.append(blob))
+    upload.publish(pershyi, base="https://nyshporka.online/v1", auth="k")
+    zalytyi = tmp_path / "zalyte.nyshtext"
+    zalytyi.write_bytes(zalyto[0])
+    assert bundle.read_manifest(zalytyi).as_json() == zaiavleno
+    assert zaiavleno["decode"]["pages"] == 3
+
+
 def test_geom_inshoho_tekstu_ne_zalyvaietsia(space: Path, tmp_path: Path) -> None:
     from _share import manifest_for
 

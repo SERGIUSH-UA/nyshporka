@@ -170,10 +170,12 @@ def _dumps_jsonl(items: list[dict[str, Any]]) -> bytes:
 def manifest_json(m: Manifest) -> dict[str, Any]:
     """Маніфест для пакета. 🔴 `normalization_exchange` — лише коли увімкнено: сервер зі старим
     піном пакета (схема `extra="forbid"`) інакше відкидав би КОЖЕН пакет нового клієнта, а
-    маніфести без обміну лишаються байт у байт такими, як до поля (25.11.2026)."""
+    маніфести без обміну лишаються байт у байт такими, як до поля (25.11.2026). Так само
+    `numbering` (#85): порожнє поле їхало б у кожному пакеті."""
     d = m.model_dump(by_alias=True, mode="json")
-    if not d.get("normalization_exchange"):
-        d.pop("normalization_exchange", None)
+    for pole in ("normalization_exchange", "numbering"):
+        if not d.get(pole):
+            d.pop(pole, None)
     return d
 
 

@@ -187,6 +187,12 @@ def hidden_ids(persons: list[Person], cfg: SiteConfig,
     lived_from = lived_from or {}
     fams = {f.id: f for f in (families or [])}
     by_id = {p.id: p for p in persons}
+    # Шлюб буває записаний лише в картці родини, без `spouse_families` особи.
+    spouse_of: dict[str, list[str]] = {}
+    for f in families or []:
+        for x in (f.husband, f.wife):
+            if x:
+                spouse_of.setdefault(x, []).append(f.id)
     show = set(cfg.extra_show)
     out = set(cfg.extra_hide) - show
 
@@ -222,7 +228,7 @@ def hidden_ids(persons: list[Person], cfg: SiteConfig,
                 if par and (par in out or _since(born(by_id[par]), cfg.born_after - 20)
                             if par in by_id else False):
                     return True
-        for sf in p.spouse_families:
+        for sf in dict.fromkeys([*p.spouse_families, *spouse_of.get(p.id, ())]):
             fm = fams.get(sf)
             for sp in (fm.husband, fm.wife) if fm else ():
                 if sp and sp != p.id and (sp in out or _since(born(by_id[sp]), cfg.born_after - 10)

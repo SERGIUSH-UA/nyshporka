@@ -61,6 +61,14 @@ def test_imia_i_po_batkovi_ne_prizvyshche() -> None:
     assert A.pole_prizvyshcha("2. Имя\n3. Отч.\nИван\nПетрович\nДмитренко") == "Дмитренко"
 
 
+@pytest.mark.parametrize("fam", ["Мошко", "Гершко", "Ицко", "Абрам", "Лейба", "Соломон", "Шлема", "Моисей", "Мойсей", "Исаак", "Авраам", "Ревекка", "Шлёма",
+                                 "Айзик", "Гирш", "Мовша", "Ривка"])
+def test_prizvyshche_z_imeni_ne_hubytsia(fam: str) -> None:
+    """Гніздо імен знає ці форми, але в картці XX ст. це прізвища живих родин."""
+    assert A.pole_prizvyshcha(f"1. Фамилия\n{fam}\n2. Имя\nПетр") == fam
+    assert A.pole_prizvyshcha("2. Имя\n3. Отч.\nАбрам\nПетрович\nДмитренко") == "Дмитренко"
+
+
 def test_varianty_bez_pershoi_litery() -> None:
     """Рушій калічить першу літеру: «Рабченко» має знаходитись як «Абченко»."""
     assert A.varianty("Рабченко") == ["Рабченко", "Абченко"]

@@ -171,6 +171,37 @@ def test_part_after_the_case_is_refused_not_dropped(marks: Path, text: str) -> N
         parse_shifra(text, typed=True)
 
 
+@pytest.mark.parametrize("text", [
+    "ДАСО ф.Р-7720 оп.18 t.2 спр.5", "ДАСО ф.Р-7720 оп.18 vol.2 спр.5",
+    "ДАСО ф.Р-7720 оп.18 т.II спр.5", "ДАСО Р-7720-18-т2-5"])
+def test_half_parsed_volume_is_refused_not_made_a_case(marks: Path, text: str) -> None:
+    """«т», «vol» чи «т2» справою не бувають: доти з них виходила справа, якої немає."""
+    for typed in (True, False):
+        with pytest.raises(RegisterError, match="Том опису пишіть"):
+            parse_shifra(text, typed=typed)
+
+
+def test_a_saved_shifra_is_not_typed_anew(marks: Path, tmp_path: Path) -> None:
+    """Форма вікна надсилає шифру з кожною правкою назви: позначку нумерації вона не питає."""
+    from nyshporka.cases.register import describe
+
+    d = tmp_path / "sprava"
+    d.mkdir()
+    ON.set_mode("DASO", "R-7720", "18", "restart")
+    describe(d, shifra="ДАСО Р-7720-18т2-5", typed=True)
+    marks.unlink()
+    got = describe(d, shifra="ДАСО Р-7720-18т2-5", title="Книга", typed=True)
+    assert (got["opys"], got["title"]) == ("18т2", "Книга")
+    with pytest.raises(RegisterError, match="nysh opys numbering"):
+        describe(d, shifra="ДАСО Р-7720-18т3-5", typed=True)
+
+
+def test_registry_key_with_a_volume() -> None:
+    from nyshporka.fonds.registry import parse_key
+
+    assert parse_key("DASO/R-7720/18t2/5") == ("DASO", "R-7720", "18т2", "5", "")
+
+
 def test_marks_file_round_trip(marks: Path) -> None:
     ON.set_mode("DASO", "Р-7720", "18т2", "restart", note="у т. 2 справи з 1")
     ON.set_mode("DASO", "R-7720", "18", "continue")
@@ -208,6 +239,16 @@ def test_manifest_reserves_numbering_but_does_not_send_it() -> None:
                    numbering="restart")
     assert "numbering" not in m and m["volume"] == "т. 2"
 
+    # 🔴 У готовому пакеті порожнього поля теж немає: Супряга зі старішою програмою
+    # відмовляє маніфесту з полем, якого не знає, — а отже кожному опису.
+    from nyshporka.opysy import bundle as B
+
+    m["sources"][0]["sha256"] = "0" * 64
+    m["quality"] = {"klass": "mid", "form": "hand_ruled"}
+    assert "numbering" not in B.manifest_json(Manifest.model_validate(m))
+    m["numbering"] = "restart"
+    assert B.manifest_json(Manifest.model_validate(m))["numbering"] == "restart"
+
 
 # ── хто не вписує шифру, того позначка не зупиняє ─────────────────────────────
 def test_pool_query_with_a_volume_needs_no_mark(marks: Path) -> None:
@@ -237,3 +278,25 @@ def test_describe_asks_only_the_person_who_types(marks: Path, tmp_path: Path) ->
     assert not (d / "_source.json").exists()
     describe(d, shifra="ДАСО Р-7720-18т2-5")
     assert (d / "_source.json").is_file()
+
+
+@pytest.mark.parametrize(("tom", "want"), [
+    ("1", "т. 1"), ("т.01", "т. 1"), ("т. II", "т. 2"), ("том ІІ", "т. 2"), ("ч. ІV", "ч. 4"),
+    ("1а", "т. 1а"), ("Томи 1–2", "Томи 1–2"), ("т. IIX", "т. IIX"), ("", "")])
+def test_a_volume_has_one_spelling(tom: str, want: str) -> None:
+    """«т. II», «т. 02» і «т. 2» — один том: інакше Засіки мають два описи замість одного."""
+    from nyshporka.opysy.tom import zapys
+    assert zapys(tom) == want and zapys(want) == want
+
+
+def test_a_roman_volume_leaves_the_inventory_number() -> None:
+    from nyshporka.opysy.tom import podilyty
+    assert podilyty("18 т. II") == podilyty("18", "т. 2") == podilyty("18т2") == ("18", "т. 2")
+
+
+@pytest.mark.parametrize("shifra", ["ДАСО Р-7720-18-том2-5", "ДАСО Р-7720-18-vol2-5",
+                                    "ДАСО Р-7720-18-част2-5", "ДАСО Р-7720-18-т2-5"])
+def test_a_volume_word_never_becomes_a_case(shifra: str) -> None:
+    from nyshporka.cases.register import RegisterError, parse_shifra
+    with pytest.raises(RegisterError, match="Том опису"):
+        parse_shifra(shifra)

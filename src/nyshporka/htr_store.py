@@ -3017,7 +3017,7 @@ def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
     else:
         got = D.sweep(stems, names, thresh=thresh, build_budget=budget,
                       cancel=P.stopped)
-    raw_hits = got["hits"]
+    raw_hits = D.lyshe_imena(got["hits"], stems, origin, thresh)
     # 🔴 Склейка переносу й прямий збіг на тому самому рядку — один запис.
     glue_fold = fold_glue_hits(raw_hits)
     # 🔴 Ранг ставиться ДО зрізу за `limit`. Інакше службовий формуляр і сусідній

@@ -1240,7 +1240,8 @@ def build_manifest(scope: str, *,
         extra=dict(extra or {}), license=lic,
         tool=bundle._tool_version(), created=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
     details = {"skipped_runs": list(info.get("skipped_runs") or []),
-               "card": kartka, "key": key, "multiple_shootings": bool(shooting)}
+               "card": kartka, "key": key, "multiple_shootings": bool(shooting),
+               "odyn_prohin": info.get("kind") == "run"}
     return m, run_dirs, frames, details
 
 
@@ -1418,6 +1419,14 @@ def _cells_missing(case: dict[str, Any], run_dirs: list[Path]) -> str:
         return ""
 
 
+def _znak_prohoniv(run_dirs: list[Path]) -> str:
+    """Прогони в імені пакета, коли пакується не вся справа.
+
+    🔴 Частини однієї справи мають ту саму шифру, тож без цього другий пакет
+    переписував перший — і той їхав у пул із чужим текстом (26.12.2026)."""
+    return hashlib.sha256("\n".join(sorted(d.name for d in run_dirs)).encode()).hexdigest()[:8]
+
+
 def pack(scope: str, dest: Path | None = None, *, geometry: bool = True,
          hash_frames: bool = False, partial_why: str = "",
          dry_run: bool = False, stub_title_ok: str = "", **meta: Any) -> dict[str, Any]:
@@ -1434,6 +1443,7 @@ def pack(scope: str, dest: Path | None = None, *, geometry: bool = True,
     """
     card_fields = meta.pop("card_fields", None) or {}
     remember = bool(meta.pop("remember_card", True))
+    skip_runs = meta.get("skip_runs")
     if stub_title_ok.strip():
         # Рішення автора віддати з заглушкою їде з пакетом: пул і читач бачать,
         # що назву свідомо не встановлено, а не забули.
@@ -1556,6 +1566,8 @@ def pack(scope: str, dest: Path | None = None, *, geometry: bool = True,
     name = bundle.suggest_name(m)
     if details["multiple_shootings"]:
         name = f"{Path(name).stem}_{m.decode['content_sha256'][:12]}{bundle.SUFFIX}"
+    elif details["odyn_prohin"] or skip_runs or partial_why.strip():
+        name = f"{Path(name).stem}_{_znak_prohoniv(run_dirs)}{bundle.SUFFIX}"
     dest = Path(dest) if dest else (journal.share_dir() / journal.OUTBOX / name)
     if dest.is_dir():
         dest = dest / name
@@ -1879,6 +1891,8 @@ def pack_segments(scope: str, dest_dir: Path | None = None, *,
                                    f"не пропустили:\n" + gates.describe(verdict))
             if target is None:
                 stem = bundle.suggest_name(m)[: -len(bundle.SUFFIX)]
+                if info.get("kind") == "run" or skip:
+                    stem += f"_{_znak_prohoniv(run_dirs)}"
                 target = journal.share_dir() / journal.OUTBOX / (stem + SEGMENTS_DIR_SUFFIX)
             if not written:
                 # 🔴 Старі сегменти прибираються лише ПІСЛЯ повного пакування;

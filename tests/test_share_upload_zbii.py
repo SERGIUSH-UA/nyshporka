@@ -158,7 +158,7 @@ def _pidhotuvaty(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 
     paket = tmp_path / "p.nyshtext"
     paket.write_bytes(b"bytes")
-    monkeypatch.setattr(bundle, "read_manifest", lambda p: _Manifest())
+    monkeypatch.setattr(bundle, "read_manifest", lambda p, **_k: _Manifest())
     monkeypatch.setattr(catalog, "may_send_key", lambda home, explicit=False: True)
 
     def _request(method: str, url: str, **kw: Any) -> dict[str, Any]:
@@ -733,7 +733,7 @@ def test_vidkhylenyi_starymy_vorotamy_peresudzhuietsia(monkeypatch: pytest.Monke
 
     paket = tmp_path / "p.nyshtext"
     paket.write_bytes(b"bytes")
-    monkeypatch.setattr(bundle, "read_manifest", lambda p: _Manifest())
+    monkeypatch.setattr(bundle, "read_manifest", lambda p, **_k: _Manifest())
     monkeypatch.setattr(catalog, "may_send_key", lambda home, explicit=False: True)
     klyky: list[str] = []
 
@@ -757,7 +757,7 @@ def test_vidkhylenyi_tymy_samymy_vorotamy_ne_peresudzhuietsia(
 
     paket = tmp_path / "p.nyshtext"
     paket.write_bytes(b"bytes")
-    monkeypatch.setattr(bundle, "read_manifest", lambda p: _Manifest())
+    monkeypatch.setattr(bundle, "read_manifest", lambda p, **_k: _Manifest())
     monkeypatch.setattr(catalog, "may_send_key", lambda home, explicit=False: True)
     klyky: list[str] = []
 

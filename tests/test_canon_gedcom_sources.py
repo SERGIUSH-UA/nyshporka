@@ -167,6 +167,103 @@ def test_record_name_and_sex_references_are_listed_in_the_body(gspace: Path) -> 
     assert rep.tags["SOUR"].card == 2 and not rep.tags["SOUR"].skipped
 
 
+#: Посилання під іменем з усім, що воно буває несе, і запис джерела з тегами, яких
+#: картка не має.
+RICH = GED.replace("3 PAGE запис про ім'я\n", """3 PAGE запис про ім'я
+3 QUAY 3
+3 DATA
+4 DATE 1 JUN 1900
+4 TEXT Ivan [Koval]
+4 WWW https://www.ancestry.com/name-record
+3 _APID 1,7602::777
+3 EVEN CENS
+""").replace("1 TITL 1900 United States Federal Census\n", """1 TITL 1900 United States Federal Census
+1 ABBR Census
+1 REFN 55
+""").replace("1 REPO @R1@\n", "1 REPO @R1@\n2 CALN T623\n").replace(
+    "1 NAME Ancestry.com\n", "1 NAME Ancestry.com\n1 ADDR Lehi, Utah\n").replace(
+    "2 SOUR Сімейна  Біблія\n", "2 SOUR Сімейна  Біблія\n3 TEXT народився навесні\n")
+
+
+def _seed(root: Path, text: str, **kw: object):  # type: ignore[no-untyped-def]
+    from nyshporka.canon import gedcom as G
+
+    return G.import_file(root, _ged(root, text), G.Options(**kw))  # type: ignore[arg-type]
+
+
+def test_a_reference_under_the_name_keeps_all_it_says(gspace: Path) -> None:
+    rep = _seed(gspace, RICH, import_sources=True)
+    ivan = read_person(_canon(gspace) / "persons" / f"{person_id(1)}.md")
+    assert ("- ім'я «Іван Коваль»: [[S_ANC_S2]] — запис про ім'я · «Ivan \\[Koval\\]» · "
+            "дата запису: 1 JUN 1900 · QUAY 3\n"
+            "    - у програмі родоводу: WWW: https://www.ancestry.com/name-record; "
+            "_APID: 1,7602::777") in ivan.notes
+    birth = next(f for f in ivan.facts if f.type == "birth")
+    assert birth.citations[2].quote == "народився навесні", "TEXT прямо під джерелом без запису"
+    assert rep.tree_refs_listed == 4
+
+
+def test_what_source_records_and_references_lose_is_in_the_report(gspace: Path) -> None:
+    lost = _seed(gspace, RICH, import_sources=True).subtags_skipped
+    assert {k: lost[k] for k in ("SOUR.ABBR", "SOUR.REFN", "SOUR.REPO.CALN", "SOUR.EVEN",
+                                 "REPO.ADDR")} == {
+        "SOUR.ABBR": 1, "SOUR.REFN": 1, "SOUR.REPO.CALN": 1, "SOUR.EVEN": 1, "REPO.ADDR": 1}
+
+
+def test_without_the_flag_name_references_are_counted(gspace: Path) -> None:
+    """Подія без `--import-sources` каже «SOUR пропущено», ім'я й стать мовчали."""
+    rep = _seed(gspace, GED)
+    assert rep.subtags_skipped["SOUR"] == 8
+
+
+def test_a_broken_reference_of_the_card_itself_is_not_called_carried(gspace: Path) -> None:
+    rep = _seed(gspace, GED.replace("1 SOUR @S1@\n2 PAGE про особу загалом", "1 SOUR @S7@"),
+                import_sources=True)
+    assert rep.tags["SOUR"].card == 1 and sum(rep.tags["SOUR"].skipped.values()) == 1
+
+
+@pytest.mark.parametrize(("public", "pages"), [
+    (False, "private"), (True, "private"), (True, "all"), (False, "none")])
+def test_tree_ids_in_the_body_stay_off_the_public_site(
+        gspace: Path, public: bool, pages: str) -> None:
+    """🔴 Аркуш, текст і адреса посилання — у тілі картки, а тіло друкує й відкритий сайт:
+    воно слухається того самого `citation_pages`, що й виноски."""
+    _seed(gspace, RICH, import_sources=True)
+    config = gspace / "data" / "site" / "site.yml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(f"languages: [uk]\ncitation_pages: {pages}\n", encoding="utf-8")
+    html = B.build(gspace, public=public, html=True).out / "html"
+    text = "\n".join(f.read_text(encoding="utf-8") for f in html.rglob("*")
+                     if f.is_file() and f.suffix in (".html", ".json", ".geojson"))
+    assert "Джерела з дерева" in text
+    assert ("запис про ім" in text) is ((public, pages) in ((False, "private"), (True, "all")))
+    assert ("Ancestry" in text and "1,7602::0" in text) is not public, "картка джерела"
+    for tree_id in ("name-record", "1,7602::777"):
+        assert (tree_id in text) is not public, tree_id
+
+
+@pytest.mark.parametrize("public", [False, True])
+def test_a_reference_under_the_name_of_the_living_stays_off_the_site(
+        gspace: Path, public: bool) -> None:
+    living = RICH.replace("0 TRLR\n", """0 @I3@ INDI
+1 NAME Ганна /Коваль/
+2 SOUR @S1@
+3 PAGE вул. Лугова, 7
+3 DATA
+4 WWW https://www.ancestry.com/hanna
+1 SEX F
+1 BIRT
+2 DATE 14 MAR 1967
+0 TRLR
+""")
+    _seed(gspace, living, import_sources=True)
+    assert "Лугова" in read_person(_canon(gspace) / "persons" / f"{person_id(3)}.md").notes
+    html = B.build(gspace, public=public, html=True).out / "html"
+    text = "\n".join(f.read_text(encoding="utf-8") for f in html.rglob("*")
+                     if f.is_file() and f.suffix in (".html", ".json", ".geojson"))
+    assert "Лугова" not in text and "ancestry.com/hanna" not in text
+
+
 def test_the_imported_canon_passes_the_check(gspace: Path) -> None:
     _import(gspace, import_sources=True)
     report = C.check(gspace)

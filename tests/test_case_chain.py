@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -388,3 +389,15 @@ def test_dgs_lyshe_tsyfry_i_okremo_vid_plivky(space: Path) -> None:
     got = R.describe(d, shifra="ДАХмО 315-1-8433", film="2102930", dgs="005601994")
     assert (got["film"], got["dgs"]) == ("2102930", "005601994")
     assert "dgs" not in R.describe(d, dgs="-")
+
+
+def test_dgs_z_pasporta_ne_perepytuietsia(space: Path) -> None:
+    """Короткий DGS старого паспорта правці назви не заважає; новий короткий — відмова."""
+    d = _kadry(space / "data" / "raw" / "dahmo_315" / "spr-8433")
+    R.describe(d, shifra="ДАХмО 315-1-8433")
+    f = d / "_source.json"
+    f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")), "dgs": "7816443"},
+                            ensure_ascii=False), encoding="utf-8")
+    assert R.describe(d, dgs="7816443", title="Книга")["title"] == "Книга"
+    with pytest.raises(R.RegisterError, match="007816444"):
+        R.describe(d, dgs="7816444")

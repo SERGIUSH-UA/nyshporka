@@ -29,7 +29,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 
-from nyshporka.records.names import known_given
+from nyshporka.records.names import is_name_surname, known_given
 
 #: Скільки перших рядків сторінки дивитись: поле прізвища — у шапці бланка.
 SHAPKA = 14
@@ -37,6 +37,8 @@ SHAPKA = 14
 #: Мінімальна довжина прізвища. Коротше — обрізок рушія («АБи», «еи»).
 MIN_DOVZHYNA = 4
 
+#: Гніздо імен їх знає, але в бланку XX ст. це частіше прізвище: Мошко, Гершко, Ицко.
+_PRIZVYSHCHA_Z_IMEN = re.compile(r"^(мошк|гершк|[иі]цк)о$", re.IGNORECASE)
 #: Підпис поля «Имя» — ознака лицьового боку. Рушій пише його «2. ИМЯ»,
 #: «2 ИимяМ», «Иня». «Имя отца/матери» — зворот німецького бланка, не лице.
 #: У шлюбній книзі «Имя и прозвище жениха» — заголовок колонки.
@@ -94,7 +96,8 @@ def _zlyty(riadok: str) -> str:
     return dovgi[0] if dovgi else ""
 
 
-def _znachennia(lines: list[str], i_fam: int | None, i_imia: int) -> list[str]:
+def _znachennia(lines: list[str], i_fam: int | None, i_imia: int) -> tuple[list[str], bool]:
+    """Рядки, де може стояти прізвище, і чи вони з самого поля «Фамилия»."""
     kand: list[str] = []
     if i_fam is not None:
         m = _FAM.search(lines[i_fam])
@@ -102,12 +105,12 @@ def _znachennia(lines: list[str], i_fam: int | None, i_imia: int) -> list[str]:
         if zalyshok and not _PIDPYSY.search(zalyshok):
             kand.append(zalyshok)
         kand.extend(ln for ln in lines[i_fam + 1:i_imia] if ln and not _PIDPYSY.search(ln))
-    if not kand:
-        # Інший бланк: спершу всі підписи, значення під ними — перші рядки
-        # без підпису й без номера поля після «Имя».
-        kand = [ln for ln in lines[i_imia + 1:]
-                if ln and not _PIDPYSY.search(ln) and not _NOMER.search(ln)][:3]
-    return kand
+    if kand:
+        return kand, True
+    # Інший бланк: спершу всі підписи, значення під ними — перші рядки
+    # без підпису й без номера поля після «Имя».
+    return [ln for ln in lines[i_imia + 1:]
+            if ln and not _PIDPYSY.search(ln) and not _NOMER.search(ln)][:3], False
 
 
 def pole_prizvyshcha(text: str) -> str:
@@ -122,10 +125,14 @@ def pole_prizvyshcha(text: str) -> str:
     if i_imia is None:
         return ""
     i_fam = next((i for i, ln in enumerate(lines[:i_imia + 1]) if _FAM.search(ln)), None)
-    for k in _znachennia(lines, i_fam, i_imia):
+    kand, v_poli = _znachennia(lines, i_fam, i_imia)
+    for k in kand:
         z = _zlyty(k)
         if (len(z) >= MIN_DOVZHYNA and not _PIDPYSY.search(z)
-                and not _PO_BATKOVI.search(z) and not known_given(z)):
+                and not _PO_BATKOVI.search(z)
+                # у самому полі «Фамилия» Моисей чи Абрам — прізвище, деінде на бланку — ім'я
+                and (not known_given(z) or _PRIZVYSHCHA_Z_IMEN.match(z)
+                     or (v_poli and is_name_surname(z)))):
             return z[:1].upper() + z[1:].lower()
     return ""
 

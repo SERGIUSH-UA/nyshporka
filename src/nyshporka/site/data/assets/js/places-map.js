@@ -35,8 +35,6 @@ async function main() {
   // Без груп у site.yml усі місця однієї барви — акцентної, а не «сірого іншого».
   const other = { id: 'other', label: t('group.other'), color: groups.length ? '#8a8a8a' : '#a8443a', match: [] };
   const groupOf = (props) => {
-    const byId = groups.find((g) => g.id === props.region);
-    if (byId) return byId;
     const admin = (props.admin || []).join(' ').toLowerCase();
     return groups.find((g) => (g.match || []).some((m) => m && admin.includes(m.toLowerCase()))) || other;
   };

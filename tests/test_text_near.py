@@ -218,3 +218,20 @@ def test_follow_zero_names_its_denominator(follow_space: Path) -> None:
                                "follow": True})
     msg = " ".join(w.text for w in env.warnings)
     assert "пари не знайшлось" in msg and "сусіднім словом" in msg
+
+
+SHORT_FORMS = {
+    "0001": "Вербищинскій Мошко сынъ\n",
+    "0002": "Вербищинскій Московскій купецъ\n",
+}
+
+
+@pytest.mark.parametrize("follow", [False, True])
+def test_the_second_word_follows_the_rule_of_short_name_forms(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, follow: bool) -> None:
+    """🔴 «Моисей» поруч із прізвищем знаходить Мошка, але не Московського (#71)."""
+    from nyshporka.search import textops as T
+
+    for _root in _space(tmp_path, monkeypatch, SHORT_FORMS):
+        got = T.near("Вербищинський", "Моисей", window=0, follow=follow)
+        assert [h["page"] for h in got["hits"]] == ["0001.jpg"], got

@@ -283,11 +283,26 @@ POVTOR_COMPLETE_PAUZA = 10.0
 POVTOR_429_MAKS = 35.0
 
 
+def _ne_diishlo(exc: BaseException) -> bool:
+    """З'єднання з порталом не встановилось (DNS, відкинуто, обрив рукостискання TLS), тобто
+    запиту сервер не бачив, — на відміну від обриву, коли загубилась відповідь."""
+    import httpx
+
+    e: BaseException | None = exc
+    while e is not None:
+        if isinstance(e, httpx.ConnectError | httpx.ConnectTimeout):
+            return True
+        e = e.__cause__
+    return False
+
+
 def _complete_pislia_restartu(home: str, tok: str, vnesok: Any,
                               kazhy: Any = None) -> dict[str, Any] | None:
-    """502/503 на `complete`: дочекатися порталу й завершити ще раз.
+    """502/503 на `complete` чи з'єднання, що не встановилось: дочекатися порталу й завершити ще раз.
 
     Цей повтор безпечний, на відміну від того, що зламав 11437 (див. `_complete`).
+    Запит, якому не вдалось і з'єднатися (`_ne_diishlo`), пул не бачив: доти клієнт дві хвилини
+    чекав, доки пул «перевірить» пакет, якого ніхто не просив перевіряти, і здавався.
     502/503 означає, що застосунок запиту не обробляв або впав разом із ним,
     тож другого заходу поруч немає. А якщо й є, пул пускає один `complete` на
     внесок за 30 с, а решті відповідає 429 з `Retry-After`; його тут і чекаємо.
@@ -316,7 +331,7 @@ def _complete_pislia_restartu(home: str, tok: str, vnesok: Any,
         if stan.get("status") == "vidkhyleno":
             return None
         if not skazano and kazhy is not None:
-            kazhy("портал перезапускався — завершую заливку ще раз…")
+            kazhy("портал не відповідав — завершую заливку ще раз…")
             skazano = True
         try:
             return _complete(home, vnesok, tok)
@@ -324,7 +339,7 @@ def _complete_pislia_restartu(home: str, tok: str, vnesok: Any,
             if exc.status == 429:
                 pauza = min(max(float(exc.retry_after or 0.0), 1.0) + 1.0, POVTOR_429_MAKS)
                 continue
-            if exc.status in RESTART_STATUSY:
+            if exc.status in RESTART_STATUSY or _ne_diishlo(exc):
                 continue
             if exc.status is not None and exc.status < 500 and exc.status != 409:
                 raise                   # вердикт пулу (ворота, стеля) — як і без рестарту
@@ -526,7 +541,11 @@ def _publish(path: Path, *, base: str, auth: str,
             f"явно: {catalog.ENV_TRUST}=https://хост[:порт] (лише HTTPS)")
     try:
         with etapy("manifest"):
-            manifest = bundle.read_manifest(path)
+            # 🔴 Заявка й залиті байти — з одного читання файлу. Доти файл читався двічі, і
+            # коли між ними його переписало інше пакування, внесок частини 1 привіз
+            # текст частини 2 (26.12.2026).
+            tekst = path.read_bytes()
+            manifest = bundle.read_manifest(path, raw=tekst)
     except (OSError, ValueError, bundle.BundleError, EOFError) as exc:
         raise UploadError(f"не прочитати пакет {path.name}: {exc}") from exc
     pro_spravu = getattr(manifest, "case", None) or {}
@@ -574,7 +593,6 @@ def _publish(path: Path, *, base: str, auth: str,
     etap = "put_text"
     cherez_server = False
     try:
-        tekst = path.read_bytes()
         try:
             with etapy("put_text", len(tekst), method="PUT",
                        url=kroky.adresa(upload["text"], lyshe_host=True)):
@@ -608,7 +626,7 @@ def _publish(path: Path, *, base: str, auth: str,
         # 🔴 Запасним шляхом геометрія не їде: вона в десятки разів важча, і
         # пряме сховище їй однаково недоступне.
         geom = bundle.geom_path(path)
-        if upload.get("geom") and _geom_fresh(path, geom) and not cherez_server:
+        if upload.get("geom") and _geom_fresh(path, geom, manifest) and not cherez_server:
             etap = "put_geom"
             blob = geom.read_bytes()
             with etapy("put_geom", len(blob), method="PUT",
@@ -628,7 +646,7 @@ def _publish(path: Path, *, base: str, auth: str,
         # повтор тут не допоможе — тому й підказки повторити немає.
         if exc.status is not None and exc.status < 500 and not sumnivnyi:
             raise
-        if etap == "complete" and exc.status in RESTART_STATUSY:
+        if etap == "complete" and (exc.status in RESTART_STATUSY or _ne_diishlo(exc)):
             # Окремим кроком: без нього прийнята справа лишалась би на диску з
             # останнім рядком «complete — відмова 502».
             with etapy("complete_again", method="POST", url=f"{pro_vnesok}/complete") as krok:
@@ -904,20 +922,21 @@ def _public(got: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _geom_fresh(text_path: Path, geom: Path) -> bool:
+def _geom_fresh(text_path: Path, geom: Path, manifest: Any = None) -> bool:
     """Чи geom-файл зібрано разом із цим текстовим, а не колись раніше.
 
     Ім'я geom-пакета детерміноване, тож `pack --no-geometry` після давнього
     пакування з геометрією лишав поруч чужі рамки — і віддача підхоплювала
     їх до нового тексту. Свіжий — той, чий маніфест несе той самий хеш
-    змісту, що й текстовий.
+    змісту, що й текстовий. `manifest` — маніфест уже залитого тексту: сам файл
+    інше пакування могло тим часом замінити.
     """
     from nyshporka.share import bundle
 
     if not geom.is_file():
         return False
     try:
-        a = bundle.read_manifest(text_path)
+        a = manifest if manifest is not None else bundle.read_manifest(text_path)
         b = bundle.read_manifest(geom)
     except Exception:
         return False
