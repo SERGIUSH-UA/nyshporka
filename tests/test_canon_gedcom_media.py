@@ -96,6 +96,14 @@ def _import(root: Path, text: str = GED, **kw: object):  # type: ignore[no-untyp
     return G.import_file(root, path, G.Options(**kw))  # type: ignore[arg-type]
 
 
+def _import_dry(root: Path, text: str, **kw: object):  # type: ignore[no-untyped-def]
+    from nyshporka.canon import gedcom as G
+
+    path = root / "tree.ged"
+    path.write_text(text, encoding="utf-8")
+    return G.import_file(root, path, G.Options(**kw), dry_run=True)  # type: ignore[arg-type]
+
+
 def _card(root: Path, n: int) -> Path:
     return root / "data" / "canonical" / "persons" / f"{person_id(n)}.md"
 
@@ -110,18 +118,76 @@ def test_media_records_and_references_land_in_the_person(gspace: Path) -> None:
         "photo", True, None, "jpg")
     cert = by_id["ANC:1234-ABCD"]
     assert cert.type == "document"
-    assert cert.caption == "Свідоцтво про народження — Копія · 1900 · Київ (подія: народження)"
+    assert cert.caption == ("Свідоцтво про народження — Копія · 1900 · Київ "
+                            "(подія: народження; джерело: 1900 Census)")
     sheet = by_id["ANC:O4"]
     assert (sheet.type, sheet.caption) == ("document", "Аркуш перепису (джерело: 1900 Census)")
     assert by_id[None].url == "https://example.org/ivan.jpg", "вбудоване з FILE — як раніше"
     assert dict(rep.media) == {"особа": 2, "подія": 1, "джерело": 1}, \
         "те саме медіа з події й з цитати — один рядок"
+    assert dict(rep.media_refs) == {"особа": 2, "подія": 1, "джерело": 2, "родина": 1}, \
+        "а посилань — усі"
     assert rep.media_without_file == 3
     assert rep.records_skipped["OBJE"] == 1, "запис, на який ніхто не послався"
     assert "@O9@" in rep.broken_refs
     assert sum(rep.tags["OBJE"].skipped.values()) == 1 and rep.tags["OBJE"].card == 2
-    assert rep.subtags_skipped["_CROP"] == 1, "кроп не вгадуємо — пропуск із лічбою"
-    assert rep.subtags_skipped["OBJE"] == 1, "медіа події родини — у родини медіа немає"
+    assert rep.subtags_skipped["OBJE._CROP"] == 1, "кроп не вгадуємо — пропуск із лічбою"
+    assert rep.subtags_skipped["OBJE"] == 0, "медіа події родини — у картці подружжя"
+
+
+LOSSY = GED.replace("1 _OID 1234-ABCD\n", """1 _OID 1234-ABCD
+1 _META <xml/>
+1 _CREA 1 JAN 2020
+1 FILE
+2 FORM png
+""").replace("2 DATE 1870\n2 SOUR @S1@\n3 OBJE @O4@\n", """2 DATE 1870
+2 SOUR @S1@
+3 OBJE @O4@
+3 OBJE @O1@
+2 SOUR Сімейна Біблія
+3 OBJE @O1@
+""").replace("1 SEX M\n", """2 SOUR @S1@
+3 OBJE @O4@
+1 SEX M
+""").replace("3 LEFT 1\n", "3 LEFT 1\n2 _POSITION 1 2 3 4\n")
+
+
+def test_every_reference_to_a_scan_is_named_and_counted(gspace: Path) -> None:
+    """Зв'язок скану з фактом і джерелом тримається на підписі: лише перше місце
+    посилання — це мовчки загублені решта."""
+    rep = _import(gspace, LOSSY)
+    by_id = {m.external_id: m for m in read_person(_card(gspace, 1)).media}
+    assert (by_id["ANC:1234-ABCD"].caption or "").endswith(
+        "(подія: народження; джерело: 1900 Census; джерело: Сімейна Біблія)")
+    assert dict(rep.media_refs) == {"особа": 2, "подія": 1, "джерело": 5, "родина": 1}
+    assert sum(rep.media.values()) == 4
+    assert by_id["ANC:PORT-1"].caption == "Портрет (особа; родина, подія: шлюб)", \
+        "власне медіа особи називає й себе: інакше воно вважалось би лише родинним"
+
+
+def test_what_a_media_record_loses_is_in_the_report(gspace: Path) -> None:
+    rep = _import(gspace, LOSSY)
+    lost = rep.subtags_skipped
+    assert (lost["OBJE._META"], lost["OBJE._CREA"], lost["OBJE.FILE"]) == (1, 1, 1), \
+        "запис рахується раз, хоч посилань на нього чотири; другий FILE — теж пропуск"
+    assert lost["OBJE._CROP"] == 1 and lost["OBJE._POSITION"] == 1
+
+
+FAMILY_SOURCE = GED.replace("2 OBJE @O2@\n0 TRLR", """2 OBJE @O2@
+2 SOUR @S1@
+3 OBJE @O4@
+1 SOUR @S1@
+2 OBJE @O4@
+0 TRLR""")
+
+
+def test_scans_under_the_sources_of_a_family_do_not_vanish_silently(gspace: Path) -> None:
+    lost = [_import_dry(gspace, text, import_media=False).subtags_skipped["OBJE"]
+            for text in (GED, FAMILY_SOURCE)]
+    assert lost[1] - lost[0] == 2
+    kept = [_import_dry(gspace, text) for text in (GED, FAMILY_SOURCE)]
+    assert [r.media_refs["родина"] for r in kept] == [1, 3]
+    assert [r.subtags_skipped["OBJE"] for r in kept] == [0, 0]
 
 
 def test_empty_new_media_fields_stay_out_of_the_card(gspace: Path) -> None:

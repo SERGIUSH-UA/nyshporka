@@ -250,15 +250,17 @@ _FORMY_POVITU = tuple((re.compile(a), b) for a, b in (
     ("констант", "костянт"), ("^александр", "олександр"), ("^екатерин", "катерин"),
     ("^елизавет", "елисавет"), ("^владимир", "володимир"), ("^николаев", "миколаив"),
     ("^славян", "словян"), ("^ахтир", "охтир"), ("^ровен$", "ривнен"),
-    ("^радомишл$", "радомисл"), ("пил$", "пол"), ("(?:ов|ев)$", "ив")))
+    ("^радомишл$", "радомисл"), ("пил$", "пол"), ("-подил$", "-подол"),
+    ("(?:ов|ев)$", "ив")))
 
 
 #: Той самий повіт під іншим словом, якого правилом не зведеш.
 _TOI_SAMYI_POVIT = {
     "борзнян": "борзен", "гадяч": "гадя", "говтвян": "голтвян", "острож": "остро",
     "остроз": "остро", "овруч": "овру", "золотонош": "золотони", "изяслав": "заслав",
-    "камене": "камяне", "копичин": "копичине", "володимир-волин": "володимир",
-    "могилив-подол": "могилив", "новгородсивер": "новгород-сивер", "оргеив": "оргиив",
+    "камене": "камяне", "камянец-подол": "камяне", "каменец-подол": "камяне",
+    "копичин": "копичине", "володимир-волин": "володимир",
+    "могилив-подол": "могилив", "могилев-подол": "могилив", "новгородсивер": "новгород-сивер", "оргеив": "оргиив",
     "орхей": "оргиив", "соро": "сорок", "станиславив": "станислав", "акерман": "аккерман",
     "бродив": "брод", "черкас": "черка", "ново-уши": "уши", "новоуши": "уши"}
 
@@ -2053,6 +2055,68 @@ def _varianty_vyboru(kand: list[dict[str, Any]]) -> list[str]:
     return sorted(result)
 
 
+def _za_nazvoiu(dov: Dovidnyk, nazva: str) -> list[dict[str, Any]]:
+    """Усі поселення з такою назвою — і ті, що доступні лише для явного вибору."""
+    return list({**dov.vybir_nazvy.get(_kliuch_vyboru(nazva), {}),
+                 **_kandydaty(dov, nazva)}.values())
+
+
+def _z_pidkazkoiu(d: dict[str, Any], p: str, n: int, kod: str = "") -> bool:
+    """Чи підходить поселенню підказка — район, громада, область."""
+    # «gmina X» і «gmina Y» можуть мати ті самі перші шість літер.
+    # Для ручного вибору звіряємо підказку цілком, також без діакритики.
+    if d.get("manual_only"):
+        hint = _kliuch_vyboru(p)
+        if kod and hint and hint == _kliuch_vyboru(d.get("kind") or ""):
+            return True
+        return any(hint in (part, part.removeprefix("gmina ").removeprefix("powiat "))
+                   for part in map(_kliuch_vyboru, [*d["adm"].split("|"), d["obl"]]))
+    de = (d["adm"] + " " + d["obl"]).translate(STARE)
+    # «Сорокський р-н» довідник пише «Сороцький». Лише для місць Молдови:
+    # українські підказки звіряються, як і доти.
+    md = _raiony_md().get(p, "") if d["country"] == "MD" else ""
+    return p[:n] in de or (bool(md) and md[:n] in de)
+
+
+def _pidkazky(chastyny: Iterable[str]) -> list[str]:
+    return [p for p in map(_pidkazka, chastyny) if len(p) >= 3]
+
+
+def kandydaty_mistsia(dov: Dovidnyk, nazvy: Iterable[str], *, adm: Iterable[str] = (),
+                      kraina: str = "") -> list[dict[str, Any]]:
+    """Поселення, які можуть бути місцем із такими назвами, — переліком, без вибору.
+
+    Для картки місця канону (#51): вирішує людина, тож кілька однойменних — кілька рядків,
+    а не помилка, як у `znaity_selo`. `adm` — адміністративний ланцюг картки, сучасний чи
+    давній, `kraina` — код країни. 🔴 Вони лише звужують: одиниця, якої довідник не знає
+    («2-й стан», губернія), справжнього села не викидає."""
+    nazvy, adm = list(nazvy), list(adm)
+    # Уточнення в дужках («Піщанка (Ольгопільський повіт)») — не назва, але край каже.
+    holi = [v for n in nazvy for v in _varianty(re.sub(r"\(.*?\)", "", n))[:1]]
+    rows = list({d["qid"]: d for n in holi for d in _za_nazvoiu(dov, n)}.values())
+    if kraina:
+        rows = [d for d in rows if d["country"] == kraina] or rows
+    for p in _pidkazky(adm):
+        rows = [d for d in rows if _z_pidkazkoiu(d, p, 6)] or rows
+    kt = _kontekst(dov, "", ", ".join([*nazvy, *adm]), "", [])
+    if kt.tsentry:
+        rows = ([d for d in rows if _v_poviti(d, kt.tsentry)]
+                or [d for d in rows if _v_poviti(d, kt.tsentry, step=True)] or rows)
+    elif kt.obl:
+        rows = [d for d in rows if any(o in d["obl"] for o in kt.obl)] or rows
+    # Дубль Wikidata — одне поселення двома записами: лишається той, що знає свій район.
+    out: list[dict[str, Any]] = []
+    for d in sorted(rows, key=osnovnyi_zapys):
+        if not any(_odne([d, x]) for x in out):
+            out.append(d)
+    return out
+
+
+def vidstan_km(d: dict[str, Any], lat: float, lng: float) -> float:
+    """Від поселення довідника до точки, км."""
+    return _km(d, {"lat": lat, "lng": lng})
+
+
 def znaity_selo(tekst: str, *, repo: str = "", dlia_kartky: bool = False,
                 mova: str = "uk") -> dict[str, Any]:
     """«Капітанка, Голованівський р-н» → одне поселення довідника.
@@ -2079,9 +2143,7 @@ def znaity_selo(tekst: str, *, repo: str = "", dlia_kartky: bool = False,
             raise KartaError(f"Brak klucza „{nazva}” w wykazie miejscowości." if mova == "pl"
                              else f"«{nazva}» немає в довіднику поселень")
         return {"qid": nazva, "nazva": nazva_poselennia(vybrane), "oblast": _oblast_vyboru(vybrane)}
-    zvychni = _kandydaty(dov, nazva)
-    dodatkovi = dov.vybir_nazvy.get(_kliuch_vyboru(nazva), {})
-    kand = list({**dodatkovi, **zvychni}.values())
+    kand = _za_nazvoiu(dov, nazva)
     # «Dolina, PL» — явне уточнення користувача, незалежне від архіву.
     kod = ""
     if len(chastyny) > 1 and re.fullmatch("[A-Z]{2}", chastyny[-1]):
@@ -2094,27 +2156,11 @@ def znaity_selo(tekst: str, *, repo: str = "", dlia_kartky: bool = False,
                              "w mianowniku.")
         raise KartaError(f"«{nazva}» немає в довіднику поселень — перевірте написання "
                          "(сучасна назва, називний відмінок)")
-    pidkazky = [_pidkazka(c) for c in chastyny[1:]]
-    pidkazky = [p for p in pidkazky if len(p) >= 3]
+    pidkazky = _pidkazky(chastyny[1:])
     if pidkazky:
-        # «gmina X» і «gmina Y» можуть мати ті самі перші шість літер.
-        # Для ручного вибору звіряємо підказку цілком, також без діакритики.
-        def _z_pidkazkoiu(d: dict[str, Any], p: str, n: int) -> bool:
-            if d.get("manual_only"):
-                hint = _kliuch_vyboru(p)
-                if kod and hint and hint == _kliuch_vyboru(d.get("kind") or ""):
-                    return True
-                return any(hint in (part, part.removeprefix("gmina ").removeprefix("powiat "))
-                           for part in map(_kliuch_vyboru, [*d["adm"].split("|"), d["obl"]]))
-            de = (d["adm"] + " " + d["obl"]).translate(STARE)
-            # «Сорокський р-н» довідник пише «Сороцький». Лише для місць Молдови:
-            # українські підказки звіряються, як і доти.
-            md = _raiony_md().get(p, "") if d["country"] == "MD" else ""
-            return p[:n] in de or (bool(md) and md[:n] in de)
-
         def _z_koreniamy(rows: list[dict[str, Any]], n: int) -> list[dict[str, Any]]:
             return [d for d in rows
-                    if all(_z_pidkazkoiu(d, p, n) for p in pidkazky)]
+                    if all(_z_pidkazkoiu(d, p, n, kod) for p in pidkazky)]
 
         # Шість літер зводять українську й російську форму району («Голованівськ» і
         # «Голованевский» паку). 🔴 Але вони ж зливали сусідні райони з тим самим

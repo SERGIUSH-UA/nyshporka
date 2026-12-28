@@ -212,6 +212,24 @@ def test_perepakuvannia_prybyraie_staryi_podil(tmp_path: Path,
     assert len(list(out.glob("*" + bundle.SUFFIX))) == len(second["segments"])
 
 
+def test_segmenty_dvokh_chastyn_u_riznykh_tekakh(tmp_path: Path,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """Дві частини справи мають одну шифру: друге пакування не прибирає пакетів першого."""
+    runs = _kartoteka(_prostir(tmp_path), LETTERS, pages=12)
+    monkeypatch.setattr(publish.journal, "share_dir", lambda: tmp_path / "derived" / "share")
+
+    def pak(chastyna: list[Path]) -> set[Path]:
+        info = {"key": KEY, "shifra": SHIFRA, "kind": "run", "rows": []}
+        monkeypatch.setattr(publish, "resolve_runs", lambda scope, skip=(): (chastyna, dict(info)))
+        got = publish.pack_segments(KEY, None, license_text="CC0-1.0", card_fields=OPYS,
+                                    remember_card=False, max_files=80)
+        return {Path(s["path"]) for s in got["segments"]}
+
+    persha, druha = pak(runs[:1]), pak(runs[1:2])
+    assert persha and druha and {p.parent for p in persha}.isdisjoint({p.parent for p in druha})
+    assert all(p.is_file() for p in persha | druha)
+
+
 def test_zvychainyi_pack_vidmovliaie_ponad_steliu() -> None:
     why = publish._ponad_steliu(segment.POOL_MAX_MEMBERS)
     assert "--segments" in why

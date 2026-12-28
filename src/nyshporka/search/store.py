@@ -3283,8 +3283,35 @@ def _fast_job(stems: list[str], chunk: dict[int, list[int]], thresh: int) -> lis
 Spot = tuple[str, int | str, int, str]
 
 
+def _match_names(norms: list[str], stems: list[str], thresh: int,
+                 origin: dict[str, str] | None) -> dict[int, tuple[float, int]]:
+    """`_match_unique` без прізвищ, що лише починаються з короткої форми імені
+    (`names.fits_nest`): те саме правило, що й для першого слова (`decode.lyshe_imena`)."""
+    got = _match_unique(norms, stems, thresh)
+    if not origin:
+        return got
+    from nyshporka.records import names as NAMES
+
+    def chuzhe(stem: str, norm: str) -> bool:
+        return origin.get(stem) == NAMES.ORIGIN_GIVEN and not NAMES.fits_nest(norm, stem)
+
+    insha: dict[str, tuple[float, int] | None] = {}
+    for j in [j for j, (_sc, si) in got.items() if chuzhe(stems[si], norms[j])]:
+        norm = norms[j]
+        if norm not in insha:
+            reshta = [k for k, s in enumerate(stems) if not chuzhe(s, norm)]
+            z = _match_unique([norm], [stems[k] for k in reshta], thresh).get(0)
+            insha[norm] = (z[0], reshta[z[1]]) if z else None
+        if (kraschyi := insha[norm]) is None:
+            del got[j]
+        else:
+            got[j] = kraschyi
+    return got
+
+
 def near_lines(stems: list[str], spots: list[Spot], *, window: int = 1,
                thresh: int = 78, first: list[str] | None = None,
+               origin: dict[str, str] | None = None,
                ) -> dict[int, tuple[int, str, int, str]]:
     """Друге слово у вікні ±`window` рядків довкола кожного місця першого.
 
@@ -3321,7 +3348,7 @@ def near_lines(stems: list[str], spots: list[Spot], *, window: int = 1,
     finally:
         conn.close()
     by_line: dict[tuple[int, int], list[tuple[int, str, int]]] = {}
-    for j, (sc, si) in _match_unique(norms, stems, thresh).items():
+    for j, (sc, si) in _match_names(norms, stems, thresh, origin).items():
         by_line.setdefault(owner[j], []).append((round(sc), norms[j], si))
     as_first: dict[str, int] = {}
     if first:
@@ -3364,7 +3391,9 @@ Follow = tuple[tuple[str, int, str], tuple[str, int, str]]
 
 
 def follow_lines(left: list[str], right: list[str], spots: list[Spot], *,
-                 thresh: int = 78) -> dict[int, Follow]:
+                 thresh: int = 78,
+                 origins: tuple[dict[str, str] | None, dict[str, str] | None] = (None, None),
+                 ) -> dict[int, Follow]:
     """Праве слово ОДРАЗУ після лівого в тому самому рядку: ім'я + по батькові.
 
     Повертає індекс місця → найсильніша така пара в рядку місця. Слова — норми
@@ -3415,9 +3444,9 @@ def follow_lines(left: list[str], right: list[str], spots: list[Spot], *,
                     if line[m.end():n.start()].isspace()])
     words = sorted({w for ps in adj for pair in ps for w in pair if w})
     as_left = {words[j]: (round(sc), si)
-               for j, (sc, si) in _match_unique(words, left, thresh).items()}
+               for j, (sc, si) in _match_names(words, left, thresh, origins[0]).items()}
     as_right = {words[j]: (round(sc), si)
-                for j, (sc, si) in _match_unique(words, right, thresh).items()}
+                for j, (sc, si) in _match_names(words, right, thresh, origins[1]).items()}
     out: dict[int, Follow] = {}
     for i, ps in enumerate(adj):
         best: tuple[int, Follow] | None = None

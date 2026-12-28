@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
+from nyshporka.opysy import tom as TOM
 from nyshporka.utils.atomic import CorruptFileError, atomic_write_text, read_json_object
 
 PASSPORT = "opys.json"
@@ -111,25 +112,24 @@ def _vyd_adresy(url: str, orig: Path) -> None:
                            f"дай оригінал, опублікований за адресою (`--published <файл{vyd}>`)")
 
 
-#: Том, записаний людиною: «1», «т.1», «том 1», «ч. 2».
-_TOM = re.compile(r"^(?:(?P<vyd>том|tom|т|t|частина|часть|ч)\s*\.?\s*)?(?P<n>\d+[^\W\d_]?)$", re.I)
 #: Том, приписаний до номера опису: «7-1», «7_1», «7т1», «29 т. 1». Крапка сама («7.1») — не ознака.
 _OPYS_Z_TOMOM = re.compile(
     r"^(\d+[^\W\d_]{0,3}?)\s*(?:[-_/\s]+(?:(?:том|tom|т|t)\.?\s*)?|(?:том|tom|т|t)\.?\s*)(\d+)$", re.I)
-#: Скільки знаків тому вміщає Супряга.
-MAX_TOM = 32
-
-
 def tom_zapys(tom: str) -> str:
-    """Том одним написанням: «1», «т.1», «том 1» → «т. 1», «ч 2» → «ч. 2»; інше — як написано.
+    """Том одним написанням (`opysy.tom.zapys`); задовгий — `WorkdirError`."""
+    try:
+        return TOM.zapys(tom)
+    except TOM.TomError as exc:
+        raise WorkdirError(f"{exc}, напр. `--tom 1`") from None
 
-    Супряга розрізняє томи за текстом: «т.1» і «т. 1» були б у ній двома томами."""
-    t = " ".join(tom.split())
-    if m := _TOM.match(t):
-        t = f"{'ч' if (m['vyd'] or '').lower().startswith('ч') else 'т'}. {m['n']}"
-    if len(t) > MAX_TOM:
-        raise WorkdirError(f"том «{t[:40]}…» задовгий: до {MAX_TOM} знаків, напр. `--tom 1`")
-    return t
+
+def opys_i_tom(opys: str, tom: str = "") -> tuple[str, str]:
+    """Номер опису й том окремо (`opysy.tom.podilyty`); «7-1» — відмова з порадою."""
+    try:
+        opys, tom = TOM.podilyty(opys, tom)
+    except TOM.TomError as exc:
+        raise WorkdirError(str(exc)) from None
+    return nomer_opysu(opys), tom
 
 
 def nomer_opysu(opys: str) -> str:
@@ -167,7 +167,7 @@ def init(d: Path, pdf: Path, *, repo: str, fond: str, opys: str, url: str = "", 
     why = G.excluded(repo, fond)
     if why:
         raise WorkdirError(f"{repo} ф.{fond}: {why} (подробиці: nysh opys policy {repo} {fond})")
-    opys, tom = nomer_opysu(opys), tom_zapys(tom)
+    opys, tom = opys_i_tom(opys, tom)
     pdf = Path(pdf).resolve()
     teka = pdf.is_dir()
     if teka:
@@ -325,7 +325,7 @@ def set_nomer(d: Path, *, opys: str = "", tom: str = "") -> bool:
     pas = load(d)
     nove = dict(pas)
     if opys.strip():
-        nove["opys"] = nomer_opysu(opys)
+        nove["opys"], tom = opys_i_tom(opys, tom)
     if tom.strip():
         nove["tom"] = tom_zapys(tom)
     if nove == pas:

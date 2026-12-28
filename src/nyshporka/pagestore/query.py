@@ -229,7 +229,7 @@ def _trim(hits: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
     return out
 
 
-def _score(norm: str, stems: list[str]) -> tuple[int, str]:
+def _score(norm: str, stems: list[str], origin: dict[str, str] | None = None) -> tuple[int, str]:
     """Найкращий бал і СТЕМ, яким його взято — щоб хіт умів назвати написання."""
     # 0.0, а не 0: rapidfuzz рахує у float, і ціле тут лише прикидалося б типом.
     best = 0.0
@@ -237,6 +237,8 @@ def _score(norm: str, stems: list[str]) -> tuple[int, str]:
     for stem in stems:
         # закороткий рядок не може легітимно матчити довгий стем (гард htr_store)
         if len(norm) < max(4, int(len(stem) * 0.6)):
+            continue
+        if (origin or {}).get(stem) == names.ORIGIN_GIVEN and not names.fits_nest(norm, stem):
             continue
         sc = fuzz.ratio(norm, stem)
         if len(norm) >= len(stem):
@@ -273,7 +275,7 @@ def grep_surnames(q: str, thresh: int = 80, case_key: str | None = None,
             continue
         scanned += 1
         for scan, raw, norm in idx["places" if places else "surnames"]:
-            sc, by = _score(norm, stems)
+            sc, by = _score(norm, stems, origin)
             if sc >= thresh:
                 note = idx["pages"].get(scan) or {}
                 hits.append({"key": idx["key"], "shifra": idx["shifra"], "scan": scan,
@@ -329,7 +331,7 @@ def grep_records(q: str, thresh: int = 80, case_key: str | None = None,
                 continue
             if rtype and rec.get("rtype") != rtype:
                 continue
-            sc, by = _score(norm, stems)
+            sc, by = _score(norm, stems, origin)
             if sc >= thresh:
                 d = rec.get("date") or {}
                 hits.append({"key": idx["key"], "shifra": idx["shifra"],

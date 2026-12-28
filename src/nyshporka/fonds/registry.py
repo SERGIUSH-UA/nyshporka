@@ -223,11 +223,11 @@ def _key_re() -> re.Pattern[str]:
     ⚠ Імпорт відкладений: `library` на рівні модуля кличе `workspace()`, а цей
     модуль вантажить CLI ще до того, як простір знайдено.
     """
-    from nyshporka.core.casekey import LETTERS
+    from nyshporka.core.casekey import LETTERS, OPYS_VOL_TOKEN
     from nyshporka.library import FOND_TOKEN
 
     return re.compile(rf"^([A-Za-zА-Яа-яІЇЄҐіїєґ]+)[/\s-]+({FOND_TOKEN})[/\s-]+"
-                      rf"(?:(\d+[{LETTERS}]*)[/\s-]+)?(\d+)\s*([{LETTERS}]?)$",
+                      rf"(?:({OPYS_VOL_TOKEN}|\d+[{LETTERS}]*)[/\s-]+)?(\d+)\s*([{LETTERS}]?)$",
                       re.IGNORECASE)
 
 

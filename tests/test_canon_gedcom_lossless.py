@@ -513,10 +513,9 @@ def test_identifiers_outside_the_fixed_list_are_still_identifiers(space: Path) -
     assert _one(_read(space, 2), "other", "777").value == "SSN: 777-88-9999"
 
 
-def test_family_media_and_restriction_are_not_reported_as_carried(space: Path) -> None:
-    """У картки родини немає медіа: фото весілля — пропуск із причиною, а не
-    «у картку». `RESN` родини закриває подружжя, а контакти родини з живою
-    дитиною не пишуться навіть із прапорцем."""
+def test_a_closed_family_hides_its_spouses_and_their_media(space: Path) -> None:
+    """`RESN` родини закриває подружжя, і фото весілля лягає в картку вже закритого.
+    Контакти родини з живою дитиною не пишуться навіть із прапорцем."""
     rep = _seed(space, _HEAD + """0 @I1@ INDI
 1 NAME Чоловік /Тестовий/
 1 DEAT Y
@@ -546,8 +545,10 @@ def test_family_media_and_restriction_are_not_reported_as_carried(space: Path) -
 1 PHON 555-0200
 0 TRLR
 """, include_identifiers=True)
-    assert rep.tags["OBJE"].card == 0 and sum(rep.tags["OBJE"].skipped.values()) == 1
+    assert rep.tags["OBJE"].card == 1 and not rep.tags["OBJE"].skipped
     assert _read(space, 1).private and _read(space, 2).private
+    assert [m.caption for m in _read(space, 1).media] == ["родина"]
+    assert not _read(space, 2).media
     assert not _read(space, 3).private
     fam = read_family(space / "data" / "canonical" / "families" / f"{family_id(2)}.md")
     assert not [f for f in fam.facts if "555" in (f.value or "")]

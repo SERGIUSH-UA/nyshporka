@@ -1625,22 +1625,24 @@ def near(q: str, other: str, scope: str | Sequence[str] = "", *, window: int = 1
     budget = len(names) if sc["kind"] != "all" else D.INLINE_BUILD
     got = ST.sweep(stems_a, names, thresh=thresh, build_budget=budget,
                    progress=P.report, cancel=P.stopped)
-    hits_a = got["hits"]
+    hits_a = D.lyshe_imena(got["hits"], stems_a, second[0]["origin"], thresh)
     spots = [(h["name"], h["page"], h["line_no"], h["norm"]) for h in hits_a]
     # 🔴 У `follow` відбір без правила «схоже на перше — не друге»: інакше
     # «Петро» поруч із довшим «Петрович» (шукається першим) випадав ще до суду
     # сусідства, а сусідство й так розводить два різні токени (рецензія 20.10.2026).
     pairs = ST.near_lines(stems_b, spots, window=window, thresh=thresh,
-                          first=None if follow else stems_a)
+                          first=None if follow else stems_a, origin=second[1]["origin"])
     if follow:
         # Рядки, де друге слово є взагалі, — і лише на них порядок по сирому
         # тексту: сирий рядок дорожчий за кандидатів, а пар у рази менше, ніж
         # місць першого слова.
         idx = sorted(pairs)
         left, right = (stems_b, stems_a) if swapped else (stems_a, stems_b)
+        org_a, org_b = second[0]["origin"], second[1]["origin"]
         pairs = {}
         for j, (lw, rw) in ST.follow_lines(left, right, [spots[i] for i in idx],
-                                           thresh=thresh).items():
+                                           thresh=thresh, origins=(org_b, org_a) if swapped
+                                           else (org_a, org_b)).items():
             mine, theirs = (rw, lw) if swapped else (lw, rw)
             hits_a[idx[j]] = {**hits_a[idx[j]], "norm": mine[0], "score": mine[1],
                               "stem": mine[2]}

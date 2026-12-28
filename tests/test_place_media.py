@@ -86,6 +86,49 @@ def test_stats_survive_base_without_place_media(space: Path) -> None:
     assert canon_stats.summary()["place_media"] == 0
 
 
+def test_the_public_place_page_skips_media_that_is_only_in_the_tree_program(space: Path) -> None:
+    """Місце відкритого сайту — за тим самим правилом, що й особа: без ID чужої програми."""
+    from datetime import date
+
+    from nyshporka.models import Citation, Fact, GedDate, NameVariant, Person
+    from nyshporka.site import build as B
+
+    canon = space / "data" / "canonical"
+    pl = _place()
+    pl.media.append(MediaRef(external_id="ANC:PLAN-1", caption="План села", type="document"))
+    write_entity(canon / "places" / "PL9001.md", pl)
+    (canon / "persons").mkdir()
+    write_entity(canon / "persons" / "I9001.md", Person(
+        id="I9001", sex="M", names=[NameVariant(form="Іван Тестовий", lang="uk", primary=True)],
+        facts=[Fact(type=kind, date=GedDate(value=year), status="confirmed", place_id="PL9001",
+                    citations=[Citation(source_id="S_TEST_MAP", confidence="direct",
+                                        accessed=date(2026, 1, 1))])
+               for kind, year in (("birth", "1850"), ("death", "1910"))]))
+    page = {public: (B.build(space, public=public, html=False).out / "docs" / "places"
+                     / "PL9001.md").read_text(encoding="utf-8") for public in (True, False)}
+    assert "Атлас 1809" in page[True]
+    assert "ANC:PLAN-1" not in page[True] and "План села" not in page[True]
+    assert "ANC:PLAN-1" in page[False], "приватна версія показує все"
+
+
+def test_the_media_line_speaks_the_language_of_the_build(space: Path) -> None:
+    from nyshporka.site import build as B
+
+    pl = _place()
+    pl.media += [MediaRef(external_id="ANC:PLAN-1", caption="План", type="document"),
+                 MediaRef(url="https://example.org/f.jpg", caption="Вид", type="photo")]
+    write_entity(space / "data" / "canonical" / "places" / "PL9001.md", pl)
+    (space / "data" / "site").mkdir(parents=True)
+    (space / "data" / "site" / "site.yml").write_text("languages: [uk, en]\n", encoding="utf-8")
+    out = B.build(space, public=False, html=False).out
+    uk, en = ((out / docs / "places" / "PL9001.md").read_text(encoding="utf-8")
+              for docs in ("docs", "docs-en"))
+    assert "План — документ · лише в програмі родоводу `ANC:PLAN-1` (потрібен вхід" in uk
+    assert "План — document · only in the family tree program `ANC:PLAN-1` (you need" in en
+    assert "Вид — photo · [original](https://example.org/f.jpg)" in en
+    assert "document in the evidence store" in en and "сторі доказів" not in en
+
+
 def test_place_page_shows_its_media(space: Path) -> None:
     from nyshporka.site import build as B
 

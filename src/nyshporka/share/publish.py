@@ -175,6 +175,10 @@ def _meta_of(d: Path) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
+#: Чому прогін не їде в пакет: його прийнято із Супряги.
+_WHY_SHARED = "чужий прийнятий прогін — його віддає автор, не ви"
+
+
 def choose_voices(dirs: list[Path], key: str, *,
                   skip: tuple[str, ...] | list[str] = (),
                   own: tuple[str, ...] | list[str] = ()) -> tuple[list[Path], list[dict[str, str]]]:
@@ -231,8 +235,7 @@ def choose_voices(dirs: list[Path], key: str, *,
             skipped.append({"run": d.name, "why": "прибрано явно (--skip-run)"})
             continue
         if meta.get("shared"):
-            skipped.append({"run": d.name, "why": "чужий прийнятий прогін — його "
-                                                  "віддає автор, не ви"})
+            skipped.append({"run": d.name, "why": _WHY_SHARED})
             continue
         if meta.get("superseded") or d.name in films:
             skipped.append({"run": d.name, "why": "прогін збірної теки, розкладеної "
@@ -1240,7 +1243,8 @@ def build_manifest(scope: str, *,
         extra=dict(extra or {}), license=lic,
         tool=bundle._tool_version(), created=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
     details = {"skipped_runs": list(info.get("skipped_runs") or []),
-               "card": kartka, "key": key, "multiple_shootings": bool(shooting)}
+               "card": kartka, "key": key, "multiple_shootings": bool(shooting),
+               "odyn_prohin": info.get("kind") == "run"}
     return m, run_dirs, frames, details
 
 
@@ -1418,23 +1422,33 @@ def _cells_missing(case: dict[str, Any], run_dirs: list[Path]) -> str:
         return ""
 
 
-def _shared_voice_dropped(decode: dict[str, Any], skipped_runs: list[dict[str, str]]) -> str:
-    """Попередити, коли пакується <2 голосів, а парний прогін відкинуто через `shared`."""
-    voices = decode.get("voices") or []
-    if len(voices) >= 2:
+def _holos_lyshyvsia(voices: list[dict[str, Any]], skipped: list[dict[str, str]]) -> str:
+    """Голос справи, який не їде, бо його взято із Супряги, а в пакеті такого немає.
+
+    Рядок «не їде» в підсумку є і так, але сірий, а в пакетній віддачі його не видно: справа
+    виходила з одним голосом замість двох мовчки (ДАСО 1191-4, PR #97, 28.12.2026)."""
+    from nyshporka import htr_store as S
+    from nyshporka.cases.owners import families_of
+
+    ye: set[str] = set()
+    for v in voices:
+        ye |= families_of(str(v.get("model") or ""))
+    lyshylys = [str(x["run"]) for x in skipped if x.get("why") == _WHY_SHARED and x.get("run")]
+    inshi = [r for r in lyshylys
+             if not families_of(str(_meta_of(S.htr_root() / r).get("model") or "")) & ye]
+    if not inshi:
         return ""
-    dropped = [
-        str(x.get("run") or "")
-        for x in skipped_runs
-        if "чужий прийнятий" in str(x.get("why") or "") and x.get("run")
-    ]
-    if not dropped:
-        return ""
-    return (
-        f"у пакеті лише {len(voices)} голос, але пропущено прийнятий прогін(и) "
-        f"{', '.join(dropped)} (позначка shared) — перевірте, чи не загубився "
-        f"другий голос після cases split"
-    )
+    return (f"не їде голос {', '.join(inshi)}: його взято із Супряги, і віддає його автор. "
+            f"У пакеті голосів: {len(voices)}. Щоб віддати справу й цим голосом, прочитайте "
+            f"її такою моделлю самі")
+
+
+def _znak_prohoniv(run_dirs: list[Path]) -> str:
+    """Прогони в імені пакета, коли пакується не вся справа.
+
+    🔴 Частини однієї справи мають ту саму шифру, тож без цього другий пакет
+    переписував перший — і той їхав у пул із чужим текстом (26.12.2026)."""
+    return hashlib.sha256("\n".join(sorted(d.name for d in run_dirs)).encode()).hexdigest()[:8]
 
 
 def pack(scope: str, dest: Path | None = None, *, geometry: bool = True,
@@ -1453,6 +1467,7 @@ def pack(scope: str, dest: Path | None = None, *, geometry: bool = True,
     """
     card_fields = meta.pop("card_fields", None) or {}
     remember = bool(meta.pop("remember_card", True))
+    skip_runs = meta.get("skip_runs")
     if stub_title_ok.strip():
         # Рішення автора віддати з заглушкою їде з пакетом: пул і читач бачать,
         # що назву свідомо не встановлено, а не забули.
@@ -1464,8 +1479,8 @@ def pack(scope: str, dest: Path | None = None, *, geometry: bool = True,
     verdict = gates.check(m, partial_why=partial_why)
     if cells := _cells_missing(m.case, run_dirs):
         verdict.warn("cells_missing", cells)
-    if shared_warn := _shared_voice_dropped(m.decode, details["skipped_runs"]):
-        verdict.warn("shared_voice_skipped", shared_warn)
+    if holos := _holos_lyshyvsia(m.decode.get("voices") or [], details["skipped_runs"]):
+        verdict.warn("shared_voice_skipped", holos)
     sketch = bundle.plan(run_dirs)
     geom_dirs = [d for d in run_dirs if bundle.has_geometry(d)]
     geom_sketch = bundle.plan(geom_dirs, patterns=bundle.PACKED_GEOM) if geom_dirs else None
@@ -1577,6 +1592,8 @@ def pack(scope: str, dest: Path | None = None, *, geometry: bool = True,
     name = bundle.suggest_name(m)
     if details["multiple_shootings"]:
         name = f"{Path(name).stem}_{m.decode['content_sha256'][:12]}{bundle.SUFFIX}"
+    elif details["odyn_prohin"] or skip_runs or partial_why.strip():
+        name = f"{Path(name).stem}_{_znak_prohoniv(run_dirs)}{bundle.SUFFIX}"
     dest = Path(dest) if dest else (journal.share_dir() / journal.OUTBOX / name)
     if dest.is_dir():
         dest = dest / name
@@ -1900,6 +1917,8 @@ def pack_segments(scope: str, dest_dir: Path | None = None, *,
                                    f"не пропустили:\n" + gates.describe(verdict))
             if target is None:
                 stem = bundle.suggest_name(m)[: -len(bundle.SUFFIX)]
+                if info.get("kind") == "run" or skip:
+                    stem += f"_{_znak_prohoniv(run_dirs)}"
                 target = journal.share_dir() / journal.OUTBOX / (stem + SEGMENTS_DIR_SUFFIX)
             if not written:
                 # 🔴 Старі сегменти прибираються лише ПІСЛЯ повного пакування;

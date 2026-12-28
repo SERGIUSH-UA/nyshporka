@@ -836,10 +836,33 @@ _SOVIET_FOND = re.compile(r"(^|[\s/.-])[RР]-?\d", re.IGNORECASE)
 #: «Книга реєстрації актів про народження» — так радянські РАЦС звуться в описах без слів
 #: «цивільного стану». Доказ лише разом із радянським фондом і роком: так само названо
 #: й церковні метрики (ДАЧвО ф.1245, 1894).
-_REGISTERED_ACTS = re.compile(r"(реєстрац|регистрац)\w*\s+акт", re.IGNORECASE)
+_REGISTERED_ACTS = re.compile(
+    r"(реєстрац|регистрац)\w*\s+((відновлен|поновлен|восстановлен)\w*\s+)?акт", re.IGNORECASE)
 #: Книга подій людей — народжень, шлюбів, смертей (`cells_hint`).
 _EVENTS = re.compile(r"народж|рожд|смерт|шлюб|\bбрак|розлуч|развод", re.IGNORECASE)
 _EVENT_BOOK = re.compile(r"книг|реєстрац|регистрац|запис|\bакт|метрич", re.IGNORECASE)
+#: Алфавітний покажчик чи журнал — список імен, а не бланки актів. «Книга актів із
+#: алфавітом», «… та алфавітний покажчик» — бланки з покажчиком, їх це не стосується.
+_INDEX = re.compile(r"\b(алфав|покажчик|указател)\w*", re.IGNORECASE)
+_WITH_INDEX = re.compile(r"(\b(з|зі|із|с|со|та|і|и|є|есть|наявний|имеется)|&)\s+((іменн|именн|алфавітн|алфавитн)\w*\s+)?$",
+                         re.IGNORECASE)
+#: «Опис книг РАЦС», «перелік книг актових записів» — теж список. Саме «опис» не
+#: годиться: це й частина шифри.
+_LISTING = re.compile(r"\b(опис|перелік|перечень)\s+(книг|справ)", re.IGNORECASE)
+#: Папери ПРО реєстрацію актів, а не самі бланки: листування, циркуляри, звіти РАЦС.
+_PAPERS = re.compile(r"\b(листуван|переписк|циркуляр|інструкц|инструкц|розпорядж|распоряж"
+                     r"|протокол|доповідн|докладн)\w*"
+                     # «Наказне», «Приказчиковская с/р», «Звітний рік» — не папери
+                     r"|\b(наказ|приказ|звіт|отч[её]т)(и|у|ів|ами|ом|ы|а|ов|ність|ності|ность|ности)?\b",
+                     re.IGNORECASE)
+#: Рік у назві справи. Не рік: частина шифри (`Р-5899-1-1924`, `315/1924`), номер після «ф.»,
+#: «оп.», «спр.», «№», число аркушів і рік копії чи зйомки («копія 1925», «оцифровано 2019»).
+_TITLE_YEAR = re.compile(
+    r"(?<![\w/-])(1[4-9]\d\d|20\d\d)(?!\d|/|-\d+-\d|\s*(?:арк|л\.|лист(?!опад)|стор(?:\.|ін)|кадр"
+    r"|(?-i:с\.(?!\s*[А-ЯІЇЄҐA-Z]))))", re.IGNORECASE)
+_NUMBER_LABEL = re.compile(
+    r"(№|\b(ф|оп|од|зб|спр|фонд|опис|справа|дело|д)\.?"
+    r"|\b(?:копі[яїюй]|копи[яиюй]|(?:оциф|зйомк|съ[её]мк|(?:мікро|микро)?ф[іи]льм)\w*)\.?)\s*$", re.IGNORECASE)
 _TITLE_KEYS = ("title", "title_uk", "title_ru")
 CIVIL_ERA = 1919
 
@@ -849,10 +872,28 @@ def _joined(src: dict[str, Any], *keys: str) -> str:
 
 
 def _year_from(src: dict[str, Any]) -> int:
+    """Перший рік справи: `year_from` паспорта, а без нього — перший рік у назві."""
     try:
-        return int(src.get("year_from") or 0)
+        year = int(src.get("year_from") or 0)
     except (TypeError, ValueError):
-        return 0
+        year = 0
+    if year:
+        return year
+    for key in _TITLE_KEYS:
+        title = str(src.get(key) or "")
+        for m in _TITLE_YEAR.finditer(title):
+            if not _NUMBER_LABEL.search(title[:m.start()]):
+                return int(m.group(1))
+    return 0
+
+
+def _is_index(src: dict[str, Any]) -> bool:
+    """Назва чи тип справи кажуть, що це не бланки: покажчик, опис чи перелік книг, листування."""
+    for key in (*_TITLE_KEYS, "doc_type"):
+        text = str(src.get(key) or "")
+        if _LISTING.search(text) or _PAPERS.search(text) or any(not _WITH_INDEX.search(text[:m.start()]) for m in _INDEX.finditer(text)):
+            return True
+    return False
 
 
 def _latin_book(src: dict[str, Any], *, soviet: bool) -> bool:
@@ -889,7 +930,7 @@ def civil_acts_why(src: dict[str, Any]) -> str:
         return ""
     if not soviet and year < CIVIL_ERA:
         return ""
-    if _latin_book(src, soviet=soviet):
+    if _latin_book(src, soviet=soviet) or _is_index(src):
         return ""
     # «Метрическая книга записи актов гражданского состояния» 1919–1920 — ще книга
     # церкви з графами, а не бланк акта.
@@ -898,7 +939,7 @@ def civil_acts_why(src: dict[str, Any]) -> str:
     # актів 1921 року з дорадянського фонду (25.12.2026).
     if "метрич" in _joined(src, *_TITLE_KEYS).lower() and not soviet:
         return ""
-    label = str(src.get("shifra") or src.get("fond") or year)
+    label = str(src.get("shifra") or src.get("fond") or year or "за назвою")
     return f"акти цивільного стану ({label})"
 
 
@@ -969,7 +1010,7 @@ def cells_hint(case: Path, asked: bool | None) -> str:
     За описом бланк від книги з графами тут не відрізнити, а той, хто запускає,
     бачить кадр: рядок лише просить глянути. Порожньо — питання немає."""
     src = _passport(case)
-    if asked is not None or form_of_case(case) or civil_acts_why(src):
+    if asked is not None or form_of_case(case) or civil_acts_why(src) or _is_index(src):
         return ""
     if _latin_book(src, soviet=bool(_SOVIET_FOND.search(
             _joined(src, "fond", "shifra", "case_key")))):

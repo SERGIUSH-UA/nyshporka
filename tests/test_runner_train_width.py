@@ -44,6 +44,12 @@ def test_run_keeps_the_width_it_was_started_with():
     assert TEXT.count('"pp_train_width": PP_TRAIN_WIDTH[0] or None,') == 2                 # прогін і побічні голоси
 
 
+def test_the_batch_ceiling_is_in_the_run_meta():
+    """Без нього два прогони, читані різними пачками, не відрізнити (ішью #60)."""
+    assert TEXT.count('"pp_batch": max(1, int(args.pp_batch)),') == 2                      # прогін і побічні голоси
+    assert '"pp_bucket", "pp_batch",' in TEXT                                              # шапка шардів
+
+
 def test_the_width_is_reset_for_every_case_of_a_queue():
     head = TEXT[TEXT.index("# 🔢 Правило — на кожну справу з її аргументів"):TEXT.index("# 🔢 Дочитування прогону")]
     assert 'PP_TRAIN_WIDTH[0] = max(0, int(getattr(args, "pp_train_width", PP_TRAIN_WIDTH[0]) or 0))' in head

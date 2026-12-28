@@ -448,6 +448,33 @@ def _matches(norms: list[str], stems: list[str], thresh: int
     return best
 
 
+def lyshe_imena(hits: list[dict[str, Any]], stems: list[str], origin: dict[str, str],
+                thresh: int) -> list[dict[str, Any]]:
+    """Хіти без прізвищ, що лише починаються з короткої форми імені (`names.fits_nest`).
+
+    Слово, яке взяв такий стем, міряється рештою стемів запиту: набране людиною чи інша
+    форма могли збігтися й самі, просто з меншим балом."""
+    from nyshporka.records import names as NAMES
+
+    def dodano(stem: str, norm: str) -> bool:
+        return origin.get(stem) == NAMES.ORIGIN_GIVEN and not NAMES.fits_nest(norm, stem)
+
+    insha: dict[str, tuple[float, str] | None] = {}
+    out: list[dict[str, Any]] = []
+    for h in hits:
+        norm = str(h.get("norm") or "")
+        if not norm or not dodano(str(h.get("stem") or ""), norm):
+            out.append(h)
+            continue
+        if norm not in insha:
+            reshta = [s for s in stems if not dodano(s, norm)]
+            got = _matches([norm], reshta, thresh).get(0)
+            insha[norm] = (got[0], reshta[got[1]]) if got else None
+        if (z := insha[norm]) is not None:
+            out.append({**h, "score": round(z[0]), "stem": z[1]})
+    return out
+
+
 #: Скільки незібраних прогонів пошук згоден зібрати сам, усередині запиту.
 #:
 #: 🔴 Число, а не «так/ні». Обидві крайності хибні: збирати завжди означає

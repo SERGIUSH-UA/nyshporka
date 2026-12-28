@@ -280,7 +280,7 @@ def settlement_from_title(title: str) -> str:
     return next(iter(found)) if len(found) == 1 else ""
 
 
-def _canon_places() -> list[tuple[str, list[str]]]:
+def _canon_places() -> list[tuple[str, list[str], frozenset[str]]]:
     """Канонічні місця активного проєкту — кеш за текою, а не на процес.
 
     🔴 Ключ — шлях. Кеш на процес віддавав би села попереднього проєкту після
@@ -295,9 +295,22 @@ def _canon_places() -> list[tuple[str, list[str]]]:
     return _canon_places_in(str(places_dir))
 
 
+#: «Ольгопільський повіт», «Ольгопольського пов.» → основа назви повіту.
+_POVIT_RE = re.compile(r"([\w'’ʼ-]+?)(?:ськ|цьк|зьк|ск|цк|зк)\w*\s+пов")
+_PRYKMETNYK_RE = re.compile(r"(?:ськ|цьк|зьк|ск|цк|зк)\w*$")
+
+
+def _osnovy(slova: list[str]) -> frozenset[str]:
+    """Повіти однією формою; записані не кирилицею порівнювати ні з чим."""
+    from nyshporka.karta import osnova_povitu
+
+    return frozenset(osnova_povitu(_PRYKMETNYK_RE.sub("", s)) for s in slova
+                     if re.search("[а-яіїєґ]", s, re.IGNORECASE))
+
+
 @lru_cache(maxsize=4)
-def _canon_places_in(places: str) -> list[tuple[str, list[str]]]:
-    """[(PL-id, [нормалізовані форми назви])] з канонічних місць.
+def _canon_places_in(places: str) -> list[tuple[str, list[str], frozenset[str]]]:
+    """[(PL-id, [нормалізовані форми назви], повіт із самої назви)] з канонічних місць.
 
     🔴 Варіанти обов'язкові: канон зве село сучасним іменем («Городківка»), а справи
     XIX ст. — історичним («М'ястківка», `Miastkówka`). Без `name_variants` головне
@@ -307,7 +320,7 @@ def _canon_places_in(places: str) -> list[tuple[str, list[str]]]:
         from nyshporka.storage.files import read_place
     except Exception:
         return []
-    out: list[tuple[str, list[str]]] = []
+    out: list[tuple[str, list[str], frozenset[str]]] = []
     places_dir = Path(places)
     if not places_dir.is_dir():
         return out
@@ -316,10 +329,9 @@ def _canon_places_in(places: str) -> list[tuple[str, list[str]]]:
             pl = read_place(md)
         except Exception:
             continue
-        forms = {pl.name, *(pl.name_variants or {}).values()}
-        norm = sorted({normalize_for_matching(f) for f in forms if f and len(f) > 2})
+        norm = sorted({normalize_for_matching(f) for f in pl.forms() if len(f) > 2})
         if norm:
-            out.append((pl.id, norm))
+            out.append((pl.id, norm, _osnovy(_POVIT_RE.findall(pl.name))))
     return out
 
 
@@ -328,8 +340,12 @@ def _canon_places_in(places: str) -> list[tuple[str, list[str]]]:
 _MATCH_MIN = 93
 
 
-def match_place_id(settlements: list[str]) -> str | None:
-    """Перше село справи → id місця канону; None якщо збіг непевний."""
+def match_place_id(settlements: list[str], uezds: list[str] | None = None) -> str | None:
+    """Перше село справи → id місця канону; None якщо збіг непевний.
+
+    🔴 Повіт у назві місця («Піщанка (Ольгопільський повіт)») людина написала, щоб
+    відрізнити його від однойменних, тож справа іншого повіту (`uezds`) з ним не
+    зв'язується, хоч би як збіглась назва."""
     if not settlements:
         return None
     try:
@@ -341,7 +357,10 @@ def match_place_id(settlements: list[str]) -> str | None:
         return None
     best: tuple[int, str | None] = (0, None)
     second = 0
-    for pid, forms in _canon_places():
+    povity = _osnovy(uezds or [])
+    for pid, forms, own in _canon_places():
+        if own and povity and not own & povity:
+            continue
         score = max((int(fuzz.ratio(target, f)) for f in forms), default=0)
         if score > best[0]:
             second = best[0]

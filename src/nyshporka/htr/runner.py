@@ -1308,8 +1308,9 @@ def load_pp(model: str, device: str, *, vram_mb: int | None = None) -> tuple:
         # Lightning Fabric знає Apple-карту як окремий акселератор, і пристрій
         # там один.
         # 🔴 Стелі пікселів пачки тут НЕМАЄ — як на процесорі, і це не недогляд.
-        # PP-модель не інваріантна до пачки: ті самі 120 рядків Дяка, читані
-        # пачками й по одному, збіглись лише в 41 (17.11.2026). Перша редакція
+        # PP-модель без поля трену не інваріантна до пачки: ті самі 120 рядків Дяка, читані
+        # пачками й по одному, збіглись лише в 41 (17.11.2026). З полем (`pp_pole`, з 23.12.2026)
+        # різниться 5 рядків із 1215, і то на знак-два (28.12.2026, Дяк v19). Перша редакція
         # рахувала стелю від `torch.mps.recommended_max_memory()`, і пачки
         # складались інакше, ніж на процесорі: 72 з 376 рядків голосу розійшлись.
         # З тією самою розкладкою MPS і процесор дали 120/120 тотожних — пачками
@@ -5476,6 +5477,9 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
                   "pp_fp16": pp_fp16_wanted(args.pp_precision, device)[0],
                   "pp_bucket": (max(0, int(args.pp_bucket))
                                 if pp_fp16_wanted(args.pp_precision, device)[0] else 0),
+                  # стеля рядків у пачці: з полем трену міняє знак-два на сотні рядків,
+                  # без нього — помітно більше (ішью #60)
+                  "pp_batch": max(1, int(args.pp_batch)),
                   # 🧵 те саме міркування, що й з контрастом: злиття міняє самі
                   # рядки, тож два прогони однією моделлю по одній справі дадуть
                   # різний текст і різну їх кількість. Без запису в меті
@@ -5564,7 +5568,7 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
     meta_base = {k: v for k, v in meta.items()
                  if k in ("version", "case_dir", "case_key", "frames_total",
                           "model", "device", "engine", "script", "enhance",
-                          "voice_batch", "merge_split_lines", "pp_fp16", "pp_bucket",
+                          "voice_batch", "merge_split_lines", "pp_fp16", "pp_bucket", "pp_batch",
                           "pp_side_pad", "pp_bidi", "pp_raw_crops", "pp_train_width",
                           "narrow_widen", "pp_line_lift")}
     saves = 0
@@ -6603,6 +6607,7 @@ def _main_case(args: argparse.Namespace, cache: dict | None = None) -> int:
             "pp_fp16": pp_fp16_wanted(args.pp_precision, device)[0],
             "pp_bucket": (max(0, int(args.pp_bucket))
                           if pp_fp16_wanted(args.pp_precision, device)[0] else 0),
+            "pp_batch": max(1, int(args.pp_batch)),
             # голос читає ті самі кропи, тож і розширення вузьких — його властивість
             "narrow_widen": NARROW_WIDEN[0] or None,
             "pp_line_lift": PP_LINE_LIFT[0] or None,

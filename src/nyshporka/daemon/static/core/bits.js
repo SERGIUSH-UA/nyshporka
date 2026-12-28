@@ -97,6 +97,27 @@ export function mdLite(src, refs = {}) {
   return out.join('\n');
 }
 
+/** Зовнішнє посилання в новій вкладці; адреса вже мусить бути `http(s)`. */
+export function extLink(url, label) {
+  return `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
+}
+
+/**
+ * Текст картки, де `http(s)`-адреси стали посиланнями; решта екранована.
+ *
+ * 🔴 Лише `http(s)`: цитату пише агент або чужа програма, і `javascript:` звідти не
+ * має стати посиланням. Крапка чи дужка після адреси — вже текст, а не адреса.
+ */
+export function linkify(text) {
+  return String(text || '').split(/(https?:\/\/[^\s<>"'«»]+)/).map((part, i) => {
+    if (!(i % 2)) return esc(part);
+    let tail = (part.match(/[.,;:!?)\]}…]+$/) || [''])[0];
+    if (tail.startsWith(')') && part.slice(0, -tail.length).includes('(')) tail = tail.slice(1);
+    const url = tail ? part.slice(0, -tail.length) : part;
+    return extLink(url, url) + esc(tail);
+  }).join('');
+}
+
 /**
  * Твердження без вікі-дужок: картки пишуть `[[I9001]]` як посилання для
  * сайту роду, а в консолі дужки — шум посеред речення.

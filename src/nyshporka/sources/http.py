@@ -685,6 +685,7 @@ class Fetcher:
         last = ""
         status: int | None = None
         body = ""
+        obryv: Exception | None = None      # причина для `__cause__`: чи дійшов запит до сервера
         for attempt in range(1, self.attempts + 1):
             wait = min(60.0, 2 ** (attempt - 1))
             # 🔴 Тікет береться на кожну спробу, включно з повторами: для
@@ -698,8 +699,9 @@ class Fetcher:
                 # Не повторюється: див. `RedirectLoop`.
                 raise RedirectLoop(url) from exc
             except httpx.TransportError as exc:
-                last = f"{type(exc).__name__}: {exc}"
+                last, obryv = f"{type(exc).__name__}: {exc}", exc
             else:
+                obryv = None
                 # 🔴 Відступ рівно на 429 і 5xx. 404 повторювати немає сенсу —
                 # це відповідь, а не збій, і шість спроб на неї лише
                 # розтягують очікування там, де відповідь уже відома.
@@ -741,4 +743,4 @@ class Fetcher:
             f"{url}: {last} після {self.attempts} спроб. "
             f"Це може бути і відсічка за темпом, і те, що хост лежить, — "
             f"розрізняє їх лише проба з іншого IP ({ENV_PROXY}).",
-            status=status, body=body)
+            status=status, body=body) from obryv
