@@ -745,6 +745,39 @@ def test_poza_mezhamy_prostoru_vidmova(ws: W.Workspace, svit: dict[str, Any],
         D.offload(str(d), restore="диск", apply=True)
 
 
+def test_adoptovana_teka_v_case_roots_znimaietsia(ws: W.Workspace, svit: dict[str, Any],
+                                                 tmp_path: Path,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """`nysh case --adopt` кладе теку окремої справи прямо в `case_roots()`."""
+    d = _sprava(tmp_path / "projects" / "rod" / "scans", rel=Path("cdiak-127-1012-1167"))
+    _prohin(svit, d, VSI)
+    monkeypatch.setattr(W.Workspace, "case_roots", lambda self: [self.raw, d])
+    got = D.offload(str(d), restore="gdrive:archive/cdiak-127-1012-1167", apply=True)
+    assert got["applied"] is True and got["frames"] == 3
+    assert sorted(p.name for p in d.iterdir()) == ["_offloaded.json", "_source.json"]
+
+
+def test_korin_kilkokh_sprav_u_case_roots_vidmova(ws: W.Workspace, svit: dict[str, Any],
+                                                  tmp_path: Path,
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    d = _sprava(tmp_path / "arkhiv", rel=Path("dahmo"))
+    _file(d / "f315-9000" / "0001.jpg")
+    _prohin(svit, d, VSI)
+    monkeypatch.setattr(W.Workspace, "case_roots", lambda self: [self.raw, d])
+    with pytest.raises(D.DiskError, match="кількох справ"):
+        D.offload(str(d), restore="диск", apply=True)
+
+
+def test_korin_bez_pasporta_u_case_roots_vidmova(ws: W.Workspace, svit: dict[str, Any],
+                                                tmp_path: Path,
+                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    d = _sprava(tmp_path / "arkhiv", rel=Path("bez_pasporta"), pasport=False)
+    _prohin(svit, d, VSI)
+    monkeypatch.setattr(W.Workspace, "case_roots", lambda self: [self.raw, d])
+    with pytest.raises(D.DiskError, match="паспорта"):
+        D.offload(str(d), restore="диск", apply=True)
+
+
 def test_teka_kilkokh_sprav_vidmova(ws: W.Workspace, svit: dict[str, Any]) -> None:
     d = _sprava(ws.root, rel=Path("data/raw/dahmo"))
     _file(d / "f315-9000" / "0001.jpg")

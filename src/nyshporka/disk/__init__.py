@@ -550,17 +550,20 @@ def offload_candidates(limit: int = 20) -> list[dict[str, Any]]:
     return out
 
 
-def _korinni() -> tuple[list[str], list[str]]:
-    """(корені, що самі справою не є; межі, всередині яких мусить лежати справа)."""
+def _korinni() -> tuple[list[str], list[str], list[str]]:
+    """(структурні корені, що самі справою не є; оголошені корені справ;
+    межі, всередині яких мусить лежати справа)."""
     from nyshporka.core.workspace import workspace
 
     ws = workspace()
-    roots = [ws.root, ws.data, ws.hub, ws.hub_data, ws.raw]
+    structural = [ws.root, ws.data, ws.hub, ws.hub_data, ws.raw]
+    declared: list[Path] = []
     with contextlib.suppress(Exception):
-        roots += list(ws.case_roots())
-    norm = [_norm(p) for p in roots]
-    bounds = [_norm(ws.raw)] + [_norm(p) for p in roots[3:]]
-    return norm, bounds
+        declared = list(ws.case_roots())
+    norm_structural = [_norm(p) for p in structural]
+    norm_declared = [_norm(p) for p in declared]
+    bounds = [_norm(ws.raw), *norm_declared]
+    return norm_structural, norm_declared, bounds
 
 
 def _vseredyni(p: str, base: str) -> bool:
@@ -622,10 +625,13 @@ def _folder(case: str, *, z_dzherela: bool = False) -> tuple[str, Path]:
         raise DiskError(f"{key}: тека {d} фізично лежить у {os.path.realpath(d)} (лінк на "
                         f"шляху). Кадри там — це і є копія; тут місця не звільнити. Якщо "
                         f"кадри перекачуються з джерела (FS, архів, Commons) — --z-dzherela")
-    roots, bounds = _korinni()
-    if _norm(d) in roots:
+    structural, declared, bounds = _korinni()
+    norm_d = _norm(d)
+    if norm_d in structural:
         raise DiskError(f"{d} — корінь, а не тека справи")
-    if not any(_vseredyni(_norm(d), b) for b in bounds):
+    # Тека справи, підключена через `case --adopt`, сама є елементом `case_roots()`;
+    # багатосправні корені й теки без паспорта відсіюють перевірки нижче.
+    if norm_d not in declared and not any(_vseredyni(norm_d, b) for b in bounds):
         raise DiskError(f"{key}: тека {d} поза data/raw і оголошеними коренями справ")
     from nyshporka.cases.walk import READ_EXT
 
