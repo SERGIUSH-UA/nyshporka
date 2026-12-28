@@ -9,6 +9,7 @@ from __future__ import annotations
 import json as _json
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 from _cherha import drop_space, make_space
@@ -654,6 +655,75 @@ def test_spilnyi_holos_staie_osnovnym(space: Path, two: tuple[Path, Path], navpa
     assert meta["model"] == "pysar_x18_v1.pt" and meta["done"] is True
 
 
+def _para(fam: dict[str, str], parts: list[list[str]], **kw: Any) -> tuple[Any, Any]:
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(J, "_run_meta", lambda run: {"model": fam[run]})
+        return J._pair_voices(parts, **kw)
+
+
+def test_holos_bez_pary_dali_ne_bere() -> None:
+    """Частина без Писаря рве його голос назавжди: інакше прогін третьої плівки ставав на місце
+    другої, і текст лягав на чужі кадри."""
+    fam = {"a": "pysar_cyr_v31.pt", "b": "diak_v16", "c": "pysar_cyr_v31.pt",
+           "c-p33": "pysar_cyr_v33.pt"}
+    assert _para(fam, [["a"], ["b"], ["c", "c-p33"]]) == ({}, ["a", "b", "c", "c-p33"])
+
+
+@pytest.mark.parametrize("mitka", ["cells", "vert"])
+def test_klitynky_rizni_v_riznykh_chytachiv(mitka: str) -> None:
+    """Клітинки бланка читає той самий читач, що й сторінку: Писареві з Дяковими не пара."""
+    fam = {"a": "pysar_cyr_v31.pt", "a-d": "diak_v16", f"a-{mitka}": f"pysar_cyr_v31.pt+{mitka}",
+           "b": "diak_v16", f"b-{mitka}": f"diak_v16+{mitka}"}
+    parts = [["a", "a-d", f"a-{mitka}"], ["b", f"b-{mitka}"]]
+    assert _para(fam, parts)[0] == {"": ["a-d", "b"]}
+
+
+def test_osnovnyi_toi_v_koho_ramky() -> None:
+    """Два спільні читачі: основним стає той, що дає справі рамки рядків, другий — побічним."""
+    fam = {"a": "diak_v16", "a-p": "pysar_cyr_v33.pt", "b": "diak_v16", "b-p": "pysar_cyr_v33.pt"}
+    got = _para(fam, [["a", "a-p"], ["b", "b-p"]], framed=lambda i, r: r in ("a", "a-p", "b-p"))
+    assert got == ({"": ["a-p", "b-p"], "-diak_v16": ["a", "b"]}, [])
+
+
+def test_vlasnyi_pobichnyi_holos_spravy_ne_spyniaie(space: Path, two: tuple[Path, Path]) -> None:
+    """Людина дочитала зібрану справу Дяком сама: повтор його не чіпає й не відмовляє."""
+    from nyshporka.cases import db
+
+    for film in ("film-007800124", "film-007800789"):
+        d = space / "reports" / "htr" / f"{film}-diak_v10"
+        d.rename(d.with_name("_" + d.name))
+    db.rebuild(rescan=True)
+    J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    own = space / "reports" / "htr" / f"{DEST.name}-diak_v10"
+    own.mkdir()
+    (own / "_htr_meta.json").write_text(_json.dumps(
+        {"case_dir": str(space / DEST), "model": "diak_v10", "pages": {}}), encoding="utf-8")
+    for film in ("film-007800124", "film-007800789"):
+        d = space / "reports" / "htr" / f"_{film}-diak_v10"
+        d.rename(d.with_name(f"{film}-diak_v10"))
+    db.rebuild(rescan=True)
+    got = J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    assert got["runs"] == {"": DEST.name}
+    assert got["voices_skipped"] == ["film-007800124-diak_v10", "film-007800789-diak_v10"]
+    assert "join_from" not in _meta(space, own.name)
+
+
+def test_zvedenyi_iz_chuzhoiu_chastynoiu_dlia_pryiomu_svii(space: Path,
+                                                           two: tuple[Path, Path]) -> None:
+    """`share import --force` заміняє лише раніше прийняте. Зведений прогін із власною
+    частиною — своє, хоч інша частина і взята із Супряги."""
+    from nyshporka.share import accept
+
+    f = space / "reports" / "htr" / "film-007800789" / "_htr_meta.json"
+    meta = _json.loads(f.read_text(encoding="utf-8"))
+    f.write_text(_json.dumps({**meta, "shared": {"from": "Інша людина", "shifra": SHIFRA}}),
+                 encoding="utf-8")
+    J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    assert _meta(space, DEST.name)["shared"]
+    assert accept._clashes(space / "reports" / "htr", [DEST.name]) == ([DEST.name], [])
+    assert accept._clashes(space / "reports" / "htr", [f.parent.name]) == ([], [f.parent.name])
+
+
 def test_dva_pysari_v_chastyni_beretsia_novishyi() -> None:
     fam = {"a": "pysar_cyr_v31.pt", "a-diak": "diak_v16",
            "b": "diak_v16", "b-p31": "pysar_cyr_v31.pt", "b-p33": "pysar_cyr_v33.pt",
@@ -780,9 +850,8 @@ def test_prybranyi_osnovnyi_ne_radyt_znimaty_skleiku(space: Path, two: tuple[Pat
     # Хто все ж зняв склейку, тексту Писаря не втрачає — і порада й далі не веде до стирання.
     assert any(DEST.name in x for x in J.undo(space / DEST)["kept"])
     assert {k: v for k, v in was.items() if f"/{DEST.name}/" in k}.items() <= _teksty(space).items()
-    with pytest.raises(J.JoinError, match="на диску вже немає") as exc:
+    with pytest.raises(J.JoinError, match=r"від знятої склейки.*не стираючи"):
         J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
-    assert "риберіть" not in str(exc.value)
 
 
 def test_zmishana_bez_dzherela_ne_radyt_undo(space: Path, two: tuple[Path, Path],
@@ -836,3 +905,30 @@ def test_chuzha_chastyna_robyt_chuzhym_zvedene(space: Path, two: tuple[Path, Pat
     base, voice = (_meta(space, got["runs"][k]) for k in ("", "-diak_v10"))
     assert base["shared"] == {"from": "Інша людина", "shifra": "ЦДІАК 127-1012-538"}
     assert S.shared_of(voice) == ""
+
+
+def test_undo_prybyraie_kadry_z_pidteky_pages(space: Path) -> None:
+    """Кадри плівки в `<тека>/pages`: зняття склейки прибирає і їх, і прогін справи, а не лише
+    журнал — інакше зібрати знову було б нема як."""
+    from nyshporka.cases import db
+    from nyshporka.cases import register as REG
+
+    pieces = []
+    for dgs, spr in (("007800124", "529"), ("007800789", "538")):
+        d, run = space / "data/raw/cdiak_127" / f"film-{dgs}", space / "reports/htr" / f"film-{dgs}"
+        (d / "pages").mkdir(parents=True)
+        run.mkdir(parents=True)
+        for i in (1, 2):
+            (d / "pages" / f"{i:04d}.jpg").write_bytes(b"\xff\xd8" + dgs.encode() + bytes([i]))
+            (run / f"{i:04d}.txt").write_text(f"{dgs} {i}", encoding="utf-8")
+        REG.describe(d, shifra=f"ЦДІАК 127-1012-{spr}", dgs=dgs)
+        (run / "_htr_meta.json").write_text(_json.dumps(
+            {"case_dir": str(d / "pages"), "model": "pysar_cyr_v31.pt", "done": True,
+             "pages": {"0001.jpg": {}, "0002.jpg": {}}}), encoding="utf-8")
+        pieces.append(J.Piece(d, "0001.jpg", "0002.jpg"))
+    db.rebuild(rescan=True)
+    J.join(space / DEST, pieces, shifra=SHIFRA)
+    got = J.undo(space / DEST)
+    assert got["kept"] == [] and got["runs_removed"] == [DEST.name]
+    assert not (space / DEST).exists() and len(list(space.rglob("film-*/pages/*.jpg"))) == 4
+    assert J.join(space / DEST, pieces, shifra=SHIFRA)["runs"] == {"": DEST.name}

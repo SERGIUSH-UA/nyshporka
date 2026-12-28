@@ -510,10 +510,14 @@ def _local_key(m: Manifest) -> str:
 
 
 def _is_shared(run_dir: Path) -> bool:
-    """Чи тека — раніше ПРИЙНЯТИЙ чужий прогін (а не своя робота)."""
+    """Чи тека — раніше ПРИЙНЯТИЙ чужий прогін (а не своя робота).
+
+    🔴 Зведений зі склейки (`join_from`) — своя робота, навіть коли одна з його частин узята із
+    Супряги: у ньому є й власний текст, і `--force` стер би його."""
     from nyshporka.cloud.verify import read_meta
 
-    return bool(read_meta(run_dir).get("shared"))
+    meta = read_meta(run_dir)
+    return bool(meta.get("shared")) and not meta.get("join_from")
 
 
 def _clashes(htr_root: Path, incoming: list[str]) -> tuple[list[str], list[str]]:
