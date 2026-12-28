@@ -227,6 +227,7 @@ class CrossProcessLimiter:
         try:
             raw: Any = json.loads(self.state_path.read_text(encoding="utf-8"))
             grants = [float(x) for x in raw["grants"]]
+            at = None if raw.get("at") is None else float(raw["at"])
         except FileNotFoundError:
             return []
         except (OSError, ValueError, KeyError, TypeError):
@@ -235,13 +236,21 @@ class CrossProcessLimiter:
             # Тому найгірше припущення: вікно щойно заповнене вщент.
             return [now] * self.max_events
         # Гранти з далекого майбутнього — слід стрибка годинника; лишати їх
-        # означає заморозити чергу на невизначений час.
-        return [g for g in grants if g <= now + self.window * 4]
+        # означає заморозити чергу на невизначений час. Стрибок видно з того, що
+        # й сам запис зроблено «в майбутньому».
+        #
+        # 🔴 Раніше стрибком вважалось усе, що далі за чотири вікна. Та чергу такої
+        # довжини дають і звичайні вісім потоків на один запит у вікні: їхні
+        # гранти відкидались, наступний тікет повторював уже виданий, і запити
+        # йшли парами — на 9-14 % більше за заданий темп (28.12.2026).
+        if at is None:      # стан від старішої версії: часу запису немає
+            return [g for g in grants if g <= now + self.window * 4]
+        return grants if at <= now + 1.0 else [g for g in grants if g <= now]
 
-    def _save(self, grants: list[float]) -> None:
+    def _save(self, grants: list[float], now: float) -> None:
         keep = grants[-(self.max_events * 4):]
         tmp = self.state_path.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps({"grants": keep, "max": self.max_events,
+        tmp.write_text(json.dumps({"grants": keep, "at": now, "max": self.max_events,
                                    "window": self.window}), encoding="utf-8")
         os.replace(tmp, self.state_path)  # атомарно й на Windows
 
@@ -255,7 +264,7 @@ class CrossProcessLimiter:
             else:
                 t = now
             grants.append(t)
-            self._save(grants)
+            self._save(grants, now)
         return t
 
     def _note(self, tag: str) -> None:

@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import itertools
 import json
 import sys
 import time
@@ -56,6 +57,23 @@ def test_a_clock_jump_forward_does_not_freeze_the_queue(tmp_path: Path) -> None:
         encoding="utf-8")
 
     assert lim.acquire("t") < 1.0, "черга застрягла на грантах із майбутнього"
+
+
+def test_a_state_written_by_a_clock_that_ran_ahead_does_not_freeze_the_queue(tmp_path: Path) -> None:
+    lim = _limiter(tmp_path)
+    far = time.time() + 3600
+    lim.state_path.write_text(json.dumps({"grants": [far + i for i in range(3)], "at": far, "max": 3}),
+                              encoding="utf-8")
+    assert lim.reserve() <= time.time() + lim.window
+
+
+def test_a_long_queue_of_threads_keeps_the_tempo(tmp_path: Path) -> None:
+    """🔴 Вісім потоків беруть тікети наперед. Далекі гранти — черга, а не стрибок годинника: відкинути
+    їх означає видати той самий час двічі (28.12.2026: запити FamilySearch ішли парами)."""
+    lim = X.CrossProcessLimiter("queue", max_events=1, window=1.0, safety=1.2, state_dir=tmp_path)
+    got = [lim.reserve() for _ in range(40)]
+    gaps = [b - a for a, b in itertools.pairwise(got)]
+    assert min(gaps) > lim.window - 0.01, f"два тікети на той самий час: {min(gaps):.2f} с"
 
 
 def test_the_journal_is_the_acceptance_not_the_intention(tmp_path: Path) -> None:
