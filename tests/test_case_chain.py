@@ -372,7 +372,7 @@ def test_lokalna_kopiia_bez_id_kadriv_poperedzhaie(space: Path) -> None:
 
     d = _kadry(space / "data" / "raw" / "dahmo_315" / "spr-8433")
     env = O.call("case.register", {"case_dir": str(d), "shifra": "ДАХмО 315-1-8433",
-                                   "dgs": "4123456"})
+                                   "dgs": "004123456"})
 
     assert any(w.code == "no_frame_ids" for w in env.warnings)
     assert env.data["local_copy"]["fs_meta"] is False
@@ -385,6 +385,6 @@ def test_dgs_lyshe_tsyfry_i_okremo_vid_plivky(space: Path) -> None:
     with pytest.raises(R.RegisterError, match="--film"):
         R.describe(d, shifra="ДАХмО 315-1-8433", dgs="film 2102930")
 
-    got = R.describe(d, shifra="ДАХмО 315-1-8433", film="2102930", dgs="5601994")
-    assert (got["film"], got["dgs"]) == ("2102930", "5601994")
+    got = R.describe(d, shifra="ДАХмО 315-1-8433", film="2102930", dgs="005601994")
+    assert (got["film"], got["dgs"]) == ("2102930", "005601994")
     assert "dgs" not in R.describe(d, dgs="-")

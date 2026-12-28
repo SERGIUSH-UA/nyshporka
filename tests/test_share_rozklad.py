@@ -108,6 +108,25 @@ def test_one_case_on_the_whole_film_describes_the_folder(space: Path) -> None:
     assert meta["fetched_url"] == "https://x/y"
 
 
+@pytest.mark.parametrize("spravy", [
+    [_sprava("224-1-61", 1, 10)],
+    [_sprava("224-1-61", 1, 5), _sprava("224-1-62", 6, 10)],
+])
+def test_film_ordered_by_a_short_number_is_still_sorted(
+        space: Path, spravy: list[dict[str, Any]]) -> None:
+    """Номер у паспорті забраного — такий, як його набрала людина. Без нулів попереду він
+    не зупиняє розкладку: кадри взято саме за цим DGS, тож нулі дописуються."""
+    d = _teka(space, spravy)
+    prov = json.loads((d / PROVENANS).read_text(encoding="utf-8"))
+    prov["pasport"]["dgs"] = "7816443"
+    (d / PROVENANS).write_text(json.dumps(prov, ensure_ascii=False), encoding="utf-8")
+    z = _rozklasty(d)
+    assert z["stan"] in ("odna", "rozkladeno"), z
+    for s in z["spravy"]:
+        meta = json.loads((space / s["teka"] / "_source.json").read_text(encoding="utf-8"))
+        assert meta["dgs"] == "007816443"
+
+
 def test_case_split_between_films_is_not_mixed(space: Path) -> None:
     from nyshporka.share import rozklad
 

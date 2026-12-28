@@ -732,7 +732,7 @@ def declare(frames_dir: Path, *, film: str = "", dgs: str = "",
     🔴 Паспорт мусить уже бути: тека без шифри — ще не справа, і вирізка в
     неї ні до чого не прив'язана.
     """
-    from nyshporka.cases.register import SIDECAR, read_sidecar
+    from nyshporka.cases.register import SIDECAR, dgs_why, read_sidecar
 
     d = Path(frames_dir)
     if not d.is_dir():
@@ -783,9 +783,10 @@ def declare(frames_dir: Path, *, film: str = "", dgs: str = "",
             raise PartError(f"«{frames_on_film}» — не діапазон кадрів; чекаю «670-709»")
         block["frame_from"], block["frame_to"] = rng
         src["frame_from"] = src["frame_to"] = SRC_USER
-    if block.get("dgs") and not str(block["dgs"]).isdigit():
-        raise PartError(f"«{block['dgs']}» не номер групи зображень FamilySearch (DGS): "
-                        f"лише цифри. Номер мікрофільму — це --film")
+    # Лише щойно назване: у паспорті, записаному раніше, коротке число лишається як є.
+    named = " ".join(str(dgs or "").split())
+    if named and named != "-" and (why := dgs_why(named)):
+        raise PartError(why)
     if block:
         import datetime as _dt
 

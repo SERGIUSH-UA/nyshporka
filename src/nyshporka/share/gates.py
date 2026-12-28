@@ -214,6 +214,17 @@ def _gate_identity(m: Manifest, v: Verdict) -> None:
     """Чи впізнає отримувач цю справу."""
     if not m.refs:
         v.warn("no_refs", _no_refs_text(m))
+    for r in m.refs or []:
+        ref = str(r.get("ref") or "") if isinstance(r, dict) else ""
+        if isinstance(r, dict) and r.get("source") == "fs" and ref.startswith("dgs:"):
+            num = ref[4:].strip()
+            if num.isdigit() and len(num) != 9:
+                pad = (f" Якщо це DGS без початкових нулів, впишіть повний: "
+                       f"nysh case <тека> --dgs {num.zfill(9)}." if len(num) < 9 else "")
+                v.warn("short_dgs",
+                       f"у джерелі кадрів DGS «{num}»: цифр {len(num)}, а має бути 9, тож "
+                       f"посилання на FamilySearch не відкриється.{pad} Якщо це номер "
+                       f"мікрофільму: nysh case <тека> --dgs - --film {num}.")
     if not m.frames.get("total"):
         v.warn("no_frames",
                "переліку кадрів немає, тож прив'язати текст до чужої зйомки "

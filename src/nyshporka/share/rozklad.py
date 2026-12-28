@@ -178,7 +178,10 @@ def rozklasty(teka: str | Path, arkhiv: str = "", *, dry_run: bool = False,
             return _vidmova("ne_mozhna", f"джерело дало не шифр, а опис: «{syri[0]}». "
                                          "Тека лишається цілою; опишіть її: nysh case")
         specs = karta(spravy, imena, kod)
-        dgs = str(pasport.get("dgs") or "")
+        # Кадри взято саме за цим номером, тож він — DGS, а не мікрофільм: нулі, яких не
+        # набрала людина, тут дописуються, а не зупиняють розкладку.
+        dgs = str(pasport.get("dgs") or "").strip()
+        dgs = dgs.zfill(REG.DGS_DIGITS) if dgs.isdigit() else dgs
         if len(spravy) == 1 and len(specs) == 1:
             if dry_run:
                 return {"stan": "plan", "prychyna": "", "spravy": [specs[0][0]]}
