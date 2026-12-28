@@ -778,6 +778,19 @@ def test_korin_bez_pasporta_u_case_roots_vidmova(ws: W.Workspace, svit: dict[str
         D.offload(str(d), restore="диск", apply=True)
 
 
+def test_ohlosheni_pages_vidmova(ws: W.Workspace, svit: dict[str, Any], tmp_path: Path,
+                                 pages_ne_sprava: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Оголошено саму `…/pages`: після зняття обхід не побачив би позначки в батьківській теці."""
+    sprava, pages = _sprava_pages(tmp_path / "okremo")
+    _prohin(svit, pages, VSI)
+    monkeypatch.setattr(W.Workspace, "case_roots", lambda self: [self.raw, pages])
+    with pytest.raises(D.DiskError, match="Оголосіть теку справи"):
+        D.offload(str(pages), restore="диск", apply=True)
+    assert len(list(pages.glob("*.jpg"))) == 3
+    monkeypatch.setattr(W.Workspace, "case_roots", lambda self: [self.raw, sprava])
+    assert D.offload(str(sprava), restore="диск")["frames"] == 3
+
+
 def test_korin_nad_prostorom_vidmova(ws: W.Workspace, svit: dict[str, Any],
                                     monkeypatch: pytest.MonkeyPatch) -> None:
     """Оголошений корінь, усередині якого лежить сам простір, справою не буває."""

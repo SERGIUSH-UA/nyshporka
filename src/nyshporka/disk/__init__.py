@@ -631,6 +631,12 @@ def _folder(case: str, *, z_dzherela: bool = False) -> tuple[str, Path]:
     tut = _norm(d)
     if tut in prostir or any(_vseredyni(p, tut) for p in prostir):
         raise DiskError(f"{d} — корінь, а не тека справи")
+    if tut in oholosheni and d.name == "pages":
+        # Позначка зняття лягає поруч паспорта, у батьківську теку, а обхід бібліотеки
+        # починається з `pages` і її не бачить: справа зникла б із реєстру.
+        raise DiskError(f"{key}: коренем справ оголошено саму теку {d}. Оголосіть теку справи "
+                        f"{d.parent} — nysh case {d.parent} --adopt, інакше після зняття кадрів "
+                        f"справа зникне з реєстру")
     if tut not in oholosheni and not any(_vseredyni(tut, b) for b in mezhi):
         raise DiskError(f"{key}: тека {d} поза data/raw і оголошеними коренями справ")
     from nyshporka.cases.walk import READ_EXT
