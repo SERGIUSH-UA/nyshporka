@@ -219,12 +219,12 @@ def _gate_identity(m: Manifest, v: Verdict) -> None:
         if isinstance(r, dict) and r.get("source") == "fs" and ref.startswith("dgs:"):
             num = ref[4:].strip()
             if num.isdigit() and len(num) != 9:
-                pad = (f" Якщо це DGS без початкових нулів — оновіть паспорт на "
-                       f"{num.zfill(9)}." if len(num) < 9 else "")
+                pad = (f" Якщо це DGS без початкових нулів, впишіть повний: "
+                       f"nysh case <тека> --dgs {num.zfill(9)}." if len(num) < 9 else "")
                 v.warn("short_dgs",
-                       f"посилання fs:dgs:{num} має {len(num)} цифр замість 9 — "
-                       f"пошук плівок FamilySearch чекає 9-значний DGS.{pad} "
-                       f"Якщо це номер мікрофільму — перенесіть його в `--film`.")
+                       f"у джерелі кадрів DGS «{num}»: цифр {len(num)}, а має бути 9, тож "
+                       f"посилання на FamilySearch не відкриється.{pad} Якщо це номер "
+                       f"мікрофільму: nysh case <тека> --dgs - --film {num}.")
     if not m.frames.get("total"):
         v.warn("no_frames",
                "переліку кадрів немає, тож прив'язати текст до чужої зйомки "

@@ -937,6 +937,7 @@ def cmd_take(key: str = typer.Argument(..., help="DAHMO/230/43 або DAHMO/230/
     лежачи при цьому онлайн.
     """
     from nyshporka.cases import take as T
+    from nyshporka.cases.register import dgs_why
 
     # 🔴 Одна реалізація на два входи. Вибір каналу, завантаження й перебудова
     # реєстрів живуть у `cases.take`, а тут лишається лише друк: доти все це
@@ -961,7 +962,8 @@ def cmd_take(key: str = typer.Argument(..., help="DAHMO/230/43 або DAHMO/230/
             # номером: `nysh get fsfilm <номер>` відповідав «регіону немає».
             console.print("  [muted]шлях у дзеркалі плівок: nysh browse fsfilm → регіон → тека; "
                           "далі nysh get fsfilm <регіон>/<шлях> --out <тека>[/muted]")
-            chym = (f"--dgs {plan['dgs']}" if plan.get("dgs")
+            # У реєстрі на місці DGS буває й номер мікрофільму: `--dgs` його не прийме.
+            chym = (f"--dgs {plan['dgs']}" if plan.get("dgs") and not dgs_why(plan["dgs"])
                     else f"--film {plan['film']}")
             console.print(f"  [muted]кадри цієї плівки вже на диску: nysh case <тека> "
                           f"--shifra \"{label}\" {chym}[/muted]")

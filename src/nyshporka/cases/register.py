@@ -463,6 +463,28 @@ def _no_dir_reason(case_dir: str | Path, resolved: Path) -> str:
             f"nysh pages status \"{case_dir}\".")
 
 
+#: DGS FamilySearch — рівно стільки цифр, із нулями попереду (`007816443`).
+DGS_DIGITS = 9
+
+
+def dgs_why(dgs: str) -> str:
+    """Чому це не DGS FamilySearch (порожньо — номер годиться).
+
+    🔴 Коротке число нулями само не доповнюється: сім цифр має і DGS без нулів, і
+    номер мікрофільму, а доповнений мікрофільм — це вже чужа група зображень, і пул
+    склеїв би за ним дві різні зйомки. Котре з двох — знає людина, що його вписує.
+    """
+    if not dgs.isdigit():
+        return (f"«{dgs}» не номер групи зображень FamilySearch: потрібні лише цифри "
+                f"(DGS, з адреси …/film/<номер>). Номер мікрофільму — це `--film`.")
+    if len(dgs) == DGS_DIGITS:
+        return ""
+    pad = (f" Якщо це DGS без початкових нулів — передайте `{dgs.zfill(DGS_DIGITS)}`."
+           if len(dgs) < DGS_DIGITS else "")
+    return (f"«{dgs}» не {DGS_DIGITS}-значний DGS FamilySearch.{pad} "
+            f"Номер мікрофільму — це `--film`.")
+
+
 def describe(case_dir: str | Path, *, shifra: str = "", title: str = "",
              doc_type: str = "", year_from: int | str | None = None,
              year_to: int | str | None = None, place: str = "", note: str = "",
@@ -502,17 +524,8 @@ def describe(case_dir: str | Path, *, shifra: str = "", title: str = "",
         sh = parse_shifra(str(old["shifra"]), repo_hint=repo_hint)
     film = " ".join((film or "").split())
     dgs = " ".join((dgs or "").split())
-    if dgs and not _erase(dgs):
-        if not dgs.isdigit():
-            raise RegisterError(
-                f"«{dgs}» не номер групи зображень FamilySearch: потрібні лише цифри "
-                f"(DGS, з адреси …/film/<номер>). Номер мікрофільму — це `--film`.")
-        if len(dgs) != 9:
-            pad = (f" Якщо це DGS без початкових нулів — передайте `{dgs.zfill(9)}`."
-                   if len(dgs) < 9 else "")
-            raise RegisterError(
-                f"«{dgs}» не 9-значний DGS FamilySearch.{pad} "
-                f"Номер мікрофільму — це `--film`.")
+    if dgs and not _erase(dgs) and (why := dgs_why(dgs)):
+        raise RegisterError(why)
     if sh is None and not (film or old.get("film")):
         raise RegisterError(
             "у теці ще немає опису, тож потрібна шифра: саме вона робить теку "
