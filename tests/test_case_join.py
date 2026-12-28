@@ -684,7 +684,8 @@ def test_rizni_versii_odniiei_modeli_zvodiatsia(space: Path, two: tuple[Path, Pa
     assert set(got["runs"]) == {"", "-diak_v10"} and got["voices_skipped"] == []
 
 
-def _stara_zmishana(space: Path, two: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+def _stara_zmishana(space: Path, two: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch,
+                    *, z_modelliu: bool = False) -> None:
     """Склейка, як її робили до 0.67.0: голоси — за іменем, моделі в `join_from` не названо."""
     _swap_tail(space)
     with monkeypatch.context() as m:
@@ -694,7 +695,8 @@ def _stara_zmishana(space: Path, two: tuple[Path, Path], monkeypatch: pytest.Mon
         f = space / "reports" / "htr" / run / "_htr_meta.json"
         meta = _json.loads(f.read_text(encoding="utf-8"))
         for j in meta["join_from"]:
-            j.pop("model")
+            if not z_modelliu:
+                j.pop("model")
         f.write_text(_json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     assert "дяк" in _text(space, DEST.name, "0003_007800789_0001")
 
@@ -752,6 +754,62 @@ def test_prybranyi_prohin_plivky_ne_psuie_zvedenoho(space: Path, two: tuple[Path
     with pytest.raises(J.JoinError, match="на диску вже немає"):
         J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
     assert _meta(space, DEST.name) == before
+
+
+def _teksty(space: Path) -> dict[str, str]:
+    return {f.relative_to(space).as_posix(): f.read_text(encoding="utf-8")
+            for f in (space / "reports" / "htr").glob(f"{DEST.name}*/*.txt")}
+
+
+@pytest.mark.parametrize("persha", ["film-007800124", "film-007800789"])
+def test_prybranyi_osnovnyi_ne_radyt_znimaty_skleiku(space: Path, two: tuple[Path, Path],
+                                                     persha: str) -> None:
+    """Основний прогін плівки прибрано (`--drop-run`), побічний лишився. Дяк стає спільним
+    голосом, але єдиний текст Писаря — у справі: ні `--undo`, ні «приберіть теку» не радимо."""
+    from nyshporka.cases import db
+
+    J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    was = _teksty(space)
+    _drop(space, persha)
+    db.rebuild(rescan=True)
+    for run in (J.plan, J.join):
+        with pytest.raises(J.JoinError, match="на диску вже немає") as exc:
+            run(space / DEST, _pieces(*two), shifra=SHIFRA)
+        assert "--undo" not in str(exc.value) and "приберіть" not in str(exc.value)
+    assert was and _teksty(space) == was
+    # Хто все ж зняв склейку, тексту Писаря не втрачає — і порада й далі не веде до стирання.
+    assert any(DEST.name in x for x in J.undo(space / DEST)["kept"])
+    assert {k: v for k, v in was.items() if f"/{DEST.name}/" in k}.items() <= _teksty(space).items()
+    with pytest.raises(J.JoinError, match="на диску вже немає") as exc:
+        J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    assert "риберіть" not in str(exc.value)
+
+
+def test_zmishana_bez_dzherela_ne_radyt_undo(space: Path, two: tuple[Path, Path],
+                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """Стара змішана склейка, чиє джерело прибрано: зібрати знову нема з чого."""
+    from nyshporka.cases import db
+
+    _stara_zmishana(space, two, monkeypatch, z_modelliu=True)
+    _drop(space, "film-007800789")
+    db.rebuild(rescan=True)
+    with pytest.raises(J.JoinError, match="змішано двох читачів") as exc:
+        J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    assert "--undo" not in str(exc.value) and "наново" in str(exc.value)
+
+
+def test_osnovnyi_z_pobichnykh_maie_oznaku_dochytano(space: Path, two: tuple[Path, Path]) -> None:
+    """Голос, побічний у кожній частині, стає основним: `done` — «дочитано», а не число."""
+    from nyshporka.cases import db
+
+    _model(space, "film-007800789", "skryba_f792_v1.mlmodel")
+    for film in ("film-007800124", "film-007800789"):
+        for f in (space / "reports" / "htr" / film).glob("*"):
+            if f.suffix == ".json" and f.name != "_htr_meta.json":
+                (space / "reports" / "htr" / f"{film}-diak_v10" / f.name).write_bytes(f.read_bytes())
+    db.rebuild(rescan=True)
+    J.join(space / DEST, _pieces(*two), shifra=SHIFRA)
+    assert _meta(space, DEST.name)["done"] is True
 
 
 def test_pobichnyi_holos_shcho_vypav_undo_prybyraie(space: Path, two: tuple[Path, Path]) -> None:

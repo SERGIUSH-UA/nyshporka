@@ -654,6 +654,17 @@ def _mixed(run: str) -> str:
     return ", ".join(f"{r} ({m or 'модель невідома'})" for r, m in src)
 
 
+def _gone_sources(run: str) -> list[str]:
+    """Прогони, з яких зібрано цей, але яких на диску вже немає (`cases owners --drop-run`).
+
+    Поки такі є, зведений прогін може бути єдиним текстом цих сторінок: ні зняти склейку,
+    ні прибрати його радити не можна — з джерел він уже не збереться."""
+    from nyshporka import htr_store as S
+
+    return [r for j in _run_meta(run).get("join_from") or [] if isinstance(j, dict)
+            and (r := str(j.get("run") or "")) and not (S.htr_root() / r).is_dir()]
+
+
 def _has_geometry(run: str, names: list[str]) -> bool:
     from nyshporka import htr_store as S
 
@@ -683,7 +694,12 @@ def _voice_plan(d: Path, spans: list[_Span], key: str) -> _VoicePlan:
         return _VoicePlan()
     known = {str(k): str(v) for k, v in (_read_json(d / JOURNAL).get("runs") or {}).items()}
     for run in known.values():
-        if made := _mixed(run):
+        if (made := _mixed(run)) and (gone := _gone_sources(run)):
+            raise JoinError(f"у справі змішано двох читачів: прогін «{run}» зібрано з {made}. "
+                            f"Але прогону «{gone[0]}» на диску вже немає, тож зібрати знову нема "
+                            f"з чого: склейки не знімайте, текст справи лишається як є. Щоб "
+                            f"виправити, прочитайте справу наново однією моделлю")
+        if made:
             raise JoinError(f"у справі змішано двох читачів: прогін «{run}» зібрано з {made}. "
                             f"Спершу зніміть склейку — nysh cases join {d} --undo, тоді зберіть "
                             f"знову")
@@ -715,6 +731,11 @@ def _voice_plan(d: Path, spans: list[_Span], key: str) -> _VoicePlan:
         theirs = {_family_of(old.get("model")), *(_family(r) for r in pairs[suf])} - {"?"}
         made = _mixed(target) or (str(old.get("model") or "") if len(theirs) > 1 else "")
         if made:
+            if gone := _gone_sources(target):
+                raise JoinError(f"прогону «{gone[0]}» на диску вже немає (його прибрано після "
+                                f"збирання), тож «{target}» знову зібрати нема з чого. Він лишається "
+                                f"як є: у ньому може бути єдиний текст цих сторінок, не прибирайте "
+                                f"його й не знімайте склейки")
             if known:
                 how = f"Спершу зніміть склейку — nysh cases join {d} --undo, тоді зберіть знову"
             else:
@@ -800,7 +821,7 @@ def _carry_run(target: str, src: list[tuple[int, str]], d: Path, spans: list[_Sp
     # У побічних теках голосів `done` — число сторінок, у головній — «дочитано». Основний
     # прогін справи буває зведений з головного однієї частини й побічного іншої.
     flags = [x for x in done_flags if isinstance(x, bool)]
-    if (flags and main) or len(flags) == len(done_flags):
+    if main or len(flags) == len(done_flags):
         counts = [x for x in done_flags if not isinstance(x, bool)]
         new["done"] = (all(n in pages for n in names) and all(flags)
                        and all(isinstance(x, int) for x in counts))
