@@ -1155,7 +1155,6 @@ def thanks_cmd(
         console.print("за цю справу ви вже подякували залізним серцем")
     else:
         console.print(_e(d.get("text") or ""))
-    _notes(env)
 
 
 @app.command("geometry")

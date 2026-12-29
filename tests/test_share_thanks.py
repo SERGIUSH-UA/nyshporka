@@ -112,7 +112,7 @@ def test_repeat_is_not_an_error_and_leaves_no_second_trace(
 def test_portal_reason_reaches_the_person(space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _refuse(monkeypatch, 409, {"state": "svoia", "text": "Це ваша власна справа."})
     env = O.call("share.thanks", {"case": "ДАХмО 9-9-9", "reason": "predok", "confirm": True})
-    assert not env.ok and "власна справа" in str(env.as_dict())
+    assert not env.ok and env.error == "Це ваша власна справа."
 
 
 def test_old_portal_and_unknown_case_differ(space: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -131,6 +131,7 @@ def test_cli_prints_reasons_and_result(space: Path, portal: Calls) -> None:
     run = CliRunner().invoke(app, ["share", "thanks", "ДАХмО 9-9-9"])
     assert run.exit_code == 0, run.output
     assert "predok" in run.output and "ще 1 без підпису" in run.output
+    assert "це лише перегляд" not in run.output, "порада агентові — не людині"
     run = CliRunner().invoke(app, ["share", "thanks", "ДАХмО 9-9-9", "--za", "predok", "--confirm"])
     assert run.exit_code == 0 and "поставлено" in run.output
     assert CliRunner().invoke(app, ["share", "thanks"]).exit_code == 0

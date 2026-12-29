@@ -65,13 +65,15 @@ def target(case: str) -> dict[str, str]:
         "text_sha256": str(last.get("content_sha256") or "")}.items() if v}
 
 
-def _state(exc: BaseException) -> str:
-    """Код відмови з тіла відповіді; порожньо — портал його не дав."""
+def _refusal(exc: BaseException) -> tuple[str, str]:
+    """(код, слова) відмови з тіла відповіді; порожні — портал їх не дав."""
     try:
         detail = json.loads(str(getattr(exc.__cause__, "body", "") or "")).get("detail")
     except (ValueError, AttributeError):
-        return ""
-    return str(detail.get("state") or "") if isinstance(detail, dict) else ""
+        return "", ""
+    if not isinstance(detail, dict):
+        return "", ""
+    return str(detail.get("state") or ""), str(detail.get("text") or "")
 
 
 def _ask(method: str, query: dict[str, str], body: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -82,11 +84,11 @@ def _ask(method: str, query: dict[str, str], body: dict[str, Any] | None = None)
         url = f"{home}/hearts" + (f"?{urlencode(query)}" if query else "")
         return upload._request(method, url, body=body, auth=tok)
     except upload.UploadError as exc:
-        state = _state(exc)
+        state, text = _refusal(exc)
         if exc.status == 404 and not state:
             raise ThanksError("портал ще не приймає залізних сердець; подякувати можна на "
                               "сторінці справи в Супрязі") from exc
-        raise ThanksError(str(exc), state) from exc
+        raise ThanksError(text or str(exc), state) from exc
 
 
 def look(case: str, lang: str = "") -> dict[str, Any]:
