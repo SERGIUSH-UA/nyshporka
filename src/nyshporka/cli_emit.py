@@ -16,6 +16,11 @@
 from __future__ import annotations
 
 import re
+import sys
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import typer
@@ -111,3 +116,48 @@ def notes(env: Any, indent: str = "") -> None:
         console.print(f"{indent}[muted]🔎 шукали в: {_plain(seen)}[/muted]")
     for n in env.next:
         console.print(f"{indent}[accent]→ далі:[/accent] [muted]{_plain(n.human())}[/muted]")
+
+
+#: Скільки пошук мовчить, перш ніж озватись, і як часто озивається далі, секунди.
+WAIT_FIRST, WAIT_EVERY = 5.0, 30.0
+
+
+@contextmanager
+def waiting(what: str = "шукаю") -> Iterator[None]:
+    """Довга команда каже в stderr, що вона жива й де саме.
+
+    🔴 Канал поступу (`core.progress`) у командному рядку ні до чого не був під'єднаний:
+    пошук по корпусу хвилинами не друкував нічого, і обірвана команда виглядала як
+    порожня відповідь (відгук порталу 63, 29.12.2026). Лише stderr: у stdout — відповідь,
+    її розбирають. Озивається таймер, а не сам поступ: перші хвилини операція може ще
+    нічого не звітувати, а мовчати не можна й тоді.
+    """
+    from nyshporka.core import progress as P
+
+    last: list[tuple[int, int, str]] = []
+    done = threading.Event()
+    start = time.monotonic()
+
+    def tick(i: int, n: int, note: str) -> None:
+        last[:] = [(i, n, note)]
+
+    def speak() -> None:
+        pause, tail = WAIT_FIRST, (" Відповідь буде наприкінці, разом зі знаменником; "
+                                   "обірвана команда відповіді не дає, і це не нуль.")
+        while not done.wait(pause):
+            where = "".join(f" · {note or 'кроки'}: {i} із {n}" for i, n, note in last if n)
+            try:
+                print(f"⏳ {what} уже {time.monotonic() - start:.0f} с{where}.{tail}",
+                      file=sys.stderr, flush=True)
+            except (OSError, ValueError):
+                return  # stderr закрито: пошукові це не вада
+            pause, tail = WAIT_EVERY, ""
+
+    voice = threading.Thread(target=speak, daemon=True, name="nysh-waiting")
+    voice.start()
+    try:
+        with P.sink(tick):
+            yield
+    finally:
+        done.set()
+        voice.join(timeout=1.0)

@@ -180,6 +180,13 @@ def stopped() -> bool:
     return bool(ev is not None and ev.is_set())
 
 
+def stoppable() -> bool:
+    """Чи є кому спинити операцію: так у черзі вікна, де видно й поступ.
+
+    Командний рядок і агент роботу лише чекають: довгу їм треба назвати наперед."""
+    return _STOP.get() is not None
+
+
 @contextmanager
 def stop_scope(event: Any) -> Iterator[None]:
     """Слухати запит на зупинку (`threading.Event`) у цьому контексті."""

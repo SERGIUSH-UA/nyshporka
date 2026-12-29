@@ -18,6 +18,7 @@ from nyshporka import __version__, brand
 from nyshporka.cli_emit import answer as _answer
 from nyshporka.cli_emit import notes as _notes
 from nyshporka.cli_emit import untrusted as _untrusted
+from nyshporka.cli_emit import waiting as _waiting
 
 # ⚠ `core.morph` навмисно холодний (імпортує лише `dataclasses`), тож на
 # час запуску консолі це не впливає — а довідка `--paradigm` мусить
@@ -2032,14 +2033,15 @@ def search_cmd(
     from nyshporka import ops as O
 
     _need("research")
-    env = O.call("search.run", {"q": q, "case": case, "where": where,
-                                "context": context, "thresh": thresh,
-                                "limit": limit, "given": given, "folk": folk,
-                                "rank": rank, "profile": use_profile,
-                                "anchors": anchors, "record": record,
-                                "family": family, "with_terms": list(with_terms),
-                                "selfcheck": selfcheck, "year": year,
-                                "archive": archive, "sweep": sweep})
+    with _waiting():
+        env = O.call("search.run", {"q": q, "case": case, "where": where,
+                                    "context": context, "thresh": thresh,
+                                    "limit": limit, "given": given, "folk": folk,
+                                    "rank": rank, "profile": use_profile,
+                                    "anchors": anchors, "record": record,
+                                    "family": family, "with_terms": list(with_terms),
+                                    "selfcheck": selfcheck, "year": year,
+                                    "archive": archive, "sweep": sweep})
     if _answer(env, as_json):
         return
     hits = env.data.get("hits") or []

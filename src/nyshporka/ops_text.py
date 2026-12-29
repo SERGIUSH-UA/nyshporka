@@ -1448,6 +1448,9 @@ class TextSheetArgs(BaseModel):
                             description="порт `nysh serve` для посилань «сторінка цілком»")
     triage: bool = Field(default=True, description="відсіяти відоме й не-прізвища до кропу; "
                                                    "False — усі картки підряд, як до 0.37")
+    sweep: bool = Field(default=False,
+                        description="дозволити повільний свіп великої області без швидкого "
+                                    "індексу. Без нього гортач повертається з причиною й виходом")
 
 
 # `private=True`: як `text.crop` — `out` пише файл за шляхом від клієнта.
@@ -1456,14 +1459,18 @@ class TextSheetArgs(BaseModel):
     tier="core", scope="project", skill="find-surname",
     when="гортач кандидатів із кропами для вердикту людини")
 def text_sheet(a: TextSheetArgs) -> Envelope:
+    from nyshporka.search import store as ST
     from nyshporka.search import textops as T
 
     if not a.case and not a.run:
         return fail("гортач потребує області: --case <справа> або --run <прогін>")
     try:
-        res = T.sheet(a.q, a.case, thresh=a.thresh, limit=a.limit, crops=a.crops,
-                      out=a.out or None, serve_port=a.serve_port, triage=a.triage,
-                      run=a.run)
+        with ST.allow_slow(a.sweep):
+            res = T.sheet(a.q, a.case, thresh=a.thresh, limit=a.limit, crops=a.crops,
+                          out=a.out or None, serve_port=a.serve_port, triage=a.triage,
+                          run=a.run)
+    except ST.SlowRefused as exc:
+        return exc.envelope()
     except ValueError as exc:
         return fail(str(exc))
     if res.get("error"):

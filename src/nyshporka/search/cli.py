@@ -16,6 +16,7 @@ import typer
 from nyshporka import brand
 from nyshporka.cli_emit import answer as _answer
 from nyshporka.cli_emit import notes as _notes
+from nyshporka.cli_emit import waiting as _waiting
 
 app = typer.Typer(help="Прочитаний текст в одному сховищі: стан, збірка, пошук регексом.",
                   no_args_is_help=True)
@@ -172,7 +173,7 @@ def grep_cmd(
                "limit": limit, "offset": offset, "cursor": cursor, "count_all": count_all,
                "ignore_case": not case_sensitive,
                "where": where, "extra": ";".join(extra), "fold": fold}
-    with _soft_signals():
+    with _soft_signals(), _waiting():
         env = _grep_to_file(payload, do) if do else O.call("text.grep", payload)
     if _answer(env, as_json):
         return
@@ -633,9 +634,10 @@ def near_cmd(
     """Два слова поруч: ім'я + прізвище, прізвище + село, ім'я + по батькові."""
     from nyshporka import ops as O
 
-    env = O.call("text.near", {"q": q, "other": other, "case": _scope(case), "window": window,
-                               "thresh": thresh, "limit": limit, "follow": follow,
-                               "sweep": sweep})
+    with _waiting():
+        env = O.call("text.near", {"q": q, "other": other, "case": _scope(case), "window": window,
+                                   "thresh": thresh, "limit": limit, "follow": follow,
+                                   "sweep": sweep})
     if _answer(env, as_json):
         return
     d = env.data
@@ -695,11 +697,12 @@ def find_cmd(
     проходом каналом прізвища — журнал каже, які канали не ганялись."""
     from nyshporka import ops as O
 
-    env = O.call("text.find", {"q": q, "case": _scope(case), "thresh": thresh, "limit": limit,
-                               "context": context, "family": family,
-                               "with_terms": list(with_terms), "run": run,
-                               "year": year, "archive": archive, "since": since,
-                               "sweep": sweep})
+    with _waiting():
+        env = O.call("text.find", {"q": q, "case": _scope(case), "thresh": thresh, "limit": limit,
+                                   "context": context, "family": family,
+                                   "with_terms": list(with_terms), "run": run,
+                                   "year": year, "archive": archive, "since": since,
+                                   "sweep": sweep})
     if _answer(env, as_json):
         return
     d = env.data
@@ -829,6 +832,9 @@ def sheet_cmd(
                                    help="порт `nysh serve` для «сторінка цілком»"),
     no_triage: bool = typer.Option(False, "--no-triage",
                                    help="без відсіву: усі картки підряд, кроп за рангом"),
+    sweep: bool = typer.Option(False, "--sweep",
+                               help="дозволити повільний свіп великої області без "
+                                    "швидкого індексу"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
     """HTML-гортач: кандидати з контекстом, другим голосом, кропом і полем вердикту.
@@ -838,10 +844,11 @@ def sheet_cmd(
     """
     from nyshporka import ops as O
 
-    env = O.call("text.sheet", {"q": q, "case": case, "run": run, "thresh": thresh,
-                                "limit": limit,
-                                "crops": crops, "out": out, "serve_port": serve_port,
-                                "triage": not no_triage})
+    with _waiting():
+        env = O.call("text.sheet", {"q": q, "case": case, "run": run, "thresh": thresh,
+                                    "limit": limit,
+                                    "crops": crops, "out": out, "serve_port": serve_port,
+                                    "triage": not no_triage, "sweep": sweep})
     if _answer(env, as_json):
         return
     d = env.data
