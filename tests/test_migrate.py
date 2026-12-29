@@ -118,6 +118,7 @@ def test_an_old_workspace_has_the_migration_pending_until_done(space: Path) -> N
     assert [m.version for m in M.pending(space, "0.66.0")][-2:] == ["0.65.3", "0.66.0"]
     assert [m.version for m in M.pending(space, "0.66.1")][-2:] == ["0.66.0", "0.66.1"]
     assert [m.version for m in M.pending(space, "0.67.0")][-2:] == ["0.66.1", "0.67.0"]
+    assert [m.version for m in M.pending(space, "0.68.0")][-2:] == ["0.67.0", "0.68.0"]
     assert M.pending(space, "0.18.14") == [], "новіша за пакет міграція не показується"
     env = O.call("workspace.info", {})
     assert any(w.code == "agent_migration" for w in env.warnings)
@@ -141,7 +142,7 @@ def test_an_old_workspace_has_the_migration_pending_until_done(space: Path) -> N
                                                "0.57.0", "0.59.0", "0.60.0", "0.61.0",
                                                "0.62.0", "0.63.0", "0.64.0", "0.64.1",
                                                "0.65.0", "0.65.1", "0.65.3", "0.66.0",
-                                               "0.66.1", "0.67.0"]
+                                               "0.66.1", "0.67.0", "0.68.0"]
     assert M.pending(space, "0.19.0") == [] and M.pending(space, "0.20.0") == []
     assert not any(w.code == "agent_migration" for w in O.call("workspace.info", {}).warnings)
 

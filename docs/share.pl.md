@@ -390,6 +390,19 @@ indeks, wycinki, ręczne powiązania, foldery przebiegów. Pakiet-dowód w
 `data/share/inbox` zostaje, bo mogą na nim opierać się cytaty; usunąć go —
 `--drop-inbox`.
 
+Jednostka Ci pomogła? Podziękuj jej autorowi żelaznym sercem:
+
+```sh
+nysh share thanks "ДАХмО 315-1-1234"
+nysh share thanks "ДАХмО 315-1-1234" --za predok --confirm
+nysh share thanks
+```
+
+Pierwsze polecenie pokazuje, komu i za co można podziękować, drugie daje serce, trzecie wypisuje serca
+dane i otrzymane. Żelazne serce daje się tylko za jednostkę pobraną z Supriahy własnym kluczem, raz za
+jednostkę, do 10 na dobę. Kilka słów do autora (`--note`) — jeśli chcesz; zobaczy je po sprawdzeniu.
+Twojego imienia autor nie widzi.
+
 Pakiet przychodzi od osoby, której nie znasz, i odbiornik nie wierzy mu na
 słowo:
 

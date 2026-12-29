@@ -375,6 +375,19 @@ only shows what will be taken away. Only runs marked “from the pool” are rem
 bindings, run folders. The evidence package in `data/share/inbox` stays, because
 citations may rest on it; to remove it — `--drop-inbox`.
 
+A file helped you? Thank its author with an iron heart:
+
+```sh
+nysh share thanks "ДАХмО 315-1-1234"
+nysh share thanks "ДАХмО 315-1-1234" --za predok --confirm
+nysh share thanks
+```
+
+The first command shows whom you thank and what for, the second gives the heart, the third lists the
+hearts you gave and received. An iron heart is only for a file you took from Supriaha with your own key,
+once per file, up to 10 a day. A few words to the author (`--note`) are optional; they are shown after
+a check. The author is not told your name.
+
 A package comes from a person you do not know, and the receiver does not take its
 word for anything:
 

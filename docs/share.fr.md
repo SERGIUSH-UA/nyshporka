@@ -415,6 +415,19 @@ touche jamais) : le texte dans le stockage, l'index, les extraits, les liaisons
 manuelles, les répertoires des lectures. Le paquet-preuve dans `data/share/inbox`
 reste, car des citations peuvent s'y appuyer ; pour le supprimer — `--drop-inbox`.
 
+Un dossier vous a aidé ? Remerciez son auteur par un cœur de fer :
+
+```sh
+nysh share thanks "ДАХмО 315-1-1234"
+nysh share thanks "ДАХмО 315-1-1234" --za predok --confirm
+nysh share thanks
+```
+
+La première commande montre qui vous remerciez et pour quoi, la deuxième donne le cœur, la troisième
+liste les cœurs donnés et reçus. Un cœur de fer se donne seulement pour un dossier pris dans Supriaha
+avec votre clé, une fois par dossier, jusqu'à 10 par jour. Quelques mots à l'auteur (`--note`) sont
+facultatifs ; il les voit après vérification. Votre nom ne lui est pas montré.
+
 Le paquet vient d'une personne que vous ne connaissez pas, et le récepteur ne le
 croit pas sur parole :
 

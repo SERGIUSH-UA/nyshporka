@@ -405,6 +405,19 @@ depozit, indexul, decupajele, legăturile manuale, directoarele citirilor.
 Pachetul-dovadă din `data/share/inbox` rămâne, pentru că pe el se pot sprijini
 citări; ca să-l îndepărtați — `--drop-inbox`.
 
+Un dosar v-a ajutat? Mulțumiți autorului cu o inimă de fier:
+
+```sh
+nysh share thanks "ДАХмО 315-1-1234"
+nysh share thanks "ДАХмО 315-1-1234" --za predok --confirm
+nysh share thanks
+```
+
+Prima comandă arată cui și pentru ce puteți mulțumi, a doua dă inima, a treia enumeră inimile date și
+primite. Inima de fier se dă doar pentru un dosar luat din Supriaha cu cheia dumneavoastră, o dată pentru
+un dosar, până la 10 pe zi. Câteva cuvinte pentru autor (`--note`) sunt opționale; le vede după
+verificare. Numele dumneavoastră nu îi este arătat.
+
 Pachetul vine de la un om pe care nu îl cunoașteți, iar receptorul nu îl
 crede pe cuvânt:
 

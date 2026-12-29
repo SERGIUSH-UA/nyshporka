@@ -420,6 +420,19 @@ Speicher, der Index, Ausschnitte, manuelle Zuordnungen, die Ordner der
 Durchgänge. Das Beweispaket in `data/share/inbox` bleibt, weil sich Zitate auf
 es stützen können; es zu entfernen — `--drop-inbox`.
 
+Eine Akte hat Ihnen geholfen? Danken Sie dem Autor mit einem eisernen Herzen:
+
+```sh
+nysh share thanks "ДАХмО 315-1-1234"
+nysh share thanks "ДАХмО 315-1-1234" --za predok --confirm
+nysh share thanks
+```
+
+Der erste Befehl zeigt, wem und wofür Sie danken können, der zweite vergibt das Herz, der dritte
+listet Ihre vergebenen und erhaltenen Herzen auf. Ein eisernes Herz gibt es nur für eine Akte, die Sie
+mit Ihrem Schlüssel aus Supriaha geholt haben, einmal pro Akte, bis zu 10 am Tag. Ein paar Worte an den
+Autor (`--note`) sind freiwillig; er sieht sie nach einer Prüfung. Ihr Name wird ihm nicht gezeigt.
+
 Das Paket kommt von einem Menschen, den Sie nicht kennen, und der Empfänger
 glaubt ihm nicht aufs Wort:
 
