@@ -186,3 +186,66 @@ def _no_listing_leak() -> Any:
 
     yield
     assert S._LISTING.get() is None
+
+
+# ── командний рядок: довгий пошук озивається ─────────────────────────────────
+
+def test_a_long_command_speaks_on_stderr_and_a_short_one_is_quiet(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """🔴 Відгук порталу 63: канал поступу в командному рядку вів у порожнечу, і пошук по
+    корпусу хвилинами не друкував нічого."""
+    from nyshporka import cli_emit as E
+
+    monkeypatch.setattr(E, "WAIT_FIRST", 0.05)
+    monkeypatch.setattr(E, "WAIT_EVERY", 0.05)
+    with E.waiting():
+        P.report(1200, 105_877, "сторінки корпусу")
+        time.sleep(0.4)
+    out, err = capsys.readouterr()
+    assert out == "", "у stdout — лише відповідь: її розбирають"
+    lines = err.splitlines()
+    assert len(lines) >= 2 and "1200 із 105877" in lines[0]
+    assert "не нуль" in lines[0] and "не нуль" not in lines[1]
+
+    monkeypatch.setattr(E, "WAIT_FIRST", 5.0)
+    with E.waiting():
+        P.report(1, 2, "сторінки корпусу")
+    assert capsys.readouterr() == ("", "")
+
+
+def test_a_closed_stderr_does_not_break_the_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+    import sys
+
+    from nyshporka import cli_emit as E
+
+    closed = io.StringIO()
+    closed.close()
+    monkeypatch.setattr(sys, "stderr", closed)
+    monkeypatch.setattr(E, "WAIT_FIRST", 0.01)
+    with E.waiting():
+        time.sleep(0.1)
+
+
+@pytest.mark.parametrize(("argv", "op"), [
+    (["search", "располь"], "search.run"), (["text", "grep", "располь"], "text.grep"),
+    (["text", "find", "располь"], "text.find"), (["text", "near", "а", "б"], "text.near"),
+    (["text", "sheet", "располь", "--case", "проба"], "text.sheet")])
+def test_every_search_command_is_connected_to_progress(
+        monkeypatch: pytest.MonkeyPatch, argv: list[str], op: str) -> None:
+    from typer.testing import CliRunner
+
+    from nyshporka import cli
+    from nyshporka import ops as O
+    from nyshporka.core.envelope import fail
+
+    seen: list[tuple[str, bool]] = []
+
+    def call(name: str, _payload: dict[str, Any]) -> Any:
+        seen.append((name, P._SINK.get() is not None))
+        return fail("проба")
+
+    monkeypatch.setattr(O, "call", call)
+    monkeypatch.setattr(cli, "_need", lambda _s: None)
+    got = CliRunner().invoke(cli.app, argv)
+    assert got.exit_code == 1 and seen == [(op, True)]

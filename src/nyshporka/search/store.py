@@ -2945,6 +2945,8 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
                     fast_rows += len(lst)
                 fast_set = set(fast_runs)
                 todo = [rid for rid in todo if rid not in fast_set]
+        if todo and fast is not False:
+            _refuse_silent_sweep(conn, todo)
         blocks = _blocks_by_pages(conn, todo)
         workers = sweep_workers(len(blocks))
         if workers > 1:
@@ -3031,8 +3033,13 @@ def _gb(b: int) -> str:
     return f"{b / 2**30:.1f} ГБ"
 
 
+#: Скільки коштує свіп — в усіх відмовах однаково.
+SLOW_NOTE = ("Свіпом без індексу ця область іде довго (замір 07.12.2026: 493 тис. "
+             "сторінок — 30 хв). Іти свіпом — `--sweep`.")
+
+
 class SlowRefused(Exception):
-    """Швидкий індекс відмовив на великій області, а свіпу ніхто не дозволяв.
+    """Швидкий індекс відмовив на великій області (чи його немає), а свіпу ніхто не дозволяв.
 
     🔴 Навмисно НЕ `RuntimeError`: `htr_store.search` ловить `RuntimeError` стору
     й мовчки переходить на gzip-індекс — відмова мусить дійти до людини.
@@ -3068,8 +3075,7 @@ class SlowRefused(Exception):
         from nyshporka.search import fastidx as FX
 
         area = f"{runs} прогонів, {pages:_} сторінок".replace("_", " ")
-        slow = ("Свіпом без індексу ця область іде довго (замір 07.12.2026: 493 тис. "
-                "сторінок — 30 хв). Іти свіпом — `--sweep`.")
+        slow = SLOW_NOTE
         if isinstance(exc, FX.TooBroad) and exc.by_memory:
             free = _gb(exc.free_bytes) if exc.free_bytes is not None else "?"
             text = (f"швидкому індексу бракує пам'яті: запит бере {exc.total:_} рядків "
@@ -3092,6 +3098,28 @@ class SlowRefused(Exception):
                 + slow)
         return cls(text, reason="unavailable", pages=pages, runs=runs)
 
+    @classmethod
+    def no_index(cls, *, pages: int, runs: int) -> SlowRefused:
+        """Індексу немає, або він цих прогонів ще не бачив."""
+        from nyshporka.search import fastidx as FX
+
+        if FX.exists():
+            reason, what = "behind", ("швидкий індекс цих прогонів ще не бачив. "
+                                      "Догнати: `nysh text index --fast`")
+        elif FX.available():
+            reason, what = "no_index", ("швидкого індексу ще не зібрано. "
+                                        "Зібрати: `nysh text index --fast`")
+        else:
+            from nyshporka.setup.update import how_to_update
+
+            reason, what = "no_index", (
+                f"швидкого індексу немає. Поставити: `{how_to_update(add=('fast',))}`, "
+                f"далі зібрати: `nysh text index --fast`")
+        area = f"{runs} прогонів, {pages:_} сторінок".replace("_", " ")
+        return cls(f"пошук не почато: область завелика, а {what}. Або звузьте її: --case, "
+                   f"--year, --archive. Область: {area}. {SLOW_NOTE}",
+                   reason=reason, pages=pages, runs=runs)
+
 
 #: Від скількох сторінок в області передфільтр Tantivy дешевший за свіп: свіп
 #: корпусу (3 млн стор.) — ~4,6 хв трьома воркерами, запит до індексу — 12–50 с
@@ -3111,6 +3139,24 @@ def runs_indexed_since(day: str) -> list[str]:
             "select run from runs where indexed_at >= ? order by run", (day,))]
     finally:
         conn.close()
+
+
+def _refuse_silent_sweep(conn: sqlite3.Connection, run_ids: list[int]) -> None:
+    """🔴 Велику область без швидкого індексу не обходимо мовчки.
+
+    Відмова була лише для індексу, який є, але не впорався. Без індексу той самий обхід
+    ішов без слова: на 6,6 млн сторінок — години, а агент обривав команду й бачив порожній
+    вивід, схожий на «не знайшлось» (відгук порталу 63, 29.12.2026). У вікні обхід іде
+    далі: там видно поступ і є кому спинити.
+    """
+    from nyshporka.core import progress as P
+
+    if (slow_allowed() or P.stoppable()
+            or os.environ.get(FAST_ENV, "").strip() == "0"):
+        return
+    pages = _pages_of_runs(conn, run_ids)
+    if pages >= FAST_MIN_PAGES:
+        raise SlowRefused.no_index(pages=pages, runs=len(run_ids))
 
 
 def _pages_of_runs(conn: sqlite3.Connection, run_ids: list[int]) -> int:

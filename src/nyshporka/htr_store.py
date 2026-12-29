@@ -2990,7 +2990,10 @@ def search(q: str, name: str | Sequence[str] | None = None, thresh: int = 78,
             # gzip-індекс питається лише тоді, коли стор сам відстає: на корпусі
             # це два `stat` на кожен із 16 тис. прогонів — ~2 с перед кожним
             # пошуком, щоб порівняти з нулем (замір 22.10.2026).
-            if st_stale <= budget or st_stale <= sum(1 for n in names if not D.is_fresh(n)):
+            # 🔴 І лише гуртом: поштучно кожен прогін наново читав стан власників —
+            # 200 с мовчанки на 61 тис. прогонів, коли стор відстав на 82; гуртом
+            # 5 с (замір 29.12.2026, відгук порталу 63).
+            if st_stale <= budget or st_stale <= D.stale_count(names):
                 backend = "store"
         except RuntimeError as exc:
             # Стор чужої схеми: не зносити, не падати — gzip і сказати вголос.

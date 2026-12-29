@@ -359,6 +359,14 @@ def stats(runs: list[str] | None = None) -> dict[str, Any]:
             runs = [c["name"] for c in S.list_cases()]
         except Exception:
             runs = []
+    have = _files()
+    fresh = len(runs) - _stale_in(runs, have)
+    return {"runs": len(runs), "indexed": fresh, "stale": len(runs) - fresh,
+            "bytes": sum(have.values()), "dir": str(index_dir())}
+
+
+def _files() -> dict[str, int]:
+    """Файли індексу чинної версії одним переліком теки: ім'я → розмір."""
     d = index_dir()
     have: dict[str, int] = {}
     tail = f".v{VERSION}.idx.gz"
@@ -374,10 +382,18 @@ def stats(runs: list[str] | None = None) -> dict[str, Any]:
                     have[e.name] = e.stat().st_size
     except OSError:
         pass
+    return have
+
+
+def _stale_in(runs: list[str], have: dict[str, int]) -> int:
     stamps = stamps_of(runs) if len(runs) >= 200 else {r: stamp_of(r) for r in runs}
-    fresh = sum(1 for r in runs if (st := stamps[r]) and _index_name(r, st) in have)
-    return {"runs": len(runs), "indexed": fresh, "stale": len(runs) - fresh,
-            "bytes": sum(have.values()), "dir": str(d)}
+    return sum(1 for r in runs if not (st := stamps[r]) or _index_name(r, st) not in have)
+
+
+def stale_count(runs: list[str]) -> int:
+    """Скільки з цих прогонів індекс ще не має або має застарілими — те саме, що
+    `not is_fresh(r)` на кожному, але одним переліком."""
+    return _stale_in(runs, _files())
 
 
 def ensure_all(runs: list[str], *,
@@ -512,8 +528,7 @@ def sweep(stems: list[str], runs: list[str], *, thresh: int = 78,
     """
     from nyshporka.core import progress as P
 
-    stale = [r for r in runs if not is_fresh(r)]
-    build_missing = 0 < len(stale) <= max(0, build_budget)
+    build_missing = 0 < stale_count(runs) <= max(0, build_budget)
     hits: list[dict[str, Any]] = []
     scanned = 0
     missing = 0
