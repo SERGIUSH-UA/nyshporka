@@ -31,6 +31,7 @@ from nyshporka import ops_records as _records  # noqa: F401  (те саме: р�
 from nyshporka import ops_share as _share  # noqa: F401  (те саме: реєстрація)
 from nyshporka import ops_site as _site  # noqa: F401  (те саме: реєстрація)
 from nyshporka import ops_text as _text  # noqa: F401  (те саме: реєстрація)
+from nyshporka import ops_thanks as _thanks  # noqa: F401  (те саме: реєстрація)
 from nyshporka import ops_train as _train  # noqa: F401  (те саме: реєстрація)
 from nyshporka import ops_train_run as _train_run  # noqa: F401  (те саме: реєстрація)
 from nyshporka import ops_zvid as _zvid  # noqa: F401  (те саме: реєстрація)

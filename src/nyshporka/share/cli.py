@@ -1104,6 +1104,60 @@ def drop_cmd(
     _notes(env)
 
 
+@app.command("thanks")
+def thanks_cmd(
+    case: str = typer.Argument("", help="справа, взята з Супряги (шифра, ключ чи прогін); "
+                                        "без неї — ваші поставлені й отримані серця"),
+    reason: str = typer.Option("", "--za", help="за що: код із переліку, який друкує перегляд"),
+    note: str = typer.Option("", "--note", help="слова авторові (за бажанням, до 1000 знаків)"),
+    confirm: bool = typer.Option(False, "--confirm", help="справді поставити; без нього — перегляд"),
+    as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
+) -> None:
+    """Залізне серце: подякувати авторові справи, яку ви взяли з Супряги.
+
+    Одна справа за раз. Без --confirm лише показує, кому дякуєте й за що можна.
+    """
+    from nyshporka import ops as O
+
+    env = O.call("share.thanks", {"case": case, "reason": reason, "note": note,
+                                  "confirm": confirm})
+    if _answer(env, as_json):
+        return
+    d = env.data or {}
+    if not case.strip():
+        console.print(f"залізних сердець: поставлено [bold]{d.get('given', 0)}[/bold] · "
+                      f"отримано [bold]{d.get('received', 0)}[/bold] · "
+                      f"на сьогодні лишилось {d.get('left', 0)} з {d.get('per_day', 0)}")
+        names = {r["code"]: r["name"] for r in d.get("reasons") or []}
+        for title, rows in (("отримані", d.get("received_items")), ("поставлені", d.get("given_items"))):
+            for r in rows or []:
+                console.print(f"  {title} · {_e(str(r.get('at') or '')[:10])} · {_e(r.get('shifra'))}: "
+                              f"{_e(names.get(str(r.get('reason')), ''))}"
+                              + (f" — «{_e(r['note'])}»" if title == "отримані" and r.get("note") else ""))
+        return
+    who = ", ".join(d.get("authors") or [])
+    if n := int(d.get("authors_unnamed") or 0):
+        who = f"{who} і ще {n} без підпису" if who else "автор без підпису"
+    if d.get("sent"):
+        console.print(f"залізне серце поставлено: [bold]{_e(d.get('shifra'))}[/bold] · {_e(who)}")
+        if d.get("note"):
+            console.print("слова авторові підуть після перевірки")
+        console.print(f"[dim]на сьогодні лишилось {d.get('left', 0)} з {d.get('per_day', 0)}[/dim]")
+        return
+    console.print(f"[bold]{_e(d.get('shifra'))}[/bold] {_e(d.get('title') or '')} · {_e(who)}")
+    if d.get("state") == "mozhna":
+        console.print("за що можна подякувати:")
+        for r in d.get("reasons") or []:
+            console.print(f"  [bold]{_e(r['code'])}[/bold] — {_e(r['name'])}")
+        console.print("[dim]поставити: nysh share thanks <справа> --za <код> --confirm · лишилось "
+                      f"{d.get('left', 0)} з {d.get('per_day', 0)}[/dim]")
+    elif d.get("state") == "vzhe":
+        console.print("за цю справу ви вже подякували залізним серцем")
+    else:
+        console.print(_e(d.get("text") or ""))
+    _notes(env)
+
+
 @app.command("geometry")
 def geometry_cmd(
     src: str = typer.Argument(..., help="пакет .geom.nyshtext або адреса"),
