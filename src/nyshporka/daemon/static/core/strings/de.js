@@ -1450,6 +1450,7 @@ export default {
     'pull.count': 'Gefunden: {n}',
     'pull.pages': 'Seiten: {n}',
     'pull.take': 'Nehmen',
+    'pull.have': 'Bereits übernommen',
     'pull.take.title': 'Diese Akte nehmen?',
     'pull.take.why': 'Der Aktentext wird in die Werkstatt geladen und kommt in den Suchspeicher.',
     'sources.pool.take': 'Aus der Gemeinschaft nehmen →',

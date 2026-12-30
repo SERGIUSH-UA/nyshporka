@@ -1450,6 +1450,7 @@ export default {
     'pull.count': 'Найдено: {n}',
     'pull.pages': 'страниц: {n}',
     'pull.take': 'Взять',
+    'pull.have': 'Уже взято',
     'pull.take.title': 'Взять это дело?',
     'pull.take.why': 'Текст дела загрузится в Мастерскую и ляжет в хранилище поиска.',
     'sources.pool.take': 'Взять из Супряги →',

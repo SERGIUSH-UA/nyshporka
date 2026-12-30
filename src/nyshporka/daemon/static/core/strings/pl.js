@@ -1450,6 +1450,7 @@ export default {
     'pull.count': 'Znaleziono: {n}',
     'pull.pages': 'stron: {n}',
     'pull.take': 'Weź',
+    'pull.have': 'Już pobrano',
     'pull.take.title': 'Wziąć tę sprawę?',
     'pull.take.why': 'Tekst sprawy pobierze się do Warsztatu i trafi do magazynu wyszukiwania.',
     'sources.pool.take': 'Weź ze Wspólnoty →',

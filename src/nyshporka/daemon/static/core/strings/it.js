@@ -1450,6 +1450,7 @@ export default {
     'pull.count': 'Trovati: {n}',
     'pull.pages': 'pagine: {n}',
     'pull.take': 'Prendi',
+    'pull.have': 'Già preso',
     'pull.take.title': 'Prendere questo fascicolo?',
     'pull.take.why': 'Il testo del fascicolo verrà scaricato nel Laboratorio e sarà disponibile per la ricerca.',
     'sources.pool.take': 'Prendi da Supriaha →',

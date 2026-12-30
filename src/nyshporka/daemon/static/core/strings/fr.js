@@ -1450,6 +1450,7 @@ export default {
     'pull.count': 'Trouvés : {n}',
     'pull.pages': 'pages : {n}',
     'pull.take': 'Prendre',
+    'pull.have': 'Déjà pris',
     'pull.take.title': 'Prendre ce dossier ?',
     'pull.take.why': 'Le texte du dossier est téléchargé dans l’Atelier et rejoint le stock de recherche.',
     'sources.pool.take': 'Prendre au commun →',

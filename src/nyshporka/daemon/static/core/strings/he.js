@@ -1450,6 +1450,7 @@ export default {
     'pull.count': 'נמצאו: {n}',
     'pull.pages': 'עמודים: {n}',
     'pull.take': 'לקיחה',
+    'pull.have': 'כבר נלקח',
     'pull.take.title': 'לקחת את התיק הזה?',
     'pull.take.why': 'הטקסט של התיק יורד לסדנה וייכנס למאגר החיפוש.',
     'sources.pool.take': 'לקיחה מסופריאהה ←',

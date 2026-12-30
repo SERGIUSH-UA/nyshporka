@@ -51,6 +51,8 @@ const DATA = {
     script_trust: 'fixed', models: {}, engines: [], done: {}, gaps: [] },
   'queue.status': { items: [], runner: null, counts: {} },
   'share.suggest': { rows: [], count: 0, total: 0, summary: {}, refreshing: true },
+  'share.pull': { count: 2, of: 9, found: [
+    { shifra: 'ТЕСТ 1-1-1', pages: '12', taken: true }, { shifra: 'ТЕСТ 1-1-2', pages: '8', taken: false }] },
   'notices.state': { installed: '0.36.2', latest: '0.37.0', newer: true, badge: 4, logged_in: true,
     settings: { updates: false, supriaha: true }, checked_at: 1792700000,
     releases: [{ version: '0.37.0', title: 'Дзвіночок і оновлення', summary: 'Нова сторінка оновлень.', date: '2026-10-23',
@@ -179,6 +181,10 @@ out.md = BT.mdLite(['Вступ', '', '| Справа | Сторінок |', '|-
   out.fbDone = view(); out.fbAsked = asked.slice(); globalThis.fetch = f0; }
 const SH = await import('./screens/share.js');
 { const t0 = Date.now(); await SCREENS.give(); out.giveMs = Date.now() - t0; }
+{ const F0 = globalThis.FormData; globalThis.FormData = class { get() { return 'ТЕСТ'; } };
+  await SCREENS.pull();
+  await ACTIONS['pull.find']({ preventDefault() {}, target: { querySelector: () => null } });
+  out.pullBox = document.getElementById('pull-box').innerHTML || ''; globalThis.FormData = F0; }
 out.card = SH.cardRows({ title: 'Сповідка', years: [1801, 1803], places: ['Городківка', 'Липівка'],
   doc_type: 'confession', scans: { label: 'Зйомка М. Сидорука', url: 'https://example.org/x' } },
   { total: 120, source: 'бібліотека' });
@@ -339,6 +345,17 @@ def test_give_does_not_wait_for_the_fresh_list(hub) -> None:
     «Віддати» не пускало на інший екран до 15 с (замір 23.10.2026).
     """
     assert hub["giveMs"] < 2000
+
+
+def test_taken_case_is_marked_in_the_take_window(hub) -> None:
+    """«Взяти з Супряги»: позначка — лише на взятій; кнопка лишається на обох.
+
+    Журнал не знає тек, прибраних руками, тож забирати кнопку він не має права.
+    """
+    first, second = hub["pullBox"].split('<div class="lrow">')[1:]
+    assert "ТЕСТ 1-1-1" in first and '<span class="tag ok">Уже взято</span>' in first
+    assert "ТЕСТ 1-1-2" in second and "Уже взято" not in second
+    assert all('data-act="pull.take"' in x for x in (first, second))
 
 
 def test_hash_listener_is_set_before_the_first_screen() -> None:

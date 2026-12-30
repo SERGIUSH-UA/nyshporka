@@ -1450,6 +1450,7 @@ export default {
     'pull.count': 'Encontrados: {n}',
     'pull.pages': 'páginas: {n}',
     'pull.take': 'Tomar',
+    'pull.have': 'Ya tomado',
     'pull.take.title': '¿Tomar este expediente?',
     'pull.take.why': 'El texto del expediente se descargará en el Taller y entrará en el almacén de búsqueda.',
     'sources.pool.take': 'Tomar de Supriaha →',

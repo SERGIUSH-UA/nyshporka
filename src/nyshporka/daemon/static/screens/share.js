@@ -271,7 +271,7 @@ function pullRows(d) {
   if (!FOUND.length) return `<p class="muted">${t('pull.none')}</p>`;
   return `<p class="muted">${esc(t('pull.count').replace('{n}', d.count || FOUND.length))}</p>`
     + FOUND.map((r, i) => `<div class="lrow">
-      <div><b class="mono">${esc(r.shifra)}</b>
+      <div><span><b class="mono">${esc(r.shifra)}</b>${r.taken ? ` ${pill('ok', t('pull.have'))}` : ''}</span>
         <small class="muted">${esc([r.years, r.places].filter(Boolean).join(' · '))}</small>
         <small class="muted">${esc(t('pull.pages').replace('{n}', r.pages || '?'))}${
   r.publisher ? ` · ${esc(r.publisher)}` : ''}</small></div>

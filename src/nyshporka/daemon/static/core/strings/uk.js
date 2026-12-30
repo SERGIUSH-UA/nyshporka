@@ -1386,6 +1386,7 @@ export default {
     'pull.count': 'Знайдено: {n}',
     'pull.pages': 'сторінок: {n}',
     'pull.take': 'Взяти',
+    'pull.have': 'Уже взято',
     'pull.take.title': 'Взяти цю справу?',
     'pull.take.why': 'Текст справи завантажиться в Майстерню й ляже в стор пошуку.',
     'sources.pool.take': "Взяти з Супряги →",

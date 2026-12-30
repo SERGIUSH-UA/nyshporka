@@ -1450,6 +1450,7 @@ export default {
     'pull.count': 'Găsite: {n}',
     'pull.pages': 'pagini: {n}',
     'pull.take': 'Ia',
+    'pull.have': 'Deja luat',
     'pull.take.title': 'Luați acest dosar?',
     'pull.take.why': 'Textul dosarului se descarcă în Atelier și intră în depozitul de căutare.',
     'sources.pool.take': 'Ia din comun →',

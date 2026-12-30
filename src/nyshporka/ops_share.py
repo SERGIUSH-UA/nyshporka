@@ -2643,6 +2643,41 @@ def _row_key(r: Any) -> str:
     return quad_key(r.repo, r.fond, r.opys, r.spr)
 
 
+def _taken_before(rows: list[Any]) -> list[bool]:
+    """Які з рядків каталогу вже брали із Супряги на цю машину — за журналом обміну.
+
+    🔴 Не `_seen_here`: вона обходить усі прогони, і на 64 тис. прогонів це 4–6 с
+    у прогрітій консолі й понад хвилину в холодній (замір 30.12.2026) — пошук
+    чекав би на позначку. Журнал читається за частки секунди. Він не знає
+    власних прочитань і тек, прибраних руками, тому це позначка для ока, а
+    брати чи ні — далі вирішує `_single_seen_here`.
+    """
+    from nyshporka import vydannia
+    from nyshporka.share import journal
+    from nyshporka.share import segment as SG
+    from nyshporka.share.pool import synonyms
+
+    runs: dict[str, list[str]] = {}
+    for e in journal.live_imports():
+        if key := str(e.get("case_key") or ""):
+            runs.setdefault(key, []).extend(str(n) for n in e.get("runs") or [])
+
+    def taken(r: Any) -> bool:
+        if year := vydannia.parse(r.shifra):
+            return vydannia.key(*year) in runs      # рік видання — без опису
+        head, _, tail = _row_key(r).partition("/")
+        if not tail:
+            return False
+        # Пул пише ДАВіО як `DAVIO`, а простір може лишатись на `DAVO`.
+        same = [k for kod in synonyms(head) if (k := f"{kod}/{tail}") in runs]
+        if seg := str(getattr(r, "segment", "") or ""):
+            # Взятий сегмент справи — не вся справа.
+            return any(SG.is_segment_run(n, seg) for k in same for n in runs[k])
+        return bool(same)
+
+    return [taken(r) for r in rows]
+
+
 def _seen_here(local: dict[str, dict[str, list[str]]], r: Any, *, replace: bool
                ) -> tuple[str, list[str]]:
     """Чим справа рядка каталогу вже є на цій машині: `(стан, прогони)`.
@@ -3179,6 +3214,8 @@ def share_pull(a: SharePullArgs) -> Envelope:
         env.warn("truncated", f"показано {len(found)} із {count} збігів — уточніть "
                               f"запит або візьміть серію: --repo --fond [--opys]")
     if not a.take:
+        for row, taken in zip(data["found"], _taken_before(found), strict=True):
+            row["taken"] = taken
         env.suggest("share.import", "прийняти знайдений пакет")
     if (a.take and count <= len(found) and all(r.segment for r in found)
             and len({C.case_of(r) for r in found}) == 1):

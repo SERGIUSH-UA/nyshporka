@@ -1450,6 +1450,7 @@ export default {
     'pull.count': 'Found: {n}',
     'pull.pages': 'pages: {n}',
     'pull.take': 'Take',
+    'pull.have': 'Already taken',
     'pull.take.title': 'Take this case?',
     'pull.take.why': 'The case text downloads into the Workshop and goes into the search store.',
     'sources.pool.take': 'Take from the Commons →',
