@@ -354,6 +354,20 @@ def _run_stats(run_dir: Path) -> tuple[int, int, int, float | None]:
     return pages, lines, chars, (old / words if words else None)
 
 
+#: Рукописний нуль таблиці рушій читає літерою «o» — латинською чи кириличною.
+_NUL_LITEROIU = frozenset("oOоО")
+
+
+def _slovesnyi(riadok: str) -> bool:
+    """Чи є в рядку слово, а не лише числа: літера, що не є прочитаним нулем.
+
+    🔴 Подвірний опис на 11 колонок (сини, коні, воли…) — це здебільшого нулі. Рушій
+    пише їх «o», і з 14 478 рядків ANK 637-1.2-520 таких було 6 942: імена прочитано,
+    а середнє падало до 4,3, і ворота відмовляли справі як «сміттю сегментації».
+    """
+    return any(c.isalpha() and c not in _NUL_LITEROIU for c in riadok)
+
+
 def tally(pages: Mapping[str, Mapping[str, str]],
           models: Mapping[str, str]) -> dict[str, int]:
     """Знаменник пакета з САМИХ текстів: `{прогін: {сторінка: текст}}`.
@@ -367,8 +381,8 @@ def tally(pages: Mapping[str, Mapping[str, str]],
     би половиною; два прочитання різними моделями, складені сумою, —
     подвійною.
 
-    `text_lines` і `text_chars` — ті самі рядки, але лише ті, де є хоч одна
-    літера. У таблиці кожна клітинка з числом стає окремим рядком, і за
+    `text_lines` і `text_chars` — ті самі рядки, але лише ті, де є слово
+    (`_slovesnyi`). У таблиці кожна клітинка з числом стає окремим рядком, і за
     середнім по всіх рядках добрий список не відрізнити від сміття сегментації.
     """
     per_model: dict[str, set[str]] = {}
@@ -383,7 +397,7 @@ def tally(pages: Mapping[str, Mapping[str, str]],
             rows = [r for r in body.splitlines() if r.strip()]
             lines += len(rows)
             chars += sum(len(r) for r in rows)
-            slovesni = [r for r in rows if any(c.isalpha() for c in r)]
+            slovesni = [r for r in rows if _slovesnyi(r)]
             text_lines += len(slovesni)
             text_chars += sum(len(r) for r in slovesni)
             if not rows:

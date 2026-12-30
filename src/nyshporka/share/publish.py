@@ -833,7 +833,7 @@ def _ne_menshe_za_prochytane(frames_block: dict[str, Any],
     """
     total = int(frames_block.get("total") or 0)
     if 0 < total < storinok:
-        return {**frames_block, "total": 0}
+        return {**{k: v for k, v in frames_block.items() if k != "total_src"}, "total": 0}
     return frames_block
 
 
@@ -1177,7 +1177,10 @@ def build_manifest(scope: str, *,
         n = int(kartka["frames"])
         listed = int(frames_block.get("listed") or 0)
         if n >= listed:
-            frames_block = {**frames_block, "total": n, "on_disk": listed}
+            # `total_src` каже пулу, що це слово людини, а не лічба теки: лише воно
+            # знімає з картки примітку «Прогін частковий» (відгук 67 порталу).
+            frames_block = {**frames_block, "total": n, "on_disk": listed,
+                            "total_src": "card"}
     frames_block = _ne_menshe_za_prochytane(frames_block, int(counted["pages"]))
     if not frames_block.get("total") and frames and not seg_mode:
         # 🔴 Кадри на диску — лише частина (справа з кадрами в R2 і забутим

@@ -714,6 +714,12 @@ def test_kartka_pokazuie_chyslo_kadriv_odrazu(space: Path, monkeypatch: Any) -> 
     z = O.call("share.card", {"case": "DAZHO/1/2149", "frames": 310})
     assert (z.data["frames"]["total"], z.data["frames"]["source"]) == (310, "картка")
     assert not any(w.code == "frames_unknown" for w in z.warnings)
+    # Пул мусить відрізнити слово людини від лічби теки: лише воно знімає «Прогін частковий».
+    from nyshporka.share import publish as PUB
+
+    pak = PUB.pack("DAZHO/1/2149", geometry=False, partial_why="проба")
+    frames = pak["manifest"]["frames"]
+    assert (frames["total"], frames["total_src"]) == (310, "card")
 
 
 def test_kartka_bere_chyslo_z_biblioteky(space: Path, monkeypatch: Any) -> None:
@@ -724,6 +730,10 @@ def test_kartka_bere_chyslo_z_biblioteky(space: Path, monkeypatch: Any) -> None:
     got = O.call("share.card", {"case": "DAZHO/1/2149"})
     assert (got.data["frames"]["total"], got.data["frames"]["source"]) == (249, "бібліотека")
     assert not got.warnings
+    from nyshporka.share import publish as PUB
+
+    pak = PUB.pack("DAZHO/1/2149", geometry=False, partial_why="проба")
+    assert "total_src" not in pak["manifest"]["frames"]
 
 
 def test_prychyna_z_kartky_diie_na_kozhne_pakuvannia(space: Path, monkeypatch: Any) -> None:
