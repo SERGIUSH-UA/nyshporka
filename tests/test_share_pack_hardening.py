@@ -759,6 +759,28 @@ def test_prychyna_z_kartky_diie_na_kozhne_pakuvannia(space: Path, monkeypatch: A
         PUB.pack("DAZHO/1/2149", geometry=False)
 
 
+def test_nazvane_chyslo_znimaie_prychynu_nevidomoho(space: Path, monkeypatch: Any) -> None:
+    """Число цілої справи скасовує «кадрів не знаємо»: разом вони суперечать, і пул через
+    стару причину лишав би примітку «Прогін частковий» (відгук 67)."""
+    from nyshporka import ops as O
+    from nyshporka.share import bundle
+    from nyshporka.share import card as K
+
+    _bez_kadriv(space, monkeypatch)
+    O.call("share.card", {"case": "DAZHO/1/2149", "title": "Сповідні розписи",
+                          "frames_unknown": "опису немає"})
+    O.call("share.card", {"case": "DAZHO/1/2149", "frames": 310})
+    assert not K.get("DAZHO/1/2149").get("frames_unknown")
+    # Картка, збережена до 0.68.1, несе обидва поля: число сильніше.
+    K.set_fields("DAZHO/1/2149", {"frames": 310, "frames_unknown": "опису немає"})
+
+    env = O.call("share.pack", {"case": "DAZHO/1/2149", "geometry": False, "partial": "проба"})
+    assert env.ok, env.error
+    m = bundle.read_manifest(Path(env.data["path"]))
+    assert (m.frames["total"], m.frames["total_src"]) == (310, "card")
+    assert not m.extra.get("frames_unknown")
+
+
 def test_prychyna_z_pakuvannia_zapamiatovuietsia(space: Path, monkeypatch: Any) -> None:
     from nyshporka import ops as O
     from nyshporka.share import card as K

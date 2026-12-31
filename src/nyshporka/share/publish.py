@@ -1194,7 +1194,9 @@ def build_manifest(scope: str, *,
     # Причина, з якої числа кадрів немає, живе в картці — щоб її бачило кожне
     # пакування цієї справи (пачкою, автовіддача), а не лише те, де її назвали.
     extra = dict(extra or {})
-    if kartka.get("frames_unknown") and not extra.get(FRAMES_UNKNOWN):
+    # Поруч із названим числом причина застаріла: картки, збережені до 0.68.1, несуть обидва.
+    if (kartka.get("frames_unknown") and not extra.get(FRAMES_UNKNOWN)
+            and not frames_block.get("total_src")):
         extra[FRAMES_UNKNOWN] = str(kartka["frames_unknown"])
     # Робочий запис паспорта про жанр (`record_type`) — вільний текст
     # дослідника, і в картку він іде лише очищеним, як і назва.

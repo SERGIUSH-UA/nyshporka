@@ -292,6 +292,9 @@ def set_fields(case_key: str, fields: dict[str, Any]) -> dict[str, Any]:
             card.pop(k, None)
         else:
             card[k] = v
+    if fields.get("frames") and "frames_unknown" not in fields:
+        # Число названо — «кадрів не знаємо, бо…» більше не правда (відгук 67 порталу).
+        card.pop("frames_unknown", None)
     if card:
         allc[case_key] = card
     else:
