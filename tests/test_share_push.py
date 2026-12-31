@@ -475,6 +475,15 @@ def test_replace_own_dokhodyt_do_zalyvky_ale_ne_do_pakuvannia(
     assert not [p for p in pul.packed if B.REPLACE_WHY in p], "у пакування не їде"
 
 
+def test_riadok_kazhe_shcho_stalos_na_dubli() -> None:
+    """«уже в Супрязі» без решти читалось як «замінено» (відгук 67)."""
+    row = {"case": "A/1/1", "ok": True, "outcome": "vzhe_ye", "sec": 1}
+    assert "уже в Супрязі ·" in B.riadok(row, 1, 1)
+    row["warnings"] = [{"code": "card_applied"}, {"code": "replace_skipped"}]
+    got = B.riadok(row, 1, 1)
+    assert "картку оновлено" in got and "заміну не застосовано" in got
+
+
 def test_bez_replace_own_zalyvka_bez_zaminy(pul: Pul, monkeypatch: pytest.MonkeyPatch) -> None:
     kw_zalyvky: list[dict[str, Any]] = []
     staryi = pul.publish
