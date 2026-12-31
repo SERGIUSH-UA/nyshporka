@@ -208,7 +208,7 @@ def build(root: Path, *, public: bool = False, out: Path | None = None,
         hidden = PUB.hidden_ids(persons, cfg, PUB.lived_from(root), families)
         stems, stem_amb = PUB.stem_probes(persons, hidden)
         probes, lit_amb = PUB.literal_probes(persons, hidden)
-        guard = PUB.NameGuard(probes, stems)
+        guard = PUB.NameGuard(probes, stems, PUB.shown_names(persons, hidden))
         rep.ambiguous = sorted(set(stem_amb) | set(lit_amb))
     # Назва джерела, що називає прихованого, — не публікується саме джерело:
     # інакше рядок-заголовок вирізало б і сторінка лишилась би без назви.
