@@ -714,6 +714,12 @@ def test_kartka_pokazuie_chyslo_kadriv_odrazu(space: Path, monkeypatch: Any) -> 
     z = O.call("share.card", {"case": "DAZHO/1/2149", "frames": 310})
     assert (z.data["frames"]["total"], z.data["frames"]["source"]) == (310, "картка")
     assert not any(w.code == "frames_unknown" for w in z.warnings)
+    # Пул мусить відрізнити слово людини від лічби теки: лише воно знімає «Прогін частковий».
+    from nyshporka.share import publish as PUB
+
+    pak = PUB.pack("DAZHO/1/2149", geometry=False, partial_why="проба")
+    frames = pak["manifest"]["frames"]
+    assert (frames["total"], frames["total_src"]) == (310, "card")
 
 
 def test_kartka_bere_chyslo_z_biblioteky(space: Path, monkeypatch: Any) -> None:
@@ -724,6 +730,10 @@ def test_kartka_bere_chyslo_z_biblioteky(space: Path, monkeypatch: Any) -> None:
     got = O.call("share.card", {"case": "DAZHO/1/2149"})
     assert (got.data["frames"]["total"], got.data["frames"]["source"]) == (249, "бібліотека")
     assert not got.warnings
+    from nyshporka.share import publish as PUB
+
+    pak = PUB.pack("DAZHO/1/2149", geometry=False, partial_why="проба")
+    assert "total_src" not in pak["manifest"]["frames"]
 
 
 def test_prychyna_z_kartky_diie_na_kozhne_pakuvannia(space: Path, monkeypatch: Any) -> None:
@@ -747,6 +757,28 @@ def test_prychyna_z_kartky_diie_na_kozhne_pakuvannia(space: Path, monkeypatch: A
     O.call("share.card", {"case": "DAZHO/1/2149", "frames_unknown": ""})
     with pytest.raises(PUB.PublishError, match="--frames"):
         PUB.pack("DAZHO/1/2149", geometry=False)
+
+
+def test_nazvane_chyslo_znimaie_prychynu_nevidomoho(space: Path, monkeypatch: Any) -> None:
+    """Число цілої справи скасовує «кадрів не знаємо»: разом вони суперечать, і пул через
+    стару причину лишав би примітку «Прогін частковий» (відгук 67)."""
+    from nyshporka import ops as O
+    from nyshporka.share import bundle
+    from nyshporka.share import card as K
+
+    _bez_kadriv(space, monkeypatch)
+    O.call("share.card", {"case": "DAZHO/1/2149", "title": "Сповідні розписи",
+                          "frames_unknown": "опису немає"})
+    O.call("share.card", {"case": "DAZHO/1/2149", "frames": 310})
+    assert not K.get("DAZHO/1/2149").get("frames_unknown")
+    # Картка, збережена до 0.68.1, несе обидва поля: число сильніше.
+    K.set_fields("DAZHO/1/2149", {"frames": 310, "frames_unknown": "опису немає"})
+
+    env = O.call("share.pack", {"case": "DAZHO/1/2149", "geometry": False, "partial": "проба"})
+    assert env.ok, env.error
+    m = bundle.read_manifest(Path(env.data["path"]))
+    assert (m.frames["total"], m.frames["total_src"]) == (310, "card")
+    assert not m.extra.get("frames_unknown")
 
 
 def test_prychyna_z_pakuvannia_zapamiatovuietsia(space: Path, monkeypatch: Any) -> None:

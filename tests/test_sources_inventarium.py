@@ -16,6 +16,7 @@ from nyshporka.sources.base import SourceError
 from nyshporka.sources.http import Fetcher
 from nyshporka.sources.inventarium import (
     InventariumSource,
+    api_headers,
     find_credentials,
     split_signature,
 )
@@ -135,6 +136,34 @@ def test_the_key_is_taken_only_if_it_is_anon_of_the_same_project() -> None:
     text = f'"https://{REF}.supabase.co" "{service}" "{foreign}" "{ANON}"'
     assert find_credentials([text]) == (f"https://{REF}.supabase.co", ANON)
     assert find_credentials([f'"https://{REF}.supabase.co" "{service}"']) is None
+
+
+#: Складено з частин: цілим рядком ключ такого вигляду ловить сканер секретів.
+PUBLIC = "sb_" + "publishable_" + "x" * 22 + "_y1"
+SECRET = "sb_" + "secret_" + "x" * 22 + "_y1"
+
+
+def test_the_new_public_key_is_taken_too(tmp_path: Path) -> None:
+    """Сайт перейшов з JWT на `sb_publishable_…`, і обхід казав «адреси немає» (відгук 68)."""
+    js = f'let K=u("https://{REF}.supabase.co","{PUBLIC}");e.s(["supabase",0,K]);'
+    src = _src(tmp_path, js=js)
+    assert src.credentials() == (f"https://{REF}.supabase.co", PUBLIC)
+    assert src.crawl()["rows"] == len(RECORDS)
+
+
+def test_the_new_key_is_not_guessed() -> None:
+    """Проєкту в ключі не написано: сервісний, чужий чи один із двох не береться."""
+    url, other = f"https://{REF}.supabase.co", "https://zzzzzzzzzzzzzzzz.supabase.co"
+    assert find_credentials([f'"{url}" "{SECRET}"']) is None
+    assert find_credentials([f'"{url}" "{other}" "{PUBLIC}"']) is None
+    assert find_credentials([f'"{url}" "{PUBLIC}" "{PUBLIC}z"']) is None
+    assert find_credentials([f'"{url}"', f'"{PUBLIC}"']) is None, "адреса й ключ у різних скриптах"
+
+
+def test_bearer_goes_only_with_a_jwt() -> None:
+    assert api_headers(ANON)["Authorization"] == f"Bearer {ANON}"
+    new = api_headers(PUBLIC)
+    assert new["apikey"] == PUBLIC and "Authorization" not in new
 
 
 def test_scripts_with_a_build_mark_are_still_read(tmp_path: Path) -> None:

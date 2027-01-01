@@ -67,6 +67,23 @@ def test_kartka_na_dubli_vydno(pool: list[dict[str, Any]],
     assert w.code == "card_proposed" and "модерації" in w.text
 
 
+@pytest.mark.parametrize("zamina", [{"replace_own": True}, {"replaces": 7}])
+def test_zaminu_ne_zastosovano_vydno(pool: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch,
+                                     zamina: dict[str, Any]) -> None:
+    """Текст той самий: картку оновлено, а внесок не замінено, і це сказано (відгук 67)."""
+    vidpovid = {"duplicate": True, "ready": True, "status": "nove", "outcome": "vzhe_ye",
+                "card": "applied", "text": "Картку оновлено: кадрів → 66."}
+    monkeypatch.setattr(upload, "publish", lambda path, **kw: dict(vidpovid))
+    env = O.call("share.publish", {"path": "x.nyshtext", "why": "книга повна", **zamina})
+    assert [w.code for w in env.warnings] == ["card_applied", "replace_skipped"]
+    bez = O.call("share.publish", {"path": "x.nyshtext"})
+    assert [w.code for w in bez.warnings] == ["card_applied"]
+    vidpovid.update(outcome="viddano", duplicate=False)
+    del vidpovid["card"]
+    novyi = O.call("share.publish", {"path": "x.nyshtext", "why": "перечитано", **zamina})
+    assert "replace_skipped" not in [w.code for w in novyi.warnings]
+
+
 def test_vidklykaty(pool: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
     def fake(method: str, url: str, *, body: Any = None, auth: str = "") -> dict[str, Any]:
         pool.append({"method": method, "url": url, "body": body, "auth": auth})

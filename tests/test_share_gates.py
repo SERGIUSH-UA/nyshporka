@@ -101,6 +101,37 @@ def test_numbers_alone_are_refused() -> None:
     assert [d["rule"] for d in gates.check(m).refusal_details] == ["short_lines"]
 
 
+def _z_nuliamy(imena: list[str], nuli: list[str]) -> dict[str, int]:
+    storinka = "\n".join(r for imia in imena for r in [imia, *nuli])
+    return bundle.tally({"r": {"0001.txt": storinka}}, {"r": "skryba"})
+
+
+NULI = ["o", "O", "о", "О", "o.", "1o", "o o", "0"]    # латиниця й кирилиця
+
+
+def test_table_with_zeros_read_as_letter_o_passes() -> None:
+    """Подвірний опис: ім'я й 11 колонок, де рукописний нуль прочитано літерою «o»."""
+    m = good()
+    m.decode.update(_z_nuliamy(["Kuryło Ataman", "Hrycko Bedlik", "Trusz kowal"], NULI))
+    m.decode["pages"] = 100
+    assert m.decode["text_lines"] == 3
+    assert m.decode["chars"] / m.decode["lines"] < gates.MIN_LINE_CHARS
+    assert gates.check(m).passed
+
+
+def test_zeros_alone_or_with_scraps_are_still_refused() -> None:
+    for imena in (["o"], ["на", "ромъ", "по", "ной", "ій", "отъ"]):
+        m = good()
+        m.decode.update(_z_nuliamy(imena, NULI))
+        m.decode["pages"] = 100
+        assert [d["rule"] for d in gates.check(m).refusal_details] == ["short_lines"], imena
+
+
+def test_word_with_letter_o_is_a_word() -> None:
+    d = bundle.tally({"r": {"0001.txt": "od\nОлъ\no\n"}}, {"r": "skryba"})
+    assert (d["lines"], d["text_lines"], d["text_chars"]) == (3, 2, 5)
+
+
 def test_long_average_is_enough_without_the_letters_count() -> None:
     """Правило лише послаблене: що проходило за середнім по всіх, проходить і далі."""
     m = good()

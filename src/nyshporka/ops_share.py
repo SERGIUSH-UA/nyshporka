@@ -949,6 +949,11 @@ def _publish_paket(a: SharePublishArgs) -> Envelope:
         # Відхилений чи не прийнятий дубль — не «вже в пулі»: у каталозі його
         # немає, і людина мусить це бачити.
         env.warn(vyhid or "outcome", OUTCOME_TEXT.get(vyhid, vyhid))
+    if (a.replace_own or a.replaces is not None) and vyhid == VZHE_Ye:
+        # Без цього «картку оновлено» читалось як «внесок замінено» (відгук порталу 67).
+        env.warn("replace_skipped",
+                 "заміну не застосовано: текст той самий, що вже в пулі, тож внесок лишився "
+                 "той самий. Назву, роки, місце й число кадрів міняє картка: `nysh share card`")
     for w in got.get("warnings") or []:
         if isinstance(w, dict):
             env.warn(str(w.get("code") or "gate"), str(w.get("text") or ""))

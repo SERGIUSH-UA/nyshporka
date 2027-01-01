@@ -397,6 +397,13 @@ def _proba(row: Row, d: dict[str, Any]) -> Row:
     return row
 
 
+#: Що ще сталося на повторі того самого тексту — рядком пачки (відгук 67).
+PRO_DUBL = {"card_applied": "картку оновлено",
+            "card_proposed": "правка картки чекає модерації",
+            "card_refused": "картку змінено не всю, причина у відповіді (--json)",
+            "replace_skipped": "заміну не застосовано: текст той самий"}
+
+
 def riadok(row: Row, n: int, total: int) -> str:
     """Рядок ходу пачки: людина бачить кожну справу, а не мовчання на годину."""
     from nyshporka.share.upload import VZHE_Ye
@@ -416,7 +423,9 @@ def riadok(row: Row, n: int, total: int) -> str:
         if row.get("geometry_attached"):
             tail = f"дозалито геометрію до внеску {row.get('contribution')}"
         elif row.get("outcome") == VZHE_Ye:
-            tail = "уже в Супрязі"
+            kody = {w.get("code") for w in row.get("warnings") or []}
+            tail = "уже в Супрязі" + "".join(
+                f", {slova}" for kod, slova in PRO_DUBL.items() if kod in kody)
         else:
             tail = f"внесок {row.get('contribution')}"
         # Час перевірки на сервері — видно посеред пачки, чи пул не захлинається.

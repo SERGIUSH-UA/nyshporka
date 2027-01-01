@@ -63,6 +63,9 @@ PAGE = 1000
 
 _SUPA = re.compile(r"https://([a-z0-9]{8,})\.supabase\.co")
 _JWT = re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
+#: Публічний ключ Supabase нового зразка (сайт перейшов на нього до 30.12.2026).
+#: Сервісний того ж зразка починається з `sb_secret_` і сюди не потрапляє.
+_PUBLIC = re.compile(r"\bsb_publishable_[A-Za-z0-9_-]{10,}")
 #: Скрипт сторінки; з 24.11.2026 сайт дописує мітку збірки (`….js?dpl=…`) — її відкидаємо.
 _CHUNK = re.compile(r"""["'](/_next/static/chunks/[^"'?]+?\.js)(?:\?[^"']*)?["']""")
 #: «ЦДІАК 2-1-171», «ЛННБ ім. Стефаника 5-1-4145/III», «ЦДІАК-2227-1-158».
@@ -117,11 +120,16 @@ def jwt_role(token: str) -> tuple[str, str]:
 
 
 def find_credentials(scripts: list[str]) -> tuple[str, str] | None:
-    """(адреса Supabase, anon-ключ) з тексту скриптів сайту.
+    """(адреса Supabase, публічний ключ) з тексту скриптів сайту.
 
-    🔴 Береться лише ключ з `role=anon` і того самого проєкту, що й адреса.
+    🔴 JWT береться лише з `role=anon` і того самого проєкту, що й адреса.
     Скрипт може нести кілька токенів, і сервісний, взятий першим, був би вже
     не читанням публічних даних.
+
+    У ключі нового зразка (`sb_publishable_…`) ні ролі, ні проєкту немає: що він
+    публічний, каже префікс, а чий він — лише сусідство з адресою. Тому він
+    береться, коли в скрипті рівно одна адреса й рівно один такий ключ; інакше
+    ключ міг би поїхати на чужий проєкт.
     """
     for text in scripts:
         for m in _SUPA.finditer(text):
@@ -130,7 +138,19 @@ def find_credentials(scripts: list[str]) -> tuple[str, str] | None:
                 role, tok_ref = jwt_role(tok)
                 if role == "anon" and tok_ref == ref:
                     return f"https://{ref}.supabase.co", tok
+        refs, keys = set(_SUPA.findall(text)), set(_PUBLIC.findall(text))
+        if len(refs) == 1 and len(keys) == 1:
+            return f"https://{refs.pop()}.supabase.co", keys.pop()
     return None
+
+
+def api_headers(key: str) -> dict[str, str]:
+    """Заголовки запиту до бази. `Authorization` — лише для JWT: ключ нового зразка
+    не JWT, і Supabase приймає його в `apikey`."""
+    out = {"User-Agent": app_ua(), "apikey": key, "Prefer": "count=exact"}
+    if _JWT.fullmatch(key):
+        out["Authorization"] = f"Bearer {key}"
+    return out
 
 
 def row_of(rec: dict[str, Any]) -> dict[str, str]:
@@ -367,9 +387,7 @@ class InventariumSource:
         if offline() and self._api is None:
             raise SourceError("мережу вимкнено в цьому середовищі — базу не опитано")
         base, key = self.credentials()
-        api = self._api or Fetcher(base=f"{base}/rest/v1", headers={
-            "User-Agent": app_ua(), "apikey": key, "Authorization": f"Bearer {key}",
-            "Prefer": "count=exact"})
+        api = self._api or Fetcher(base=f"{base}/rest/v1", headers=api_headers(key))
         select = ",".join(FIELDS)
         recs: list[dict[str, Any]] = []
         total: int | None = None
