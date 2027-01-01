@@ -22,6 +22,7 @@ import contextlib
 import html
 import json
 import re
+from collections.abc import Iterable
 from math import inf
 from pathlib import Path
 
@@ -55,11 +56,37 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text)
 
 
-class Scrubber:
-    """Чи згадує текст когось із прихованих — за дослівними формами імен."""
+def _probe(form: str, shown: dict[str, str]) -> str:
+    """Проба на форму прихованого, що не спрацьовує всередині імені опублікованого.
 
-    def __init__(self, probes: dict[str, list[str]] | None = None) -> None:
-        parts = [re.escape(normalize(text)) for values in (probes or {}).values()
+    🪤 «Іван Коваль» — початок «Іван Ковальчук» (#103). Межа слова після форми
+    прибрала б і це, і дописані закінчення («Іван Бондар» → «Іван Бондаря»), а для
+    тезок основи вимкнені, тож відмінок не ловив би вже ніхто. Тому винятком є
+    лише ціле ім'я опублікованого на цьому самому місці, а не будь-яке
+    продовження слова.
+    """
+    rx = re.escape(form)
+    skip = ""
+    low = form.lower()
+    for name, name_low in shown.items():
+        if low not in name_low or low == name_low:
+            continue
+        for m in re.finditer(BOUNDARY + rx, name, re.IGNORECASE):
+            before = f"(?<={BOUNDARY}{re.escape(name[:m.start()])})" if m.start() else ""
+            skip += rf"(?!{before}{re.escape(name[m.start():])}(?!\w))"
+    return skip + rx
+
+
+class Scrubber:
+    """Чи згадує текст когось із прихованих — за дослівними формами імен.
+
+    `shown` — імена опублікованих (`shown_names`): форма прихованого всередині
+    такого імені згадкою не є."""
+
+    def __init__(self, probes: dict[str, list[str]] | None = None,
+                 shown: Iterable[str] = ()) -> None:
+        names = {n: n.lower() for n in map(normalize, shown) if n}
+        parts = [_probe(normalize(text), names) for values in (probes or {}).values()
                  for text in values if text]
         self._re = (re.compile(BOUNDARY + "(?:" + "|".join(parts) + ")", re.IGNORECASE)
                     if parts else None)
@@ -81,8 +108,9 @@ class NameGuard:
     стає — це тезка, такі видно в `ambiguous`.
     """
 
-    def __init__(self, literal: dict[str, list[str]], stems: re.Pattern[str] | None) -> None:
-        self._literal = Scrubber(literal)
+    def __init__(self, literal: dict[str, list[str]], stems: re.Pattern[str] | None,
+                 shown: Iterable[str] = ()) -> None:
+        self._literal = Scrubber(literal, shown)
         self._stems = stems
 
     def first(self, text: str | None) -> str | None:
@@ -151,6 +179,22 @@ def literal_probes(persons: list[Person], hidden: set[str]) -> tuple[dict[str, l
         ambiguous.update(f for f in forms if f.strip() in shown)
         probes[p.id] = list(dict.fromkeys(f for f in forms if f.strip() not in shown))
     return probes, sorted(ambiguous)
+
+
+def shown_names(persons: list[Person], hidden: set[str]) -> list[str]:
+    """Імена опублікованих у тих самих видах, у яких шукають прихованих:
+    форма, «Ім'я Прізвище» і «Прізвище Ім'я»."""
+    out: dict[str, None] = {}
+    for p in persons:
+        if p.id in hidden:
+            continue
+        for n in p.names:
+            if n.form:
+                out[n.form.strip()] = None
+            if n.given and n.surname:
+                out[f"{n.given} {n.surname}"] = None
+                out[f"{n.surname} {n.given}"] = None
+    return list(out)
 
 
 def _span(p: Person, kind: str) -> Span | None:

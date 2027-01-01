@@ -186,6 +186,65 @@ def test_declined_case_forms_are_caught_by_stems() -> None:
     assert PUB.NameGuard({}, stems).hits("лист від Оксани Тестової")
 
 
+def _prefix_guard(*extra: Person) -> PUB.NameGuard:
+    persons = [_p("I9006", "Іван", "Коваль", "M", private=True),
+               _p("I9007", "Іван", "Ковальчук", "M", born="1800", died="1860"), *extra]
+    hidden = {p.id for p in persons if p.private}
+    stems, _ = PUB.stem_probes(persons, hidden)
+    probes, _ = PUB.literal_probes(persons, hidden)
+    return PUB.NameGuard(probes, stems, PUB.shown_names(persons, hidden))
+
+
+@pytest.mark.parametrize("text", ["Іван Ковальчук", "**Іван** Ковальчук, 1800", "Ковальчук Іван"])
+def test_a_published_name_that_extends_a_hidden_one_is_not_a_leak(text: str) -> None:
+    """🪤 #103: «Іван Коваль» — початок «Іван Ковальчук», і збірка відмовляла."""
+    assert _prefix_guard().first(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    "Іван Коваль", "Коваль Іван", "Іван Ковальчук і Іван Коваль",
+    # Продовження слова, яке не є іменем опублікованого, винятком не стає.
+    "Іван Ковальчуков"])
+def test_the_hidden_name_is_still_caught_next_to_a_longer_published_one(text: str) -> None:
+    assert _prefix_guard().hits(text)
+
+
+def test_an_appended_case_ending_is_still_caught_when_stems_are_off() -> None:
+    """🪤 Для тезок основи вимкнені, тож «Іван Бондаря» бачить лише дослівна форма:
+    межа слова після неї цей захист прибрала б."""
+    persons = [_p("I9006", "Іван", "Бондар", "M", private=True),
+               _p("I9007", "Іван", "Бондаренко", "M", born="1800", died="1860")]
+    stems, ambiguous = PUB.stem_probes(persons, {"I9006"})
+    assert stems is None and ambiguous == ["Іван Бондар"]
+    probes, _ = PUB.literal_probes(persons, {"I9006"})
+    guard = PUB.NameGuard(probes, stems, PUB.shown_names(persons, {"I9006"}))
+    assert guard.hits("підпис Іван Бондаря")
+    assert not guard.hits("Іван Бондаренко")
+
+
+def test_a_published_name_does_not_excuse_a_longer_hidden_one() -> None:
+    guard = _prefix_guard(_p("I9008", "Іван", "Ковальчук-Тестовий", "M", private=True))
+    assert guard.hits("Іван Ковальчук-Тестовий")
+    assert not guard.hits("Іван Ковальчук")
+
+
+def test_a_hidden_name_at_the_end_of_a_published_one() -> None:
+    """Збіг буває й не з початку: приховане ім'я — кінець довшого опублікованого."""
+    guard = PUB.NameGuard({"I9006": ["Іван Коваль"]}, None, ["Петро Іван Коваль"])
+    assert not guard.hits("Петро Іван Коваль")
+    assert guard.hits("Павло Іван Коваль") and guard.hits("Іван Коваль")
+
+
+def test_the_public_build_keeps_a_person_whose_name_extends_a_hidden_one(space: Path) -> None:
+    _w(space, "persons", _p("I9006", "Іван", "Коваль", "M", private=True))
+    _w(space, "persons", _p("I9007", "Іван", "Ковальчук", "M", born="1800", died="1860"))
+    rep = B.build(space, public=True, html=B.mkdocs_available())
+    assert not rep.leaks, rep.leaks
+    page = (rep.out / "docs" / "persons" / "I9007.md").read_text(encoding="utf-8")
+    assert "# Іван Ковальчук" in page
+    assert not (rep.out / "docs" / "persons" / "I9006.md").exists()
+
+
 def test_without_mkdocs_the_refusal_names_the_extra(space: Path,
                                                     monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(B, "mkdocs_available", lambda: False)
