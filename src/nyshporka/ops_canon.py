@@ -507,6 +507,10 @@ class ImportArgs(BaseModel):
     backfill_source_id: bool = Field(
         default=False,
         description="канон уже засіяно з цього файлу: дописати карткам лише ID записів (aliases)")
+    backfill_sources: bool = Field(
+        default=False,
+        description="канон уже засіяно з цього файлу: дописати джерела дерева (картки, цитати "
+                    "фактів, перелік у тілі) й медіа; наявного не міняє")
     dry_run: bool = Field(default=False, description="лише порахувати, нічого не писати")
 
 
@@ -520,12 +524,18 @@ def canon_import(a: ImportArgs) -> Envelope:
 
     🔴 Лише в порожній канон; далі канон ведуть файлами. Факти за замовчуванням
     `hypothesis`: дерево з іншої програми — переказ джерел, а не джерело.
-    `backfill_source_id` — виняток: у засіяний канон дописує самі `aliases`.
+    `backfill_source_id` і `backfill_sources` — виняток: у засіяний канон дописують
+    самі `aliases` або джерела й медіа дерева.
     """
     from nyshporka.canon import gedcom as G
 
+    if a.backfill_source_id and a.backfill_sources:
+        return fail("--backfill-source-id і --backfill-sources — по одному: спершу ID, потім "
+                    "джерела")
     if a.backfill_source_id:
         return _backfill_ids(a)
+    if a.backfill_sources:
+        return _backfill_sources(a)
     opts = G.Options(source_id=a.source_id, source_title=a.source_title,
                      authority=a.authority, alias_prefix=a.alias_prefix or None,
                      save_source_id=a.save_source_id,
@@ -578,6 +588,30 @@ def _backfill_ids(a: ImportArgs) -> Envelope:
         rep = backfill(workspace(), Path(a.file).expanduser(), opts, dry_run=a.dry_run)
     except G.GedcomError as exc:
         return fail(str(exc))
+    return _backfilled(rep, a, "ID")
+
+
+def _backfill_sources(a: ImportArgs) -> Envelope:
+    from nyshporka.canon import gedcom as G
+    from nyshporka.canon.gedcom_fill import fill
+    from nyshporka.core.workspace import workspace
+
+    opts = G.Options(source_id=a.source_id, alias_prefix=a.alias_prefix or None,
+                     save_source_id=a.save_source_id, import_media=a.import_media,
+                     private_born_after=a.private_born_after)
+    try:
+        rep = fill(workspace(), Path(a.file).expanduser(), opts, dry_run=a.dry_run)
+    except G.GedcomError as exc:
+        return fail(str(exc))
+    env = _backfilled(rep, a, "джерела")
+    if rep.unmatched:
+        env.warn("facts_unmatched",
+                 f"фактів із джерелами, яких у картках не знайдено: {len(rep.unmatched)} — "
+                 f"перелік у `unmatched`; їх могли виправити або прибрати")
+    return env
+
+
+def _backfilled(rep: Any, a: ImportArgs, what: str) -> Envelope:
     env = ok(rep.as_dict())
     if rep.skipped:
         env.warn("cards_skipped",
@@ -586,7 +620,7 @@ def _backfill_ids(a: ImportArgs) -> Envelope:
     if rep.unverified_file:
         env.warn("unverified_file",
                  "копії файлу засіву в просторі немає: що це той самий файл, підтверджують "
-                 "лише імена й дати. Перегляньте кілька карток, перш ніж покладатись на ID")
+                 f"лише імена й дати. Перегляньте кілька карток, перш ніж покладатись на {what}")
     if a.dry_run:
         env.warn("dry_run", "пробний прогін — нічого не записано")
     return env

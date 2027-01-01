@@ -452,14 +452,23 @@ def canon_is_empty(canonical: Path) -> bool:
                    for k in ("persons", "families", "places", "sources"))
 
 
+@dataclass
+class Tree:
+    """Дерево з файлу, зібране в картки, але ще не записане."""
+
+    rep: ImportReport
+    persons: list[Person]
+    families: list[Family]
+    places: list[Place]
+    #: Картка самого файлу і картки джерел, на які посилалося дерево.
+    source: Source
+    tree_sources: list[Source]
+    #: Куди засів кладе копію файлу.
+    dest: Path
+
+
 def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
                 dry_run: bool = False) -> ImportReport:
-    try:
-        from ged4py.parser import GedcomReader
-    except ImportError as exc:
-        raise GedcomError("для імпорту потрібен ged4py: pip install nyshporka[gedcom]") from exc
-
-    opts = opts or Options()
     canonical = root / "data" / "canonical"
     if not ged_path.is_file():
         raise GedcomError(f"файлу немає: {ged_path}")
@@ -467,6 +476,29 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
         raise GedcomError(
             "канон у просторі вже є — імпорт лише засіває порожній. Злиття з "
             "наявним не робиться: воно перетерло б правлене або наплодило двійників")
+    tree = read_tree(root, ged_path, opts or Options())
+    rep = tree.rep
+    if dry_run:
+        return rep
+
+    tree.dest.parent.mkdir(parents=True, exist_ok=True)
+    if not tree.dest.exists():
+        shutil.copy2(ged_path, tree.dest)
+    for kind, items in (("persons", tree.persons), ("families", tree.families),
+                        ("places", tree.places),
+                        ("sources", [tree.source, *tree.tree_sources])):
+        for e in items:
+            write_entity(canonical / kind / f"{e.id}.md", e)
+    rep.written = True
+    return rep
+
+
+def read_tree(root: Path, ged_path: Path, opts: Options) -> Tree:
+    """Прочитати файл і зібрати картки; нічого не пише."""
+    try:
+        from ged4py.parser import GedcomReader
+    except ImportError as exc:
+        raise GedcomError("для імпорту потрібен ged4py: pip install nyshporka[gedcom]") from exc
 
     data, fixes = fix_orphan_continuations(ged_path.read_bytes())
     try:
@@ -565,19 +597,9 @@ def import_file(root: Path, ged_path: Path, opts: Options | None = None, *,
     rep.broken_refs = list(dict.fromkeys(rep.broken_refs))
     rep.alias_prefix = opts.alias_prefix or ""
     rep.tree_sources = len(ctx.tree_sources) + len(ctx.text_sources)
-    if dry_run:
-        return rep
-
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if not dest.exists():
-        shutil.copy2(ged_path, dest)
-    tree = [*ctx.tree_sources.values(), *ctx.text_sources.values()]
-    for kind, items in (("persons", persons), ("families", families),
-                        ("places", list(ctx.places.values())), ("sources", [source, *tree])):
-        for e in items:
-            write_entity(canonical / kind / f"{e.id}.md", e)
-    rep.written = True
-    return rep
+    return Tree(rep=rep, persons=persons, families=families, places=list(ctx.places.values()),
+                source=source, tree_sources=[*ctx.tree_sources.values(),
+                                             *ctx.text_sources.values()], dest=dest)
 
 
 def _key(record: Any, i: int) -> str:

@@ -78,7 +78,7 @@ def backfill(ws: Workspace, ged_path: Path, opts: G.Options | None = None, *,
     if not ged_path.is_file():
         raise G.GedcomError(f"файлу немає: {ged_path}")
     raw = ged_path.read_bytes()
-    rep = BackfillReport(unverified_file=not _same_as_seeded(ws, raw, opts.source_id))
+    rep = BackfillReport(unverified_file=not same_as_seeded(ws, raw, opts.source_id))
 
     data, _fixes = G.fix_orphan_continuations(raw)
     try:
@@ -96,7 +96,7 @@ def backfill(ws: Workspace, ged_path: Path, opts: G.Options | None = None, *,
                 citation=Citation(source_id=opts.source_id, confidence="indirect",
                                   accessed=date.today()),
                 opts=opts, ged_name=ged_path.name)
-            persons = [(ctx.person_map[k], G._names(r), _births(G._record_facts(r, ctx)[0]),
+            persons = [(ctx.person_map[k], G._names(r), births(G._record_facts(r, ctx)[0]),
                         G._record_ids(r, k, opts)) for r, k in zip(indi, pkeys, strict=True)]
             families = [(ctx.family_map[k], _spouses(r, ctx), G._record_ids(r, k, opts))
                         for r, k in zip(fams, fkeys, strict=True)]
@@ -107,26 +107,6 @@ def backfill(ws: Workspace, ged_path: Path, opts: G.Options | None = None, *,
 
     writes: list[tuple[Path, bytes]] = []
     sure: set[str] = set()
-
-    def person_differs(names: list[Any], born: list[str], card: Person) -> str:
-        mine = {_flat(n.form) for n in card.names}
-        want = next(n for n in names if n.primary).form
-        if _flat(want) not in mine:
-            return f"ім'я у файлі «{want}», у картці його немає"
-        have = _births(card.facts)
-        if born and not set(born) & set(have):
-            return (f"дата народження у файлі {', '.join(born)}, "
-                    f"у картці {', '.join(have) or 'немає'}")
-        return ""
-
-    def family_differs(spouses: tuple[str | None, str | None], card: Family) -> str:
-        if (card.husband, card.wife) != spouses:
-            return "подружжя в картці інше, ніж у файлі"
-        if not any(spouses):
-            return "у родині немає подружжя — звірити нічим"
-        if unsure := [s for s in spouses if s and s not in sure]:
-            return f"картку подружжя не звірено: {', '.join(unsure)}"
-        return ""
 
     def take(kind: str, model: type[Any], cid: str, ids: list[tuple[str, str]],
              differs: Callable[[Any], str]) -> None:
@@ -161,7 +141,7 @@ def backfill(ws: Workspace, ged_path: Path, opts: G.Options | None = None, *,
     for cid, names, born, ids in persons:
         take("persons", Person, cid, ids, partial(person_differs, names, born))
     for cid, spouses, ids in families:
-        take("families", Family, cid, ids, partial(family_differs, spouses))
+        take("families", Family, cid, ids, partial(family_differs, spouses, sure=sure))
 
     if persons and not sure:
         raise G.GedcomError(
@@ -175,7 +155,7 @@ def backfill(ws: Workspace, ged_path: Path, opts: G.Options | None = None, *,
     return rep
 
 
-def _same_as_seeded(ws: Workspace, raw: bytes, source_id: str) -> bool:
+def same_as_seeded(ws: Workspace, raw: bytes, source_id: str) -> bool:
     """Чи файл — той, з якого засіяно. Копії в просторі немає — `False`; інший файл — відмова."""
     card = ws.canonical / "sources" / f"{source_id}.md"
     if not card.is_file():
@@ -196,7 +176,32 @@ def _same_as_seeded(ws: Workspace, raw: bytes, source_id: str) -> bool:
     return True
 
 
-def _births(facts: list[Any]) -> list[str]:
+def person_differs(names: list[Any], born: list[str], card: Person) -> str:
+    """Чим особа з файлу різниться від картки; порожньо — та сама."""
+    mine = {_flat(n.form) for n in card.names}
+    want = next(n for n in names if n.primary).form
+    if _flat(want) not in mine:
+        return f"ім'я у файлі «{want}», у картці його немає"
+    have = births(card.facts)
+    if born and not set(born) & set(have):
+        return (f"дата народження у файлі {', '.join(born)}, "
+                f"у картці {', '.join(have) or 'немає'}")
+    return ""
+
+
+def family_differs(spouses: tuple[str | None, str | None], card: Family,
+                   sure: set[str]) -> str:
+    """Те саме для родини; `sure` — уже звірені картки осіб."""
+    if (card.husband, card.wife) != spouses:
+        return "подружжя в картці інше, ніж у файлі"
+    if not any(spouses):
+        return "у родині немає подружжя — звірити нічим"
+    if unsure := [s for s in spouses if s and s not in sure]:
+        return f"картку подружжя не звірено: {', '.join(unsure)}"
+    return ""
+
+
+def births(facts: list[Any]) -> list[str]:
     return [f.date.value for f in facts if f.type == "birth" and f.date]
 
 

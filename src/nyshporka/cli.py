@@ -4141,6 +4141,9 @@ def canon_import_cmd(
     backfill_source_id: bool = typer.Option(
         False, "--backfill-source-id",
         help="канон уже засіяно з цього файлу: дописати карткам лише ID записів"),
+    backfill_sources: bool = typer.Option(
+        False, "--backfill-sources",
+        help="канон уже засіяно з цього файлу: дописати джерела дерева й медіа"),
     dry_run: bool = typer.Option(False, "--dry-run", help="лише порахувати"),
     as_json: bool = typer.Option(False, "--json", help="машинний вивід (JSON)"),
 ) -> None:
@@ -4159,12 +4162,22 @@ def canon_import_cmd(
         "import_sources": import_sources, "import_media": not no_media,
         "private_born_after": private_born_after, "trust_tree": trust_tree,
         "include_identifiers": include_identifiers,
-        "backfill_source_id": backfill_source_id, "dry_run": dry_run})
+        "backfill_source_id": backfill_source_id, "backfill_sources": backfill_sources,
+        "dry_run": dry_run})
     if _answer(env, as_json):
         return
     d = env.data
     if backfill_source_id:
         _print_backfill(d)
+        _notes(env)
+        return
+    if backfill_sources:
+        console.print(f"{'✅ дописано' if d['written'] else '🔎 буде дописано'}: карток "
+                      f"{d['updated']} з {d['persons'] + d['families']} · джерел {d['sources']} · "
+                      f"цитат фактів {d['citations']} · переліків у тілі {d['bodies']} · "
+                      f"медіа {d['media']} · усе вже мали {d['already']}")
+        for s in [*d["skipped"], *d["unmatched"]]:
+            console.print(f"[yellow]не зачеплено {s['id']}:[/] {_untrusted(s['why'])}")
         _notes(env)
         return
     console.print(f"{'✅' if d['written'] else '🔎'} осіб {d['persons']} · родин "
