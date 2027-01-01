@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import os
 import platform
 import re
 import sys
@@ -1585,6 +1586,10 @@ def read(
         False, "--whole-line",
         help="готові рядки: кожен кадр теки — уже рядок (кропи номерів справ опису, клітинки), "
              "читається цілим, без сегментації; один голос — основна модель"),
+    device: str = typer.Option(
+        "", "--device",
+        help="чим читати: auto | cpu | mps | cuda[:N] | rocm; порожньо — змінна "
+             "NYSH_HTR_DEVICE або вибір машини"),
     dry: bool = typer.Option(False, "--dry-run", help="лише показати план"),
 ) -> None:
     """Прочитати справу рукописним рушієм.
@@ -1601,11 +1606,21 @@ def read(
     викликом — тобто рівно та людина, якій найбільше треба стиснути прогін під
     слабку карту, важелів не мала.
     """
+    from nyshporka.htr import gpu as G
     from nyshporka.htr import session as S
     from nyshporka.htr.run import ReadError
     from nyshporka.htr.run import plan as make_plan
 
     _need("htr")
+    if device:
+        want = device.strip().lower()
+        if not G.DEVICE_RE.match(want):
+            console.print(f"невідомий пристрій: {device} — auto, cpu, mps, cuda[:N] або rocm",
+                          style="err", markup=False)
+            raise typer.Exit(code=2)
+        # 🔴 Змінною, а не аргументом раннера: її читають і шарди, і `shard_device`, що
+        # вирішує, чи ділити справу. Інакше шарди планувались би під карту, а читав би процесор.
+        os.environ[G.DEVICE_ENV] = want
     try:
         p = make_plan(case_dir, out_dir=out, script=script,
                       second_voice=not one_voice and not whole_line, model=model,
@@ -1714,15 +1729,11 @@ def read(
     # ядра (`Plan.shards` тоді згортає їх до одного й каже чому). Карту NVIDIA
     # питаємо драйвер, як скрізь, — torch у цьому процесі може й не стояти;
     # карту Apple — огляд середовища рушіїв (`gpu.shard_device`).
-    device = ""
-    if workers > 1:
-        from nyshporka.htr import gpu as G
-
-        device = G.shard_device()
+    shard_dev = G.shard_device() if workers > 1 else ""
     opts: dict[str, Any] = {
         "case_key": case_key, "limit": limit, "pages": pages, "shard": shard,
         "gpu_lock": gpu_lock, "gpu_sato": gpu_sato, "seg_height": seg_height,
-        "workers": workers, "device": device}
+        "workers": workers, "device": shard_dev}
     if dry:
         for cmd in S.commands(p, **opts)[0]:
             console.print("  [muted]" + " ".join(cmd) + "[/muted]")
@@ -4504,10 +4515,16 @@ def htr_install(
 
     _need("htr")
 
-    if cuda and not re.fullmatch(r"cu\d{3,4}", cuda):
+    if cuda and not re.fullmatch(r"cu\d{3,4}|rocm\d+\.\d+(?:\.\d+)?", cuda):
         # Тег іде в URL індексу PyTorch. Помилка тут дала б не відмову, а
         # неіснуючий індекс і довге незрозуміле падіння `uv`.
-        console.print(f"[err]невідома форма тега: {cuda} — очікується cu126, cu128 тощо[/err]")
+        console.print(f"[err]невідома форма тега: {cuda} — очікується cu126, cu128 "
+                      f"або rocm7.2 (AMD, лише Linux)[/err]")
+        raise typer.Exit(code=2)
+    if cuda.startswith("rocm") and sys.platform != "linux":
+        # Без відмови тут середовище зібралось би з тим torch, що був, і команда
+        # вийшла б успіхом, не поставивши того, що просили.
+        console.print("[err]збірка torch під AMD (ROCm) є лише для Linux[/err]")
         raise typer.Exit(code=2)
     try:
         venv = doc.engine_venv()

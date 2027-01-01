@@ -213,6 +213,13 @@ _SELF_LIMITED_TO = _limit_own_threads()
 #: поважається.
 os.environ.setdefault("TORCH_DISABLE_NATIVE_JIT", "1")
 
+#: AMD: ядро згортки — з готової бази або за оцінкою (`FAST`), а не заміром усіх варіантів.
+#: Типовий режим міряє їх заново на кожну нову ширину рядка, а ширин у читанні сотні: перші
+#: п'ять сторінок ішли понад дві хвилини, у `FAST` уся книга на 30 сторінок — 81 с (RX 7900 XTX,
+#: ROCm 7.2, #102). Змінну читає лише MIOpen, на CUDA й процесорі вона нічого не робить.
+#: Явне рішення запускача поважається.
+os.environ.setdefault("MIOPEN_FIND_MODE", "2")
+
 import numpy as np  # noqa: E402  — лише ПІСЛЯ ліміту потоків
 from PIL import Image  # noqa: E402
 
@@ -1344,7 +1351,32 @@ def load_pp(model: str, device: str, *, vram_mb: int | None = None) -> tuple:
     import pp_pole
 
     pp_pole.enable_train_width(task.net.nn, PP_BUCKET if half and PP_BUCKET > 0 else 32)
+    if device == "mps":
+        _mps_contiguous(task.net.nn)
     return task.net, cfg, budget_px
+
+
+def _mps_contiguous(rec) -> None:  # type: ignore[no-untyped-def]
+    """Логіти PP-моделі на карті Apple — суцільною копією, а не переставленим видом.
+
+    🔴 kraken віддає їх як `permute(0, 2, 1).unsqueeze(2)`, тобто несуміжним видом. На macOS 14
+    наступна операція з ним валила весь процес: «'mps.reshape' op the result shape is not
+    compatible», rc=-6, жодної прочитаної сторінки (#99; Скриба PPv7 і Дяк v19, M2, torch 2.14).
+    На macOS 27 того самого збою немає. Послідовність — рівно та, яку перевірено на машині, де
+    падало: коротша не перевірена. Значення ті самі, міняється лише розкладка в пам'яті.
+    Ставиться останньою, поверх поля трену, щоб стояти одразу перед softmax.
+    """
+    import torch
+
+    inner = rec.forward
+
+    def forward(*a, **k):  # type: ignore[no-untyped-def]
+        logits, *rest = inner(*a, **k)
+        logits = (logits.squeeze(2).contiguous().unsqueeze(2)
+                  .clone(memory_format=torch.contiguous_format))
+        return (logits, *rest)
+
+    rec.forward = forward
 
 
 def pp_fp16_wanted(mode: str, device: str) -> tuple[bool, str]:

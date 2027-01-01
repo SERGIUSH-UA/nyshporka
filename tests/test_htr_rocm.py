@@ -159,3 +159,42 @@ def test_invalid_rocm_tag_does_not_install(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(env, "_run", lambda *args: pytest.fail("invalid tag installed"))
     env._ensure_rocm(Path("python"), SimpleNamespace(), "uv", "rocm-invalid")
+
+
+def _install(monkeypatch, platform: str, tag: str):
+    from typer.testing import CliRunner
+
+    from nyshporka import cli
+    from nyshporka.setup import doctor
+
+    tags: list[str] = []
+    rep = SimpleNamespace(python="3.12", kraken="7.1.1", torch="2.14.0", cuda=False, capability="",
+                          mps=False, problems=[], missing=[], ok=True)
+    monkeypatch.setattr(cli, "_need", lambda *_a: None)
+    monkeypatch.setattr(doctor, "engine_venv", lambda: Path("venv"))
+    monkeypatch.setattr(env, "setup", lambda _v, **kw: tags.append(kw["force_tag"]) or rep)
+    monkeypatch.setattr(cli.sys, "platform", platform)
+    return CliRunner().invoke(cli.app, ["htr", "install", "--cuda", tag]), tags
+
+
+@pytest.mark.parametrize("tag", ["rocm7.2", "rocm6.4.1", "cu128"])
+def test_the_install_command_takes_the_tag_from_the_guide(monkeypatch, tag):
+    """🪤 #102: інструкція радила `--cuda rocmX.Y`, а команда приймала лише `cuNNN`."""
+    got, tags = _install(monkeypatch, "linux", tag)
+    assert got.exit_code == 0, got.output
+    assert tags == [tag]
+
+
+@pytest.mark.parametrize(("platform", "tag"), [
+    ("win32", "rocm7.2"), ("darwin", "rocm7.2"), ("linux", "rocm7"), ("linux", "rocm7.2/../x")])
+def test_a_tag_that_cannot_be_installed_is_refused(monkeypatch, platform, tag):
+    got, tags = _install(monkeypatch, platform, tag)
+    assert got.exit_code == 2 and not tags
+
+
+def test_miopen_does_not_benchmark_every_line_width():
+    """Змінна мусить стояти до першого `import torch`, а явне рішення запускача — лишатись."""
+    src = Path(R.__file__).read_text(encoding="utf-8")
+    line = 'os.environ.setdefault("MIOPEN_FIND_MODE", "2")'
+    assert src.count(line) == 1
+    assert src.index(line) < src.index("\nimport numpy")

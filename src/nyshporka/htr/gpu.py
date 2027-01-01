@@ -38,6 +38,8 @@ CPU_NOTE = "лишаю CPU-збірку (читання піде ~20 с – 1 х
 #: вантажить. Рівність копій звіряє `tests/test_htr_mps.py`.
 DEVICE_ENV = "NYSH_HTR_DEVICE"
 SEG_DEVICE_PROVEN_ON: dict[str, tuple[str, ...]] = {"mps": ("2.14",), "rocm": ()}
+#: Що приймає `--device`: дзеркало `htr.runner._DEVICE_RE`.
+DEVICE_RE = re.compile(r"^(auto|cpu|mps|rocm|cuda(:\d+)?)$")
 
 
 def proven_devices(torch_version: str) -> frozenset[str]:

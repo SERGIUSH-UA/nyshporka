@@ -8,9 +8,11 @@
 """
 from __future__ import annotations
 
+import os
 import re
 import types
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -245,6 +247,7 @@ def test_the_app_mirror_matches_the_runner() -> None:
 
     assert gpu.DEVICE_ENV == R.DEVICE_ENV
     assert gpu.SEG_DEVICE_PROVEN_ON == R.SEG_DEVICE_PROVEN_ON
+    assert gpu.DEVICE_RE.pattern == R._DEVICE_RE.pattern
     for v in ("2.13.1", "2.14.0", "2.14.2+cpu", "2.15.0", ""):
         assert gpu.proven_devices(v) == R.proven_devices(v)
 
@@ -270,3 +273,53 @@ def test_proven_mps_shares_the_cache_key(monkeypatch: pytest.MonkeyPatch) -> Non
     assert _key("mps") == _key("cpu")
     monkeypatch.setattr(R, "SEG_DEVICE_PROVEN", R.proven_devices("2.15.0"))
     assert _key("mps") == {**_key("cpu"), "device": "mps"}
+
+
+def test_pp_logits_leave_the_apple_card_contiguous() -> None:
+    """🪤 #99: несуміжний вид логітів валив процес на macOS 14 (rc=-6, 0 з 26 сторінок)."""
+    torch = pytest.importorskip("torch")
+    raw = torch.randn(2, 7, 5)                                   # N, W, класи
+    lens = torch.tensor([7, 6])
+    rec = SimpleNamespace(forward=lambda x, seq_lens=None: (x.permute(0, 2, 1).unsqueeze(2), seq_lens))
+    want, _ = rec.forward(raw, lens)
+    assert not want.is_contiguous()
+    R._mps_contiguous(rec)
+    got, got_lens = rec.forward(raw, lens)
+    assert got.is_contiguous() and got.shape == want.shape and torch.equal(got, want)
+    assert got_lens is lens
+
+
+def test_the_contiguous_copy_is_the_last_wrapper_and_only_on_apple() -> None:
+    src = Path(R.__file__).read_text(encoding="utf-8")
+    body = src[src.index("def load_pp("):src.index("def _mps_contiguous(")]
+    assert body.rstrip().endswith("""if device == "mps":
+        _mps_contiguous(task.net.nn)
+    return task.net, cfg, budget_px""")
+
+
+def test_read_device_reaches_the_runner_and_the_shard_plan(tmp_path, monkeypatch) -> None:
+    """`--device` — та сама змінна, яку читають і раннер, і рішення про шарди (#99)."""
+    from typer.testing import CliRunner
+
+    from nyshporka import cli
+    from nyshporka.htr import run as RUN
+    from nyshporka.htr import session as S
+
+    monkeypatch.setenv(R.DEVICE_ENV, "auto")
+    monkeypatch.setattr(cli, "_need", lambda *_a: None)
+    seen: dict[str, str] = {}
+
+    def commands(_plan, **kw):
+        seen["env"], seen["shards"] = os.environ[R.DEVICE_ENV], kw["device"]
+        return [["раннер"]], []
+
+    plan = SimpleNamespace(case_dir=tmp_path, out_dir=tmp_path / "out", frames=1, script="latin",
+                           model=Path("m.safetensors"), voices=[], seg_why="", gpu_lock=None)
+    monkeypatch.setattr(RUN, "plan", lambda *_a, **_k: plan)
+    monkeypatch.setattr(S, "commands", commands)
+    run = CliRunner().invoke(cli.app, ["read", str(tmp_path), "--device", "CPU", "--workers", "3",
+                                       "--case-key", "ТЕСТ 1-1-1", "--dry-run"])
+    assert run.exit_code == 0, run.output
+    assert seen == {"env": "cpu", "shards": ""}                  # процесор шарди не ділить
+    bad = CliRunner().invoke(cli.app, ["read", str(tmp_path), "--device", "vulkan", "--dry-run"])
+    assert bad.exit_code == 2 and "vulkan" in bad.output
