@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import sys
 import time
 import unicodedata
@@ -177,10 +178,32 @@ def read_page(im: Image.Image, decode: Any) -> tuple[list[str], dict[str, Any]] 
     return finish_page(prepare_page(im), decode)
 
 
+#: Паузи між спробами заміни; `None` — здатись. Дзеркало `runner._REPLACE_PAUSES`.
+_REPLACE_PAUSES = (0.2, 0.3, 0.5, 1.0, 2.0, 3.0, 3.0, None)
+
+
+def _tmp(path: Path) -> Path:
+    """Тимчасове ім'я з pid: шарди однієї книги пишуть мету голосу разом, і зі
+    спільним `.tmp` один забирав файл в іншого — той падав (#105)."""
+    return path.with_name(f"{path.name}.{os.getpid()}.tmp")
+
+
+def _swap(tmp: Path, path: Path) -> None:
+    """На Windows заміна падає, поки ціль хтось читає чи замінює, — як у `runner.atomic_write`."""
+    for pause in _REPLACE_PAUSES:
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if pause is None:
+                raise
+            time.sleep(pause)
+
+
 def _write(path: Path, text: str) -> None:
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = _tmp(path)
     tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
+    _swap(tmp, path)
 
 
 #: 🗜 Геометрія — стиснутою; дзеркало `nyshporka.htr.layout` (модуль їде поруч
@@ -196,9 +219,9 @@ def _geometry_files(out_dir: Path, stem: str) -> tuple[Path, Path]:
 
 def _write_geometry(out_dir: Path, stem: str, geo: dict[str, Any]) -> None:
     gz, plain = _geometry_files(out_dir, stem)
-    tmp = gz.with_name(gz.name + ".tmp")
+    tmp = _tmp(gz)
     tmp.write_bytes(gzip.compress(json.dumps(geo).encode("utf-8"), compresslevel=6, mtime=0))
-    tmp.replace(gz)
+    _swap(tmp, gz)
     plain.unlink(missing_ok=True)
 
 
@@ -243,13 +266,31 @@ def page_done(out_dir: Path, stem: str) -> bool:
     return any((out_dir / f"{stem}{suf}").exists() for suf in (".txt", NOGRID, FAILED))
 
 
+def _voice_files(out_dir: Path) -> set[str]:
+    """Сторінки голосу на диску: з текстом, без сітки, непрочитані."""
+    return {f.name for suf in (".txt", NOGRID, FAILED) for f in out_dir.glob(f"*{suf}")}
+
+
 def finish(out_dir: Path, *, names: dict[str, str] | None = None, started: str = "",
            **meta_args: Any) -> dict[str, Any]:
     """Мета голосу — з диска: сторінки з текстом і сторінки без сітки.
 
     `names` — stem → ім'я кадру (з розширенням), як у меті основного прогону.
+
+    🔴 Мету пише кожен шард, а теку читає до запису. Доки він читав, сусід міг
+    дописати останню сторінку й свою повну мету, і старіша лягла б поверх. Тому
+    після запису перелік сторінок звіряється, і якщо він змінився — мета пишеться знову.
     """
-    names = names or {}
+    while True:
+        seen = _voice_files(out_dir)
+        meta = _meta_from_disk(out_dir, names or {}, started, meta_args)
+        _write(out_dir / "_htr_meta.json", json.dumps(meta, ensure_ascii=False, indent=1))
+        if _voice_files(out_dir) == seen:
+            return meta
+
+
+def _meta_from_disk(out_dir: Path, names: dict[str, str], started: str,
+                    meta_args: dict[str, Any]) -> dict[str, Any]:
     pages: dict[str, dict[str, Any]] = {}
     for f in sorted(out_dir.glob("*.txt")):
         body = f.read_text(encoding="utf-8").splitlines()
@@ -270,7 +311,6 @@ def finish(out_dir: Path, *, names: dict[str, str] | None = None, started: str =
     failed = listed(FAILED)
     if failed:
         meta["form_cells"]["failed"] = failed
-    _write(out_dir / "_htr_meta.json", json.dumps(meta, ensure_ascii=False, indent=1))
     return meta
 
 

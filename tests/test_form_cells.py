@@ -638,3 +638,61 @@ def test_village_and_month_after_the_year_do_not_hide_it(title: str) -> None:
 def test_sheets_and_copies_are_not_the_year(title: str) -> None:
     from nyshporka.htr.run import _year_from
     assert _year_from({"title": title}) == 0
+
+
+def _finish_in_a_process(out: str, k: int, n: int, gate: str) -> None:
+    import time
+
+    from nyshporka.htr import cells_read as CR
+
+    d = Path(out)
+    while not Path(gate).exists():
+        time.sleep(0.005)
+    for i in range(k, 40, n):
+        CR.write_page(d, f"{i:04d}", (["а"], {"size": [9, 9], "boxes": [[0, 0, 9, 9]]}))
+        CR.finish(d, model="м.pt", engine="parseq", script="cyrillic", device="cpu",
+                  case_dir=d, case_key="ТЕСТ 1-1-1", base_run="проба")
+
+
+def test_several_workers_write_one_voice_meta(tmp_path: Path) -> None:
+    """🪤 #105: спільний `_htr_meta.json.tmp` — один шард забирав файл в іншого, і той падав."""
+    import multiprocessing as mp
+
+    out = tmp_path / "проба-cells"
+    out.mkdir()
+    gate = tmp_path / "gate"
+    ctx = mp.get_context("spawn")
+    ps = [ctx.Process(target=_finish_in_a_process, args=(str(out), k, 4, str(gate)))
+          for k in range(4)]
+    for p in ps:
+        p.start()
+    gate.touch()
+    for p in ps:
+        p.join(90)
+    assert [p.exitcode for p in ps] == [0] * 4
+    meta = json.loads((out / "_htr_meta.json").read_text(encoding="utf-8"))
+    assert len(meta["pages"]) == 40
+    assert not list(out.glob("*.tmp"))
+
+
+def test_a_page_finished_while_the_meta_was_read_is_not_lost(tmp_path: Path, monkeypatch) -> None:
+    """Сусід дописав сторінку, доки цей шард збирав мету: старіша мета поверх повної не лишається."""
+    from nyshporka.htr import cells_read as CR
+
+    args = dict(model="м.pt", engine="parseq", script="cyrillic", device="cpu",
+                case_dir=tmp_path, case_key="", base_run="проба")
+    page = (["а"], {"size": [9, 9], "boxes": [[0, 0, 9, 9]]})
+    CR.write_page(tmp_path, "0001", page)
+    real, calls = CR._meta_from_disk, []
+
+    def slow(*a):
+        got = real(*a)
+        if not calls:
+            CR.write_page(tmp_path, "0002", page)
+        calls.append(1)
+        return got
+
+    monkeypatch.setattr(CR, "_meta_from_disk", slow)
+    meta = CR.finish(tmp_path, **args)
+    assert len(calls) == 2 and sorted(meta["pages"]) == ["0001.jpg", "0002.jpg"]
+    assert json.loads((tmp_path / "_htr_meta.json").read_text(encoding="utf-8")) == meta
