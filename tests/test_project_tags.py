@@ -167,6 +167,32 @@ def test_cloud_state_sums_spend_by_project(tmp_path: Path) -> None:
     assert "alpha $0.25 (+1 без ціни)" in out.output and ". $1.50" in out.output
 
 
+def test_cloud_state_counts_a_queue_spend_once(tmp_path: Path) -> None:
+    """Черга з кількох справ — одна машина й один рахунок наглядача.
+
+    🔴 `absorb` кладе суму наглядача (за ВСЮ чергу) у запис КОЖНОЇ справи.
+    Підсумок `--all` складав її стільки разів, скільки справ у черзі: черга з
+    21 справи за $0.86 показувала $18.06 (01.2027).
+    """
+    from typer.testing import CliRunner
+
+    from nyshporka.cloud import state as ST
+    from nyshporka.cloud.cli import app
+
+    hub = _hub(tmp_path)
+    _project(hub, "alpha")
+    W.use(W._build(hub, "test"))
+    for i in range(3):
+        ST.save(ST.RunState(run_id=f"q1-{i}", project="alpha", supervisor="sess-1",
+                            box={"price_usd_h": 0.0, "spent_usd": 0.86}))
+    ST.save(ST.RunState(run_id="q2-0", project="alpha", supervisor="sess-2",
+                        box={"price_usd_h": 0.0, "spent_usd": 0.5}))
+    ST.save(ST.RunState(run_id="own", project="alpha", box={"spent_usd": 0.25}))
+    out = CliRunner().invoke(app, ["state", "--all"])
+    assert out.exit_code == 0, out.output
+    assert "alpha $1.61" in out.output, out.output
+
+
 def test_registry_builds_from_a_pure_hub(tmp_path: Path) -> None:
     """Хмарний наглядач збирає реєстр із кореня Майстерні — без проєкту."""
     from nyshporka.cases import db
