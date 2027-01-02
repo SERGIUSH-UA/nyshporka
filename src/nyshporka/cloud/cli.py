@@ -575,6 +575,11 @@ def cmd_state(
 
         spent: dict[str, float] = {}
         unknown: dict[str, int] = {}
+        # 🔴 Сума наглядача — за всю його чергу, а `absorb` кладе її в запис
+        # КОЖНОЇ справи черги. Складена по записах, вона множилась на число
+        # справ: черга з 21 справи за $0.86 показувала $18.06 (01.2027).
+        # Тож суму наглядача рахуємо раз на сесію.
+        billed: set[str] = set()
         for s in rows:
             mark = "🔴" if s.needs_release else ("✅" if s.verdict == "ok" else "·")
             # 🔴 У відчепленого заходу наша фаза заморожена на хвилині, коли ми
@@ -589,6 +594,10 @@ def cmd_state(
                           + (" · машина жива" if s.needs_release else ""))
             # Відчеплений захід несе суму наглядача, а не ціну × години.
             usd = s.box.get("spent_usd") if "spent_usd" in s.box else s.spent_usd()
+            if usd is not None and s.supervisor and "spent_usd" in s.box:
+                if s.supervisor in billed:
+                    continue
+                billed.add(s.supervisor)
             if usd is None:
                 unknown[who] = unknown.get(who, 0) + 1
             else:
